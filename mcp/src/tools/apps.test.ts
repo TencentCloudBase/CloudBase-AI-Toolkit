@@ -220,6 +220,48 @@ describe("app tools", () => {
     });
   });
 
+  it("manageApps(action=deployApp) defaults an omitted path to /serviceName", async () => {
+    await tools.manageApps.handler({
+      action: "deployApp",
+      serviceName: "demo-app",
+      filePath: "/tmp/demo-app",
+      framework: "static",
+      installCmd: "",
+      buildCmd: "",
+    });
+
+    expect(mockCreateApp).toHaveBeenCalledWith(
+      expect.objectContaining({
+        staticConfig: expect.objectContaining({
+          appPath: "/demo-app",
+          staticCmd: expect.objectContaining({
+            deployCmd: "tcb hosting deploy . /demo-app",
+          }),
+        }),
+      }),
+    );
+  });
+
+  it.each(["/", ".", "./"])("manageApps(action=deployApp) treats %s as an omitted path", async (appPath) => {
+    await tools.manageApps.handler({
+      action: "deployApp",
+      serviceName: "demo-app",
+      filePath: "/tmp/demo-app",
+      appPath,
+      framework: "static",
+      installCmd: "",
+      buildCmd: "",
+    });
+
+    expect(mockCreateApp).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        staticConfig: expect.objectContaining({
+          appPath: "/demo-app",
+        }),
+      }),
+    );
+  });
+
   it("manageApps(action=deployApp) 在 getEnvId 抛错时仍按成功返回（不把成功的部署丢成失败卡）", async () => {
     // 一直失败：这样"在卡片块里再调一次 getEnvId"就会真的抛（只失败一次的话，
     // 那次会被上面那个带兜底的 try 吃掉，反而测不出这里的风险）

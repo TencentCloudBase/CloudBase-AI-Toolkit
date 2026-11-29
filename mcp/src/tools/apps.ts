@@ -16,6 +16,15 @@ const QUERY_APP_ACTIONS = ["listApps", "getApp", "listAppVersions", "getAppVersi
 const MANAGE_APP_ACTIONS = ["deployApp", "getUploadUrl", "deleteApp", "deleteAppVersion"] as const;
 const APP_FRAMEWORKS = ["vue", "react", "next", "nuxt", "vite", "angular", "static"] as const;
 
+function resolveAppDeployPath(appPath: string | undefined, serviceName: string): string {
+  const trimmed = (appPath ?? "").trim();
+  const collapsed = trimmed
+    .split("/")
+    .filter((segment) => segment !== "" && segment !== ".")
+    .join("/");
+  return collapsed ? `/${collapsed}` : `/${serviceName}`;
+}
+
 type QueryAppAction = (typeof QUERY_APP_ACTIONS)[number];
 type ManageAppAction = (typeof MANAGE_APP_ACTIONS)[number];
 
@@ -591,7 +600,9 @@ export function registerAppTools(server: ExtendedMcpServer) {
           // 构建命令智能默认值
           const resolvedInstallCmd = installCmd ?? "npm install";
           const resolvedBuildCmd = buildCmd ?? "npm run build";
-          const resolvedDeployPath = appPath || "/";
+          // 没写路径，或写成 /、.、./ 时，和 tcb app deploy 一样落到 /服务名。
+          // 多个应用都传到 / 时，后一次发布的首页会盖掉先一次的。
+          const resolvedDeployPath = resolveAppDeployPath(appPath, serviceName);
           const resolvedBuildPath = buildPath || "";
           // ⚠️ 远端构建系统在有 buildPath 时 cd 到此目录再执行 tcb hosting deploy
           // 部署命令用 "." 避免 dist/dist 重复。framework=static 无构建步骤，用根目录
