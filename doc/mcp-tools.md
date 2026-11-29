@@ -3967,7 +3967,7 @@ action=deployApp 上传源码 ZIP 并触发远端构建部署管道：
       name: "serviceName",
       type: "string",
       required: true,
-      description: `CloudBase 应用服务名，会体现在域名中：\`<serviceName>-<envId>.webapps.tcloudbase.com\`。deployApp 时复用现有 serviceName 会新增一个部署版本并触发重新部署，而不是删除重建。首次部署请用新名称。`,
+      description: `CloudBase 应用服务名，会体现在域名中：\`<serviceName>-<envId>.webapps.tcloudbase.com\`。deployApp 时复用现有 serviceName 会新增一个部署版本并触发重新部署，而不是删除重建。首次部署请用新名称，并且要能看出是哪个应用，例如 harvester、setan。不要用 app、web、game。省略路径时文件会进 /服务名，通用名会让不同应用写到同一处。`,
     },
     {
       name: "filePath",
