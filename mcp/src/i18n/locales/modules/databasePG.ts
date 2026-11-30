@@ -23,7 +23,7 @@ export const databasePG = defineModule(
     "schema.queryLimit":
       "可选的摘要数量上限，用于对象、元数据或 SQL 返回行数，默认 20，最大 200。",
     "schema.manageAction":
-      "操作类型。日常写入用 execute（DML/GRANT/RLS；schema DDL 默认拒绝，需 allowDdlViaExecute=true）或 dryRun（只分析风险、不执行）。建表 / 改 schema 必须用 applyMigration——完整流程（轮询、超时、落库校验）见工具描述。其余 6 个是迁移配套：planMigration=预览计划、listMigrations=列已应用、migrationDetail=单条详情、describeMigrationTask=查 Push 任务、fetchMigration=把远端 SQL 拉到本地、repairMigration=修历史记录。plan / apply / repair 都要 migrationName + migrationVersion；migrationDetail 只要 migrationVersion。三个 Realtime action：describeRealtime=读 Realtime 配置（不代表已开通）、enableRealtime=开通并解除挂起（等同 Suspend=false，未开通环境首次调用会自动完成开通，已开通未挂起时无副作用）、modifyRealtime=增量修改 Realtime 配置（需 confirm=true）。",
+      "操作类型。日常写入用 execute（DML/GRANT/RLS；schema DDL 默认拒绝，需 allowDdlViaExecute=true）或 dryRun（只分析风险、不执行）。建表 / 改 schema 必须用 applyMigration——完整流程（轮询、超时、落库校验）见工具描述。其余 6 个是迁移配套：planMigration=预览计划、listMigrations=列已应用、migrationDetail=单条详情、describeMigrationTask=查 Push 任务、fetchMigration=把远端 SQL 拉到本地、repairMigration=修历史记录。plan / apply / repair 都要 migrationName + migrationVersion；migrationDetail 只要 migrationVersion。describeRealtime / enableRealtime / modifyRealtime 管理 Realtime（见工具说明）。",
     "schema.manageSql":
       "action=execute、dryRun、planMigration、applyMigration 或 repairMigration(applied) 使用的 SQL 语句",
     "schema.manageConfirm":
@@ -48,7 +48,7 @@ export const databasePG = defineModule(
     "schema.manageStatementTimeoutMs":
       "apply 可选：单条 SQL 执行最长时间（毫秒），默认 300000。",
     "schema.manageTaskPollTimeoutMs":
-      "apply 可选：轮询 DescribeTaskResult 的最长等待（毫秒）。默认 600000（与 CLI tcb db pg migration up 的 10 分钟对齐）。范围 5000-600000。超时后务必先 describeMigrationTask(taskId) 再 listMigrations，禁止立刻重推同 version。",
+      "apply 可选：轮询 DescribeTaskResult 的最长等待（毫秒）。默认 600000（10 分钟）。范围 5000-600000。超时后务必先 describeMigrationTask(taskId) 再 listMigrations，禁止立刻重推同 version。",
     "schema.manageWaitForTask":
       "apply 可选，默认 true。设为 false 时 Push 后立即返回 TaskId（errorCode=MIGRATION_TASK_PENDING），由调用方用 describeMigrationTask 轮询任务终态，再用 listMigrations 确认是否落库；适合 MCP host 工具调用超时较短的场景。默认 true 会同步等到任务终态。",
     "schema.manageTaskId":
@@ -57,9 +57,9 @@ export const databasePG = defineModule(
       "repair 必填：applied=标记为已应用（可补录 Query），reverted=删除 history 记录。",
     "schema.manageRepairReason": "repair 必填：修复原因。",
     "schema.manageForce":
-      "fetchMigration 可选，默认 false。true=覆盖本地已存在的同名 SQL 文件（对齐 CLI tcb db pg migration fetch --force）；false=跳过已存在文件。用于从远端 history 重新对齐 Git checksum。",
+      "fetchMigration 可选，默认 false。true=覆盖本地已存在的同名 SQL 文件；false=跳过已存在文件。用于从远端 history 重新对齐 Git checksum。",
     "schema.manageIncludeAll":
-      "planMigration / applyMigration 可选，默认 false。true=允许 out-of-order（version 小于远端 LatestVersion）仍可 Preview/Push，对齐 CLI tcb db pg migration up --include-all；仅在确认要补历史/乱序迁移时使用，日常应选更大的 migrationVersion。",
+      "planMigration / applyMigration 可选，默认 false。true=允许 out-of-order（version 小于远端 LatestVersion）仍可 Preview/Push；仅在确认要补历史/乱序迁移时使用，日常应选更大的 migrationVersion。",
     "schema.manageAllowDdlViaExecute":
       "可选，默认 false。仅当需要故意绕过 migration history 时设为 true，才允许 schema DDL 走 execute；正常建表/改 schema 必须用 applyMigration。",
     "schema.realtimeSuspend":
@@ -183,6 +183,8 @@ export const databasePG = defineModule(
       "action={action} 时必须提供 migrationVersion。{rule}",
     "migration.versionInvalid":
       "migrationVersion={version} 不是一个真实的时间（{reason}）。14 位必须是 YYYYMMDDHHMMSS 并落在真实日历上：时 ≤23、分 ≤59、秒 ≤59、日不超过当月天数。例如 minute=64 就是把分字段写成了 64。请改用当前时间的 14 位，或直接沿用本地 cloudbase/migrations/<version>_<name>.sql 里已有的版本号。",
+    "migration.nameDrift":
+      "migrationVersion={version} 已在远端应用，但名称为 \"{remoteName}\"，与本次传入的 \"{localName}\" 不一致。已应用的版本不允许改名（服务端不比对名称，改名会被静默跳过）。请沿用远端名称 \"{remoteName}\" 重试，或为本次变更分配新的 14 位版本号。",
     "migration.taskIdRequired":
       "action=describeMigrationTask 时必须提供 taskId（来自 applyMigration Push / MIGRATION_TASK_PENDING / MIGRATION_TASK_TIMEOUT 的 data.taskResult.TaskId）。",
     "localFile.readFailed": "读取本地迁移文件 {path} 失败：{reason}",
@@ -197,8 +199,6 @@ export const databasePG = defineModule(
       "远端迁移版本号 \"{version}\"（name={name}）无效。版本号必须匹配 /^\\d{14}$/（YYYYMMDDHHMMSS，与 applyMigration.migrationVersion 相同）。请修复远端历史记录后重试 fetchMigration。",
     "localFile.emptyQuery":
       "DescribePGUserMigration 对 version={version}（{name}）返回了空 Query。拒绝写入空的本地迁移文件（会污染 Git checksum）。",
-    "localFile.hydrateEmptyQuery":
-      "DescribePGUserMigration 对 version={version}（{name}）返回了空 Query。无法为 PushPGUserMigrations 补全远端历史。",
     "fetch.none": "没有可拉取的远端迁移。本地 cloudbase/migrations/ 未变化。",
     "fetch.fetched":
       "已拉取 {total} 条远端迁移：写入 {written} 条，跳过 {skipped} 条{suffix}。目录：{dir}/。",
@@ -206,10 +206,6 @@ export const databasePG = defineModule(
     "fetch.rerunWithForce":
       "使用 force=true 重新执行，从远端历史覆盖被跳过的本地文件（重新对齐 checksum）。",
     "fetch.failed": "fetchMigration 失败：{reason}",
-    "payloadSource.noRemoteHistory": "无远端历史",
-    "payloadSource.localCovered":
-      "本地文件树已覆盖 {count} 条远端迁移（CLI 对齐，跳过 Describe 补全）",
-    "payloadSource.hydrated": "通过 Describe 补全了 {count} 条远端迁移（本地文件树不完整）",
     "task.pollTimeout":
       "DescribeTaskResult 在 {seconds}s 后超时（TaskId={taskId}，最后 Status={status}，Phase={phase}）。",
     "task.pendingFirst":
@@ -227,9 +223,9 @@ export const databasePG = defineModule(
     "planMigration.nameRequired":
       "action=planMigration 时必须提供 migrationName（小写字母和下划线，字母开头）。",
     "planMigration.executable":
-      "已通过 PreviewPGUserMigrations 生成迁移计划（{source}{includeAll}）。请在 applyMigration 复用 migrationVersion={version}。请确保本地文件 {localFileHint} 存在且内容一致。",
+      "已通过 PreviewPGUserMigrations 生成迁移计划{includeAll}。请在 applyMigration 复用 migrationVersion={version}。请确保本地文件 {localFileHint} 存在且内容一致。",
     "planMigration.notExecutable":
-      "迁移计划不可执行（PreviewPGUserMigrations.Executable=false，{source}{includeAll}）。applyMigration 前请检查 apiResult.Conflicts。常见原因：版本旧于远端最新版本（{latest}）——如确有意乱序，请携带 includeAll=true（CLI --include-all）重试，或选择更新的版本；checksum 不一致。",
+      "迁移计划不可执行（PreviewPGUserMigrations.Executable=false{includeAll}）。applyMigration 前请检查 apiResult.Conflicts。常见原因：版本旧于远端最新版本（{latest}）——如确有意乱序，请携带 includeAll=true（CLI --include-all）重试，或选择更新的版本；本地历史与远端历史漂移（同一版本名称不一致，或远端历史缺失）。",
     "planMigration.reviewPlan":
       "请检查上方计划。确认无误后，使用相同 migrationVersion 调用 applyMigration。",
     "planMigration.resolveConflicts":
@@ -243,7 +239,7 @@ export const databasePG = defineModule(
     "applyMigration.previewAgain":
       "将本地 SQL 文件与 sql 参数对齐后（或选择新的 migrationVersion），请重新 preview。",
     "applyMigration.notExecutable":
-      "PreviewPGUserMigrations 报告 migrationVersion={version} Executable=false（远端最新={latest}，{source}，includeAll={includeAll}）。Push 未提交。请检查 previewResult.Conflicts——常见原因：local_migration_before_latest_remote（选择更新的 14 位版本，或设置 includeAll=true / CLI --include-all 表示有意乱序）或 checksum_mismatch。若 schema 变更紧急，可退回 action=execute 并 allowDdlViaExecute=true，但这会绕过迁移历史。",
+      "PreviewPGUserMigrations 报告 migrationVersion={version} Executable=false（远端最新={latest}，includeAll={includeAll}）。Push 未提交。请检查 previewResult.Conflicts——常见原因：local_migration_before_latest_remote（选择更新的 14 位版本，或设置 includeAll=true / CLI --include-all 表示有意乱序）或远端历史漂移（同一版本名称不一致，或远端历史缺失）。若 schema 变更紧急，可退回 action=execute 并 allowDdlViaExecute=true，但这会绕过迁移历史。",
     "applyMigration.checkLatest":
       "请检查 LatestVersion，并选择严格更新的 migrationVersion。",
     "applyMigration.rerunPlan":
@@ -264,7 +260,7 @@ export const databasePG = defineModule(
       "PushPGUserMigrations 已提交，但对 migrationVersion={version} 的远端历史校验失败：{reason}。迁移可能已应用也可能未应用——运行任何依赖 SQL 前，请先用 action=listMigrations 验证。",
     "applyMigration.manuallyVerify": "请手动验证远端迁移历史是否记录了该 migrationVersion。",
     "applyMigration.success":
-      "迁移已通过 PushPGUserMigrations 应用（{source}{includeAll}），任务{task}已校验存在于远端迁移历史。本地 SQL 已{localAction}：{localPath}。",
+      "迁移已通过 PushPGUserMigrations 应用{includeAll}，任务{task}已校验存在于远端迁移历史。本地 SQL 已{localAction}：{localPath}。",
     "applyMigration.localWritten": "写入",
     "applyMigration.localMatched": "匹配",
     "applyMigration.failed": "PushPGUserMigrations 失败：{reason}",
@@ -320,7 +316,7 @@ export const databasePG = defineModule(
     "schema.queryLimit":
       "Optional cap on summary size, applied to objects, metadata, or SQL result rows. Defaults to 20, maximum 200.",
     "schema.manageAction":
-      "Action type. For everyday writes use execute (DML/GRANT/RLS; schema DDL is rejected by default and needs allowDdlViaExecute=true) or dryRun (analyze only, no execution). CREATE TABLE / schema changes must use applyMigration — see the tool description for the full flow (polling, timeout, landed-in-history check). The other six support migrations: planMigration=preview, listMigrations=list applied, migrationDetail=one record, describeMigrationTask=inspect a Push task, fetchMigration=pull remote SQL locally, repairMigration=fix history. plan / apply / repair all need migrationName + migrationVersion; migrationDetail needs only migrationVersion. Three Realtime actions: describeRealtime=read the Realtime settings (does not indicate provisioning), enableRealtime=provision and resume, equivalent to Suspend=false (the first call on an unprovisioned environment provisions it automatically and is a no-op when already provisioned and not suspended), modifyRealtime=incremental Realtime update (requires confirm=true).",
+      "Action type. For everyday writes use execute (DML/GRANT/RLS; schema DDL is rejected by default and needs allowDdlViaExecute=true) or dryRun (analyze only, no execution). CREATE TABLE / schema changes must use applyMigration — see the tool description for the full flow (polling, timeout, landed-in-history check). The other six support migrations: planMigration=preview, listMigrations=list applied, migrationDetail=one record, describeMigrationTask=inspect a Push task, fetchMigration=pull remote SQL locally, repairMigration=fix history. plan / apply / repair all need migrationName + migrationVersion; migrationDetail needs only migrationVersion. describeRealtime / enableRealtime / modifyRealtime manage Realtime (see the tool description).",
     "schema.manageSql":
       "SQL statement used when action=execute, dryRun, planMigration, applyMigration, or repairMigration(applied)",
     "schema.manageConfirm":
@@ -348,7 +344,7 @@ export const databasePG = defineModule(
     "schema.manageStatementTimeoutMs":
       "Optional for apply: maximum execution time per SQL statement in milliseconds, defaults to 300000.",
     "schema.manageTaskPollTimeoutMs":
-      "Optional for apply: maximum wait while polling DescribeTaskResult, in milliseconds. Defaults to 600000 (matching the 10 minutes of CLI tcb db pg migration up). Range 5000-600000. After a timeout always call describeMigrationTask(taskId) before listMigrations, and never re-push the same version immediately.",
+      "Optional for apply: maximum wait while polling DescribeTaskResult, in milliseconds. Defaults to 600000 (10 minutes). Range 5000-600000. After a timeout always call describeMigrationTask(taskId) before listMigrations, and never re-push the same version immediately.",
     "schema.manageWaitForTask":
       "Optional for apply, defaults to true. When set to false, Push returns the TaskId immediately (errorCode=MIGRATION_TASK_PENDING) and the caller polls the task to a terminal state with describeMigrationTask, then confirms with listMigrations whether it landed; useful when the MCP host has a short tool-call timeout. The default true waits synchronously for the terminal state.",
     "schema.manageTaskId":
@@ -357,9 +353,9 @@ export const databasePG = defineModule(
       "Required for repair: applied=mark as applied (Query can be backfilled), reverted=delete the history record.",
     "schema.manageRepairReason": "Required for repair: the repair reason.",
     "schema.manageForce":
-      "Optional for fetchMigration, defaults to false. true=overwrite the existing local SQL file with the same name (matching CLI tcb db pg migration fetch --force); false=skip existing files. Use it to realign Git checksums from the remote history.",
+      "Optional for fetchMigration, defaults to false. true=overwrite the existing local SQL file with the same name; false=skip existing files. Use it to realign Git checksums from the remote history.",
     "schema.manageIncludeAll":
-      "Optional for planMigration / applyMigration, defaults to false. true=allow out-of-order versions (older than the remote LatestVersion) to still Preview/Push, matching CLI tcb db pg migration up --include-all; use it only when intentionally backfilling or applying out-of-order migrations — normally pick a larger migrationVersion instead.",
+      "Optional for planMigration / applyMigration, defaults to false. true=allow out-of-order versions (older than the remote LatestVersion) to still Preview/Push; use it only when intentionally backfilling or applying out-of-order migrations — normally pick a larger migrationVersion instead.",
     "schema.manageAllowDdlViaExecute":
       "Optional, defaults to false. Set it to true only when intentionally bypassing migration history, which is the only case where schema DDL is allowed through execute; normal CREATE TABLE / schema changes must use applyMigration.",
     "schema.realtimeSuspend":
@@ -508,6 +504,8 @@ export const databasePG = defineModule(
       "Provide migrationVersion when action={action}. {rule}",
     "migration.versionInvalid":
       "migrationVersion={version} is not a real timestamp ({reason}). The 14 digits must be YYYYMMDDHHMMSS on a real calendar: hour ≤23, minute ≤59, second ≤59, and day within that month. For example minute=64 means the minute field was written as 64. Use the current time in 14 digits, or reuse a version that already exists in cloudbase/migrations/<version>_<name>.sql.",
+    "migration.nameDrift":
+      "migrationVersion={version} is already applied remotely as \"{remoteName}\", which does not match \"{localName}\". Renaming an applied version is not supported (the server does not compare names and silently skips it). Reuse \"{remoteName}\", or assign a new 14-digit version.",
     "migration.taskIdRequired":
       "Provide taskId when action=describeMigrationTask (from applyMigration Push / MIGRATION_TASK_PENDING / MIGRATION_TASK_TIMEOUT data.taskResult.TaskId).",
     "localFile.readFailed":
@@ -524,8 +522,6 @@ export const databasePG = defineModule(
       "Remote migration version \"{version}\" (name={name}) is invalid. Versions must match /^\\d{14}$/ (YYYYMMDDHHMMSS, same as applyMigration.migrationVersion). Repair the remote history record, then retry fetchMigration.",
     "localFile.emptyQuery":
       "DescribePGUserMigration returned empty Query for version={version} ({name}). Refuse to write an empty local migration file (would poison Git checksums).",
-    "localFile.hydrateEmptyQuery":
-      "DescribePGUserMigration returned empty Query for version={version} ({name}). Cannot hydrate remote history for PushPGUserMigrations.",
     "fetch.none":
       "No remote migrations to fetch. Local cloudbase/migrations/ unchanged.",
     "fetch.fetched":
@@ -535,11 +531,6 @@ export const databasePG = defineModule(
     "fetch.rerunWithForce":
       "Re-run with force=true to overwrite skipped local files from remote history (checksum realign).",
     "fetch.failed": "fetchMigration failed: {reason}",
-    "payloadSource.noRemoteHistory": "no remote history",
-    "payloadSource.localCovered":
-      "local tree covered {count} remote migration(s) (CLI parity, skipped Describe hydrate)",
-    "payloadSource.hydrated":
-      "hydrated {count} remote migration(s) via Describe (local tree incomplete)",
     "task.pollTimeout":
       "DescribeTaskResult timed out after {seconds}s for TaskId={taskId} (last Status={status}, Phase={phase}).",
     "task.pendingFirst":
@@ -562,9 +553,9 @@ export const databasePG = defineModule(
     "planMigration.nameRequired":
       "Provide migrationName (lowercase letters and underscores, starting with a letter) when action=planMigration.",
     "planMigration.executable":
-      "Migration plan generated via PreviewPGUserMigrations ({source}{includeAll}). Reuse migrationVersion={version} on applyMigration. Ensure local file {localFileHint} exists and matches.",
+      "Migration plan generated via PreviewPGUserMigrations{includeAll}. Reuse migrationVersion={version} on applyMigration. Ensure local file {localFileHint} exists and matches.",
     "planMigration.notExecutable":
-      "Migration plan is NOT executable (PreviewPGUserMigrations.Executable=false after {source}{includeAll}). Inspect apiResult.Conflicts before applyMigration. Common causes: version older than latest remote ({latest}) — retry with includeAll=true (CLI --include-all) if intentionally out-of-order, or pick a newer version; checksum mismatch.",
+      "Migration plan is NOT executable (PreviewPGUserMigrations.Executable=false{includeAll}). Inspect apiResult.Conflicts before applyMigration. Common causes: version older than latest remote ({latest}) — retry with includeAll=true (CLI --include-all) if intentionally out-of-order, or pick a newer version; local history diverges from remote (same version with a different name, or missing remote history).",
     "planMigration.reviewPlan":
       "Review the plan above. If it looks correct, call applyMigration with the same migrationVersion.",
     "planMigration.resolveConflicts":
@@ -579,7 +570,7 @@ export const databasePG = defineModule(
     "applyMigration.previewAgain":
       "After aligning the local SQL file with the sql argument (or choosing a new migrationVersion), preview again.",
     "applyMigration.notExecutable":
-      "PreviewPGUserMigrations reported Executable=false for migrationVersion={version} (latest remote={latest}, {source}, includeAll={includeAll}). Push was NOT submitted. Inspect previewResult.Conflicts — common reasons: local_migration_before_latest_remote (pick a newer 14-digit version, or set includeAll=true / CLI --include-all for intentional out-of-order) or checksum_mismatch. If the schema change is urgent you may fall back to action=execute with allowDdlViaExecute=true, but that bypasses migration history.",
+      "PreviewPGUserMigrations reported Executable=false for migrationVersion={version} (latest remote={latest}, includeAll={includeAll}). Push was NOT submitted. Inspect previewResult.Conflicts — common reasons: local_migration_before_latest_remote (pick a newer 14-digit version, or set includeAll=true / CLI --include-all for intentional out-of-order) or remote history drift (same version with a different name, or missing remote history). If the schema change is urgent you may fall back to action=execute with allowDdlViaExecute=true, but that bypasses migration history.",
     "applyMigration.checkLatest":
       "Check LatestVersion and pick a migrationVersion strictly newer than it.",
     "applyMigration.rerunPlan":
@@ -605,7 +596,7 @@ export const databasePG = defineModule(
     "applyMigration.manuallyVerify":
       "Manually verify whether the remote migration history records this migrationVersion.",
     "applyMigration.success":
-      "Migrations applied via PushPGUserMigrations ({source}{includeAll}), task {task}verified present in the remote migration history. Local SQL {localAction} at {localPath}.",
+      "Migrations applied via PushPGUserMigrations{includeAll}, task {task}verified present in the remote migration history. Local SQL {localAction} at {localPath}.",
     "applyMigration.localWritten": "written",
     "applyMigration.localMatched": "matched",
     "applyMigration.failed": "PushPGUserMigrations failed: {reason}",
