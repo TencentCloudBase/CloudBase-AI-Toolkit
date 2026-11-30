@@ -8,9 +8,11 @@ Use this checklist before creating or updating a CloudBase function.
    - Event Function: `exports.main(event, context)`, SDK/timer driven
    - HTTP Function: `req` / `res`, listens on port `9000`
 2. Pick the runtime before creation and state it explicitly.
-   - For a managed runtime, choose a language runtime (e.g. `Nodejs18.15`).
+   - Check the environment's function backend first via `queryFunctions(action="getFunctionRuntimes")` or `queryEnv(action="info")` (`EnvInfo.FunctionBackend` / `EnvInfo.FunctionRuntimes`):
+     - **`function_v2` backend (`"function_v2"`)**: currently supports only `Nodejs24.11` (default `Nodejs24.11`) and 3 instance spec `memorySize` tiers: `1024` (0.5 vCPU / 1 GB, 0.5 CU/h, default), `2048` (1 vCPU / 2 GB, 1 CU/h), and `3072` (2 vCPU / 4 GB, 2 CU/h — submit `3072` for 4 GB). Do not pass older Node.js versions, non-Node runtimes, timer triggers, VPC, custom listen port, or `codeSecret`.
+     - **SCF backend (`"scf"`)**: choose a supported language runtime (e.g. `Nodejs24.11`, `Nodejs22.21`, `Nodejs20.19`, `Nodejs18.15`, `Python3.9`, etc.) and `memorySize` in 64–3072 MB.
    - For a container-image HTTP Function, set `runtime: "CustomImage"` and provide `imageConfig` (`imageUri` with tag; `registryId` for enterprise TCR). The image still listens on port `9000`. See `references/http-functions-custom-image.md`.
-3. For HTTP Functions on a managed runtime, confirm `scf_bootstrap` exists and the Node.js binary path matches the runtime (e.g. `Nodejs18.15` → `/var/lang/node18/bin/node`). Custom Image functions do not use `scf_bootstrap`.
+3. For HTTP Functions on a managed runtime, confirm `scf_bootstrap` exists and the Node.js binary path matches the runtime (e.g. `Nodejs24.11` on `function_v2`/SCF → `/var/lang/node24/bin/node`, `Nodejs18.15` → `/var/lang/node18/bin/node`). Custom Image functions do not use `scf_bootstrap`.
 4. If an HTTP Function calls CloudBase resources through `@cloudbase/node-sdk` or `@cloudbase/manager-node`, complete `references/http-function-credentials.md`. Do not rely on the default temporary credential path:
    - Node SDK: inject `CLOUDBASE_APIKEY`, preferably after creating a server key with `manageAppAuth(action="createApiKey", keyType="api_key")`, or inject a Tencent Cloud key pair.
    - Manager SDK: inject a Tencent Cloud `SecretId` / `SecretKey` pair.
