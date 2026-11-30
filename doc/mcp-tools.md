@@ -191,7 +191,7 @@ CloudBase（腾讯云开发）开发阶段登录与环境绑定。不确定该�
     {
       name: "envId",
       type: "string",
-      description: `环境ID(CloudBase 环境唯一标识)，绑定后工具将操作该环境。action=set_env 时必填；action=start_auth 时可选，授权页会预选该环境`,
+      description: `环境ID(CloudBase 环境唯一标识)，绑定后工具将操作该环境。action=set_env 时必填；action=start_auth 时可选，授权页会预选该环境；set_env 只在本进程生效，跨会话请把 envId 写入 .cloudbase/project.json`,
     },
     {
       name: "region",
@@ -368,6 +368,11 @@ AI 在写业务/权限/存储代码前必须先看这三项：PG 模式下新业
       type: "array of string",
       required: true,
       description: `安全域名数组（格式：host:port，例如 localhost:5173 或 127.0.0.1:4173）。注意：不是自定义域名，不需要证书。`,
+    },
+    {
+      name: "envId",
+      type: "string",
+      description: `本次调用指定环境，优先于已绑定的环境，只对本次调用生效`,
     }
   ]}
 />
@@ -493,6 +498,11 @@ AI 在写业务/权限/存储代码前必须先看这三项：PG 模式下新业
       name: "indexName",
       type: "string",
       description: `索引名称(checkIndex 操作时必填)`,
+    },
+    {
+      name: "envId",
+      type: "string",
+      description: `本次调用指定环境，优先于已绑定的环境，只对本次调用生效`,
     }
   ]}
 />
@@ -584,6 +594,11 @@ AI 在写业务/权限/存储代码前必须先看这三项：PG 模式下新业
           ],
         }
       ],
+    },
+    {
+      name: "envId",
+      type: "string",
+      description: `本次调用指定环境，优先于已绑定的环境，只对本次调用生效`,
     }
   ]}
 />
@@ -632,6 +647,11 @@ AI 在写业务/权限/存储代码前必须先看这三项：PG 模式下新业
       name: "offset",
       type: "number",
       description: `跳过的记录数`,
+    },
+    {
+      name: "envId",
+      type: "string",
+      description: `本次调用指定环境，优先于已绑定的环境，只对本次调用生效`,
     }
   ]}
 />
@@ -686,6 +706,11 @@ AI 在写业务/权限/存储代码前必须先看这三项：PG 模式下新业
       name: "upsert",
       type: "boolean",
       description: `是否在不存在时插入(update 操作可选)`,
+    },
+    {
+      name: "envId",
+      type: "string",
+      description: `本次调用指定环境，优先于已绑定的环境，只对本次调用生效`,
     }
   ]}
 />
@@ -714,6 +739,11 @@ AI 在写业务/权限/存储代码前必须先看这三项：PG 模式下新业
       name: "names",
       type: "array of string",
       description: `模型名称数组（list操作时可选，用于过滤）`,
+    },
+    {
+      name: "envId",
+      type: "string",
+      description: `本次调用指定环境，优先于已绑定的环境，只对本次调用生效`,
     }
   ]}
 />
@@ -747,6 +777,11 @@ AI 在写业务/权限/存储代码前必须先看这三项：PG 模式下新业
       name: "dbInstanceType",
       type: "string",
       description: `数据库实例类型：MySQL 数据库或文档型数据库（NoSQL） 可填写的值: "MYSQL", "FLEXDB"`,
+    },
+    {
+      name: "envId",
+      type: "string",
+      description: `本次调用指定环境，优先于已绑定的环境，只对本次调用生效`,
     }
   ]}
 />
@@ -787,6 +822,11 @@ AI 在写业务/权限/存储代码前必须先看这三项：PG 模式下新业
       name: "limit",
       type: "integer",
       description: `可选的摘要数量上限，用于对象、元数据或 SQL 返回行数，默认 20，最大 200。`,
+    },
+    {
+      name: "envId",
+      type: "string",
+      description: `本次调用指定环境，优先于已绑定的环境，只对本次调用生效`,
     }
   ]}
 />
@@ -1033,6 +1073,11 @@ AI 在写业务/权限/存储代码前必须先看这三项：PG 模式下新业
       name: "expiresIn",
       type: "integer",
       description: `签名 URL 有效期，单位秒，范围 60 到 86400。`,
+    },
+    {
+      name: "envId",
+      type: "string",
+      description: `本次调用指定环境，优先于已绑定的环境，只对本次调用生效`,
     }
   ]}
 />
@@ -1136,6 +1181,11 @@ AI 在写业务/权限/存储代码前必须先看这三项：PG 模式下新业
       name: "keyWords",
       type: "array of string",
       description: `错误日志关键字模糊搜索列表`,
+    },
+    {
+      name: "envId",
+      type: "string",
+      description: `本次调用指定环境，优先于已绑定的环境，只对本次调用生效`,
     }
   ]}
 />
@@ -1209,6 +1259,11 @@ AI 在写业务/权限/存储代码前必须先看这三项：PG 模式下新业
           type: "string",
         }
       ],
+    },
+    {
+      name: "envId",
+      type: "string",
+      description: `本次调用指定环境，优先于已绑定的环境，只对本次调用生效`,
     }
   ]}
 />
@@ -1332,6 +1387,11 @@ CloudBase 云函数统一只读入口：查询函数列表与详情、执行日�
       name: "aliasName",
       type: "string",
       description: `\`getFunctionAlias\` 的别名名称。省略时默认 \`$DEFAULT\``,
+    },
+    {
+      name: "envId",
+      type: "string",
+      description: `本次调用指定环境，优先于已绑定的环境，只对本次调用生效`,
     }
   ]}
 />
@@ -1923,6 +1983,11 @@ CloudBase 云函数统一写入口。支持创建函数、更新代码、更新�
           ],
         }
       ],
+    },
+    {
+      name: "envId",
+      type: "string",
+      description: `本次调用指定环境，优先于已绑定的环境，只对本次调用生效`,
     }
   ]}
 />
@@ -1961,6 +2026,11 @@ CloudBase 云函数统一写入口。支持创建函数、更新代码、更新�
       name: "domains",
       type: "array of string",
       description: `要查询的自定义域名列表。仅 action=domainStatus 时使用，例如 ["www.example.com"]。`,
+    },
+    {
+      name: "envId",
+      type: "string",
+      description: `本次调用指定环境，优先于已绑定的环境，只对本次调用生效`,
     }
   ]}
 />
@@ -2186,6 +2256,11 @@ CloudBase 云函数统一写入口。支持创建函数、更新代码、更新�
           ],
         }
       ],
+    },
+    {
+      name: "envId",
+      type: "string",
+      description: `本次调用指定环境，优先于已绑定的环境，只对本次调用生效`,
     }
   ]}
 />
@@ -2221,6 +2296,11 @@ CloudBase 云函数统一写入口。支持创建函数、更新代码、更新�
       name: "maxAge",
       type: "number",
       description: `临时链接有效期，单位为秒，取值范围：1-86400，默认值：3600（1小时）`,
+    },
+    {
+      name: "envId",
+      type: "string",
+      description: `本次调用指定环境，优先于已绑定的环境，只对本次调用生效`,
     }
   ]}
 />
@@ -2266,6 +2346,11 @@ CloudBase 云函数统一写入口。支持创建函数、更新代码、更新�
       name: "isDirectory",
       type: "boolean",
       description: `是否为目录操作，true=目录操作，false=文件操作，默认false`,
+    },
+    {
+      name: "envId",
+      type: "string",
+      description: `本次调用指定环境，优先于已绑定的环境，只对本次调用生效`,
     }
   ]}
 />
@@ -2330,6 +2415,11 @@ CloudBase 云函数统一写入口。支持创建函数、更新代码、更新�
       name: "overwrite",
       type: "boolean",
       description: `是否覆盖已存在的文件，默认为false（不覆盖）`,
+    },
+    {
+      name: "envId",
+      type: "string",
+      description: `本次调用指定环境，优先于已绑定的环境，只对本次调用生效`,
     }
   ]}
 />
@@ -2350,7 +2440,7 @@ CloudBase 云函数统一写入口。支持创建函数、更新代码、更新�
 
 skill 返回 SKILL.md 全文，以及它在远端聚合仓（CNB raw）中全部 .md 文件的地址清单（可直接 HTTP 抓取）；正文里的相对链接已改写为绝对地址，远端仓不存在该 skill 时只返回内联内容并明确标注。
 
-不确定该选哪个时：mode=skill 下不传 skillName、mode=openapi 下不传 apiName 直接调用，会返回当前可用清单及各自的适用场景 / 接口简介（skill 共 31 个，API 共 8 个）。
+不确定该选哪个时：mode=skill 下不传 skillName、mode=openapi 下不传 apiName 直接调用，会返回当前可用清单及各自的适用场景 / 接口简介（skill 共 32 个，API 共 8 个）。
 
 注意：OpenAPI 文档 (openapi) 查询只需要传 mode="openapi" 和 apiName，不要传 action；action 仅用于 mode="docs"。
 
@@ -2367,7 +2457,7 @@ skill 返回 SKILL.md 全文，以及它在远端聚合仓（CNB raw）中全部
     {
       name: "skillName",
       type: "string",
-      description: `mode=skill 时指定。技能名称。 可填写的值: "ai-model-nodejs", "ai-model-web", "ai-model-wechat", "auth-nodejs-cloudbase", "auth-tool-cloudbase", "auth-web-cloudbase", "auth-wechat-miniprogram", "cloud-api-operations", "cloud-functions", "cloud-storage-web", "cloudbase-agent", "cloudbase-cli", "cloudbase-code-review", "cloudbase-declarative-deploy", "cloudbase-document-database-in-wechat-miniprogram", "cloudbase-document-database-web-sdk", "cloudbase-mcp", "cloudbase-platform", "cloudbase-wechat-integration", "cloudrun-development", "http-api-cloudbase", "minimal-web-baas-demo", "miniprogram-development", "ops-inspector", "postgresql-best-practices-cloudbase", "postgresql-development-cloudbase", "relational-database-mcp-cloudbase", "relational-database-web-cloudbase", "spec-workflow", "ui-design", "web-development"`,
+      description: `mode=skill 时指定。技能名称。 可填写的值: "cloudbase-all-in-one", "ai-model-nodejs", "ai-model-web", "ai-model-wechat", "auth-nodejs-cloudbase", "auth-tool-cloudbase", "auth-web-cloudbase", "auth-wechat-miniprogram", "cloud-api-operations", "cloud-functions", "cloud-storage-web", "cloudbase-agent", "cloudbase-cli", "cloudbase-code-review", "cloudbase-declarative-deploy", "cloudbase-document-database-in-wechat-miniprogram", "cloudbase-document-database-web-sdk", "cloudbase-mcp", "cloudbase-platform", "cloudbase-wechat-integration", "cloudrun-development", "http-api-cloudbase", "minimal-web-baas-demo", "miniprogram-development", "ops-inspector", "postgresql-best-practices-cloudbase", "postgresql-development-cloudbase", "relational-database-mcp-cloudbase", "relational-database-web-cloudbase", "spec-workflow", "ui-design", "web-development"`,
     },
     {
       name: "apiName",
@@ -2398,6 +2488,11 @@ skill 返回 SKILL.md 全文，以及它在远端聚合仓（CNB raw）中全部
       name: "query",
       type: "string",
       description: `mode=docs 且 action=searchDocs 时指定。全文检索关键词。`,
+    },
+    {
+      name: "envId",
+      type: "string",
+      description: `本次调用指定环境，优先于已绑定的环境，只对本次调用生效`,
     }
   ]}
 />
@@ -2846,6 +2941,11 @@ skill 返回 SKILL.md 全文，以及它在远端聚合仓（CNB raw）中全部
       name: "mode",
       type: "string",
       description: `环境名（如 production/staging），命中 envOverrides.<mode> 时合并覆盖`,
+    },
+    {
+      name: "envId",
+      type: "string",
+      description: `本次调用指定环境，优先于已绑定的环境，只对本次调用生效`,
     }
   ]}
 />
@@ -3044,6 +3144,11 @@ CloudBase HTTP 网关统一只读入口（Domain/Route）。查询域名下路�
       name: "limit",
       type: "integer",
       description: `返回数量上限（仅 cachePurgeTask，可选）`,
+    },
+    {
+      name: "envId",
+      type: "string",
+      description: `本次调用指定环境，优先于已绑定的环境，只对本次调用生效`,
     }
   ]}
 />
@@ -3766,6 +3871,11 @@ CloudBase HTTP 网关统一写入口（Domain/Route）。createRoute/updateRoute
       name: "targets",
       type: "array of string",
       description: `清除目标（仅 purgeCache，必填）：PURGE_URL 传 https://域名/路径 形式；PURGE_PREFIX 传 /static/ 这样的前缀；PURGE_HOST 传域名本身`,
+    },
+    {
+      name: "envId",
+      type: "string",
+      description: `本次调用指定环境，优先于已绑定的环境，只对本次调用生效`,
     }
   ]}
 />
@@ -3809,6 +3919,11 @@ CloudBase 应用侧认证配置只读入口。用于查询登录方式、provide
       name: "pageSize",
       type: "integer",
       description: `API key 列表每页条数`,
+    },
+    {
+      name: "envId",
+      type: "string",
+      description: `本次调用指定环境，优先于已绑定的环境，只对本次调用生效`,
     }
   ]}
 />
@@ -3877,6 +3992,11 @@ CloudBase 应用侧认证配置写入口。用于修改登录方式、provider�
       name: "keyId",
       type: "string",
       description: `deleteApiKey 时的 API key 唯一标识`,
+    },
+    {
+      name: "envId",
+      type: "string",
+      description: `本次调用指定环境，优先于已绑定的环境，只对本次调用生效`,
     }
   ]}
 />
@@ -3931,6 +4051,11 @@ action=getUploadUrl（只读）可获取预签名上传 URL：无本地文件系
       name: "start",
       type: "number",
       description: `构建日志偏移量，用于分页拉取后续日志。仅 action=getBuildLog 时使用，不传时从开头返回。`,
+    },
+    {
+      name: "envId",
+      type: "string",
+      description: `本次调用指定环境，优先于已绑定的环境，只对本次调用生效`,
     }
   ]}
 />
@@ -4034,6 +4159,11 @@ action=deployApp 上传源码 ZIP 并触发远端构建部署管道：
       name: "versionName",
       type: "string",
       description: `要删除的历史版本名，仅 action=deleteAppVersion 时必填。`,
+    },
+    {
+      name: "envId",
+      type: "string",
+      description: `本次调用指定环境，优先于已绑定的环境，只对本次调用生效`,
     }
   ]}
 />
@@ -4113,6 +4243,11 @@ action=deployApp 上传源码 ZIP 并触发远端构建部署管道：
       name: "policyResourceType",
       type: "string",
       description: `仅 action=listPolicy。按资源类型过滤，当前仅支持 \`policy\`，对齐 CLI \`tcb policy list --resource-type policy\`。 可填写的值: "policy"`,
+    },
+    {
+      name: "envId",
+      type: "string",
+      description: `本次调用指定环境，优先于已绑定的环境，只对本次调用生效`,
     }
   ]}
 />
@@ -4231,6 +4366,11 @@ action=deployApp 上传源码 ZIP 并触发远端构建部署管道：
       name: "confirm",
       type: "boolean",
       description: `仅 action=setPolicy。设置 Rego 后会立即禁用旧网关鉴权，必须显式传 confirm=true（对齐 CLI 确认提示）。`,
+    },
+    {
+      name: "envId",
+      type: "string",
+      description: `本次调用指定环境，优先于已绑定的环境，只对本次调用生效`,
     }
   ]}
 />
@@ -4294,6 +4434,11 @@ CloudBase 日志域统一只读入口。支持检查日志服务状态并搜索 
       name: "sort",
       type: "string",
       description: `按时间排序：\`asc\` 升序，\`desc\` 降序 可填写的值: "asc", "desc"`,
+    },
+    {
+      name: "envId",
+      type: "string",
+      description: `本次调用指定环境，优先于已绑定的环境，只对本次调用生效`,
     }
   ]}
 />
@@ -4322,6 +4467,11 @@ CloudBase 日志域写入入口。用于开通 CLS 日志服务（对齐 Manager
       name: "confirm",
       type: "boolean",
       description: `开通日志服务前的显式确认。必须传 \`confirm=true\`；未传时返回 CONFIRM_REQUIRED。`,
+    },
+    {
+      name: "envId",
+      type: "string",
+      description: `本次调用指定环境，优先于已绑定的环境，只对本次调用生效`,
     }
   ]}
 />
@@ -4356,6 +4506,11 @@ CloudBase Agent 域统一只读入口。支持列表、详情与日志查询。
     {
       name: "params",
       type: "object",
+    },
+    {
+      name: "envId",
+      type: "string",
+      description: `本次调用指定环境，优先于已绑定的环境，只对本次调用生效`,
     }
   ]}
 />
@@ -4426,6 +4581,11 @@ CloudBase Agent 域统一写入口。支持创建、更新和删除远端 Agent�
     {
       name: "params",
       type: "object",
+    },
+    {
+      name: "envId",
+      type: "string",
+      description: `本次调用指定环境，优先于已绑定的环境，只对本次调用生效`,
     }
   ]}
 />
@@ -4477,6 +4637,11 @@ CloudBase Agent 域统一写入口。支持创建、更新和删除远端 Agent�
       name: "region",
       type: "string",
       description: `云 API 地域（X-TC-Region），如 ap-shanghai。跨地域必须传此顶层参数，不要写进 params。⚠️ ap-singapore 同属国内站与国际站，未指定站点按国际站（site=intl）处理：要操作国内站该地域环境，先 auth(action="start_auth", site="domestic") 或设 TCB_SITE=domestic。`,
+    },
+    {
+      name: "envId",
+      type: "string",
+      description: `本次调用指定环境，优先于已绑定的环境，只对本次调用生效`,
     }
   ]}
 />
@@ -4504,6 +4669,11 @@ CloudBase Agent 域统一写入口。支持创建、更新和删除远端 Agent�
       type: "string",
       required: true,
       description: `\`case\` 打开案例模板；\`retrospective\` 打开复盘模板。 可填写的值: "case", "retrospective"`,
+    },
+    {
+      name: "envId",
+      type: "string",
+      description: `本次调用指定环境，优先于已绑定的环境，只对本次调用生效`,
     }
   ]}
 />
@@ -4533,6 +4703,11 @@ CloudBase Agent 域统一写入口。支持创建、更新和删除远端 Agent�
       type: "string",
       required: true,
       description: `list: 查询当前消息推送配置列表（含 pushMode/containerConfig） listSupportedEvents: 查询全部合法消息推送事件约束（按 msgType 分组） 可填写的值: "list", "listSupportedEvents"`,
+    },
+    {
+      name: "envId",
+      type: "string",
+      description: `本次调用指定环境，优先于已绑定的环境，只对本次调用生效`,
     }
   ]}
 />
@@ -4604,6 +4779,11 @@ CloudBase Agent 域统一写入口。支持创建、更新和删除远端 Agent�
       name: "confirm",
       type: "string",
       description: `写操作确认：确认执行请传 confirm="yes"；不传或传其他值将返回待确认的配置摘要（CONFIRM_REQUIRED），核对后再重试。集合无变化时无需确认。`,
+    },
+    {
+      name: "envId",
+      type: "string",
+      description: `本次调用指定环境，优先于已绑定的环境，只对本次调用生效`,
     }
   ]}
 />

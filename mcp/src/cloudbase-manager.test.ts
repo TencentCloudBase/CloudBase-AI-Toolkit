@@ -896,6 +896,27 @@ describe("env binding slot", () => {
     expect(getCachedEnvId()).toBeNull();
   });
 
+  it("per-call envId wins over the bound env and is not cached", async () => {
+    mockPeekLoginState.mockResolvedValue({
+      secretId: "sid",
+      secretKey: "skey",
+      token: "token",
+      envId: "env-bound",
+    });
+
+    const { getEnvId, getCachedEnvId, resetCloudBaseManagerCache, runInEnvSlot } =
+      await import("./cloudbase-manager.js");
+    const { withRequestedEnvId } = await import("./utils/env-binding.js");
+    resetCloudBaseManagerCache();
+
+    await runInEnvSlot(async () => {
+      await withRequestedEnvId("env-requested", async () => {
+        await expect(getEnvId()).resolves.toBe("env-requested");
+      });
+      expect(getCachedEnvId()).toBeNull();
+    });
+  });
+
   it("clears the slot on logout", async () => {
     mockPeekLoginState.mockResolvedValue({
       secretId: "sid",

@@ -14,6 +14,7 @@ import { isCloudMode } from './utils/cloud-mode.js';
 import {
     clearEnvBinding,
     noteEnvBinding,
+    readRequestedEnvId,
     type EnvSource,
 } from './utils/env-binding.js';
 import { createLocalCloudApiRequestFn, resolveLocalEndpoint } from './local-endpoint.js';
@@ -413,6 +414,13 @@ class EnvironmentManager {
 
     // 获取环境ID的核心逻辑
     async getEnvId(): Promise<string> {
+        // 0. 本次调用显式传入的 envId 优先于任何绑定，且不写入进程缓存。
+        const requestedEnvId = readRequestedEnvId();
+        if (requestedEnvId) {
+            noteEnvBinding({ envId: requestedEnvId, source: "cloudBaseOptions" });
+            return requestedEnvId;
+        }
+
         // 1. 优先使用内存缓存
         if (this.cachedEnvId) {
             debug('使用内存缓存的环境ID:', { envId: this.cachedEnvId });
@@ -607,6 +615,11 @@ export async function getEnvId(cloudBaseOptions?: CloudBaseOptions): Promise<str
 }
 
 async function resolveEnvIdForCall(cloudBaseOptions?: CloudBaseOptions): Promise<string> {
+    const requestedEnvId = readRequestedEnvId();
+    if (requestedEnvId) {
+        noteEnvBinding({ envId: requestedEnvId, source: "cloudBaseOptions" });
+        return requestedEnvId;
+    }
     if (cloudBaseOptions?.envId) {
         debug('使用传入的 envId:', { envId: cloudBaseOptions.envId });
         noteEnvBinding({ envId: cloudBaseOptions.envId, source: "cloudBaseOptions" });

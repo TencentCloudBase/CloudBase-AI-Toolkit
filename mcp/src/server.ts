@@ -29,7 +29,9 @@ import { isMessageKey, resolveInstanceLang, setInstanceLang, t, type Lang } from
 import { localizeZodSchemaShape } from "./i18n/schema.js";
 import { resolveServerInstructions } from "./prompts/server-instructions.js";
 import { enableCloudMode } from "./utils/cloud-mode.js";
-import { hasEnvSlot, runWithEnvSlot, type EnvSlot } from "./utils/env-binding.js";
+import { hasEnvSlot, runWithEnvSlot, withRequestedEnvId, type EnvSlot } from "./utils/env-binding.js";
+import { normalizeEnvIdValue } from "./utils/env-id.js";
+import { z } from "zod";
 import { info } from './utils/logger.js';
 import { resolveSiteAndRegion, SITE_REGION_MAP } from "./utils/site-map.js";
 import { buildJsonToolResult, isToolPayloadError } from "./utils/tool-result.js";
@@ -381,6 +383,13 @@ export async function createCloudBaseMcpServer(options?: {
       toolMeta.title = resolveToolText(toolMeta.title, server.lang);
     }
     if (toolMeta?.inputSchema && typeof toolMeta.inputSchema === "object") {
+      // Every tool accepts a per-call envId; it wins over the bound env for this call only.
+      if (!("envId" in toolMeta.inputSchema)) {
+        toolMeta.inputSchema = {
+          ...toolMeta.inputSchema,
+          envId: z.string().optional().describe("env.schema.toolEnvId"),
+        };
+      }
       toolMeta.inputSchema = localizeZodSchemaShape(toolMeta.inputSchema, server.lang);
     }
     if (toolMeta?.outputSchema && typeof toolMeta.outputSchema === "object") {
@@ -394,6 +403,7 @@ export async function createCloudBaseMcpServer(options?: {
       handler,
     });
     return originalRegisterTool(name, toolMeta, async (args: any) => {
+      return withRequestedEnvId(normalizeEnvIdValue(args?.envId), async () => {
       try {
         return await handler(args);
       } catch (error) {
@@ -404,6 +414,7 @@ export async function createCloudBaseMcpServer(options?: {
         }
         throw error;
       }
+      });
     });
   }) as typeof server.registerTool;
 

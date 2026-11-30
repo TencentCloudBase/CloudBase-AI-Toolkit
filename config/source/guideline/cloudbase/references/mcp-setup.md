@@ -252,6 +252,9 @@ When your IDE does not support native MCP or Plugin install, use **mcporter** as
   `npx mcporter call cloudbase.queryEnv action=list alias=demo aliasExact=true fields='["EnvId","Alias","Status","IsDefault"]' --output json`
 - Bind environment after login:
   `npx mcporter call cloudbase.auth action=set_env envId=<full-env-id> --output json`
+
+> ℹ️ **Keep a binding across MCP restarts.** `set_env` stores the env id only in the current MCP process. After binding, write the full `envId` into the workspace's `.cloudbase/project.json` (merged write, alongside `site` / `lang`) if the choice should survive a restart; the env resolver reads that file when a new process starts. Never write it into `~/.config/.cloudbase/auth.json`. For a one-off call, pass `envId` directly on the tool instead.
+
 - Query app-side login config:
   `npx mcporter call cloudbase.queryAppAuth action=getLoginConfig --output json`
 - Patch app-side login strategy:

@@ -25,6 +25,8 @@ export type EnvBinding = {
 
 export type EnvSlot = {
     binding: EnvBinding | null;
+    /** envId supplied on this tool call; wins over the bound env for this call only. */
+    requestedEnvId?: string;
 };
 
 const envCall = new AsyncLocalStorage<EnvSlot>();
@@ -76,6 +78,34 @@ export function readDisplayedEnvId(explicitEnvId?: string | null): string | null
         return reported.envId;
     }
     return null;
+}
+
+/** Read the per-call envId without touching process globals. */
+export function readRequestedEnvId(): string | undefined {
+    return envCall.getStore()?.requestedEnvId;
+}
+
+/**
+ * Run one tool call with an optional per-call envId. Reuses the active slot when
+ * one exists (hosted requests), otherwise opens a fresh one. The previous value
+ * is always restored, so sequential and concurrent calls cannot leak into each other.
+ */
+export async function withRequestedEnvId<T>(
+    envId: string | undefined,
+    fn: () => T | Promise<T>,
+): Promise<T> {
+    const current = envCall.getStore();
+    const run = async (slot: EnvSlot): Promise<T> => {
+        const previous = slot.requestedEnvId;
+        if (envId) slot.requestedEnvId = envId;
+        // Await before restoring: a synchronous finally would clear the slot
+        // while an async tool handler is still running.
+        try { return await fn(); } finally { slot.requestedEnvId = previous; }
+    };
+    if (current) {
+        return run(current);
+    }
+    return runInEnvSlot(() => run(envCall.getStore()!));
 }
 
 export function runWithEnvSlot<T>(slot: EnvSlot, fn: () => T): T {
