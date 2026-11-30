@@ -239,6 +239,7 @@ CloudBase（腾讯云开发）开发阶段登录与环境绑定。不确定该�
 - `EnvInfo.RuntimeMode`：'postgresql' 或 'nosql'，表示新业务建议默认使用的后端（PG 已开通时为 postgresql，否则为 nosql）。
 - `EnvInfo.RuntimeBackends`：`\{postgresql, nosql, mysql\}` 三个布尔值，描述当前环境实际并存的后端。
 - `EnvInfo.RuntimeModeHints`：每个后端对应的 API/工具/skill 提示。
+- `EnvInfo.FunctionBackend` / `EnvInfo.FunctionRuntimes`：当前环境云函数底座（`'function_v2'` 或 `'scf'`）及该底座支持的运行时版本与规格（`function_v2` 当前仅支持 `Nodejs24.11`，默认 `memorySize=1024`）。
 - `EnvInfo.PostgreSQL[].TenantType`：PG 实例形态 —— `SHARED`（仅支持 SDK / 网关访问）或 `DEDICATED`（有私网 host / TCP 直连）。
 
 🌐 action=info 还返回默认静态域名的路由状态 `StaticStorages[].staticDomainRouteEnabled` 与 `EnvInfo.staticDomainRouteEnabled`（与 queryHosting websiteConfig 同源）；`StaticStorages[].StaticDomain` 仍是名义域名。`false` 表示默认静态域名根路由已禁用（访问会返回 GATEWAY_ROUTE_DISABLED），勿把名义域名当成可达 URL。
@@ -1215,7 +1216,7 @@ AI 在写业务/权限/存储代码前必须先看这三项：PG 模式下新业
 ---
 
 ### `queryFunctions`
-CloudBase 云函数统一只读入口：查询函数列表与详情、执行日志、层、触发器、代码下载地址、已发布版本与流量别名、异步部署状态，以及代码包上传地址。
+CloudBase 云函数统一只读入口：查询函数列表与详情、执行日志、层、触发器、代码下载地址、已发布版本与流量别名、异步部署状态、代码包上传地址，以及当前环境函数底座与支持的运行时（`getFunctionRuntimes`）。
 
 **云函数日志**：`listFunctionLogs` 查询指定函数的执行日志，不传 startTime/endTime 时默认查最近 1 天；跨度不能超过 1 天，单次最多返回 100 条
 - 返回 `hasMore=true` 表示还有更早的日志：把返回的 `context` 原样传回取下一页（`offset` 只在前 100 条内生效）
@@ -1240,7 +1241,7 @@ CloudBase 云函数统一只读入口：查询函数列表与详情、执行日�
       name: "action",
       type: "string",
       required: true,
-      description: `只读操作类型。注意层版本列表是 \`listLayerVersions\`（复数 Versions）；各 action 的用法与限制见工具说明，所需参数见对应参数说明。 可填写的值: "listFunctions", "getFunctionDetail", "listFunctionLogs", "getFunctionLogDetail", "listFunctionLayers", "listLayers", "listLayerVersions", "getLayerVersionDetail", "listFunctionTriggers", "getFunctionDownloadUrl", "getFunctionDeployStatus", "listVersionByFunction", "getFunctionAlias", "getFunctionUploadUrl"`,
+      description: `只读操作类型。注意层版本列表是 \`listLayerVersions\`（复数 Versions）；各 action 的用法与限制见工具说明，所需参数见对应参数说明。 可填写的值: "listFunctions", "getFunctionDetail", "listFunctionLogs", "getFunctionLogDetail", "listFunctionLayers", "listLayers", "listLayerVersions", "getLayerVersionDetail", "listFunctionTriggers", "getFunctionDownloadUrl", "getFunctionDeployStatus", "listVersionByFunction", "getFunctionAlias", "getFunctionUploadUrl", "getFunctionRuntimes"`,
     },
     {
       name: "functionName",
@@ -1415,6 +1416,11 @@ CloudBase 云函数统一写入口。支持创建函数、更新代码、更新�
           description: `函数超时时间`,
         },
         {
+          name: "memorySize",
+          type: "integer",
+          description: `内存/实例规格（MB）。function_v2 仅支持 1024（0.5核1G/0.5CU，默认）、2048（1核2G/1CU）、3072（2核4G/2CU，注意 4G 传 3072）；SCF 支持 64-3072 MB。`,
+        },
+        {
           name: "envVariables",
           type: "object",
           description: `环境变量。若包含 DATABASE_URL / MYSQL_* / POSTGRES_* / REDIS_* 等传统 TCP 连库变量，必须同时配置 vpc（vpcId+subnetId），且 ID 必须来自真实库/网络信息，禁止猜测。原生 app.rdb()/app.database() 不需要 VPC。`,
@@ -1441,7 +1447,7 @@ CloudBase 云函数统一写入口。支持创建函数、更新代码、更新�
         {
           name: "runtime",
           type: "string",
-          description: `运行时环境。Event 函数支持多种运行时:   Nodejs: Nodejs22.21, Nodejs20.19, Nodejs18.15, Nodejs16.13, Nodejs14.18, Nodejs12.16, Nodejs10.15, Nodejs8.9   Python: Python3.10, Python3.9, Python3.7, Python3.6, Python2.7   Php: Php8.0, Php7.4, Php7.2   Java: Java8, Java11   Golang: Golang1 推荐运行时:   Node.js: Nodejs18.15   Python: Python3.9   PHP: Php7.4   Java: Java11   Go: Golang1 镜像部署（基于 TCR 镜像创建函数）时填 "CustomImage"，并提供 imageConfig；此时无需 functionRootPath/zipFile。`,
+          description: `运行时环境。不同函数底座支持的运行时不同，创建前可先调用 queryFunctions(action="getFunctionRuntimes") 或 queryEnv(action="info") 确认当前环境底座（function_v2 / scf）： - function_v2 底座：当前仅支持 Nodejs24.11（默认 Nodejs24.11），不支持旧版 Node.js 或其他语言运行时 - SCF 底座支持多种运行时:   Nodejs: Nodejs24.11, Nodejs22.21, Nodejs20.19, Nodejs18.15, Nodejs16.13, Nodejs14.18, Nodejs12.16, Nodejs10.15, Nodejs8.9   Python: Python3.10, Python3.9, Python3.7, Python3.6, Python2.7   Php: Php8.0, Php7.4, Php7.2   Java: Java8, Java11   Golang: Golang1 推荐运行时:   function_v2 环境 Node.js: Nodejs24.11   SCF 环境 Node.js: Nodejs18.15   Python: Python3.9   PHP: Php7.4   Java: Java11   Go: Golang1 镜像部署（基于 TCR 镜像创建函数）时填 "CustomImage"，并提供 imageConfig；此时无需 functionRootPath/zipFile。`,
         },
         {
           name: "buildStrategy",
@@ -1697,6 +1703,11 @@ CloudBase 云函数统一写入口。支持创建函数、更新代码、更新�
       name: "timeout",
       type: "number",
       description: `配置更新时的超时时间`,
+    },
+    {
+      name: "memorySize",
+      type: "integer",
+      description: `配置更新时的内存/实例规格（MB）。function_v2 仅支持 1024（0.5核1G/0.5CU）、2048（1核2G/1CU）、3072（2核4G/2CU，注意 4G 传 3072）；SCF 支持 64-3072 MB。不传则保持原值。`,
     },
     {
       name: "envVariables",

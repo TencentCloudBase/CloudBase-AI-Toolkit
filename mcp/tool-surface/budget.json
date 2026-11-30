@@ -1,9 +1,9 @@
 {
   "zh": {
     "tools": 42,
-    "wireBytes": 196699,
-    "toolDescriptionChars": 28781,
-    "paramDescriptionChars": 43713,
+    "wireBytes": 197941,
+    "toolDescriptionChars": 28968,
+    "paramDescriptionChars": 44168,
     "perTool": {
       "auth": {
         "bytes": 3701,
@@ -11,8 +11,8 @@
         "paramDescriptionChars": 954
       },
       "queryEnv": {
-        "bytes": 9090,
-        "toolDescriptionChars": 1849,
+        "bytes": 9317,
+        "toolDescriptionChars": 1997,
         "paramDescriptionChars": 1930
       },
       "envDomainManagement": {
@@ -81,14 +81,14 @@
         "paramDescriptionChars": 363
       },
       "queryFunctions": {
-        "bytes": 6793,
-        "toolDescriptionChars": 1425,
+        "bytes": 6890,
+        "toolDescriptionChars": 1464,
         "paramDescriptionChars": 1501
       },
       "manageFunctions": {
-        "bytes": 22440,
+        "bytes": 23358,
         "toolDescriptionChars": 1721,
-        "paramDescriptionChars": 6861
+        "paramDescriptionChars": 7316
       },
       "queryHosting": {
         "bytes": 1960,
@@ -219,9 +219,9 @@
   },
   "en": {
     "tools": 42,
-    "wireBytes": 210212,
-    "toolDescriptionChars": 54714,
-    "paramDescriptionChars": 87180,
+    "wireBytes": 211473,
+    "toolDescriptionChars": 55021,
+    "paramDescriptionChars": 87950,
     "perTool": {
       "auth": {
         "bytes": 4139,
@@ -229,8 +229,8 @@
         "paramDescriptionChars": 2017
       },
       "queryEnv": {
-        "bytes": 10243,
-        "toolDescriptionChars": 3665,
+        "bytes": 10488,
+        "toolDescriptionChars": 3909,
         "paramDescriptionChars": 4354
       },
       "envDomainManagement": {
@@ -299,14 +299,14 @@
         "paramDescriptionChars": 637
       },
       "queryFunctions": {
-        "bytes": 7274,
-        "toolDescriptionChars": 2705,
+        "bytes": 7359,
+        "toolDescriptionChars": 2768,
         "paramDescriptionChars": 2931
       },
       "manageFunctions": {
-        "bytes": 24078,
+        "bytes": 25009,
         "toolDescriptionChars": 3704,
-        "paramDescriptionChars": 13013
+        "paramDescriptionChars": 13783
       },
       "queryHosting": {
         "bytes": 2030,

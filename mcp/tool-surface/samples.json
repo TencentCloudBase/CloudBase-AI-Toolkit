@@ -258,6 +258,7 @@
     "action=listVersionByFunction": true,
     "action=getFunctionAlias": true,
     "action=getFunctionUploadUrl": true,
+    "action=getFunctionRuntimes": true,
     "action=<outside allowed>": false,
     "revealEnvValues=<string>": false,
     "order=ASC": true,

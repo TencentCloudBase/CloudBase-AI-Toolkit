@@ -1239,7 +1239,8 @@
             "getFunctionDeployStatus",
             "listVersionByFunction",
             "getFunctionAlias",
-            "getFunctionUploadUrl"
+            "getFunctionUploadUrl",
+            "getFunctionRuntimes"
           ]
         },
         "functionName": {
@@ -1388,6 +1389,11 @@
             },
             "timeout": {
               "type": "number"
+            },
+            "memorySize": {
+              "type": "integer",
+              "minimum": 64,
+              "maximum": 3072
             },
             "envVariables": {
               "type": "object",
@@ -1656,6 +1662,11 @@
         },
         "timeout": {
           "type": "number"
+        },
+        "memorySize": {
+          "type": "integer",
+          "minimum": 64,
+          "maximum": 3072
         },
         "envVariables": {
           "type": "object",

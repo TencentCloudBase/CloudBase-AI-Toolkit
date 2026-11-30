@@ -15,6 +15,8 @@ import {
   isLogServiceNotEnabledMessage,
 } from "../utils/log-service.js";
 import { debug, warn } from "../utils/logger.js";
+import { resolveSiteAndRegion } from "../utils/site-map.js";
+import { invokeFunctionV2 } from "./function-v2-invoke.js";
 import { isToolPayloadError, throwToolPayloadError } from "../utils/tool-result.js";
 import {
   diffTriggerCreation,
@@ -51,6 +53,34 @@ import {
   isFunctionUpdatingError,
   waitUntilFunctionActive,
 } from "./function-updating.js";
+import {
+  ALL_SUPPORTED_RUNTIMES,
+  FUNCTION_V2_ALL_SUPPORTED_RUNTIMES,
+  FUNCTION_V2_DEFAULT_MEMORY_SIZE,
+  FUNCTION_V2_DEFAULT_RUNTIME,
+  FUNCTION_V2_INSTANCE_SPECS,
+  FUNCTION_V2_SUPPORTED_MEMORY_SIZES,
+  FUNCTION_V2_SUPPORTED_NODEJS_RUNTIMES,
+  FUNCTION_V2_SUPPORTED_RUNTIMES,
+  DEFAULT_NODEJS_RUNTIME,
+  DEFAULT_RUNTIME,
+  RECOMMENDED_RUNTIMES,
+  SUPPORTED_NODEJS_RUNTIMES,
+  SUPPORTED_RUNTIMES,
+  detectFunctionBackend,
+  extractFunctionBackend,
+  formatFunctionV2InstanceSpecList,
+  formatRuntimeList,
+  getFunctionV2InstanceSpec,
+  getDefaultRuntimeForBackend,
+  getFunctionRuntimeInfo,
+  getSupportedRuntimesForBackend,
+  resolveFunctionMemorySize,
+  type FunctionV2InstanceSpec,
+  type FunctionBackend,
+  type FunctionBackendManagerLike,
+  type FunctionRuntimeInfo,
+} from "./function-runtimes.js";
 import { t } from "../i18n/index.js";
 
 import { IEnvVariable } from "@cloudbase/manager-node/types/function/types.js";
@@ -171,60 +201,34 @@ function assertFunctionUploadTarget(input: {
   });
 }
 
-export const SUPPORTED_RUNTIMES = {
-  nodejs: [
-    "Nodejs22.21",
-    "Nodejs20.19",
-    "Nodejs18.15",
-    "Nodejs16.13",
-    "Nodejs14.18",
-    "Nodejs12.16",
-    "Nodejs10.15",
-    "Nodejs8.9",
-  ],
-  python: [
-    "Python3.10",
-    "Python3.9",
-    "Python3.7",
-    "Python3.6",
-    "Python2.7",
-  ],
-  php: [
-    "Php8.0",
-    "Php7.4",
-    "Php7.2",
-  ],
-  java: [
-    "Java8",
-    "Java11",
-  ],
-  golang: [
-    "Golang1",
-  ],
-} as const;
-
-export const ALL_SUPPORTED_RUNTIMES = Object.values(SUPPORTED_RUNTIMES).flat();
-export const DEFAULT_RUNTIME = "Nodejs18.15";
-
-export const RECOMMENDED_RUNTIMES = {
-  nodejs: "Nodejs18.15",
-  python: "Python3.9",
-  php: "Php7.4",
-  java: "Java11",
-  golang: "Golang1",
-} as const;
-
-export const SUPPORTED_NODEJS_RUNTIMES = SUPPORTED_RUNTIMES.nodejs;
-export const DEFAULT_NODEJS_RUNTIME = DEFAULT_RUNTIME;
-
-export function formatRuntimeList(): string {
-  return Object.entries(SUPPORTED_RUNTIMES)
-    .map(([lang, runtimes]) => {
-      const capitalizedLang = lang.charAt(0).toUpperCase() + lang.slice(1);
-      return `  ${capitalizedLang}: ${runtimes.join(", ")}`;
-    })
-    .join("\n");
-}
+export {
+  ALL_SUPPORTED_RUNTIMES,
+  FUNCTION_V2_ALL_SUPPORTED_RUNTIMES,
+  FUNCTION_V2_DEFAULT_MEMORY_SIZE,
+  FUNCTION_V2_DEFAULT_RUNTIME,
+  FUNCTION_V2_INSTANCE_SPECS,
+  FUNCTION_V2_SUPPORTED_MEMORY_SIZES,
+  FUNCTION_V2_SUPPORTED_NODEJS_RUNTIMES,
+  FUNCTION_V2_SUPPORTED_RUNTIMES,
+  DEFAULT_NODEJS_RUNTIME,
+  DEFAULT_RUNTIME,
+  RECOMMENDED_RUNTIMES,
+  SUPPORTED_NODEJS_RUNTIMES,
+  SUPPORTED_RUNTIMES,
+  detectFunctionBackend,
+  extractFunctionBackend,
+  formatFunctionV2InstanceSpecList,
+  formatRuntimeList,
+  getFunctionV2InstanceSpec,
+  getDefaultRuntimeForBackend,
+  getFunctionRuntimeInfo,
+  getSupportedRuntimesForBackend,
+  resolveFunctionMemorySize,
+  type FunctionV2InstanceSpec,
+  type FunctionBackend,
+  type FunctionBackendManagerLike,
+  type FunctionRuntimeInfo,
+};
 
 export const SUPPORTED_TRIGGER_TYPES = [
   "timer",
@@ -260,6 +264,7 @@ export const QUERY_FUNCTION_ACTIONS = [
   "listVersionByFunction",
   "getFunctionAlias",
   "getFunctionUploadUrl",
+  "getFunctionRuntimes",
 ] as const;
 
 export const MANAGE_FUNCTION_ACTIONS = [
@@ -558,6 +563,7 @@ type ManageFunctionsInput = {
   zipFile?: string;
   handler?: string;
   timeout?: number;
+  memorySize?: number;
   envVariables?: Record<string, string>;
   vpc?: {
     vpcId: string;
@@ -721,6 +727,13 @@ const CREATE_FUNCTION_SCHEMA = z.object({
     })
     .optional(),
   timeout: z.number().optional().describe("functions.schema.create.timeout"),
+  memorySize: z
+    .number()
+    .int()
+    .min(64)
+    .max(3072)
+    .optional()
+    .describe("functions.schema.create.memorySize"),
   envVariables: z
     .record(z.string(), z.string())
     .optional()
@@ -868,20 +881,33 @@ export function shouldInstallDependencyForFunction(
   return true;
 }
 
-export function resolveEventFunctionRuntime(runtime: unknown): string {
+export function resolveEventFunctionRuntime(
+  runtime: unknown,
+  backend: FunctionBackend = "scf",
+): string {
   if (typeof runtime !== "string" || !runtime.trim()) {
-    return DEFAULT_RUNTIME;
+    return getDefaultRuntimeForBackend(backend);
   }
 
   const normalizedRuntime = runtime.replace(/\s+/g, "");
-  if ((ALL_SUPPORTED_RUNTIMES as readonly string[]).includes(normalizedRuntime)) {
+  const allowedRuntimes = getFunctionRuntimeInfo(backend).all;
+  if (allowedRuntimes.includes(normalizedRuntime)) {
     return normalizedRuntime;
+  }
+
+  if (backend === "function_v2") {
+    throw new Error(
+      t("functions.unsupportedRuntimeForFunctionV2", {
+        runtime: String(runtime),
+        runtimes: formatRuntimeList("function_v2"),
+      }),
+    );
   }
 
   throw new Error(
     t("functions.unsupportedRuntime", {
       runtime: String(runtime),
-      runtimes: formatRuntimeList(),
+      runtimes: formatRuntimeList("scf"),
     }),
   );
 }
@@ -1026,6 +1052,7 @@ export type FunctionConfigUpdateInput = {
   /** 必须是**合并后的全量**变量表：SCF 的 Environment 是整份替换，不是增量。 */
   envVariables: Record<string, string | number | boolean>;
   timeout?: number;
+  memorySize?: number;
   vpc?: { vpcId?: string; subnetId?: string };
 };
 
@@ -1062,6 +1089,10 @@ export function buildFunctionConfigUpdateParams(
 
   if (typeof input.timeout === "number") {
     params.Timeout = input.timeout;
+  }
+
+  if (typeof input.memorySize === "number") {
+    params.MemorySize = input.memorySize;
   }
 
   const vpcId = input.vpc?.vpcId;
@@ -1128,6 +1159,9 @@ export async function applyFunctionConfigUpdate(
     name: params.FunctionName,
     envVariables,
     timeout: params.Timeout,
+    ...(typeof params.MemorySize === "number"
+      ? { memorySize: params.MemorySize }
+      : {}),
     vpc: vpcConfig
       ? { vpcId: vpcConfig.VpcId, subnetId: vpcConfig.SubnetId }
       : undefined,
@@ -1638,6 +1672,48 @@ export function registerFunctionTools(server: ExtendedMcpServer) {
           : {}),
       };
     }
+    case "getFunctionRuntimes": {
+      const cloudbase = await getManager();
+      const envId =
+        cloudBaseOptions?.envId ??
+        (await getEnvId(cloudBaseOptions).catch(() => undefined));
+      const backend = await detectFunctionBackend(cloudbase as any, envId);
+      const runtimeInfo = getFunctionRuntimeInfo(backend);
+      return buildEnvelope(
+        {
+          action: input.action,
+          envId,
+          backend: runtimeInfo.backend,
+          defaultRuntime: runtimeInfo.defaultRuntime,
+          recommendedRuntime: runtimeInfo.recommendedRuntime,
+          nodejsRuntimes: runtimeInfo.nodejs,
+          supportedRuntimes: runtimeInfo.runtimes,
+          allSupportedRuntimes: runtimeInfo.all,
+          ...(runtimeInfo.defaultMemorySize !== undefined
+            ? { defaultMemorySize: runtimeInfo.defaultMemorySize }
+            : {}),
+          ...(runtimeInfo.instanceSpecs
+            ? { instanceSpecs: runtimeInfo.instanceSpecs }
+            : {}),
+        },
+        t(
+          backend === "function_v2"
+            ? "functions.gotFunctionRuntimesFunctionV2"
+            : "functions.gotFunctionRuntimesScf",
+          {
+            defaultRuntime: runtimeInfo.defaultRuntime,
+            nodejsRuntimes: runtimeInfo.nodejs.join(", "),
+          },
+        ),
+        [
+          {
+            tool: "manageFunctions",
+            action: "createFunction",
+            reason: t("functions.reason.createFn"),
+          },
+        ],
+      );
+    }
     case "listFunctions": {
       const cloudbase = await getManager();
       const result = await cloudbase.functions.getFunctionList(
@@ -1703,6 +1779,19 @@ export function registerFunctionTools(server: ExtendedMcpServer) {
         input.revealEnvValues === true
           ? result
           : maskFunctionDetailEnvValues(result);
+      const envIdForDetail =
+        cloudBaseOptions?.envId ??
+        (await getEnvId(cloudBaseOptions).catch(() => undefined));
+      const detailBackend =
+        typeof result?.MemorySize === "number" &&
+        typeof (cloudbase as { env?: { getEnvInfo?: unknown } })?.env?.getEnvInfo ===
+          "function"
+          ? await detectFunctionBackend(cloudbase as any, envIdForDetail)
+          : undefined;
+      const instanceSpec =
+        detailBackend === "function_v2"
+          ? getFunctionV2InstanceSpec(result.MemorySize)
+          : undefined;
       const availability = analyzeFunctionAvailability(result);
       const availabilityWarning =
         availability.state === "unavailable"
@@ -1716,6 +1805,7 @@ export function registerFunctionTools(server: ExtendedMcpServer) {
           action: input.action,
           functionName: input.functionName,
           functionDetail,
+          ...(instanceSpec ? { instanceSpec } : {}),
           availability,
           layers: normalizeFunctionLayers(result.Layers),
           triggers: result.Triggers || [],
@@ -2539,6 +2629,21 @@ export function registerFunctionTools(server: ExtendedMcpServer) {
           imageConfig: createImageConfig,
         };
         delete (imageFunc as { installDependency?: unknown }).installDependency;
+        const imageEnvId =
+          cloudBaseOptions?.envId ??
+          (await getEnvId(cloudBaseOptions).catch(() => undefined));
+        const imageBackend = await detectFunctionBackend(
+          cloudbase as any,
+          imageEnvId,
+        );
+        const resolvedImageMemory = resolveFunctionMemorySize(
+          imageFunc.memorySize,
+          imageBackend,
+          { applyDefault: true },
+        );
+        if (resolvedImageMemory !== undefined) {
+          imageFunc.memorySize = resolvedImageMemory;
+        }
 
         let imageResult: unknown;
         try {
@@ -2608,8 +2713,23 @@ export function registerFunctionTools(server: ExtendedMcpServer) {
         if (input.func?.installDependency !== undefined) {
           codeFunc.installDependency = input.func.installDependency;
         }
-        if (codeFunc.type !== "HTTP") {
-          codeFunc.runtime = resolveEventFunctionRuntime(codeFunc.runtime);
+        const functionBackend = await detectFunctionBackend(
+          cloudbase as any,
+          storage.envId,
+        );
+        if (codeFunc.type !== "HTTP" || functionBackend === "function_v2") {
+          codeFunc.runtime = resolveEventFunctionRuntime(
+            codeFunc.runtime,
+            functionBackend,
+          );
+        }
+        const resolvedCodeMemory = resolveFunctionMemorySize(
+          codeFunc.memorySize,
+          functionBackend,
+          { applyDefault: true },
+        );
+        if (resolvedCodeMemory !== undefined) {
+          codeFunc.memorySize = resolvedCodeMemory;
         }
 
         let cosCreateResult: unknown;
@@ -2663,9 +2783,17 @@ export function registerFunctionTools(server: ExtendedMcpServer) {
         );
       }
 
-      if (func.type !== "HTTP") {
+      const envIdForBackend =
+        cloudBaseOptions?.envId ??
+        (await getEnvId(cloudBaseOptions).catch(() => undefined));
+      const functionBackend = await detectFunctionBackend(
+        cloudbase as any,
+        envIdForBackend,
+      );
+
+      if (func.type !== "HTTP" || functionBackend === "function_v2") {
         const originalRuntime = typeof func.runtime === "string" ? func.runtime : undefined;
-        func.runtime = resolveEventFunctionRuntime(func.runtime);
+        func.runtime = resolveEventFunctionRuntime(func.runtime, functionBackend);
 
         if (
           typeof originalRuntime === "string" &&
@@ -2676,6 +2804,14 @@ export function registerFunctionTools(server: ExtendedMcpServer) {
             t("functions.runtimeSpacesRemovedWarn", { runtime: originalRuntime }),
           );
         }
+      }
+      const resolvedMemory = resolveFunctionMemorySize(
+        func.memorySize,
+        functionBackend,
+        { applyDefault: true },
+      );
+      if (resolvedMemory !== undefined) {
+        func.memorySize = resolvedMemory;
       }
 
       const processedRootPath = processFunctionRootPath(
@@ -3197,9 +3333,17 @@ export function registerFunctionTools(server: ExtendedMcpServer) {
       );
 
       const envId = cloudBaseOptions?.envId ?? (await getEnvId(cloudBaseOptions));
+      const resolvedMemorySize =
+        input.memorySize !== undefined
+          ? resolveFunctionMemorySize(
+              input.memorySize,
+              await detectFunctionBackend(cloudbase as any, envId),
+              { applyDefault: false },
+            )
+          : undefined;
 
       try {
-        // 只提交环境变量 / 超时 / VPC；不提交 CLS 与 Role，SCF 保留原值。
+        // 只提交环境变量 / 超时 / 内存 / VPC；不提交 CLS 与 Role，SCF 保留原值。
         const result = await applyFunctionConfigUpdate(
           cloudbase,
           buildFunctionConfigUpdateParams({
@@ -3207,6 +3351,9 @@ export function registerFunctionTools(server: ExtendedMcpServer) {
             functionName: input.functionName,
             envVariables: mergedVariables,
             timeout: input.timeout ?? functionDetail.Timeout,
+            ...(resolvedMemorySize !== undefined
+              ? { memorySize: resolvedMemorySize }
+              : {}),
             vpc: Object.assign({}, currentVpc, input.vpc ?? {}),
           }),
         );
@@ -3283,10 +3430,43 @@ export function registerFunctionTools(server: ExtendedMcpServer) {
       }
       const cloudbase = await getManager();
       try {
-        const result = await cloudbase.functions.invokeFunction(
-          input.functionName,
-          input.params,
-        );
+        const auth = (
+          cloudbase as {
+            currentEnvironment?: () => {
+              getAuthConfig?: () => {
+                envId?: string;
+                secretId?: string;
+                secretKey?: string;
+                token?: string;
+              };
+            };
+          }
+        ).currentEnvironment?.()?.getAuthConfig?.();
+        const envId =
+          auth?.envId ??
+          cloudBaseOptions?.envId ??
+          (await getEnvId(cloudBaseOptions).catch(() => undefined));
+        const backend = await detectFunctionBackend(cloudbase, envId);
+        let result;
+        if (backend === "function_v2") {
+          if (!auth?.secretId || !auth.secretKey) {
+            throw new Error(t("functions.functionV2InvokeCredentialMissing"));
+          }
+          if (!envId) throw new Error(t("functions.functionV2InvokeInvalidEnv"));
+          const detail = await cloudbase.functions.getFunctionDetail(input.functionName);
+          if (String(detail?.Type ?? "").toUpperCase() === "HTTP") {
+            throw new Error(t("functions.functionV2InvokeHttpUnsupported"));
+          }
+          result = await invokeFunctionV2({
+            envId,
+            site: resolveSiteAndRegion(cloudBaseOptions).site,
+            functionName: input.functionName,
+            params: input.params,
+            credential: { secretId: auth.secretId, secretKey: auth.secretKey, token: auth.token },
+          });
+        } else {
+          result = await cloudbase.functions.invokeFunction(input.functionName, input.params);
+        }
         logCloudBaseResult(server.logger, result);
         return buildEnvelope(
           {
@@ -3987,6 +4167,13 @@ export function registerFunctionTools(server: ExtendedMcpServer) {
         code: FUNCTION_CODE_SCHEMA.optional().describe("functions.schema.manage.code"),
         handler: z.string().optional().describe("functions.schema.manage.handler"),
         timeout: z.number().optional().describe("functions.schema.manage.timeout"),
+        memorySize: z
+          .number()
+          .int()
+          .min(64)
+          .max(3072)
+          .optional()
+          .describe("functions.schema.manage.memorySize"),
         envVariables: z
           .record(z.string(), z.string())
           .optional()
