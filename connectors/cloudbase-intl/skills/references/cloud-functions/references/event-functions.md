@@ -5,7 +5,9 @@ Use this reference when the task is clearly about an Event Function (`exports.ma
 ## Runtime and packaging facts
 
 - Runtime is fixed at creation time and cannot be changed later.
-- For new functions, prefer `Nodejs18.15` unless dependency compatibility forces an older runtime.
+- Check the environment's function backend before choosing a runtime via `queryFunctions(action="getFunctionRuntimes")` or `queryEnv(action="info")` (`EnvInfo.FunctionBackend` / `EnvInfo.FunctionRuntimes`):
+  - **`function_v2` backend**: currently only supports `Nodejs24.11` (default `Nodejs24.11`). Older Node.js versions (e.g. `Nodejs18.15`, `Nodejs20.19`) and non-Node runtimes are rejected. Instance specs (`func.memorySize`) support only 3 tiers: `1024` (0.5 vCPU / 1 GB, 0.5 CU/h, default), `2048` (1 vCPU / 2 GB, 1 CU/h), and `3072` (2 vCPU / 4 GB, 2 CU/h — pass `3072` for 4 GB). `function_v2` does not support timer triggers, VPC configuration, or `codeSecret`.
+  - **SCF backend (`"scf"`)**: supports `Nodejs24.11`, `Nodejs22.21`, `Nodejs20.19`, `Nodejs18.15`, etc. (plus Python/PHP/Java/Go). For SCF environments, `Nodejs18.15` or `Nodejs20.19` remain widely compatible defaults.
 - Event Functions auto-install dependencies from `package.json` during deployment, so you normally do not ship `node_modules`.
 - The function root path must point to the parent directory that contains the function folder.
 
