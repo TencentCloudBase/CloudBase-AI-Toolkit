@@ -16,7 +16,7 @@ import {
 } from "../utils/log-service.js";
 import { debug, warn } from "../utils/logger.js";
 import { resolveSiteAndRegion } from "../utils/site-map.js";
-import { invokeCbfFunction } from "./function-cbf-invoke.js";
+import { invokeFunctionV2 } from "./function-v2-invoke.js";
 import { isToolPayloadError, throwToolPayloadError } from "../utils/tool-result.js";
 import {
   diffTriggerCreation,
@@ -55,13 +55,13 @@ import {
 } from "./function-updating.js";
 import {
   ALL_SUPPORTED_RUNTIMES,
-  CBF_ALL_SUPPORTED_RUNTIMES,
-  CBF_DEFAULT_MEMORY_SIZE,
-  CBF_DEFAULT_RUNTIME,
-  CBF_INSTANCE_SPECS,
-  CBF_SUPPORTED_MEMORY_SIZES,
-  CBF_SUPPORTED_NODEJS_RUNTIMES,
-  CBF_SUPPORTED_RUNTIMES,
+  FUNCTION_V2_ALL_SUPPORTED_RUNTIMES,
+  FUNCTION_V2_DEFAULT_MEMORY_SIZE,
+  FUNCTION_V2_DEFAULT_RUNTIME,
+  FUNCTION_V2_INSTANCE_SPECS,
+  FUNCTION_V2_SUPPORTED_MEMORY_SIZES,
+  FUNCTION_V2_SUPPORTED_NODEJS_RUNTIMES,
+  FUNCTION_V2_SUPPORTED_RUNTIMES,
   DEFAULT_NODEJS_RUNTIME,
   DEFAULT_RUNTIME,
   RECOMMENDED_RUNTIMES,
@@ -69,14 +69,14 @@ import {
   SUPPORTED_RUNTIMES,
   detectFunctionBackend,
   extractFunctionBackend,
-  formatCbfInstanceSpecList,
+  formatFunctionV2InstanceSpecList,
   formatRuntimeList,
-  getCbfInstanceSpec,
+  getFunctionV2InstanceSpec,
   getDefaultRuntimeForBackend,
   getFunctionRuntimeInfo,
   getSupportedRuntimesForBackend,
   resolveFunctionMemorySize,
-  type CbfInstanceSpec,
+  type FunctionV2InstanceSpec,
   type FunctionBackend,
   type FunctionBackendManagerLike,
   type FunctionRuntimeInfo,
@@ -203,13 +203,13 @@ function assertFunctionUploadTarget(input: {
 
 export {
   ALL_SUPPORTED_RUNTIMES,
-  CBF_ALL_SUPPORTED_RUNTIMES,
-  CBF_DEFAULT_MEMORY_SIZE,
-  CBF_DEFAULT_RUNTIME,
-  CBF_INSTANCE_SPECS,
-  CBF_SUPPORTED_MEMORY_SIZES,
-  CBF_SUPPORTED_NODEJS_RUNTIMES,
-  CBF_SUPPORTED_RUNTIMES,
+  FUNCTION_V2_ALL_SUPPORTED_RUNTIMES,
+  FUNCTION_V2_DEFAULT_MEMORY_SIZE,
+  FUNCTION_V2_DEFAULT_RUNTIME,
+  FUNCTION_V2_INSTANCE_SPECS,
+  FUNCTION_V2_SUPPORTED_MEMORY_SIZES,
+  FUNCTION_V2_SUPPORTED_NODEJS_RUNTIMES,
+  FUNCTION_V2_SUPPORTED_RUNTIMES,
   DEFAULT_NODEJS_RUNTIME,
   DEFAULT_RUNTIME,
   RECOMMENDED_RUNTIMES,
@@ -217,14 +217,14 @@ export {
   SUPPORTED_RUNTIMES,
   detectFunctionBackend,
   extractFunctionBackend,
-  formatCbfInstanceSpecList,
+  formatFunctionV2InstanceSpecList,
   formatRuntimeList,
-  getCbfInstanceSpec,
+  getFunctionV2InstanceSpec,
   getDefaultRuntimeForBackend,
   getFunctionRuntimeInfo,
   getSupportedRuntimesForBackend,
   resolveFunctionMemorySize,
-  type CbfInstanceSpec,
+  type FunctionV2InstanceSpec,
   type FunctionBackend,
   type FunctionBackendManagerLike,
   type FunctionRuntimeInfo,
@@ -895,11 +895,11 @@ export function resolveEventFunctionRuntime(
     return normalizedRuntime;
   }
 
-  if (backend === "cbf") {
+  if (backend === "function_v2") {
     throw new Error(
-      t("functions.unsupportedRuntimeForCbf", {
+      t("functions.unsupportedRuntimeForFunctionV2", {
         runtime: String(runtime),
-        runtimes: formatRuntimeList("cbf"),
+        runtimes: formatRuntimeList("function_v2"),
       }),
     );
   }
@@ -1697,8 +1697,8 @@ export function registerFunctionTools(server: ExtendedMcpServer) {
             : {}),
         },
         t(
-          backend === "cbf"
-            ? "functions.gotFunctionRuntimesCbf"
+          backend === "function_v2"
+            ? "functions.gotFunctionRuntimesFunctionV2"
             : "functions.gotFunctionRuntimesScf",
           {
             defaultRuntime: runtimeInfo.defaultRuntime,
@@ -1789,8 +1789,8 @@ export function registerFunctionTools(server: ExtendedMcpServer) {
           ? await detectFunctionBackend(cloudbase as any, envIdForDetail)
           : undefined;
       const instanceSpec =
-        detailBackend === "cbf"
-          ? getCbfInstanceSpec(result.MemorySize)
+        detailBackend === "function_v2"
+          ? getFunctionV2InstanceSpec(result.MemorySize)
           : undefined;
       const availability = analyzeFunctionAvailability(result);
       const availabilityWarning =
@@ -2717,7 +2717,7 @@ export function registerFunctionTools(server: ExtendedMcpServer) {
           cloudbase as any,
           storage.envId,
         );
-        if (codeFunc.type !== "HTTP" || functionBackend === "cbf") {
+        if (codeFunc.type !== "HTTP" || functionBackend === "function_v2") {
           codeFunc.runtime = resolveEventFunctionRuntime(
             codeFunc.runtime,
             functionBackend,
@@ -2791,7 +2791,7 @@ export function registerFunctionTools(server: ExtendedMcpServer) {
         envIdForBackend,
       );
 
-      if (func.type !== "HTTP" || functionBackend === "cbf") {
+      if (func.type !== "HTTP" || functionBackend === "function_v2") {
         const originalRuntime = typeof func.runtime === "string" ? func.runtime : undefined;
         func.runtime = resolveEventFunctionRuntime(func.runtime, functionBackend);
 
@@ -3448,16 +3448,16 @@ export function registerFunctionTools(server: ExtendedMcpServer) {
           (await getEnvId(cloudBaseOptions).catch(() => undefined));
         const backend = await detectFunctionBackend(cloudbase, envId);
         let result;
-        if (backend === "cbf") {
+        if (backend === "function_v2") {
           if (!auth?.secretId || !auth.secretKey) {
-            throw new Error(t("functions.cbfInvokeCredentialMissing"));
+            throw new Error(t("functions.functionV2InvokeCredentialMissing"));
           }
-          if (!envId) throw new Error(t("functions.cbfInvokeInvalidEnv"));
+          if (!envId) throw new Error(t("functions.functionV2InvokeInvalidEnv"));
           const detail = await cloudbase.functions.getFunctionDetail(input.functionName);
           if (String(detail?.Type ?? "").toUpperCase() === "HTTP") {
-            throw new Error(t("functions.cbfInvokeHttpUnsupported"));
+            throw new Error(t("functions.functionV2InvokeHttpUnsupported"));
           }
-          result = await invokeCbfFunction({
+          result = await invokeFunctionV2({
             envId,
             site: resolveSiteAndRegion(cloudBaseOptions).site,
             functionName: input.functionName,

@@ -2,12 +2,15 @@ import { t } from "../i18n/index.js";
 import { debug } from "../utils/logger.js";
 
 /**
- * 环境的函数底座类型（对齐 DescribeEnvInfo 返回的 `EnvBaseInfo.Functions[0].Backend`）。
+ * 环境的函数底座类型（规范化后的对外标识）。
  *
- * - `'cbf'`：CloudBase 自研云函数底座（严格小写匹配）
+ * - `'function_v2'`：CloudBase 新版云函数底座（后端原始 `EnvInfo.Functions[0].Backend` 可能透传为 `'cbf'`，统一对外映射为 `'function_v2'`）
  * - `'scf'`：经典 SCF 底座（默认兜底）
  */
-export type FunctionBackend = "cbf" | "scf";
+export type FunctionBackend = "function_v2" | "scf";
+
+/** 底层接口透传的内部标记字面量，仅用于识别原始 `Functions[0].Backend`，不对外暴露。 */
+const RAW_FUNCTION_V2_BACKEND = "cbf";
 
 /**
  * SCF 底座支持的完整运行环境列表（同时作为向后兼容的公开导出常量）。
@@ -60,28 +63,27 @@ export const SUPPORTED_NODEJS_RUNTIMES = SUPPORTED_RUNTIMES.nodejs;
 export const DEFAULT_NODEJS_RUNTIME = DEFAULT_RUNTIME;
 
 /**
- * CBF（云开发云函数，`Functions[0].Backend === 'cbf'`）底座支持的运行环境白名单。
+ * `function_v2` 云函数底座支持的运行环境白名单。
  *
- * 与 `@cloudbase/manager-node` 的 `CBF_ALLOWED_RUNTIMES` 及 CLI 的 `CBF_RUNTIME_OPTIONS` 对齐：
- * 服务端当前仅提供 `Nodejs24.11`，且作为 CBF 环境下的默认运行时。
+ * 服务端当前仅提供 `Nodejs24.11`，且作为 `function_v2` 环境下的默认运行时。
  */
-export const CBF_SUPPORTED_RUNTIMES = {
+export const FUNCTION_V2_SUPPORTED_RUNTIMES = {
   nodejs: ["Nodejs24.11"],
 } as const;
 
-export const CBF_ALL_SUPPORTED_RUNTIMES = Object.values(
-  CBF_SUPPORTED_RUNTIMES,
+export const FUNCTION_V2_ALL_SUPPORTED_RUNTIMES = Object.values(
+  FUNCTION_V2_SUPPORTED_RUNTIMES,
 ).flat();
-export const CBF_DEFAULT_RUNTIME = CBF_SUPPORTED_RUNTIMES.nodejs[0];
-export const CBF_SUPPORTED_NODEJS_RUNTIMES = CBF_SUPPORTED_RUNTIMES.nodejs;
+export const FUNCTION_V2_DEFAULT_RUNTIME = FUNCTION_V2_SUPPORTED_RUNTIMES.nodejs[0];
+export const FUNCTION_V2_SUPPORTED_NODEJS_RUNTIMES = FUNCTION_V2_SUPPORTED_RUNTIMES.nodejs;
 
 /**
- * CBF（云开发云函数）实例规格档位。
+ * `function_v2` 云函数实例规格档位。
  *
  * 注意：2 核 4 GB 档提交 `memorySize: 3072`（接口只认 `MemorySize`，由后端映射到 2C4G），
  * 不能直接用 `memorySize / 1024` 反推展示内存。
  */
-export interface CbfInstanceSpec {
+export interface FunctionV2InstanceSpec {
   memorySize: number;
   memoryGb: number;
   cpu: number;
@@ -89,26 +91,26 @@ export interface CbfInstanceSpec {
   pointsPerMinute: number;
 }
 
-export const CBF_INSTANCE_SPECS: readonly CbfInstanceSpec[] = [
+export const FUNCTION_V2_INSTANCE_SPECS: readonly FunctionV2InstanceSpec[] = [
   { memorySize: 1024, memoryGb: 1, cpu: 0.5, cu: 0.5, pointsPerMinute: 1.8 },
   { memorySize: 2048, memoryGb: 2, cpu: 1, cu: 1, pointsPerMinute: 3.7 },
   { memorySize: 3072, memoryGb: 4, cpu: 2, cu: 2, pointsPerMinute: 7.3 },
 ];
 
-export const CBF_DEFAULT_MEMORY_SIZE = CBF_INSTANCE_SPECS[0].memorySize;
-export const CBF_SUPPORTED_MEMORY_SIZES = [1024, 2048, 3072] as const;
+export const FUNCTION_V2_DEFAULT_MEMORY_SIZE = FUNCTION_V2_INSTANCE_SPECS[0].memorySize;
+export const FUNCTION_V2_SUPPORTED_MEMORY_SIZES = [1024, 2048, 3072] as const;
 
-export function getCbfInstanceSpec(
+export function getFunctionV2InstanceSpec(
   memorySize: unknown,
-): CbfInstanceSpec | undefined {
+): FunctionV2InstanceSpec | undefined {
   if (typeof memorySize !== "number" || !Number.isFinite(memorySize)) {
     return undefined;
   }
-  return CBF_INSTANCE_SPECS.find((spec) => spec.memorySize === memorySize);
+  return FUNCTION_V2_INSTANCE_SPECS.find((spec) => spec.memorySize === memorySize);
 }
 
-export function formatCbfInstanceSpecList(): string {
-  return CBF_INSTANCE_SPECS.map(
+export function formatFunctionV2InstanceSpecList(): string {
+  return FUNCTION_V2_INSTANCE_SPECS.map(
     (spec) =>
       `  ${spec.memorySize} (${spec.cpu} CPU / ${spec.memoryGb} GB, ${spec.cu} CU/h)`,
   ).join("\n");
@@ -120,17 +122,17 @@ export function resolveFunctionMemorySize(
   options?: { applyDefault?: boolean },
 ): number | undefined {
   if (memorySize === undefined || memorySize === null) {
-    return backend === "cbf" && options?.applyDefault
-      ? CBF_DEFAULT_MEMORY_SIZE
+    return backend === "function_v2" && options?.applyDefault
+      ? FUNCTION_V2_DEFAULT_MEMORY_SIZE
       : undefined;
   }
 
   if (typeof memorySize !== "number" || !Number.isInteger(memorySize)) {
-    if (backend === "cbf") {
+    if (backend === "function_v2") {
       throw new Error(
-        t("functions.unsupportedMemorySizeForCbf", {
+        t("functions.unsupportedMemorySizeForFunctionV2", {
           memorySize: String(memorySize),
-          specs: formatCbfInstanceSpecList(),
+          specs: formatFunctionV2InstanceSpecList(),
         }),
       );
     }
@@ -139,12 +141,12 @@ export function resolveFunctionMemorySize(
     );
   }
 
-  if (backend === "cbf") {
-    if (!(CBF_SUPPORTED_MEMORY_SIZES as readonly number[]).includes(memorySize)) {
+  if (backend === "function_v2") {
+    if (!(FUNCTION_V2_SUPPORTED_MEMORY_SIZES as readonly number[]).includes(memorySize)) {
       throw new Error(
-        t("functions.unsupportedMemorySizeForCbf", {
+        t("functions.unsupportedMemorySizeForFunctionV2", {
           memorySize: String(memorySize),
-          specs: formatCbfInstanceSpecList(),
+          specs: formatFunctionV2InstanceSpecList(),
         }),
       );
     }
@@ -168,24 +170,24 @@ export interface FunctionRuntimeInfo {
   runtimes: Record<string, readonly string[]>;
   all: readonly string[];
   defaultMemorySize?: number;
-  instanceSpecs?: readonly CbfInstanceSpec[];
+  instanceSpecs?: readonly FunctionV2InstanceSpec[];
 }
 
 export function getFunctionRuntimeInfo(
   backend: FunctionBackend = "scf",
 ): FunctionRuntimeInfo {
-  if (backend === "cbf") {
+  if (backend === "function_v2") {
     return {
-      backend: "cbf",
-      defaultRuntime: CBF_DEFAULT_RUNTIME,
-      recommendedRuntime: CBF_DEFAULT_RUNTIME,
-      nodejs: [...CBF_SUPPORTED_NODEJS_RUNTIMES],
+      backend: "function_v2",
+      defaultRuntime: FUNCTION_V2_DEFAULT_RUNTIME,
+      recommendedRuntime: FUNCTION_V2_DEFAULT_RUNTIME,
+      nodejs: [...FUNCTION_V2_SUPPORTED_NODEJS_RUNTIMES],
       runtimes: {
-        nodejs: [...CBF_SUPPORTED_RUNTIMES.nodejs],
+        nodejs: [...FUNCTION_V2_SUPPORTED_RUNTIMES.nodejs],
       },
-      all: [...CBF_ALL_SUPPORTED_RUNTIMES],
-      defaultMemorySize: CBF_DEFAULT_MEMORY_SIZE,
-      instanceSpecs: [...CBF_INSTANCE_SPECS],
+      all: [...FUNCTION_V2_ALL_SUPPORTED_RUNTIMES],
+      defaultMemorySize: FUNCTION_V2_DEFAULT_MEMORY_SIZE,
+      instanceSpecs: [...FUNCTION_V2_INSTANCE_SPECS],
     };
   }
 
@@ -214,7 +216,7 @@ export function getSupportedRuntimesForBackend(
 export function getDefaultRuntimeForBackend(
   backend: FunctionBackend = "scf",
 ): string {
-  return backend === "cbf" ? CBF_DEFAULT_RUNTIME : DEFAULT_RUNTIME;
+  return backend === "function_v2" ? FUNCTION_V2_DEFAULT_RUNTIME : DEFAULT_RUNTIME;
 }
 
 export function formatRuntimeList(backend: FunctionBackend = "scf"): string {
@@ -228,10 +230,10 @@ export function formatRuntimeList(backend: FunctionBackend = "scf"): string {
 }
 
 /**
- * 从 `EnvInfo` / `getEnvInfo()` / `DescribeEnvInfo` 返回体中提取函数底座类型。
+ * 从 `EnvInfo` / `getEnvInfo()` / `DescribeEnvInfo` 返回体中提取规范化后的函数底座类型。
  *
- * 与 CLI (`initFunctionBackend`) 和 manager-node (`Functions?.[0]?.Backend || 'scf'`) 保持一致：
- * 仅当 `Functions[0].Backend === 'cbf'`（严格大小写敏感）时判定为 `'cbf'`，其余一律兜底为 `'scf'`。
+ * 后端原始 `Functions[0].Backend` 可能为 `'cbf'`（严格小写）或 `'function_v2'`，对外统一映射为 `'function_v2'`；
+ * 其余一律兜底为 `'scf'`。
  */
 export function extractFunctionBackend(envInfo: unknown): FunctionBackend {
   if (!envInfo || typeof envInfo !== "object") {
@@ -261,8 +263,9 @@ export function extractFunctionBackend(envInfo: unknown): FunctionBackend {
     record.Response?.EnvInfo?.Functions ??
     record.Response?.EnvInfo?.EnvBaseInfo?.Functions;
 
-  return Array.isArray(functions) && functions[0]?.Backend === "cbf"
-    ? "cbf"
+  const rawBackend = Array.isArray(functions) ? functions[0]?.Backend : undefined;
+  return rawBackend === RAW_FUNCTION_V2_BACKEND || rawBackend === "function_v2"
+    ? "function_v2"
     : "scf";
 }
 
@@ -282,7 +285,7 @@ export type FunctionBackendManagerLike = {
 };
 
 /**
- * 探测当前环境的函数底座类型（`'cbf'` | `'scf'`）。
+ * 探测当前环境的函数底座类型（`'function_v2'` | `'scf'`）。
  *
  * 优先走 Manager SDK `env.getEnvInfo()`（内部调用环境级 `DescribeEnvInfo`，同时兼容账号级与环境级凭据）；
  * 若调用方未提供 `env.getEnvInfo` 或调用失败，则尝试 `DescribeEnvInfo`；

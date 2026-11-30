@@ -4581,7 +4581,7 @@ describe("manageEnv", () => {
     expect(result.content[0].text).toContain("alias");
   });
 
-  it("queryEnv(info) exposes FunctionBackend and CBF-only FunctionRuntimes when Functions[0].Backend === 'cbf'", async () => {
+  it("queryEnv(info) exposes function_v2 FunctionBackend and FunctionRuntimes when Functions[0].Backend === 'cbf'", async () => {
     mockGetCloudBaseManager.mockResolvedValue({
       env: {
         getEnvInfo: vi.fn().mockResolvedValue({
@@ -4602,9 +4602,9 @@ describe("manageEnv", () => {
     });
     const payload = JSON.parse(result.content[0].text);
 
-    expect(payload.EnvInfo.FunctionBackend).toBe("cbf");
+    expect(payload.EnvInfo.FunctionBackend).toBe("function_v2");
     expect(payload.EnvInfo.FunctionRuntimes).toEqual({
-      backend: "cbf",
+      backend: "function_v2",
       defaultRuntime: "Nodejs24.11",
       recommendedRuntime: "Nodejs24.11",
       nodejs: ["Nodejs24.11"],
@@ -4617,7 +4617,7 @@ describe("manageEnv", () => {
         { memorySize: 3072, memoryGb: 4, cpu: 2, cu: 2, pointsPerMinute: 7.3 },
       ],
     });
-    expect(payload.EnvInfo.RuntimeModeHints.Functions).toContain("CBF");
+    expect(payload.EnvInfo.RuntimeModeHints.Functions).toContain("function_v2");
     expect(payload.EnvInfo.RuntimeModeHints.Functions).toContain("Nodejs24.11");
     expect(payload.EnvInfo.RuntimeModeHints.Functions).toContain("1024");
   });

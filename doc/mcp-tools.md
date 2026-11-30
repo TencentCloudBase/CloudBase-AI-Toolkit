@@ -239,7 +239,7 @@ CloudBase（腾讯云开发）开发阶段登录与环境绑定。不确定该�
 - `EnvInfo.RuntimeMode`：'postgresql' 或 'nosql'，表示新业务建议默认使用的后端（PG 已开通时为 postgresql，否则为 nosql）。
 - `EnvInfo.RuntimeBackends`：`\{postgresql, nosql, mysql\}` 三个布尔值，描述当前环境实际并存的后端。
 - `EnvInfo.RuntimeModeHints`：每个后端对应的 API/工具/skill 提示。
-- `EnvInfo.FunctionBackend` / `EnvInfo.FunctionRuntimes`：当前环境云函数底座（`'cbf'` 或 `'scf'`）及该底座支持的运行时版本与规格（CBF 当前仅支持 `Nodejs24.11`，默认 `memorySize=1024`）。
+- `EnvInfo.FunctionBackend` / `EnvInfo.FunctionRuntimes`：当前环境云函数底座（`'function_v2'` 或 `'scf'`）及该底座支持的运行时版本与规格（`function_v2` 当前仅支持 `Nodejs24.11`，默认 `memorySize=1024`）。
 - `EnvInfo.PostgreSQL[].TenantType`：PG 实例形态 —— `SHARED`（仅支持 SDK / 网关访问）或 `DEDICATED`（有私网 host / TCP 直连）。
 
 🌐 action=info 还返回默认静态域名的路由状态 `StaticStorages[].staticDomainRouteEnabled` 与 `EnvInfo.staticDomainRouteEnabled`（与 queryHosting websiteConfig 同源）；`StaticStorages[].StaticDomain` 仍是名义域名。`false` 表示默认静态域名根路由已禁用（访问会返回 GATEWAY_ROUTE_DISABLED），勿把名义域名当成可达 URL。
@@ -1418,7 +1418,7 @@ CloudBase 云函数统一写入口。支持创建函数、更新代码、更新�
         {
           name: "memorySize",
           type: "integer",
-          description: `内存/实例规格（MB）。CBF 仅支持 1024（0.5核1G/0.5CU，默认）、2048（1核2G/1CU）、3072（2核4G/2CU，注意 4G 传 3072）；SCF 支持 64-3072 MB。`,
+          description: `内存/实例规格（MB）。function_v2 仅支持 1024（0.5核1G/0.5CU，默认）、2048（1核2G/1CU）、3072（2核4G/2CU，注意 4G 传 3072）；SCF 支持 64-3072 MB。`,
         },
         {
           name: "envVariables",
@@ -1447,7 +1447,7 @@ CloudBase 云函数统一写入口。支持创建函数、更新代码、更新�
         {
           name: "runtime",
           type: "string",
-          description: `运行时环境。不同函数底座支持的运行时不同，创建前可先调用 queryFunctions(action="getFunctionRuntimes") 或 queryEnv(action="info") 确认当前环境底座（CBF / SCF）： - CBF（云开发云函数）底座：当前仅支持 Nodejs24.11（默认 Nodejs24.11），不支持旧版 Node.js 或其他语言运行时 - SCF 底座支持多种运行时:   Nodejs: Nodejs24.11, Nodejs22.21, Nodejs20.19, Nodejs18.15, Nodejs16.13, Nodejs14.18, Nodejs12.16, Nodejs10.15, Nodejs8.9   Python: Python3.10, Python3.9, Python3.7, Python3.6, Python2.7   Php: Php8.0, Php7.4, Php7.2   Java: Java8, Java11   Golang: Golang1 推荐运行时:   CBF 环境 Node.js: Nodejs24.11   SCF 环境 Node.js: Nodejs18.15   Python: Python3.9   PHP: Php7.4   Java: Java11   Go: Golang1 镜像部署（基于 TCR 镜像创建函数）时填 "CustomImage"，并提供 imageConfig；此时无需 functionRootPath/zipFile。`,
+          description: `运行时环境。不同函数底座支持的运行时不同，创建前可先调用 queryFunctions(action="getFunctionRuntimes") 或 queryEnv(action="info") 确认当前环境底座（function_v2 / scf）： - function_v2 底座：当前仅支持 Nodejs24.11（默认 Nodejs24.11），不支持旧版 Node.js 或其他语言运行时 - SCF 底座支持多种运行时:   Nodejs: Nodejs24.11, Nodejs22.21, Nodejs20.19, Nodejs18.15, Nodejs16.13, Nodejs14.18, Nodejs12.16, Nodejs10.15, Nodejs8.9   Python: Python3.10, Python3.9, Python3.7, Python3.6, Python2.7   Php: Php8.0, Php7.4, Php7.2   Java: Java8, Java11   Golang: Golang1 推荐运行时:   function_v2 环境 Node.js: Nodejs24.11   SCF 环境 Node.js: Nodejs18.15   Python: Python3.9   PHP: Php7.4   Java: Java11   Go: Golang1 镜像部署（基于 TCR 镜像创建函数）时填 "CustomImage"，并提供 imageConfig；此时无需 functionRootPath/zipFile。`,
         },
         {
           name: "buildStrategy",
@@ -1707,7 +1707,7 @@ CloudBase 云函数统一写入口。支持创建函数、更新代码、更新�
     {
       name: "memorySize",
       type: "integer",
-      description: `配置更新时的内存/实例规格（MB）。CBF 仅支持 1024（0.5核1G/0.5CU）、2048（1核2G/1CU）、3072（2核4G/2CU，注意 4G 传 3072）；SCF 支持 64-3072 MB。不传则保持原值。`,
+      description: `配置更新时的内存/实例规格（MB）。function_v2 仅支持 1024（0.5核1G/0.5CU）、2048（1核2G/1CU）、3072（2核4G/2CU，注意 4G 传 3072）；SCF 支持 64-3072 MB。不传则保持原值。`,
     },
     {
       name: "envVariables",

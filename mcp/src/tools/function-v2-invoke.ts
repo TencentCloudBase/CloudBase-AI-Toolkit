@@ -6,7 +6,7 @@ const sha256 = (value: string) => createHash("sha256").update(value).digest("hex
 const hmac = (key: string | Buffer, value: string) =>
   createHmac("sha256", key).update(value).digest();
 
-export async function invokeCbfFunction(options: {
+export async function invokeFunctionV2(options: {
   envId: string;
   site?: string;
   functionName: string;
@@ -15,7 +15,7 @@ export async function invokeCbfFunction(options: {
 }) {
   const { envId, site, functionName, params, credential } = options;
   if (!/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/i.test(envId)) {
-    throw new Error(t("functions.cbfInvokeInvalidEnv"));
+    throw new Error(t("functions.functionV2InvokeInvalidEnv"));
   }
   const url = new URL(getGatewayBaseUrl(envId, site));
   url.pathname = `/v1/functions/${encodeURIComponent(functionName)}`;
@@ -45,7 +45,7 @@ export async function invokeCbfFunction(options: {
       (error.name === "TimeoutError" || error.name === "AbortError")
     ) {
       throw new Error(
-        t("functions.cbfInvokeTimeout", { functionName, seconds: 60 }),
+        t("functions.functionV2InvokeTimeout", { functionName, seconds: 60 }),
       );
     }
     throw error;
@@ -72,7 +72,7 @@ export async function invokeCbfFunction(options: {
     response.headers.get("x-cloudbase-request-id") ??
     functionRequestId;
   if (!response.ok) {
-    throw new Error(t("functions.cbfInvokeFailed", {
+    throw new Error(t("functions.functionV2InvokeFailed", {
       status: response.status,
       detail: String(data.message ?? data.msg ?? (text.slice(0, 500) || "-")),
       requestId: String(functionRequestId ?? requestId ?? "-"),

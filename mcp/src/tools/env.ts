@@ -1544,8 +1544,8 @@ async function enrichEnvInfoWithRuntimeMode(result: any, manager?: any) {
   const functionBackend = extractFunctionBackend(envInfo);
   const functionRuntimes = getFunctionRuntimeInfo(functionBackend);
   const functionsHint =
-    functionBackend === "cbf"
-      ? `This environment uses the CBF (CloudBase Function) backend. Only ${functionRuntimes.nodejs.join(", ")} is supported (default: ${functionRuntimes.defaultRuntime}). Do NOT pass older Node.js versions (e.g. Nodejs18.15/Nodejs20.19) or non-Node runtimes. Default memorySize is ${functionRuntimes.defaultMemorySize ?? 1024} (0.5 vCPU / 1 GB, 0.5 CU); supported tiers are 1024, 2048 (1 vCPU / 2 GB, 1 CU), and 3072 (2 vCPU / 4 GB, 2 CU — submit 3072 for 4 GB).`
+    functionBackend === "function_v2"
+      ? `This environment uses the function_v2 backend (raw EnvInfo.Functions[0].Backend may appear as "cbf"; treat it as function_v2). Only ${functionRuntimes.nodejs.join(", ")} is supported (default: ${functionRuntimes.defaultRuntime}). Do NOT pass older Node.js versions (e.g. Nodejs18.15/Nodejs20.19) or non-Node runtimes. Default memorySize is ${functionRuntimes.defaultMemorySize ?? 1024} (0.5 vCPU / 1 GB, 0.5 CU); supported tiers are 1024, 2048 (1 vCPU / 2 GB, 1 CU), and 3072 (2 vCPU / 4 GB, 2 CU — submit 3072 for 4 GB).`
       : `This environment uses the SCF function backend. Supported Node.js runtimes: ${functionRuntimes.nodejs.join(", ")} (see EnvInfo.FunctionRuntimes for the full multi-language list).`;
 
   const hintsWithPgdoc = pgdocTakenOver

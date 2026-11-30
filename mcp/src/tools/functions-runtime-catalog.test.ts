@@ -1,9 +1,9 @@
 import { describe, expect, it } from "vitest";
 import {
   ALL_SUPPORTED_RUNTIMES,
-  CBF_ALL_SUPPORTED_RUNTIMES,
-  CBF_DEFAULT_RUNTIME,
-  CBF_SUPPORTED_NODEJS_RUNTIMES,
+  FUNCTION_V2_ALL_SUPPORTED_RUNTIMES,
+  FUNCTION_V2_DEFAULT_RUNTIME,
+  FUNCTION_V2_SUPPORTED_NODEJS_RUNTIMES,
   SUPPORTED_NODEJS_RUNTIMES,
 } from "./functions.js";
 import { functions as functionsDict } from "../i18n/locales/modules/functions.js";
@@ -20,8 +20,8 @@ describe("runtime catalog", () => {
       for (const runtime of ALL_SUPPORTED_RUNTIMES) {
         expect(text, `${locale} 文案缺少运行时 ${runtime}`).toContain(runtime);
       }
-      for (const runtime of CBF_ALL_SUPPORTED_RUNTIMES) {
-        expect(text, `${locale} 文案缺少 CBF 运行时 ${runtime}`).toContain(runtime);
+      for (const runtime of FUNCTION_V2_ALL_SUPPORTED_RUNTIMES) {
+        expect(text, `${locale} 文案缺少 function_v2 运行时 ${runtime}`).toContain(runtime);
       }
     });
   }
@@ -38,10 +38,10 @@ describe("runtime catalog", () => {
     }
   });
 
-  it("CBF 运行时白名单收敛为 Nodejs24.11 且包含在 SCF Node.js 列表内", () => {
-    expect(CBF_DEFAULT_RUNTIME).toBe("Nodejs24.11");
-    expect(CBF_SUPPORTED_NODEJS_RUNTIMES).toEqual(["Nodejs24.11"]);
-    expect(CBF_ALL_SUPPORTED_RUNTIMES).toEqual(["Nodejs24.11"]);
+  it("function_v2 运行时白名单收敛为 Nodejs24.11 且包含在 SCF Node.js 列表内", () => {
+    expect(FUNCTION_V2_DEFAULT_RUNTIME).toBe("Nodejs24.11");
+    expect(FUNCTION_V2_SUPPORTED_NODEJS_RUNTIMES).toEqual(["Nodejs24.11"]);
+    expect(FUNCTION_V2_ALL_SUPPORTED_RUNTIMES).toEqual(["Nodejs24.11"]);
     expect(SUPPORTED_NODEJS_RUNTIMES).toContain("Nodejs24.11");
   });
 });

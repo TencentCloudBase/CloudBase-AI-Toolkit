@@ -3,14 +3,14 @@ import {
   analyzeFunctionAvailability,
   buildCreateLayerNameWarning,
   buildFunctionOperationErrorMessage,
-  CBF_DEFAULT_MEMORY_SIZE,
-  CBF_DEFAULT_RUNTIME,
-  CBF_INSTANCE_SPECS,
-  CBF_SUPPORTED_NODEJS_RUNTIMES,
   DEFAULT_RUNTIME,
   detectFunctionBackend,
   extractFunctionBackend,
   formatRuntimeList,
+  FUNCTION_V2_DEFAULT_MEMORY_SIZE,
+  FUNCTION_V2_DEFAULT_RUNTIME,
+  FUNCTION_V2_INSTANCE_SPECS,
+  FUNCTION_V2_SUPPORTED_NODEJS_RUNTIMES,
   getDefaultRuntimeForBackend,
   getFunctionRuntimeInfo,
   LAYER_SOFT_WARN,
@@ -162,14 +162,14 @@ describe("function invocation routing", () => {
     return { invoke, invokeFunction, getFunctionDetail, fetch };
   }
 
-  it("invokes a CBF Event function through the signed gateway and returns its request ID", async () => {
+  it("invokes a function_v2 Event function through the signed gateway and returns its request ID", async () => {
     const { invoke, invokeFunction, fetch } = setup("cbf");
     fetch.mockResolvedValue(new Response(JSON.stringify({ code: 0, result: { message: "Hello MCP!" } }), {
-      headers: { "x-cloudbase-request-id": "cbf-request" },
+      headers: { "x-cloudbase-request-id": "v2-request" },
     }));
     const result = JSON.parse((await invoke()).content[0].text);
     expect(result.data.invokeResult).toMatchObject({
-      FunctionRequestId: "cbf-request", InvokeResult: 0, RetMsg: '{"message":"Hello MCP!"}',
+      FunctionRequestId: "v2-request", InvokeResult: 0, RetMsg: '{"message":"Hello MCP!"}',
     });
     expect(fetch).toHaveBeenCalledTimes(1);
     const [url, request] = fetch.mock.calls[0];
@@ -184,20 +184,20 @@ describe("function invocation routing", () => {
     fetch.mockResolvedValue(
       new Response(JSON.stringify({ code: 200, data: { ok: true } }), {
         status: 200,
-        headers: { "x-cloudbase-request-id": "cbf-biz-200" },
+        headers: { "x-cloudbase-request-id": "v2-biz-200" },
       }),
     );
     const result = JSON.parse((await invoke()).content[0].text);
     expect(result.success).toBe(true);
     expect(result.data.invokeResult).toMatchObject({
-      FunctionRequestId: "cbf-biz-200",
+      FunctionRequestId: "v2-biz-200",
       InvokeResult: 0,
       RetMsg: '{"code":200,"data":{"ok":true}}',
     });
     expect(invokeFunction).not.toHaveBeenCalled();
   });
 
-  it("does not fall back to SCF when CBF rejects the invocation", async () => {
+  it("does not fall back to SCF when function_v2 gateway rejects the invocation", async () => {
     const { invoke, invokeFunction, fetch } = setup("cbf");
     fetch.mockResolvedValue(
       new Response(JSON.stringify({ code: 123, message: "gateway rejected" }), {
@@ -210,7 +210,7 @@ describe("function invocation routing", () => {
     expect(invokeFunction).not.toHaveBeenCalled();
   });
 
-  it("rejects HTTP functions on CBF invokeFunction with dedicated guidance", async () => {
+  it("rejects HTTP functions on function_v2 invokeFunction with dedicated guidance", async () => {
     const { invoke, invokeFunction, fetch } = setup("cbf", {
       functionDetail: { Type: "HTTP" },
     });
@@ -221,7 +221,7 @@ describe("function invocation routing", () => {
     expect(invokeFunction).not.toHaveBeenCalled();
   });
 
-  it("surfaces cbfInvokeCredentialMissing without COS wording when keys are missing", async () => {
+  it("surfaces functionV2InvokeCredentialMissing without COS wording when keys are missing", async () => {
     const { invoke, invokeFunction, fetch } = setup("cbf", {
       authConfig: { envId: "env-test" },
     });
@@ -233,7 +233,7 @@ describe("function invocation routing", () => {
     expect(invokeFunction).not.toHaveBeenCalled();
   });
 
-  it("rejects invalid envId before calling gateway on CBF", async () => {
+  it("rejects invalid envId before calling gateway on function_v2", async () => {
     const { invoke, fetch } = setup("cbf", {
       authConfig: { envId: "bad env!", secretId: "id", secretKey: "key" },
     });
@@ -242,7 +242,7 @@ describe("function invocation routing", () => {
     expect(fetch).not.toHaveBeenCalled();
   });
 
-  it("routes intl site CBF invocation to the intl gateway host", async () => {
+  it("routes intl site function_v2 invocation to the intl gateway host", async () => {
     const { invoke, fetch } = setup("cbf", {
       cloudBaseOptionsOverride: { site: "intl" },
     });
@@ -2347,30 +2347,31 @@ describe("queryFunctions logs via CLS", () => {
   });
 });
 
-describe("CBF vs SCF function backend detection and runtime lists", () => {
+describe("function_v2 vs SCF function backend detection and runtime lists", () => {
   let tools: ReturnType<typeof createMockServer>["tools"];
 
   beforeEach(() => {
     vi.clearAllMocks();
     mockIsCloudMode.mockReturnValue(false);
-    mockGetEnvId.mockResolvedValue("env-cbf");
+    mockGetEnvId.mockResolvedValue("env-v2");
     mockCreateFunction.mockResolvedValue({
-      RequestId: "req-cbf-create",
-      FunctionName: "cbfDemo",
+      RequestId: "req-v2-create",
+      FunctionName: "v2Demo",
     });
     ({ tools } = createMockServer());
   });
 
-  it("extractFunctionBackend strictly matches Backend === 'cbf' and falls back to 'scf'", () => {
-    expect(extractFunctionBackend({ Functions: [{ Backend: "cbf" }] })).toBe("cbf");
+  it("extractFunctionBackend maps Backend === 'cbf' or 'function_v2' to 'function_v2' and falls back to 'scf'", () => {
+    expect(extractFunctionBackend({ Functions: [{ Backend: "cbf" }] })).toBe("function_v2");
+    expect(extractFunctionBackend({ Functions: [{ Backend: "function_v2" }] })).toBe("function_v2");
     expect(
       extractFunctionBackend({ EnvInfo: { Functions: [{ Backend: "cbf" }] } }),
-    ).toBe("cbf");
+    ).toBe("function_v2");
     expect(
       extractFunctionBackend({
         EnvInfo: { EnvBaseInfo: { Functions: [{ Backend: "cbf" }] } },
       }),
-    ).toBe("cbf");
+    ).toBe("function_v2");
 
     expect(extractFunctionBackend({ Functions: [{ Backend: "scf" }] })).toBe("scf");
     // 严格小写匹配，与 CLI/manager-node 一致
@@ -2383,7 +2384,7 @@ describe("CBF vs SCF function backend detection and runtime lists", () => {
   });
 
   it("detectFunctionBackend prefers env.getEnvInfo, falls back to DescribeEnvInfo, and defaults to scf on error", async () => {
-    const cbfManager = {
+    const v2Manager = {
       env: {
         getEnvInfo: vi.fn().mockResolvedValue({
           EnvInfo: { Functions: [{ Backend: "cbf" }] },
@@ -2391,9 +2392,9 @@ describe("CBF vs SCF function backend detection and runtime lists", () => {
       },
       commonService: vi.fn(),
     };
-    await expect(detectFunctionBackend(cbfManager, "env-cbf")).resolves.toBe("cbf");
-    expect(cbfManager.env.getEnvInfo).toHaveBeenCalledTimes(1);
-    expect(cbfManager.commonService).not.toHaveBeenCalled();
+    await expect(detectFunctionBackend(v2Manager, "env-v2")).resolves.toBe("function_v2");
+    expect(v2Manager.env.getEnvInfo).toHaveBeenCalledTimes(1);
+    expect(v2Manager.commonService).not.toHaveBeenCalled();
 
     const fallbackManager = {
       env: {
@@ -2405,7 +2406,7 @@ describe("CBF vs SCF function backend detection and runtime lists", () => {
         }),
       })),
     };
-    await expect(detectFunctionBackend(fallbackManager, "env-cbf")).resolves.toBe("cbf");
+    await expect(detectFunctionBackend(fallbackManager, "env-v2")).resolves.toBe("function_v2");
     expect(fallbackManager.commonService).toHaveBeenCalledWith("tcb", "2018-06-08");
 
     const brokenManager = {
@@ -2416,17 +2417,17 @@ describe("CBF vs SCF function backend detection and runtime lists", () => {
         call: vi.fn().mockRejectedValue(new Error("capi error")),
       })),
     };
-    await expect(detectFunctionBackend(brokenManager, "env-cbf")).resolves.toBe("scf");
+    await expect(detectFunctionBackend(brokenManager, "env-v2")).resolves.toBe("scf");
   });
 
   it("returns backend-specific runtime catalogs and defaults", () => {
-    const cbfInfo = getFunctionRuntimeInfo("cbf");
-    expect(cbfInfo.backend).toBe("cbf");
-    expect(cbfInfo.defaultRuntime).toBe(CBF_DEFAULT_RUNTIME);
-    expect(cbfInfo.nodejs).toEqual(["Nodejs24.11"]);
-    expect(cbfInfo.all).toEqual(["Nodejs24.11"]);
-    expect(getDefaultRuntimeForBackend("cbf")).toBe("Nodejs24.11");
-    expect(formatRuntimeList("cbf")).toBe("  Nodejs: Nodejs24.11");
+    const v2Info = getFunctionRuntimeInfo("function_v2");
+    expect(v2Info.backend).toBe("function_v2");
+    expect(v2Info.defaultRuntime).toBe(FUNCTION_V2_DEFAULT_RUNTIME);
+    expect(v2Info.nodejs).toEqual(["Nodejs24.11"]);
+    expect(v2Info.all).toEqual(["Nodejs24.11"]);
+    expect(getDefaultRuntimeForBackend("function_v2")).toBe("Nodejs24.11");
+    expect(formatRuntimeList("function_v2")).toBe("  Nodejs: Nodejs24.11");
 
     const scfInfo = getFunctionRuntimeInfo("scf");
     expect(scfInfo.backend).toBe("scf");
@@ -2437,28 +2438,28 @@ describe("CBF vs SCF function backend detection and runtime lists", () => {
     expect(getDefaultRuntimeForBackend("scf")).toBe(DEFAULT_RUNTIME);
   });
 
-  it("resolveEventFunctionRuntime enforces CBF allowlist and defaults to Nodejs24.11 on CBF", () => {
-    expect(resolveEventFunctionRuntime(undefined, "cbf")).toBe("Nodejs24.11");
-    expect(resolveEventFunctionRuntime("Nodejs24.11", "cbf")).toBe("Nodejs24.11");
-    expect(resolveEventFunctionRuntime("Nodejs 24.11", "cbf")).toBe("Nodejs24.11");
+  it("resolveEventFunctionRuntime enforces function_v2 allowlist and defaults to Nodejs24.11", () => {
+    expect(resolveEventFunctionRuntime(undefined, "function_v2")).toBe("Nodejs24.11");
+    expect(resolveEventFunctionRuntime("Nodejs24.11", "function_v2")).toBe("Nodejs24.11");
+    expect(resolveEventFunctionRuntime("Nodejs 24.11", "function_v2")).toBe("Nodejs24.11");
 
-    expect(() => resolveEventFunctionRuntime("Nodejs18.15", "cbf")).toThrow(/CBF/);
-    expect(() => resolveEventFunctionRuntime("Nodejs18.15", "cbf")).toThrow(/Nodejs24\.11/);
-    expect(() => resolveEventFunctionRuntime("Nodejs20.19", "cbf")).toThrow(/CBF/);
-    expect(() => resolveEventFunctionRuntime("Python3.9", "cbf")).toThrow(/CBF/);
+    expect(() => resolveEventFunctionRuntime("Nodejs18.15", "function_v2")).toThrow(/function_v2/);
+    expect(() => resolveEventFunctionRuntime("Nodejs18.15", "function_v2")).toThrow(/Nodejs24\.11/);
+    expect(() => resolveEventFunctionRuntime("Nodejs20.19", "function_v2")).toThrow(/function_v2/);
+    expect(() => resolveEventFunctionRuntime("Python3.9", "function_v2")).toThrow(/function_v2/);
 
     // SCF supports Nodejs24.11 as well as legacy runtimes
     expect(resolveEventFunctionRuntime("Nodejs24.11", "scf")).toBe("Nodejs24.11");
     expect(resolveEventFunctionRuntime(undefined, "scf")).toBe(DEFAULT_RUNTIME);
   });
 
-  it("queryFunctions(action=getFunctionRuntimes) returns CBF-only Nodejs24.11 list on CBF env", async () => {
+  it("queryFunctions(action=getFunctionRuntimes) returns function_v2-only Nodejs24.11 list on function_v2 env", async () => {
     mockGetCloudBaseManager.mockResolvedValue({
       env: {
         getEnvInfo: vi.fn().mockResolvedValue({
           EnvInfo: {
-            EnvId: "env-cbf",
-            Functions: [{ Backend: "cbf", Namespace: "env-cbf" }],
+            EnvId: "env-v2",
+            Functions: [{ Backend: "cbf", Namespace: "env-v2" }],
           },
         }),
       },
@@ -2472,16 +2473,16 @@ describe("CBF vs SCF function backend detection and runtime lists", () => {
     expect(payload.success).toBe(true);
     expect(payload.data).toMatchObject({
       action: "getFunctionRuntimes",
-      backend: "cbf",
+      backend: "function_v2",
       defaultRuntime: "Nodejs24.11",
       recommendedRuntime: "Nodejs24.11",
-      nodejsRuntimes: [...CBF_SUPPORTED_NODEJS_RUNTIMES],
+      nodejsRuntimes: [...FUNCTION_V2_SUPPORTED_NODEJS_RUNTIMES],
       supportedRuntimes: { nodejs: ["Nodejs24.11"] },
       allSupportedRuntimes: ["Nodejs24.11"],
-      defaultMemorySize: CBF_DEFAULT_MEMORY_SIZE,
-      instanceSpecs: [...CBF_INSTANCE_SPECS],
+      defaultMemorySize: FUNCTION_V2_DEFAULT_MEMORY_SIZE,
+      instanceSpecs: [...FUNCTION_V2_INSTANCE_SPECS],
     });
-    expect(payload.message).toContain("CBF");
+    expect(payload.message).toContain("function_v2");
     expect(payload.message).toContain("Nodejs24.11");
   });
 
@@ -2510,7 +2511,7 @@ describe("CBF vs SCF function backend detection and runtime lists", () => {
     expect(payload.data.supportedRuntimes.python).toContain("Python3.9");
   });
 
-  it("createFunction defaults runtime to Nodejs24.11 on CBF env when omitted", async () => {
+  it("createFunction defaults runtime to Nodejs24.11 on function_v2 env when omitted", async () => {
     mockGetCloudBaseManager.mockResolvedValue({
       env: {
         getEnvInfo: vi.fn().mockResolvedValue({
@@ -2524,7 +2525,7 @@ describe("CBF vs SCF function backend detection and runtime lists", () => {
 
     const result = await tools.manageFunctions.handler({
       action: "createFunction",
-      func: { name: "cbfEventFn", type: "Event" },
+      func: { name: "v2EventFn", type: "Event" },
       functionRootPath: "/tmp/cloudfunctions",
     });
     const payload = JSON.parse(result.content[0].text);
@@ -2533,14 +2534,14 @@ describe("CBF vs SCF function backend detection and runtime lists", () => {
     expect(mockCreateFunction).toHaveBeenCalledWith(
       expect.objectContaining({
         func: expect.objectContaining({
-          name: "cbfEventFn",
+          name: "v2EventFn",
           runtime: "Nodejs24.11",
         }),
       }),
     );
   });
 
-  it("createFunction rejects unsupported Nodejs18.15 on CBF env for both Event and HTTP functions", async () => {
+  it("createFunction rejects unsupported Nodejs18.15 on function_v2 env for both Event and HTTP functions", async () => {
     mockGetCloudBaseManager.mockResolvedValue({
       env: {
         getEnvInfo: vi.fn().mockResolvedValue({
@@ -2555,13 +2556,13 @@ describe("CBF vs SCF function backend detection and runtime lists", () => {
     for (const type of ["Event", "HTTP"] as const) {
       const result = await tools.manageFunctions.handler({
         action: "createFunction",
-        func: { name: `cbfBad${type}`, type, runtime: "Nodejs18.15" },
+        func: { name: `v2Bad${type}`, type, runtime: "Nodejs18.15" },
         functionRootPath: "/tmp/cloudfunctions",
       });
       const payload = JSON.parse(result.content[0].text);
 
       expect(payload.success).toBe(false);
-      expect(payload.message).toContain("CBF");
+      expect(payload.message).toContain("function_v2");
       expect(payload.message).toContain("Nodejs24.11");
     }
     expect(mockCreateFunction).not.toHaveBeenCalled();
@@ -2598,22 +2599,22 @@ describe("CBF vs SCF function backend detection and runtime lists", () => {
     expect(mockCreateFunction.mock.calls[0][0].func.memorySize).toBeUndefined();
   });
 
-  it("resolveFunctionMemorySize enforces CBF 3 tiers and default 1024 while keeping SCF flexible", () => {
-    expect(resolveFunctionMemorySize(undefined, "cbf", { applyDefault: true })).toBe(1024);
-    expect(resolveFunctionMemorySize(undefined, "cbf", { applyDefault: false })).toBeUndefined();
-    expect(resolveFunctionMemorySize(1024, "cbf")).toBe(1024);
-    expect(resolveFunctionMemorySize(2048, "cbf")).toBe(2048);
-    expect(resolveFunctionMemorySize(3072, "cbf")).toBe(3072);
+  it("resolveFunctionMemorySize enforces function_v2 3 tiers and default 1024 while keeping SCF flexible", () => {
+    expect(resolveFunctionMemorySize(undefined, "function_v2", { applyDefault: true })).toBe(1024);
+    expect(resolveFunctionMemorySize(undefined, "function_v2", { applyDefault: false })).toBeUndefined();
+    expect(resolveFunctionMemorySize(1024, "function_v2")).toBe(1024);
+    expect(resolveFunctionMemorySize(2048, "function_v2")).toBe(2048);
+    expect(resolveFunctionMemorySize(3072, "function_v2")).toBe(3072);
 
-    expect(() => resolveFunctionMemorySize(256, "cbf")).toThrow(/CBF/);
-    expect(() => resolveFunctionMemorySize(4096, "cbf")).toThrow(/3072/);
+    expect(() => resolveFunctionMemorySize(256, "function_v2")).toThrow(/function_v2/);
+    expect(() => resolveFunctionMemorySize(4096, "function_v2")).toThrow(/3072/);
 
     expect(resolveFunctionMemorySize(undefined, "scf", { applyDefault: true })).toBeUndefined();
     expect(resolveFunctionMemorySize(512, "scf")).toBe(512);
     expect(() => resolveFunctionMemorySize(32, "scf")).toThrow(/64/);
   });
 
-  it("createFunction defaults memorySize to 1024 on CBF (local & code) and validates tiers", async () => {
+  it("createFunction defaults memorySize to 1024 on function_v2 (local & code) and validates tiers", async () => {
     const mockCall = vi.fn().mockResolvedValue({
       EnvList: [{ Storages: [{ Bucket: "envtest-bucket-1258", Region: "ap-guangzhou" }] }],
     });
@@ -2632,7 +2633,7 @@ describe("CBF vs SCF function backend detection and runtime lists", () => {
     // 1. Local path defaults memorySize to 1024
     await tools.manageFunctions.handler({
       action: "createFunction",
-      func: { name: "cbfDefaultMem", type: "Event" },
+      func: { name: "v2DefaultMem", type: "Event" },
       functionRootPath: "/tmp/cloudfunctions",
     });
     expect(mockCreateFunction.mock.calls[0][0].func.memorySize).toBe(1024);
@@ -2640,20 +2641,20 @@ describe("CBF vs SCF function backend detection and runtime lists", () => {
     // 2. COS two-phase code path defaults memorySize to 1024 and accepts explicit 3072
     const cosResult = await tools.manageFunctions.handler({
       action: "createFunction",
-      func: { name: "cbfCosMem", type: "Event", memorySize: 3072 },
+      func: { name: "v2CosMem", type: "Event", memorySize: 3072 },
       code: {
         cosBucketName: "envtest-bucket",
         cosBucketRegion: "ap-guangzhou",
-        cosObjectName: "fnzip-upload/1790000000-0123456789abcdef/cbfCosMem.zip",
+        cosObjectName: "fnzip-upload/1790000000-0123456789abcdef/v2CosMem.zip",
       },
     });
     expect(JSON.parse(cosResult.content[0].text).success).toBe(true);
     expect(mockCreateFunction.mock.calls[1][0].func.memorySize).toBe(3072);
 
-    // 3. Rejects 256 MB on CBF
+    // 3. Rejects 256 MB on function_v2
     const badResult = await tools.manageFunctions.handler({
       action: "createFunction",
-      func: { name: "cbfBadMem", type: "Event", memorySize: 256 },
+      func: { name: "v2BadMem", type: "Event", memorySize: 256 },
       functionRootPath: "/tmp/cloudfunctions",
     });
     const badPayload = JSON.parse(badResult.content[0].text);
@@ -2663,8 +2664,8 @@ describe("CBF vs SCF function backend detection and runtime lists", () => {
     expect(mockCreateFunction).toHaveBeenCalledTimes(2);
   });
 
-  it("updateFunctionConfig validates CBF memorySize tiers and preserves legacy memory when omitted", async () => {
-    const tcbRequest = vi.fn().mockResolvedValue({ RequestId: "req-cfg-cbf" });
+  it("updateFunctionConfig validates function_v2 memorySize tiers and preserves legacy memory when omitted", async () => {
+    const tcbRequest = vi.fn().mockResolvedValue({ RequestId: "req-cfg-v2" });
     mockGetCloudBaseManager.mockResolvedValue({
       env: {
         getEnvInfo: vi.fn().mockResolvedValue({
@@ -2685,7 +2686,7 @@ describe("CBF vs SCF function backend detection and runtime lists", () => {
     // Omitting memorySize must NOT rewrite legacy 256 MB
     const keepResult = await tools.manageFunctions.handler({
       action: "updateFunctionConfig",
-      functionName: "cbfLegacyFn",
+      functionName: "v2LegacyFn",
       timeout: 20,
     });
     expect(JSON.parse(keepResult.content[0].text).success).toBe(true);
@@ -2697,7 +2698,7 @@ describe("CBF vs SCF function backend detection and runtime lists", () => {
     // Explicit valid tier 2048 is forwarded
     const validResult = await tools.manageFunctions.handler({
       action: "updateFunctionConfig",
-      functionName: "cbfLegacyFn",
+      functionName: "v2LegacyFn",
       memorySize: 2048,
     });
     expect(JSON.parse(validResult.content[0].text).success).toBe(true);
@@ -2706,16 +2707,16 @@ describe("CBF vs SCF function backend detection and runtime lists", () => {
       expect.objectContaining({ MemorySize: 2048 }),
     );
 
-    // Explicit invalid tier 256 is rejected on CBF
+    // Explicit invalid tier 256 is rejected on function_v2
     const badResult = await tools.manageFunctions.handler({
       action: "updateFunctionConfig",
-      functionName: "cbfLegacyFn",
+      functionName: "v2LegacyFn",
       memorySize: 256,
     });
     expect(JSON.parse(badResult.content[0].text).success).toBe(false);
   });
 
-  it("getFunctionDetail attaches instanceSpec for CBF functions matching a tier", async () => {
+  it("getFunctionDetail attaches instanceSpec for function_v2 functions matching a tier", async () => {
     mockGetCloudBaseManager.mockResolvedValue({
       env: {
         getEnvInfo: vi.fn().mockResolvedValue({
@@ -2724,16 +2725,16 @@ describe("CBF vs SCF function backend detection and runtime lists", () => {
       },
       functions: {
         getFunctionDetail: vi.fn().mockResolvedValue({
-          FunctionName: "cbfSpecFn",
+          FunctionName: "v2SpecFn",
           MemorySize: 3072,
-          RequestId: "req-detail-cbf",
+          RequestId: "req-detail-v2",
         }),
       },
     });
 
     const result = await tools.queryFunctions.handler({
       action: "getFunctionDetail",
-      functionName: "cbfSpecFn",
+      functionName: "v2SpecFn",
     });
     const payload = JSON.parse(result.content[0].text);
     expect(payload.success).toBe(true);
