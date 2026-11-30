@@ -4498,7 +4498,7 @@
           },
           "serviceName": {
             "type": "string",
-            "description": "CloudBase 应用服务名，会体现在域名中：`<serviceName>-<envId>.webapps.tcloudbase.com`。deployApp 时复用现有 serviceName 会新增一个部署版本并触发重新部署，而不是删除重建。首次部署请用新名称。"
+            "description": "CloudBase 应用服务名，会体现在域名中：`<serviceName>-<envId>.webapps.tcloudbase.com`。deployApp 时复用现有 serviceName 会新增一个部署版本并触发重新部署，而不是删除重建。首次部署请用新名称，并且要能看出是哪个应用，例如 harvester、setan。不要用 app、web、game。省略路径时文件会进 /服务名，通用名会让不同应用写到同一处。"
           },
           "filePath": {
             "description": "要上传并部署的本地项目根目录绝对路径。本地模式下 deployApp 时必填；通常传源码所在目录（含 package.json 和源码），不是 dist 目录。构建产物目录请用 buildPath 指定。cloud mode 下无需传此参数，改用 cosTimestamp。",
@@ -4512,7 +4512,7 @@
             ]
           },
           "appPath": {
-            "description": "应用线上访问路径（hosting mount path），例如 /my-web-app。不是本地目录路径；CloudApp 已有独立子域名，省略时默认为 /（根路径）。",
+            "description": "静态托管桶内的目录，例如 /my-web-app。生成的独立子域名会把访问改写到这个目录。省略时使用服务名目录，服务名 harvester 对应 /harvester。",
             "type": "string"
           },
           "buildPath": {
