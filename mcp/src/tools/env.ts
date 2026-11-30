@@ -2469,6 +2469,9 @@ export function registerEnvTools(server: ExtendedMcpServer) {
       const clientId = normalizeOptionalToolString(rawArgs.clientId);
       const oauthCustom = normalizeOptionalToolBoolean(rawArgs.oauthCustom);
       const envId = rawArgs.envId;
+      // 只有调用方显式指定的环境才写进授权页 URL：启动配置/环境变量里的 envId
+      // 是凭证绑定，不代表用户这次想在授权页切到哪个环境。
+      const targetEnvId = normalizeEnvIdValue(envId);
       const confirm = rawArgs.confirm === "yes" ? "yes" : undefined;
       const reveal = normalizeOptionalToolBoolean(rawArgs.reveal) === true;
 
@@ -2743,7 +2746,11 @@ export function registerEnvTools(server: ExtendedMcpServer) {
               message: validationError,
               auth_config: authConfigSummary,
               next_step: buildAuthNextStep("start_auth", {
-                suggestedArgs: { action: "start_auth", authMode: "device" },
+                suggestedArgs: {
+                  action: "start_auth",
+                  authMode: "device",
+                  ...(targetEnvId ? { envId: targetEnvId } : {}),
+                },
               }),
             });
           }
@@ -2773,6 +2780,7 @@ export function registerEnvTools(server: ExtendedMcpServer) {
               const deviceSiteHints = {
                 region: toolRegion ?? region,
                 site: toolSite ?? server.cloudBaseOptions?.site,
+                envId: targetEnvId,
               };
               // Site hints select the OAuth endpoint only. toolbox writes one flat credential.
               auth
@@ -2806,7 +2814,11 @@ export function registerEnvTools(server: ExtendedMcpServer) {
                 code: "AUTH_REQUIRED",
                 message: t("env.auth.deviceInitFailed", { message }, outLang),
                 next_step: buildAuthNextStep("start_auth", {
-                  suggestedArgs: { action: "start_auth", authMode: "device" },
+                  suggestedArgs: {
+                    action: "start_auth",
+                    authMode: "device",
+                    ...(targetEnvId ? { envId: targetEnvId } : {}),
+                  },
                 }),
               });
             }
@@ -2817,7 +2829,11 @@ export function registerEnvTools(server: ExtendedMcpServer) {
                 code: "AUTH_REQUIRED",
                 message: t("env.auth.deviceCodeMissing", undefined, outLang),
                 next_step: buildAuthNextStep("start_auth", {
-                  suggestedArgs: { action: "start_auth", authMode: "device" },
+                  suggestedArgs: {
+                    action: "start_auth",
+                    authMode: "device",
+                    ...(targetEnvId ? { envId: targetEnvId } : {}),
+                  },
                 }),
               });
             }
@@ -2839,6 +2855,7 @@ export function registerEnvTools(server: ExtendedMcpServer) {
           const loginState = await ensureLogin({
             region: toolRegion ?? region,
             site: toolSite ?? server.cloudBaseOptions?.site,
+            envId: targetEnvId,
             authMode: effectiveMode,
             clientId: resolvedAuthOptions.clientId,
             oauthEndpoint: resolvedAuthOptions.oauthEndpoint,
