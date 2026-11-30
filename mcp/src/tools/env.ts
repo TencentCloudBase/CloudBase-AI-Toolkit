@@ -70,6 +70,10 @@ import type { EnvCreditsPayload, EnvMetricsPayload } from "../resources/env-cred
 import type { CreateEnvParams } from "@cloudbase/manager-node/types/interfaces/tcb.interface.js";
 import { isMcpUiEnabled, mcpUiMeta } from "../utils/mcp-ui.js";
 import { extractClientCapabilities } from "../utils/telemetry.js";
+import {
+  extractFunctionBackend,
+  getFunctionRuntimeInfo,
+} from "./function-runtimes.js";
 
 /**
  * Resources accepted by CreateEnv. Matches Cloud API / Manager SDK contract.
@@ -1471,6 +1475,13 @@ async function enrichEnvInfoWithRuntimeMode(result: any, manager?: any) {
 
   // Only taken-over environments need different guidance. Classic responses
   // keep their existing hints byte-for-byte.
+  const functionBackend = extractFunctionBackend(envInfo);
+  const functionRuntimes = getFunctionRuntimeInfo(functionBackend);
+  const functionsHint =
+    functionBackend === "cbf"
+      ? `This environment uses the CBF (CloudBase Function) backend. Only ${functionRuntimes.nodejs.join(", ")} is supported (default: ${functionRuntimes.defaultRuntime}). Do NOT pass older Node.js versions (e.g. Nodejs18.15/Nodejs20.19) or non-Node runtimes. Default memorySize is ${functionRuntimes.defaultMemorySize ?? 1024} (0.5 vCPU / 1 GB, 0.5 CU); supported tiers are 1024, 2048 (1 vCPU / 2 GB, 1 CU), and 3072 (2 vCPU / 4 GB, 2 CU — submit 3072 for 4 GB).`
+      : `This environment uses the SCF function backend. Supported Node.js runtimes: ${functionRuntimes.nodejs.join(", ")} (see EnvInfo.FunctionRuntimes for the full multi-language list).`;
+
   const hintsWithPgdoc = pgdocTakenOver
     ? {
         ...hints,
@@ -1480,8 +1491,12 @@ async function enrichEnvInfoWithRuntimeMode(result: any, manager?: any) {
           "pgdoc is active: CUSTOM collection security rules do not take effect. Use the four basic permissions (owner checks via `_openid`) or move validation into a cloud function. `managePermissions(resourceType=\"noSqlDatabase\", securityRule=...)` will not govern pgdoc collections. Direct SQL reads on PG are governed by GRANT / RLS instead.",
         CoexistingNoSQL:
           "RuntimeBackends lists provisioned resources only — it does not say whether the document API has been taken over. Here pgdoc has taken over; a Databases[] entry equal to a taken-over PG instance is its projection, not a flexdb tenant. Any remaining flexdb tenant still holds the original data and must be migrated explicitly.",
+        Functions: functionsHint,
       }
-    : hints;
+    : {
+        ...hints,
+        Functions: functionsHint,
+      };
 
   return {
     ...result,
@@ -1494,6 +1509,8 @@ async function enrichEnvInfoWithRuntimeMode(result: any, manager?: any) {
         mysql: hasMysql,
       },
       RuntimeModeHints: hintsWithPgdoc,
+      FunctionBackend: functionBackend,
+      FunctionRuntimes: functionRuntimes,
     },
   };
 }
@@ -1507,6 +1524,8 @@ const ENV_INFO_OWNED_KEYS = new Set([
   "RuntimeMode",
   "RuntimeBackends",
   "RuntimeModeHints",
+  "FunctionBackend",
+  "FunctionRuntimes",
   "staticDomainRouteEnabled",
   "accessUrlReachable",
   "routeDisabled",
