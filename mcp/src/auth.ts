@@ -10,7 +10,7 @@ import {
   resolveCredential,
 } from "@cloudbase/toolbox";
 import { debug } from "./utils/logger.js";
-import { sanitizeCredentialEnvId } from "./utils/env-id.js";
+import { normalizeEnvIdValue, sanitizeCredentialEnvId } from "./utils/env-id.js";
 import { requireProjectRoot } from "./utils/project-config.js";
 import {
   resolveApiKeyExchangeRegion,
@@ -44,6 +44,8 @@ export interface EnsureLoginOptions extends AuthOptions {
   ignoreEnvVars?: boolean;
   region?: string;
   site?: string;
+  /** 本次登录希望授权页预选的环境；只写进授权页 URL，不改变登录凭证范围 */
+  envId?: string;
   serverAuthOptions?: AuthOptions;
   onDeviceCode?: (info: DeviceFlowAuthInfo) => void;
 }
@@ -409,6 +411,58 @@ export function appendAllowNoEnvParam(url: string): string {
 }
 
 /**
+ * 让授权页预选调用方指定的环境。
+ *
+ * 授权页（dev-platform）在顶层 `location.search` 读 `envId` 作为初始环境，
+ * `user_code` / `flow` / `allowNoEnv` 等则挂在 hash 路由 query 里。因此这里只写
+ * **顶层** query，不能塞进 hash——否则页面仍按账号第一个环境初始化，用户得手动切。
+ *
+ * 与 allowNoEnv 一样只对官方授权页生效；web 流程的 `_redirect_uri` 里包着真正的
+ * 授权页，需要同时改写内外两层。已有 envId（页面/CLI 自己指定）不覆盖。
+ */
+export function appendEnvIdParam(url: string, envId?: string): string {
+  const normalized = normalizeEnvIdValue(envId);
+  if (!normalized) {
+    return url;
+  }
+
+  const authHosts = new Set([
+    SITE_REGION_MAP.domestic.authHost,
+    SITE_REGION_MAP.intl.authHost,
+  ]);
+  const upsert = (raw: string): string => {
+    let parsed: URL;
+    try {
+      parsed = new URL(raw);
+    } catch {
+      return raw;
+    }
+    if (!authHosts.has(parsed.hostname) || parsed.searchParams.has("envId")) {
+      return raw;
+    }
+    parsed.searchParams.set("envId", normalized);
+    return parsed.toString();
+  };
+
+  const updated = upsert(url);
+  try {
+    const redirect = new URL(updated).searchParams.get("_redirect_uri");
+    if (!redirect) {
+      return updated;
+    }
+    const updatedRedirect = upsert(redirect);
+    if (updatedRedirect === redirect) {
+      return updated;
+    }
+    const outer = new URL(updated);
+    outer.searchParams.set("_redirect_uri", updatedRedirect);
+    return outer.toString();
+  } catch {
+    return updated;
+  }
+}
+
+/**
  * 构造 device flow 的 loginByWebAuth 基础参数（onDeviceCode 由调用方按需注入）。
  *
  * 所有 device 登录路径（ensureLogin 与 auth 工具 start_auth 的 device 分支）必须
@@ -418,7 +472,7 @@ export function appendAllowNoEnvParam(url: string): string {
  */
 export function buildDeviceLoginOptions(
   resolvedAuthOptions: ResolvedAuthOptions,
-  siteHints: { region?: string; site?: string } = {},
+  siteHints: { region?: string; site?: string; envId?: string } = {},
 ): Record<string, unknown> {
   const resolvedSite = resolveDeviceLoginSite(siteHints);
   const loginOptions: Record<string, unknown> = { flow: "device" };
@@ -448,7 +502,7 @@ export function buildDeviceLoginOptions(
               SITE_REGION_MAP.intl.authHost,
             )
         : url;
-    return appendAllowNoEnvParam(siteUrl);
+    return appendEnvIdParam(appendAllowNoEnvParam(siteUrl), siteHints.envId);
   };
   if (resolvedAuthOptions.oauthCustom) {
     loginOptions.custom = true;
@@ -913,7 +967,10 @@ export async function ensureLogin(options?: EnsureLoginOptions) {
       loginOptions.getAuthUrl =
         options?.fromCloudBaseLoginPage && resolvedSite === "domestic"
           ? (url: string) => {
-            const urlWithParam = appendAllowNoEnvParam(url);
+            const urlWithParam = appendEnvIdParam(
+              appendAllowNoEnvParam(url),
+              options?.envId,
+            );
             return `https://${SITE_REGION_MAP.domestic.authHost}/login?_redirect_uri=${encodeURIComponent(urlWithParam)}`;
           }
           : (url: string) => {
@@ -927,7 +984,7 @@ export async function ensureLogin(options?: EnsureLoginOptions) {
                 finalUrl = url.replace("cloud.tencent.com", "tencentcloud.com");
               }
             }
-            return appendAllowNoEnvParam(finalUrl);
+            return appendEnvIdParam(appendAllowNoEnvParam(finalUrl), options?.envId);
           };
     } else {
       // device 模式：与 auth 工具 start_auth device 分支共享 intl 端点覆写与授权页改写
@@ -936,6 +993,7 @@ export async function ensureLogin(options?: EnsureLoginOptions) {
         buildDeviceLoginOptions(resolvedAuthOptions, {
           region: options?.region,
           site: options?.site,
+          envId: options?.envId,
         }),
       );
       if (options?.onDeviceCode) {

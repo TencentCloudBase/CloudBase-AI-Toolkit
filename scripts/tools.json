@@ -51,7 +51,7 @@
           },
           "envId": {
             "type": "string",
-            "description": "环境ID(CloudBase 环境唯一标识)，绑定后工具将操作该环境。action=set_env 时必填"
+            "description": "环境ID(CloudBase 环境唯一标识)，绑定后工具将操作该环境。action=set_env 时必填；action=start_auth 时可选，授权页会预选该环境"
           },
           "region": {
             "type": "string",
