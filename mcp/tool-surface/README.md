@@ -12,6 +12,8 @@ Snapshots of what every MCP client receives from `tools/list`, checked by
 | `budget.json` | `tools/list` bytes and description characters per language (+3% tolerance) | `npm run update:tool-surface` |
 | `constraints.json` | constraint sentences (must / do not / use X instead / confirm ...) that must stay verbatim in tool descriptions | `UPDATE_TOOL_SURFACE_CONSTRAINTS=1` (rare; the diff shows every sentence that changed) |
 
+说明写什么见 [description.md](description.md)。下面的检查只看形状。
+
 Lint categories:
 
 - **A** description lists fixed values but the field has no `enum`
