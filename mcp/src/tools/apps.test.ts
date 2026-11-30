@@ -242,12 +242,12 @@ describe("app tools", () => {
     );
   });
 
-  it.each(["/", ".", "./"])("manageApps(action=deployApp) treats %s as an omitted path", async (appPath) => {
+  it("manageApps(action=deployApp) keeps an explicit root path", async () => {
     await tools.manageApps.handler({
       action: "deployApp",
       serviceName: "demo-app",
       filePath: "/tmp/demo-app",
-      appPath,
+      appPath: "/",
       framework: "static",
       installCmd: "",
       buildCmd: "",
@@ -256,7 +256,10 @@ describe("app tools", () => {
     expect(mockCreateApp).toHaveBeenLastCalledWith(
       expect.objectContaining({
         staticConfig: expect.objectContaining({
-          appPath: "/demo-app",
+          appPath: "/",
+          staticCmd: expect.objectContaining({
+            deployCmd: "tcb hosting deploy . /",
+          }),
         }),
       }),
     );

@@ -3982,7 +3982,7 @@ action=deployApp 上传源码 ZIP 并触发远端构建部署管道：
     {
       name: "appPath",
       type: "string",
-      description: `应用线上访问路径，例如 /my-web-app。不是本地目录。省略时默认 /服务名，与 tcb app deploy 相同。写成 /、. 或 ./ 也按未填写处理，避免多个应用的首页互相覆盖。`,
+      description: `应用线上访问路径，例如 /my-web-app。不是本地目录。省略时默认放到服务名目录，例如服务名 harvester 对应 /harvester。传入的路径原样使用。`,
     },
     {
       name: "buildPath",

@@ -94,7 +94,7 @@ export const apps = defineModule(
     "schema.manageServiceName": "CloudBase 应用服务名，会体现在域名中：`<serviceName>-<envId>.webapps.tcloudbase.com`。deployApp 时复用现有 serviceName 会新增一个部署版本并触发重新部署，而不是删除重建。首次部署请用新名称，并且要能看出是哪个应用，例如 harvester、setan。不要用 app、web、game。省略路径时文件会进 /服务名，通用名会让不同应用写到同一处。",
     "schema.filePath": "要上传并部署的本地项目根目录绝对路径。本地模式下 deployApp 时必填；通常传源码所在目录（含 package.json 和源码），不是 dist 目录。构建产物目录请用 buildPath 指定。cloud mode 下无需传此参数，改用 cosTimestamp。",
     "schema.cosTimestamp": "COS 时间戳（getUploadUrl 返回的 unixTimestamp，字符串或数字均可）。传入则直接用已上传的代码创建应用，跳过本地打包上传；需先 getUploadUrl 拿预签名 URL 并 PUT ZIP。cloud mode 必填。与 filePath 严格二选一，同时提供或都不提供都会报错。",
-    "schema.appPath": "应用线上访问路径，例如 /my-web-app。不是本地目录。省略时默认 /服务名，与 tcb app deploy 相同。写成 /、. 或 ./ 也按未填写处理，避免多个应用的首页互相覆盖。",
+    "schema.appPath": "应用线上访问路径，例如 /my-web-app。不是本地目录。省略时默认放到服务名目录，例如服务名 harvester 对应 /harvester。传入的路径原样使用。",
     "schema.buildPath": "构建产物目录，相对于 filePath，例如 dist 或 build。\n" +
       "⚠️ 传此值后远端构建系统会 cd 到此目录再执行 tcb hosting deploy，因此 deployCmd 会自动使用 .（当前目录）而非目录名，避免路径重复（如 dist/dist 错误）。\n" +
       "纯静态 HTML 如果在项目根目录可省略，但注意 deployCmd 默认用 dist。",
@@ -201,7 +201,7 @@ export const apps = defineModule(
     "schema.manageServiceName": "CloudBase app service name, included in the domain as `<serviceName>-<envId>.webapps.tcloudbase.com`. Reusing an existing serviceName with deployApp creates a new deployment version and triggers redeployment instead of deleting and recreating the app. Use a new name for the first deployment, and make it identify the app, for example harvester or setan. Do not use app, web, or game. When the path is omitted, files go to /serviceName, so a generic name puts different apps in the same place.",
     "schema.filePath": "Absolute path to the local project root to upload and deploy. Required for deployApp in local mode. Usually this is the source directory containing package.json and source files, not the dist directory; specify the output directory with buildPath. Omit this in cloud mode and use cosTimestamp instead.",
     "schema.cosTimestamp": "COS timestamp returned as unixTimestamp by getUploadUrl; accepts a string or number. When provided, creates the app from previously uploaded code and skips local packaging and upload. Obtain a pre-signed URL with getUploadUrl and PUT the ZIP first. Required in cloud mode. Exactly one of filePath and cosTimestamp must be provided.",
-    "schema.appPath": "Online path for the app, for example /my-web-app. Not a local directory. When omitted, the default is /<serviceName>, matching tcb app deploy. /, . and ./ are treated as omitted, so one app does not replace another app's home page.",
+    "schema.appPath": "Online path for the app, for example /my-web-app. Not a local directory. When omitted, files go to the service-name directory, for example service name harvester uses /harvester. A path that is passed in is used as given.",
     "schema.buildPath": "Build output directory relative to filePath, such as dist or build.\n" +
       "⚠️ When set, the remote build system changes to this directory before running tcb hosting deploy, so deployCmd automatically uses . (the current directory) instead of the directory name to avoid duplicated paths such as dist/dist.\n" +
       "It can be omitted for static HTML in the project root, but note that deployCmd defaults to dist.",

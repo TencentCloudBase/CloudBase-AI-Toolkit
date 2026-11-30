@@ -17,12 +17,8 @@ const MANAGE_APP_ACTIONS = ["deployApp", "getUploadUrl", "deleteApp", "deleteApp
 const APP_FRAMEWORKS = ["vue", "react", "next", "nuxt", "vite", "angular", "static"] as const;
 
 function resolveAppDeployPath(appPath: string | undefined, serviceName: string): string {
-  const trimmed = (appPath ?? "").trim();
-  const collapsed = trimmed
-    .split("/")
-    .filter((segment) => segment !== "" && segment !== ".")
-    .join("/");
-  return collapsed ? `/${collapsed}` : `/${serviceName}`;
+  const value = appPath?.trim() ?? "";
+  return value || `/${serviceName}`;
 }
 
 type QueryAppAction = (typeof QUERY_APP_ACTIONS)[number];
@@ -600,8 +596,7 @@ export function registerAppTools(server: ExtendedMcpServer) {
           // 构建命令智能默认值
           const resolvedInstallCmd = installCmd ?? "npm install";
           const resolvedBuildCmd = buildCmd ?? "npm run build";
-          // 没写路径，或写成 /、.、./ 时，和 tcb app deploy 一样落到 /服务名。
-          // 多个应用都传到 / 时，后一次发布的首页会盖掉先一次的。
+          // 没写路径时，文件放到 /服务名。传入的路径原样使用，包括 /。
           const resolvedDeployPath = resolveAppDeployPath(appPath, serviceName);
           const resolvedBuildPath = buildPath || "";
           // ⚠️ 远端构建系统在有 buildPath 时 cd 到此目录再执行 tcb hosting deploy
