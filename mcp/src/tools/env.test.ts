@@ -700,6 +700,35 @@ describe("env tools - auth", () => {
     });
   });
 
+  it("auth(action=start_auth, envId=...) should make toolbox rewrite the auth URL with that env", async () => {
+    mockSupervisorLoginByWebAuth.mockImplementation(
+      async ({ onDeviceCode }: { onDeviceCode: (info: any) => void }) => {
+        onDeviceCode({
+          user_code: "WDJB-MJHT",
+          verification_uri: "https://example.com/device",
+          device_code: "device-code",
+          expires_in: 600,
+        });
+        return new Promise(() => {});
+      },
+    );
+
+    await tools.auth.handler({
+      action: "start_auth",
+      authMode: "device",
+      envId: "ethan01-d6gve6s8d57a1e48",
+    });
+
+    const callArgs = mockSupervisorLoginByWebAuth.mock.calls.at(-1)![0];
+    expect(
+      callArgs.getAuthUrl(
+        "https://tcb.cloud.tencent.com/dev#/cli-auth?user_code=WDJB-MJHT&from=cli&flow=device",
+      ),
+    ).toBe(
+      "https://tcb.cloud.tencent.com/dev?envId=ethan01-d6gve6s8d57a1e48#/cli-auth?user_code=WDJB-MJHT&from=cli&flow=device&allowNoEnv=true",
+    );
+  });
+
   it("auth(action=start_auth) should reject oauthCustom without endpoint", async () => {
     const result = await tools.auth.handler({
       action: "start_auth",
