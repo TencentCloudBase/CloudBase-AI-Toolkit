@@ -596,7 +596,7 @@ export function registerAppTools(server: ExtendedMcpServer) {
           // 构建命令智能默认值
           const resolvedInstallCmd = installCmd ?? "npm install";
           const resolvedBuildCmd = buildCmd ?? "npm run build";
-          // 没写路径时，文件放到 /服务名。传入的路径原样使用，包括 /。
+          // 没写路径时，静态托管桶内的目录是 /服务名。传入的路径原样使用。
           const resolvedDeployPath = resolveAppDeployPath(appPath, serviceName);
           const resolvedBuildPath = buildPath || "";
           // ⚠️ 远端构建系统在有 buildPath 时 cd 到此目录再执行 tcb hosting deploy

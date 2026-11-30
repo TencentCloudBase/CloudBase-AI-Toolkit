@@ -4499,7 +4499,7 @@
             ]
           },
           "appPath": {
-            "description": "应用线上访问路径，例如 /my-web-app。不是本地目录。省略时默认放到服务名目录，例如服务名 harvester 对应 /harvester。传入的路径原样使用。",
+            "description": "静态托管桶内的目录，例如 /my-web-app。生成的独立子域名会把访问改写到这个目录。省略时使用服务名目录，服务名 harvester 对应 /harvester。",
             "type": "string"
           },
           "buildPath": {
