@@ -9,6 +9,7 @@ import {
   getAuthConfigValidationError,
   getAuthProgressState,
   getCloudBaseApiKeyFromEnv,
+  getCredentialBinding,
   getCredentialSource,
   isEnvCredentialRemovableByLogout,
   logout,
@@ -20,6 +21,7 @@ import {
   type AuthOptions,
   type DeviceFlowAuthInfo,
 } from "../auth.js";
+import { isCredentialExpiredError, isCredentialScopeLimitedError } from "../utils/error-guidance.js";
 import {
   envManager,
   getCachedEnvId,
@@ -70,6 +72,10 @@ import type { EnvCreditsPayload, EnvMetricsPayload } from "../resources/env-cred
 import type { CreateEnvParams } from "@cloudbase/manager-node/types/interfaces/tcb.interface.js";
 import { isMcpUiEnabled, mcpUiMeta } from "../utils/mcp-ui.js";
 import { extractClientCapabilities } from "../utils/telemetry.js";
+import {
+  extractFunctionBackend,
+  getFunctionRuntimeInfo,
+} from "./function-runtimes.js";
 
 /**
  * Resources accepted by CreateEnv. Matches Cloud API / Manager SDK contract.
@@ -786,13 +792,22 @@ async function fetchAccountEnvCandidates(
   }
 }
 
-type CredentialScope = "single_env" | "account";
+export type CredentialScope = "single_env" | "account";
 
+/**
+ * 是否环境级凭据。以 `auth.ts` 解析出的凭据文件事实为准：
+ * `authSource: "api_key"` 的凭据（全局槽或项目级文件）即使进程里没有
+ * CLOUDBASE_API_KEY，也照样是环境级。进程环境变量是老路径，保留兼容。
+ * `loginState.envId` 不参与判定——账号级登录态也带这个字段，它只是
+ * 「上次绑定的环境」，不是权限边界。
+ */
 function isApiKeyCredentialMode(): boolean {
+  const binding = getCredentialBinding();
+  if (binding.scope === "env") return true;
   return Boolean(getCloudBaseApiKeyFromEnv() && process.env.CLOUDBASE_ENV_ID);
 }
 
-function getCredentialScope(cloudBaseOptions?: {
+export function getCredentialScope(cloudBaseOptions?: {
   credentialScope?: string;
 }): CredentialScope {
   // 只认宿主的显式声明 credentialScope: 'env'（如 tcb-bff hosted OAuth 签发的
@@ -810,9 +825,21 @@ function buildCredentialBoundaryPayload(
   },
   lang?: Lang,
 ) {
+  const binding = getCredentialBinding();
   const credentialScope = getCredentialScope(cloudBaseOptions);
   const currentRegion = resolveSiteAndRegion(cloudBaseOptions ?? {}).region;
-  const pinnedEnvId = process.env.CLOUDBASE_ENV_ID || cloudBaseOptions?.envId || null;
+  // 凭据实际绑定的环境：回执里要能自证「Key 和 envId 是否配套」。
+  // 账号级登录态没有这个概念，恒为 null；手设 CLOUDBASE_ENV_ID 只说明
+  // 想查哪个环境，不代表凭据属于它。
+  const credentialEnvId =
+    credentialScope === "single_env"
+      ? process.env.CLOUDBASE_ENV_ID || binding.envId || null
+      : null;
+  const pinnedEnvId =
+    process.env.CLOUDBASE_ENV_ID ||
+    cloudBaseOptions?.envId ||
+    binding.envId ||
+    null;
   const scopeNote =
     credentialScope === "single_env"
       ? t(
@@ -830,6 +857,7 @@ function buildCredentialBoundaryPayload(
     // project=项目级 projects/<项目根>/auth.json 按工作目录自动采纳、
     // global=全局 auth.json 的账号级登录态。只回答「从哪来」，不改范围语义。
     credential_source: getCredentialSource(),
+    credential_env_id: credentialEnvId,
     current_region: currentRegion,
     scope_note: scopeNote,
   };
@@ -1007,6 +1035,49 @@ async function appendApiKeyCamWarningIfNeeded(
   }
 }
 
+/**
+ * 目标环境是否被 CAM 明确拒绝。只在「凭据看起来是 API Key 换出来的」时探测：
+ * 账号级 device 登录态带 refreshToken、不带 apiKey，即使也带 loginState.envId
+ * 也不该为每次 set_env 多发一次 DescribeEnvInfo。
+ * binding.scope === "env" 的路径已在护栏处拦下，这里兜的是凭据文件没写
+ * authSource、范围判定保守回落 account 的场景。
+ */
+async function probeTargetEnvCamDenial(
+  loginState: any,
+  targetEnvId: string,
+): Promise<boolean> {
+  const record = loginState as
+    | (Record<string, unknown> & {
+        authSource?: string;
+        apiKey?: string;
+        envId?: string;
+      })
+    | null;
+  const previousEnvId = record?.envId;
+  const looksLikeApiKey =
+    Boolean(record?.apiKey) || record?.authSource === "api_key";
+  if (
+    !looksLikeApiKey ||
+    typeof previousEnvId !== "string" ||
+    previousEnvId.length === 0 ||
+    previousEnvId === targetEnvId
+  ) {
+    return false;
+  }
+  try {
+    const probe = await probeApiKeyCamCapability({
+      ...loginState,
+      envId: targetEnvId,
+    });
+    return probe === "limited";
+  } catch (e) {
+    debug("probeTargetEnvCamDenial: probe threw", {
+      error: e instanceof Error ? e.message : String(e),
+    });
+    return false;
+  }
+}
+
 async function prepareAuthEnvironment(params: {
   server: ExtendedMcpServer;
   cloudBaseOptions: any;
@@ -1093,10 +1164,38 @@ async function prepareAuthEnvironment(params: {
   };
 }
 
+/**
+ * 账号级 DescribeEnvs 被 CAM 拒绝时，后端返回的是 `invalid token`
+ * （AuthFailure.UnauthorizedOperation / rspcode 100011），而不是一个明确的
+ * 「无权限」。判据只认这段文本，避免把其它鉴权/网络故障也当成可降级情况。
+ */
+function isAccountListPermissionRejection(error: unknown): boolean {
+  const message = error instanceof Error ? error.message : String(error ?? "");
+  return /invalid token/i.test(message);
+}
+
+/**
+ * list 降级时要查询的绑定环境。envManager 的缓存是「当前生效绑定」的单一
+ * 入口（项目级绑定与 CLOUDBASE_ENV_ID 在登录准备阶段都会写进去），因此优先
+ * 读它；环境变量与宿主注入的 envId 只作兜底。清洗规则与 auth 环境准备一致。
+ */
+function resolveBoundEnvIdForListFallback(
+  cloudBaseOptions?: { envId?: unknown } | null,
+): string | undefined {
+  return (
+    normalizeEnvIdValue(getCachedEnvId()) ||
+    normalizeEnvIdValue(process.env.CLOUDBASE_ENV_ID) ||
+    normalizeEnvIdValue(cloudBaseOptions?.envId) ||
+    undefined
+  );
+}
+
 function buildEnvQueryListResult(params: {
   result: any;
   cloudBaseOptions: any;
   hasEnvId: boolean;
+  /** DescribeEnvs 因权限被拒后降级到 DescribeEnvInfo，需要如实告知调用方。 */
+  degradedNote?: string;
   /**
    * region 是否真正透传到了按地域的 DescribeEnvs 查询。
    * 环境级凭证（托管授权 token / API Key）下 list 会 pin 到绑定 envId 改走
@@ -1169,7 +1268,7 @@ function buildEnvQueryListResult(params: {
   const regionIgnoredNote = regionIgnored
     ? `已忽略 region="${params.filters.region}"：当前为环境级凭证（单环境权限），查询固定落在绑定环境${boundEnvId ? ` ${boundEnvId}` : ""}，地域参数不参与查询。这是凭据权限边界，不代表该地域没有环境。`
     : undefined;
-  const scopeNotes = [currentEnvOnlyNote, regionIgnoredNote].filter(
+  const scopeNotes = [currentEnvOnlyNote, regionIgnoredNote, params.degradedNote].filter(
     (note): note is string => Boolean(note),
   );
 
@@ -1442,6 +1541,13 @@ async function enrichEnvInfoWithRuntimeMode(result: any, manager?: any) {
 
   // Only taken-over environments need different guidance. Classic responses
   // keep their existing hints byte-for-byte.
+  const functionBackend = extractFunctionBackend(envInfo);
+  const functionRuntimes = getFunctionRuntimeInfo(functionBackend);
+  const functionsHint =
+    functionBackend === "function_v2"
+      ? `This environment uses the function_v2 backend (raw EnvInfo.Functions[0].Backend may appear as "cbf"; treat it as function_v2). Only ${functionRuntimes.nodejs.join(", ")} is supported (default: ${functionRuntimes.defaultRuntime}). Do NOT pass older Node.js versions (e.g. Nodejs18.15/Nodejs20.19) or non-Node runtimes. Default memorySize is ${functionRuntimes.defaultMemorySize ?? 1024} (0.5 vCPU / 1 GB, 0.5 CU); supported tiers are 1024, 2048 (1 vCPU / 2 GB, 1 CU), and 3072 (2 vCPU / 4 GB, 2 CU — submit 3072 for 4 GB).`
+      : `This environment uses the SCF function backend. Supported Node.js runtimes: ${functionRuntimes.nodejs.join(", ")} (see EnvInfo.FunctionRuntimes for the full multi-language list).`;
+
   const hintsWithPgdoc = pgdocTakenOver
     ? {
         ...hints,
@@ -1451,8 +1557,12 @@ async function enrichEnvInfoWithRuntimeMode(result: any, manager?: any) {
           "pgdoc is active: CUSTOM collection security rules do not take effect. Use the four basic permissions (owner checks via `_openid`) or move validation into a cloud function. `managePermissions(resourceType=\"noSqlDatabase\", securityRule=...)` will not govern pgdoc collections. Direct SQL reads on PG are governed by GRANT / RLS instead.",
         CoexistingNoSQL:
           "RuntimeBackends lists provisioned resources only — it does not say whether the document API has been taken over. Here pgdoc has taken over; a Databases[] entry equal to a taken-over PG instance is its projection, not a flexdb tenant. Any remaining flexdb tenant still holds the original data and must be migrated explicitly.",
+        Functions: functionsHint,
       }
-    : hints;
+    : {
+        ...hints,
+        Functions: functionsHint,
+      };
 
   return {
     ...result,
@@ -1469,6 +1579,8 @@ async function enrichEnvInfoWithRuntimeMode(result: any, manager?: any) {
             },
           }),
       RuntimeModeHints: hintsWithPgdoc,
+      FunctionBackend: functionBackend,
+      FunctionRuntimes: functionRuntimes,
     },
   };
 }
@@ -1662,8 +1774,17 @@ function buildEnvQueryErrorMessage(error: unknown, action: string): string {
   }
 
   if (hasAuthError) {
-    suggestions.push(t("env.queryError.authHeader"));
-    suggestions.push(t("env.queryError.authAdvice"));
+    // An expired temporary credential is not a lost login. Sending the caller
+    // back through authorization does not renew the STS token and hides the
+    // actual reason for the failure.
+    if (isCredentialExpiredError(error)) {
+      suggestions.push(t("credential.expired.env"));
+    } else if (isCredentialScopeLimitedError(error)) {
+      suggestions.push(t("credential.scopeLimited.env"));
+    } else {
+      suggestions.push(t("env.queryError.authHeader"));
+      suggestions.push(t("env.queryError.authAdvice"));
+    }
   }
 
   if (hasPermissionError) {
@@ -2274,6 +2395,9 @@ export function registerEnvTools(server: ExtendedMcpServer) {
       const clientId = normalizeOptionalToolString(rawArgs.clientId);
       const oauthCustom = normalizeOptionalToolBoolean(rawArgs.oauthCustom);
       const envId = rawArgs.envId;
+      // 只有调用方显式指定的环境才写进授权页 URL：启动配置/环境变量里的 envId
+      // 是凭证绑定，不代表用户这次想在授权页切到哪个环境。
+      const targetEnvId = normalizeEnvIdValue(envId);
       const confirm = rawArgs.confirm === "yes" ? "yes" : undefined;
       const reveal = normalizeOptionalToolBoolean(rawArgs.reveal) === true;
 
@@ -2548,7 +2672,11 @@ export function registerEnvTools(server: ExtendedMcpServer) {
               message: validationError,
               auth_config: authConfigSummary,
               next_step: buildAuthNextStep("start_auth", {
-                suggestedArgs: { action: "start_auth", authMode: "device" },
+                suggestedArgs: {
+                  action: "start_auth",
+                  authMode: "device",
+                  ...(targetEnvId ? { envId: targetEnvId } : {}),
+                },
               }),
             });
           }
@@ -2578,6 +2706,7 @@ export function registerEnvTools(server: ExtendedMcpServer) {
               const deviceSiteHints = {
                 region: toolRegion ?? region,
                 site: toolSite ?? server.cloudBaseOptions?.site,
+                envId: targetEnvId,
               };
               // Site hints select the OAuth endpoint only. toolbox writes one flat credential.
               auth
@@ -2611,7 +2740,11 @@ export function registerEnvTools(server: ExtendedMcpServer) {
                 code: "AUTH_REQUIRED",
                 message: t("env.auth.deviceInitFailed", { message }, outLang),
                 next_step: buildAuthNextStep("start_auth", {
-                  suggestedArgs: { action: "start_auth", authMode: "device" },
+                  suggestedArgs: {
+                    action: "start_auth",
+                    authMode: "device",
+                    ...(targetEnvId ? { envId: targetEnvId } : {}),
+                  },
                 }),
               });
             }
@@ -2622,7 +2755,11 @@ export function registerEnvTools(server: ExtendedMcpServer) {
                 code: "AUTH_REQUIRED",
                 message: t("env.auth.deviceCodeMissing", undefined, outLang),
                 next_step: buildAuthNextStep("start_auth", {
-                  suggestedArgs: { action: "start_auth", authMode: "device" },
+                  suggestedArgs: {
+                    action: "start_auth",
+                    authMode: "device",
+                    ...(targetEnvId ? { envId: targetEnvId } : {}),
+                  },
                 }),
               });
             }
@@ -2644,6 +2781,7 @@ export function registerEnvTools(server: ExtendedMcpServer) {
           const loginState = await ensureLogin({
             region: toolRegion ?? region,
             site: toolSite ?? server.cloudBaseOptions?.site,
+            envId: targetEnvId,
             authMode: effectiveMode,
             clientId: resolvedAuthOptions.clientId,
             oauthEndpoint: resolvedAuthOptions.oauthEndpoint,
@@ -2797,7 +2935,10 @@ export function registerEnvTools(server: ExtendedMcpServer) {
           }
 
           if (isApiKeyCredentialMode()) {
-            const pinnedEnvId = process.env.CLOUDBASE_ENV_ID;
+            // 全局槽 / 项目级 API Key 凭据没有进程环境变量，钉住的环境只能从
+            // 凭据文件里读；两者都在时以显式注入的进程变量为准。
+            const pinnedEnvId =
+              process.env.CLOUDBASE_ENV_ID || getCredentialBinding().envId;
             if (pinnedEnvId && envId !== pinnedEnvId) {
               return buildJsonToolResult({
                 ok: false,
@@ -2833,6 +2974,27 @@ export function registerEnvTools(server: ExtendedMcpServer) {
               envId,
               cloudBaseOptions,
               loginState,
+            });
+          }
+
+          // 绑定之前先探：CAM 明确拒绝就别把用户绑到一个用不了的环境上。
+          // 只有「凭据看起来是 API Key」且确实记着旧环境时才会发这次请求。
+          if (await probeTargetEnvCamDenial(loginState, envId)) {
+            return buildJsonToolResult({
+              ok: false,
+              code: "CREDENTIAL_SCOPE_LIMITED",
+              message: t("env.auth.credentialCamRejected", { envId }, outLang),
+              ...credentialBoundary,
+              current_env_id: envId,
+              next_step: {
+                tool: "auth",
+                action: "login_by_api_key",
+                reason: t(
+                  "env.auth.credentialCamRejectedAction",
+                  undefined,
+                  outLang,
+                ),
+              },
             });
           }
 
@@ -3052,6 +3214,8 @@ export function registerEnvTools(server: ExtendedMcpServer) {
         // pinned 分支实际查询的 envId（可能是 CLOUDBASE_ENV_ID，与
         // cloudBaseOptions.envId 不一致）。回执里「只保留当前环境」必须按它过滤。
         let pinnedEnvId: string | undefined;
+        // DescribeEnvs 权限被拒后降级到 DescribeEnvInfo 时写给调用方的说明。
+        let listDegradedNote: string | undefined;
 
         switch (action) {
           case "list":
@@ -3134,20 +3298,53 @@ export function registerEnvTools(server: ExtendedMcpServer) {
               }
             } catch (error) {
               debug("获取环境列表时出错，尝试降级到 listEnvs():", error instanceof Error ? error : new Error(String(error)));
-              // Fallback to original method on error
-              try {
-                const cloudbaseList = await getManagerForEnvQuery(undefined, false, region);
-                regionAppliedToQuery = Boolean(region);
-                result = await cloudbaseList.env.listEnvs();
-                logCloudBaseResult(server.logger, result);
-              } catch (fallbackError) {
-                const toolPayloadResult = toolPayloadErrorToResult(fallbackError);
-                if (toolPayloadResult) {
-                  return toolPayloadResult;
+              // 账号级 DescribeEnvs 被 CAM 拒绝时，listEnvs() 打的是同一个账号级
+              // 接口，重试必然再失败。改用环境级 DescribeEnvInfo 按绑定 envId 返回，
+              // 并在回执里写明降级原因。判据只认 invalid token，其它故障保持原兜底。
+              const boundEnvId = isAccountListPermissionRejection(error)
+                ? resolveBoundEnvIdForListFallback(cloudBaseOptions)
+                : undefined;
+              let degraded = false;
+              if (boundEnvId) {
+                try {
+                  const cloudbaseList = await getManagerForEnvQuery(undefined, false, region);
+                  const envInfo = await cloudbaseList.env.describeEnvInfo({ EnvId: boundEnvId });
+                  logCloudBaseResult(server.logger, envInfo);
+                  const baseInfo = envInfo?.EnvInfo?.EnvBaseInfo;
+                  result = {
+                    EnvList: [
+                      baseInfo ??
+                        (envInfo?.EnvInfo
+                          ? { EnvId: boundEnvId, ...envInfo.EnvInfo }
+                          : { EnvId: boundEnvId }),
+                    ],
+                  };
+                  pinnedEnvId = boundEnvId;
+                  regionAppliedToQuery = false;
+                  listDegradedNote = t("env.list.accountListPermissionDegradedNote", {
+                    envId: boundEnvId,
+                  });
+                  degraded = true;
+                } catch (envInfoError) {
+                  debug("DescribeEnvs 权限不足后降级到 DescribeEnvInfo 也失败:", envInfoError instanceof Error ? envInfoError : new Error(String(envInfoError)));
                 }
-                debug("降级到 listEnvs() 也失败:", fallbackError instanceof Error ? fallbackError : new Error(String(fallbackError)));
-                const enhancedMessage = buildEnvQueryErrorMessage(fallbackError, "list");
-                return buildTextErrorResult(enhancedMessage);
+              }
+              if (!degraded) {
+                // Fallback to original method on error
+                try {
+                  const cloudbaseList = await getManagerForEnvQuery(undefined, false, region);
+                  regionAppliedToQuery = Boolean(region);
+                  result = await cloudbaseList.env.listEnvs();
+                  logCloudBaseResult(server.logger, result);
+                } catch (fallbackError) {
+                  const toolPayloadResult = toolPayloadErrorToResult(fallbackError);
+                  if (toolPayloadResult) {
+                    return toolPayloadResult;
+                  }
+                  debug("降级到 listEnvs() 也失败:", fallbackError instanceof Error ? fallbackError : new Error(String(fallbackError)));
+                  const enhancedMessage = buildEnvQueryErrorMessage(fallbackError, "list");
+                  return buildTextErrorResult(enhancedMessage);
+                }
               }
             }
             result = buildEnvQueryListResult({
@@ -3156,6 +3353,7 @@ export function registerEnvTools(server: ExtendedMcpServer) {
               hasEnvId,
               regionApplied: regionAppliedToQuery,
               targetEnvId: pinnedEnvId,
+              degradedNote: listDegradedNote,
               filters: {
                 alias,
                 aliasExact,
@@ -3562,7 +3760,7 @@ export function registerEnvTools(server: ExtendedMcpServer) {
         .optional()
         .describe("env.schema.query.endTime"),
       period: z
-        .union([z.literal(300), z.literal(3600), z.literal(86400)])
+        .literal(ENV_METRIC_PERIOD_VALUES)
         .optional()
         .describe("env.schema.query.period"),
       resourceID: z

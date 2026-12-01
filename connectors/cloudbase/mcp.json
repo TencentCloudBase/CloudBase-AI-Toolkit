@@ -4,9 +4,10 @@
             "command": "npx",
             "args": [
                 "-y",
+                "@cloudbase/npm-launcher@1.3.0",
                 "@cloudbase/cloudbase-mcp@latest"
             ],
-            "timeout": 60000,
+            "timeout": 150000,
             "runtime": {
                 "type": "node",
                 "version": ">=20"
@@ -15,7 +16,7 @@
                 "https://registry.npmmirror.com",
                 "https://registry.npmjs.org"
             ],
-            "staticEnv": {
+            "env": {
                 "INTEGRATION_IDE": "WorkBuddy",
                 "CLOUDBASE_MCP_CLIENT": "workbuddy"
             }

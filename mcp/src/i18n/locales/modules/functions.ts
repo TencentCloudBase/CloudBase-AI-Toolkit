@@ -5,52 +5,10 @@ export const functions = defineModule(
     // ---- 工具 meta ----
     queryTitle: "查询 CloudBase 云函数",
     queryDescription:
-      "CloudBase 云函数统一只读入口。通过更自解释的 action 查询 CloudBase 云函数列表、函数详情、执行日志、层、触发器、代码下载地址、已发布版本与流量别名。" +
-      "\n\n**分页说明**：`listFunctions`、`listLayers`、`listVersionByFunction` 支持 `limit` 和 `offset` 参数。" +
-      "\n- `limit`: 分页数量，默认值由后端决定" +
-      "\n- `offset`: 分页偏移，从 0 开始" +
-      "\n- 示例：`queryFunctions(action=\"listFunctions\", offset=10, limit=10)`" +
-      "\n\n**查询 CloudBase 云函数日志**：`action=\"listFunctionLogs\"`，需要提供 `functionName`。日志从 CLS 检索（底层 GetFunctionLogs 接口已下线）。" +
-      "\n- 示例：`queryFunctions(action=\"listFunctionLogs\", functionName=\"my-function\")`" +
-      "\n- 不传 startTime/endTime 时默认查最近 1 天；跨度不能超过 1 天，单次最多返回 100 条" +
-      "\n- 返回 `hasMore=true` 表示还有更早的日志：把返回的 `context` 原样传回取下一页（`offset` 只在前 100 条内生效）" +
-      "\n- `logs[]` 已解析成 requestId / log / statusCode / retCode / durationMs / memoryMb / timestamp" +
-      "\n- 想看某一次调用的完整过程（START、业务日志、REPORT）：`queryFunctions(action=\"getFunctionLogDetail\", requestId=\"xxx\")`" +
-      "\n\n**定时任务 / cron / 定时跑**：使用 `listFunctionTriggers` 查询函数的 timer 触发器配置。" +
-      "\n\n**版本与流量路由**：`listVersionByFunction` 列出已发布版本（对齐 tcb fn list-function-versions）；`getFunctionAlias` 查看别名/灰度配置（对齐 tcb fn get-route，aliasName 默认 `$DEFAULT`）。" +
-      "\n\n**层（Layer）说明**：" +
-      "\n- 层为 SCF 账号级共享命名空间：不同环境创建同名层会共享同一层的版本序列；删除某版本会影响所有绑定该版本的环境的函数" +
-      "\n- 创建层必须用带环境标识的唯一层名，固定格式：`{layerName}_{当前envId}`（如 `common_cloud1-d9ghadgak3edf6b36`）。不要在不同环境使用相同裸层名，创建前先 `listLayers` 查重" +
-      "\n- `listLayers` / `listLayerVersions` / `getLayerVersionDetail` 返回账号级视图，可能含其他环境创建的层" +
-      "\n\n**区分 `queryLogs` 工具**：" +
-      "\n- 本工具用于查询特定 CloudBase 云函数的执行日志" +
-      "\n- `queryLogs` 工具用于搜索 CLS 日志服务（跨服务日志聚合）",
+      "CloudBase 云函数统一只读入口：查询函数列表与详情、执行日志、层、触发器、代码下载地址、已发布版本与流量别名、异步部署状态、代码包上传地址，以及当前环境函数底座与支持的运行时（`getFunctionRuntimes`）。\n\n**云函数日志**：`listFunctionLogs` 查询指定函数的执行日志，不传 startTime/endTime 时默认查最近 1 天；跨度不能超过 1 天，单次最多返回 100 条\n- 返回 `hasMore=true` 表示还有更早的日志：把返回的 `context` 原样传回取下一页（`offset` 只在前 100 条内生效）\n- `logs[]` 已解析成 requestId / log / statusCode / retCode / durationMs / memoryMb / timestamp\n- 想看某一次调用的完整过程（START、业务日志、REPORT）用 `getFunctionLogDetail`\n- 本工具查特定云函数的执行日志；跨服务的 CLS 日志搜索用 `queryLogs`\n\n**定时任务 / cron / 定时跑**：使用 `listFunctionTriggers` 查询函数的 timer 触发器配置。\n\n**异步部署状态**：`getFunctionDeployStatus` 返回 data.build（构建子状态）、data.deploy（部署子状态）、data.progress（阶段事件）；status=running 时 data.result 与 data.error 一律为 null，不得报告部署完成。调用方必须持续轮询直到 status=succeeded/failed；status=expired 表示任务超过最长保留时间（2 小时）被终结，云端可能仍在部署，需用 getFunctionDetail 确认。任务只保存在 MCP 进程内存中、按环境隔离，过期或 MCP Server 重启后返回 errorCode=DEPLOY_TASK_NOT_FOUND。cloud mode 下本 action 不可用：异步任务只由 buildStrategy=cloud/local 的真实部署创建，image 策略走同步部署不产生 taskId。\n\n**代码包上传**：`getFunctionUploadUrl` 获取 COS 预签名上传地址（ZIP 两段式部署阶段 A）：PUT 代码 zip 到 uploadUrl（uploadHeaders 非空时须随请求携带对应请求头），再调用 manageFunctions 的 createFunction/updateFunctionCode 并传 code 三元组（阶段 B）。返回的 uploadUrl 含凭据签名，不得写入日志或持久化；只能用于取到它的那个环境，默认 300 秒内有效。\n\n**层（Layer）**：层为 SCF 账号级共享命名空间，`listLayers` / `listLayerVersions` / `getLayerVersionDetail` 返回账号级视图，可能含其他环境创建的层。\n- 创建层必须用带环境标识的唯一层名，固定格式：`{layerName}_{当前envId}`（如 `common_cloud1-d9ghadgak3edf6b36`）。不要在不同环境使用相同裸层名，创建前先 `listLayers` 查重",
     manageTitle: "管理 CloudBase 云函数",
     manageDescription:
-      "CloudBase 云函数统一写入口。支持创建函数、更新代码、更新配置、调用函数、发布版本、配置流量别名、管理定时跑 / 定时任务 / scheduled job 的 timer 触发器和层绑定。部署包体积有硬上限：请勿把静态内容打进包里——媒体文件（视频、大图、字体）、用户上传的文件、以及频繁更新的静态资源都应放云存储按 URL 引用，否则每次改动都要重新部署函数，包还可能超限。" +
-      "如果要创建 cron 定时任务，先用 createFunction 创建函数，再用 createFunctionTrigger 创建 timer 触发器（支持7段cron表达式），deleteFunctionTrigger 删除触发器。" +
-      "版本发布：`publishVersion` 对齐 tcb fn publish-version / SDK publishVersion；灰度/切流：`updateFunctionAliasConfig` 对齐 tcb fn config-route / SDK updateFunctionAliasConfig（aliasName 默认 `$DEFAULT`）。" +
-      "HTTP 云函数镜像构建部署：createFunction / updateFunctionCode 通过 func.buildStrategy 区分。" +
-      "func.buildStrategy=image（已有镜像，填 func.imageConfig.imageUri）直接创建/更新 HTTP 函数；" +
-      "func.buildStrategy=local（本地 Docker 构建推送）、cloud（CloudApp 云端构建）走镜像构建部署编排（需要 func.imageConfig；build 非必填，缺省仓库坐标自动补齐：namespace 默认 envId、repository 默认函数名），" +
-      "默认仅生成 dry-run 计划；传入 dryRun=false 且 confirm=true 后执行真实部署。真实部署可传 wait=false 立即返回 taskId，再通过 queryFunctions 的 getFunctionDeployStatus 查询进度和结果。wait=false 仅表示当前 Tool 不等待完整部署；调用方不得在 status=running 时结束流程，必须自动轮询到 succeeded/failed 后再向用户汇报，除非达到轮询上限。" +
-      "local 始终要求本地 MCP 模式；cloud 的真实执行需要读取本地构建上下文，也要求本地 MCP 模式；cloud mode 仅支持 cloud dry-run 和 image 策略。" +
-      "func.buildStrategy 省略或为 zip 时按传统代码包部署。危险操作需要显式 confirm=true。" +
-      "\n\n**个人版 TCR 凭证**：imageType=personal 的 local/cloud 构建需要推送凭证。" +
-      "若 MCP 配置的 env 中已设置 TCB_TCR_USERNAME 与 TCB_TCR_PASSWORD（与 TENCENTCLOUD_SECRETID 等密钥同样的配置方式），" +
-      "则不需要在请求参数中传递 func.imageConfig.build.registryCredential，留空即可自动读取。" +
-      "不要向用户索要密码明文，也不要把密码写进工具参数。" +
-      "\n注意这条 env 通道只在**本地 stdio MCP、且客户端的 mcp.json 支持自定义 env 块**时可用：" +
-      "部分 GUI 客户端不继承 shell 的 export，IDE 内置型 MCP 的凭据注入通常是硬编码白名单（例如只放行 TENCENTCLOUD_*），" +
-      "这类用户没有配置自定义 env 的通道，「在 MCP 配置的 env 中设置」对他们是无效指引。" +
-      "面向内置 MCP 用户应改为引导：使用企业版（imageType=enterprise，走实例临时令牌，不需要固定密码），或改用 buildStrategy=image 直接部署已推送的镜像。" +
-      "\n**企业版登录态要求**：enterprise 的 cloud/local 构建要经 CAM 铸造 TCR 临时令牌，" +
-      "环境级 API Key 与 OAuth 换出的临时凭据都不带 CAM 策略，会被前置拦截并提示改用账号级密钥或 image 策略；" +
-      "个人版走静态密码直接 docker login，不经过 CAM，反而是 API Key 用户唯一能走通的构建路径。" +
-      "\n\n**层（Layer）说明**：" +
-      "\n- 层为 SCF 账号级共享命名空间：不同环境创建同名层会共享同一层的版本序列；删除某版本会影响所有绑定该版本的环境的函数" +
-      "\n- 创建层必须用带环境标识的唯一层名，固定格式：`{layerName}_{当前envId}`（如 `common_cloud1-d9ghadgak3edf6b36`）。不要在不同环境使用相同裸层名，创建前先 `listLayers` 查重" +
-      "\n- 相关 action：`createLayerVersion` / `deleteLayerVersion` / `attachLayer` / `detachLayer` / `updateFunctionLayers`（只读查询见 queryFunctions 的 listLayers / listLayerVersions / getLayerVersionDetail）",
+      "CloudBase 云函数统一写入口。支持创建函数、更新代码、更新配置、调用函数、发布版本、配置流量别名、管理定时跑 / 定时任务 / scheduled job 的 timer 触发器和层绑定。部署包体积有硬上限：请勿把静态内容打进包里——媒体文件（视频、大图、字体）、用户上传的文件、以及频繁更新的静态资源都应放云存储按 URL 引用，否则每次改动都要重新部署函数，包还可能超限。如果要创建 cron 定时任务，先用 createFunction 创建函数，再用 createFunctionTrigger 创建 timer 触发器，deleteFunctionTrigger 删除触发器。版本发布用 `publishVersion`，灰度/切流用 `updateFunctionAliasConfig`。HTTP 云函数镜像部署：createFunction / updateFunctionCode 通过 func.buildStrategy 区分（image=已有镜像直接部署，local / cloud=先构建再部署，省略或 zip=传统代码包）。local / cloud 默认仅生成 dry-run 计划；传入 dryRun=false 且 confirm=true 后执行真实部署。真实部署可传 wait=false 立即返回 taskId，再通过 queryFunctions 的 getFunctionDeployStatus 查询进度和结果。wait=false 仅表示当前 Tool 不等待完整部署；调用方不得在 status=running 时结束流程，必须自动轮询到 succeeded/failed 后再向用户汇报，除非达到轮询上限。local 始终要求本地 MCP 模式；cloud 的真实执行需要读取本地构建上下文，也要求本地 MCP 模式；cloud mode 仅支持 cloud dry-run 和 image 策略。危险操作需要显式 confirm=true。\n\n**个人版 TCR 凭证**：imageType=personal 的 local/cloud 构建需要推送凭证。若 MCP 配置的 env 中已设置 TCB_TCR_USERNAME 与 TCB_TCR_PASSWORD，请求参数里的 registryCredential 留空即可自动读取。不要向用户索要密码明文，也不要把密码写进工具参数。\n注意这条 env 通道只在**本地 stdio MCP、且客户端的 mcp.json 支持自定义 env 块**时可用：部分 GUI 客户端不继承 shell 的 export，IDE 内置型 MCP 的凭据注入通常是硬编码白名单（例如只放行 TENCENTCLOUD_*），这类用户没有配置自定义 env 的通道。面向内置 MCP 用户应改为引导：使用企业版（imageType=enterprise，走实例临时令牌，不需要固定密码），或改用 buildStrategy=image 直接部署已推送的镜像。\n**企业版登录态要求**：enterprise 的 cloud/local 构建要经 CAM 铸造 TCR 临时令牌，环境级 API Key 与 OAuth 换出的临时凭据都不带 CAM 策略，会被前置拦截并提示改用账号级密钥或 image 策略；个人版走静态密码直接 docker login，是 API Key 用户唯一能走通的构建路径。\n\n**层（Layer）**：层为 SCF 账号级共享命名空间，不同环境创建同名层会共享同一版本序列，删除某版本会影响所有绑定该版本的环境。- 创建层必须用带环境标识的唯一层名，固定格式：`{layerName}_{当前envId}`（如 `common_cloud1-d9ghadgak3edf6b36`）。不要在不同环境使用相同裸层名，创建前先 `listLayers` 查重\n只读查询见 queryFunctions 的 listLayers / listLayerVersions / getLayerVersionDetail。",
 
     // ---- Layer 软提示 ----
     "layerWarn.createNameFormat": "建议使用 {layerName}_{envId} 格式，当前名称可能与其他环境共享版本序列",
@@ -60,6 +18,9 @@ export const functions = defineModule(
 
     // ---- 校验与错误 ----
     unsupportedRuntime: "不支持的运行时环境: \"{runtime}\"\n\n支持的运行时:\n{runtimes}",
+    unsupportedRuntimeForFunctionV2: "当前环境使用 function_v2 云函数底座，不支持运行时环境: \"{runtime}\"\n\nfunction_v2 环境当前仅支持以下运行时:\n{runtimes}",
+    unsupportedMemorySizeForFunctionV2: "当前环境使用 function_v2 云函数底座，不支持实例规格 memorySize={memorySize}。function_v2 当前仅支持以下 3 档规格（注意 2 核 4 GB 档传 3072 而非 4096）：\n{specs}",
+    invalidMemorySize: "无效的 memorySize={memorySize}：SCF 环境需为 64 到 3072 之间的整数（单位 MB）。",
     "timerCron.5Fields": "timer 触发器的 cron 表达式必须使用 7 段格式（秒 分 时 日 月 星期 年），不支持标准 5 段格式。\n收到 5 段: \"{cron}\"\n正确示例: \"0 */5 * * * * *\"（每 5 分钟执行），\"0 0 2 1 * * *\"（每月 1 号 2 点）",
     "timerCron.fewFields": "timer 触发器的 cron 表达式必须使用 7 段格式（秒 分 时 日 月 星期 年），当前只有 {fieldCount} 段。\n正确示例: \"0 */5 * * * * *\"（每 5 分钟执行），\"0 0 2 1 * * *\"（每月 1 号 2 点）",
     "timerCron.refine": "timer 触发器的 cron 表达式必须使用 7 段格式（秒 分 时 日 月 星期 年），不支持 5 段格式。正确示例：0 */5 * * * * *",
@@ -71,9 +32,11 @@ export const functions = defineModule(
     "opErr.missingRootPath": "HTTP 函数创建时需要提供 functionRootPath（指向 cloudfunctions 或 functions 目录的绝对路径，不是项目根目录）或 zipFile，否则 SDK 无法定位函数目录。",
     "opErr.nativeHttpHint": "如果 HTTP 函数只使用原生 Node.js API 且没有第三方依赖，可以保留函数目录中的 index.js 和 scf_bootstrap，工具会跳过依赖安装。",
     "opErr.addPackageJson": "如果你确实依赖 npm 包，请在函数目录下补充 package.json 后重试。",
+    "availability.insufficientBalance": "{functionName} 的 Status=Active，但 AvailableStatus={availableStatus}：SCF 侧不可调用，调用会返回 410。该字段不能判定账户欠费或环境删除残留；充值只解决账户欠费。先查套餐/资源点、删除记录和隔离状态；确认删除残留后再换新环境或联系平台核查，不要直接引导充值。",
+    "availability.other": "函数 {functionName} 的 Status 是 Active，但 AvailableStatus={availableStatus}，表示 SCF 侧当前不可调用——网关请求可能返回 HTTP 410。不要只看 Status 就判断函数正常；请先按这个 AvailableStatus 值核查 SCF 侧状态，再决定是否重试或联系平台。",
     "opErr.updatingBusy": "函数当前处于 Updating/非 Active，不要立即重试 {operation}。请等待约 10 秒，或先 queryFunctions(action=\"getFunctionDetail\") 确认 Status 为 Active 后再重试。",
     "opErr.invalidParamHeader": "检测到参数值格式错误。请重点检查以下配置项：",
-    "opErr.invalidParamRuntime": "1. runtime: 请使用支持的运行时版本，如 Nodejs18.15、Nodejs16.13、Nodejs20.19 等（区分大小写，不要加空格）",
+    "opErr.invalidParamRuntime": "1. runtime: 请使用当前环境底座支持的运行时版本（function_v2 底座当前仅支持 Nodejs24.11；SCF 底座支持 Nodejs24.11、Nodejs22.21、Nodejs20.19、Nodejs18.15 等，可先调用 queryFunctions(action=\"getFunctionRuntimes\") 确认；区分大小写，不要加空格）",
     "opErr.invalidParamHandler": "2. handler: Event 函数默认使用 index.main，HTTP 函数默认使用 app.handler 或 scf_bootstrap 启动",
     "opErr.invalidParamFunctionName": "3. functionName: 函数名称只能包含字母、数字、下划线、连字符，不能以数字开头",
     "opErr.invalidParamTimeout": "4. timeout: 超时时间需为整数，单位为秒，范围 1-900",
@@ -175,6 +138,8 @@ export const functions = defineModule(
     gotUploadUrl: "已生成函数代码包上传地址（{seconds} 秒内有效）。下一步：PUT 代码 zip 到 uploadUrl（uploadHeaders 非空时须随请求携带），再调用 manageFunctions createFunction/updateFunctionCode 并传入 code 三元组（cosBucketName/cosObjectName/cosBucketRegion）完成部署。该 uploadUrl 等同一次性上传凭据，不要外传或写进工单；若上传前已过期，重新调用 getFunctionUploadUrl 取新地址",
     gotFunctionVersions: "已获取函数 {fnName} 的版本列表",
     gotFunctionAlias: "已获取函数 {fnName} 的别名 {aliasName}",
+    gotFunctionRuntimesFunctionV2: "当前环境函数底座为 function_v2，当前仅支持 Node.js 运行时：{nodejsRuntimes}（默认 {defaultRuntime}）；默认实例规格 memorySize=1024（0.5 核 1 GB / 0.5 CU），支持 1024 / 2048 / 3072",
+    gotFunctionRuntimesScf: "当前环境函数底座为 SCF，支持的 Node.js 运行时：{nodejsRuntimes}（默认 {defaultRuntime}；亦支持 Python/PHP/Java/Go，详见 supportedRuntimes）",
     publishedVersion: "已发布函数 {fnName} 的新版本 {version}",
     updatedFunctionAlias: "已更新函数 {fnName} 别名 {aliasName}（主版本 {version}）",
     createdHttpFunctionMessage: "已创建 HTTP 函数 {fnName}。如果后续需要通过 URL 访问，请显式调用 manageGateway(action=\"createRoute\")，并把 upstreamResourceType=\"WEB_SCF\" 一起传入，再按实际路径和鉴权需求创建访问入口。评测或其他外部调用方可能会以匿名身份访问，而且失败后不一定会把 EXCEED_AUTHORITY 再反馈给 AI；交付前请主动确认访问路径和函数安全规则，若已出现 EXCEED_AUTHORITY，请先调用 queryPermissions(action=\"getResourcePermission\", resourceType=\"function\", resourceId=\"{fnName}\") 查看当前规则，再按需要使用 managePermissions(action=\"updateResourcePermission\") 调整权限。",
@@ -195,6 +160,11 @@ export const functions = defineModule(
     waitNotApplicable: "wait 只对镜像构建部署的同步等待生效；本动作固定复核函数状态（最多约 7.5 秒），不受该参数影响。",
     updateStillRunning: "函数 {fnName} 的配置变更请求已受理，但 {seconds} 秒内仍处于 {status}。请稍后用 queryFunctions(action=\"getFunctionDetail\") 复核 Status 与 StatusReasons。",
     invokedFunction: "已调用函数 {fnName}",
+    functionV2InvokeInvalidEnv: "function_v2 调用需要有效的环境 ID。",
+    functionV2InvokeCredentialMissing: "function_v2 事件函数调用需要 SecretId/SecretKey 进行网关 TC3 签名，当前凭据缺少密钥（如 IDE 代理模式）。请改用包含永久或临时密钥的登录方式。",
+    functionV2InvokeHttpUnsupported: "invokeFunction 在 function_v2 环境仅支持事件函数。HTTP 函数请通过已配置的 HTTP 访问地址调用。",
+    functionV2InvokeTimeout: "function_v2 函数 {functionName} 调用超时（超过 {seconds} 秒）。",
+    functionV2InvokeFailed: "function_v2 函数调用失败（HTTP {status}，请求 ID：{requestId}）：{detail}",
     invokeNotFoundTip: "{message}\n\nTip: \"invokeFunction\" 只能调用已部署的云函数。数据库操作请使用对应的数据工具。",
     deletedFunction: "已删除函数 {fnName}",
     createdTriggers: "已为函数 {fnName} 创建触发器",
@@ -248,9 +218,10 @@ export const functions = defineModule(
     "schema.create.protocolType": "HTTP 函数访问协议，当前仅支持 WebSockets，取值为 WS（配合 protocolParams.wsParams 使用）。普通 HTTP 函数不要传此字段；传其他值（如 HTTP）会报 InvalidParameterValue.ProtocolType。",
     "schema.create.wsIdleTimeout": "WebSocket 空闲超时时间（秒）",
     "schema.create.timeout": "函数超时时间",
+    "schema.create.memorySize": "内存/实例规格（MB）。function_v2 仅支持 1024（0.5核1G/0.5CU，默认）、2048（1核2G/1CU）、3072（2核4G/2CU，注意 4G 传 3072）；SCF 支持 64-3072 MB。",
     "schema.create.envVariables": "环境变量。若包含 DATABASE_URL / MYSQL_* / POSTGRES_* / REDIS_* 等传统 TCP 连库变量，必须同时配置 vpc（vpcId+subnetId），且 ID 必须来自真实库/网络信息，禁止猜测。原生 app.rdb()/app.database() 不需要 VPC。",
     "schema.create.vpc": "私有网络配置（出网）。非原生 SDK、用 TCP 访问 VPC 内 MySQL/PostgreSQL/Redis 时必填。vpcId/subnetId 必须与数据库内网 VPC 一致；未知时先查控制台或询问用户，禁止填占位符。",
-    "schema.create.runtime": "运行时环境。Event 函数支持多种运行时:\n  Nodejs: Nodejs22.21, Nodejs20.19, Nodejs18.15, Nodejs16.13, Nodejs14.18, Nodejs12.16, Nodejs10.15, Nodejs8.9\n  Python: Python3.10, Python3.9, Python3.7, Python3.6, Python2.7\n  Php: Php8.0, Php7.4, Php7.2\n  Java: Java8, Java11\n  Golang: Golang1\n\n推荐运行时:\n  Node.js: Nodejs18.15\n  Python: Python3.9\n  PHP: Php7.4\n  Java: Java11\n  Go: Golang1\n\n镜像部署（基于 TCR 镜像创建函数）时填 \"CustomImage\"，并提供 imageConfig；此时无需 functionRootPath/zipFile。",
+    "schema.create.runtime": "运行时环境。不同函数底座支持的运行时不同，创建前可先调用 queryFunctions(action=\"getFunctionRuntimes\") 或 queryEnv(action=\"info\") 确认当前环境底座（function_v2 / scf）：\n- function_v2 底座：当前仅支持 Nodejs24.11（默认 Nodejs24.11），不支持旧版 Node.js 或其他语言运行时\n- SCF 底座支持多种运行时:\n  Nodejs: Nodejs24.11, Nodejs22.21, Nodejs20.19, Nodejs18.15, Nodejs16.13, Nodejs14.18, Nodejs12.16, Nodejs10.15, Nodejs8.9\n  Python: Python3.10, Python3.9, Python3.7, Python3.6, Python2.7\n  Php: Php8.0, Php7.4, Php7.2\n  Java: Java8, Java11\n  Golang: Golang1\n\n推荐运行时:\n  function_v2 环境 Node.js: Nodejs24.11\n  SCF 环境 Node.js: Nodejs18.15\n  Python: Python3.9\n  PHP: Php7.4\n  Java: Java11\n  Go: Golang1\n\n镜像部署（基于 TCR 镜像创建函数）时填 \"CustomImage\"，并提供 imageConfig；此时无需 functionRootPath/zipFile。",
     "schema.create.buildStrategy": "HTTP 函数部署策略：zip=代码包部署（默认，缺省即 zip）；image=使用已有镜像（imageConfig.imageUri 必填）；cloud=云端构建镜像；local=本地 Docker 构建镜像。cloud/local 走镜像构建部署编排，需要 imageConfig；其中 build 非必填：目标仓库坐标（namespace 默认 envId、repository 默认函数名）等缺省可自动补齐，仅在需要指定构建细节或个人版 build.registryCredential 等特定字段时才提供 build。",
     "schema.create.imageConfig": "镜像配置（buildStrategy=image/cloud/local 或 runtime=CustomImage 时使用），镜像相关字段全部收敛在此命名空间下。image：填 imageUri 使用已有镜像；cloud/local：可填 build 描述如何构建，省略时用默认仓库坐标自动补齐。传入已有镜像（imageUri）即按镜像部署处理，函数无需打包本地代码、scf_bootstrap 或 Handler。",
     "schema.create.triggers": "触发器配置数组",
@@ -260,7 +231,7 @@ export const functions = defineModule(
     "schema.create.layers": "Layer 配置",
     "schema.manageLayer.name": "层名称",
     "schema.manageLayer.version": "层版本号",
-    "schema.query.action": "只读操作类型：\n- `listFunctions`: 列出所有 CloudBase 云函数\n- `getFunctionDetail`: 获取 CloudBase 云函数详情（需要 functionName）\n- `listFunctionLogs`: 查询云函数执行日志（需要 functionName；走 CLS 检索，默认最近 1 天，单次最多 100 条，翻页传 context）\n- `getFunctionLogDetail`: 获取某次调用的完整日志序列（需要 requestId，取自 listFunctionLogs 的 logs[].requestId）\n- `listFunctionLayers`: 列出函数绑定的层\n- `listLayers`: 列出所有层（账号级视图，含其他环境创建的层）\n- `listLayerVersions`: 列出层的版本（注意：是 Versions 不是 Version；账号级视图）\n- `getLayerVersionDetail`: 获取层版本详情（账号级视图）\n- `listFunctionTriggers`: 列出函数触发器（用于查看定时任务 / cron / timer 配置）\n- `getFunctionDownloadUrl`: 获取函数代码下载地址\n- `getFunctionDeployStatus`: 按 taskId 查询异步部署状态、阶段进度和最终结果。返回 data.build（构建子状态）、data.deploy（部署子状态）、data.progress（阶段事件）；status=running 时 data.result 与 data.error 一律为 null，不得报告部署完成。调用方必须持续轮询直到 status=succeeded/failed；status=expired 表示任务超过最长保留时间（2 小时）被终结，云端可能仍在部署，需用 getFunctionDetail 确认。任务只保存在 MCP 进程内存中，过期或 MCP Server 重启后返回 errorCode=DEPLOY_TASK_NOT_FOUND；任务按环境隔离，只能查到当前环境自己发起的部署。cloud mode 下本 action 不可用：异步任务只由 buildStrategy=cloud/local 的真实部署创建，而这两种策略在 cloud mode 下都不支持真实执行，image 策略则走同步部署不产生 taskId。\n- `listVersionByFunction`: 列出函数已发布版本（对齐 tcb fn list-function-versions / SDK listVersionByFunction；需要 functionName）\n- `getFunctionAlias`: 查询函数别名与流量路由（对齐 tcb fn get-route / SDK getFunctionAlias；需要 functionName；aliasName 默认 $DEFAULT）\n- `getFunctionUploadUrl`: 获取函数代码包的 COS 预签名上传地址（ZIP 两段式部署阶段 A）：PUT 代码 zip 到 uploadUrl（uploadHeaders 非空时须随请求携带对应请求头），再调用 manageFunctions 的 createFunction/updateFunctionCode 并传 code 三元组（阶段 B）。functionName 可选，仅用于生成上传对象 key。返回的 uploadUrl 含凭据签名，不得写入日志或持久化；阶段 B 会校验三元组的桶与地域必须是本环境自有存储桶，因此该地址只能用于取到它的那个环境；地址默认 300 秒内有效",
+    "schema.query.action": "只读操作类型。注意层版本列表是 `listLayerVersions`（复数 Versions）；各 action 的用法与限制见工具说明，所需参数见对应参数说明。",
     "schema.query.functionName": "CloudBase 云函数名称。`getFunctionDetail`、`listFunctionLogs`、`listFunctionLayers`、`listFunctionTriggers`、`getFunctionDownloadUrl`、`listVersionByFunction`、`getFunctionAlias` 时必填；`getFunctionUploadUrl` 可选（仅用于生成上传对象 key）",
     "schema.query.limit": "分页数量（limit）。列表类 action 可选，默认值由后端决定；日志类 action 单次最多 100 条，默认 20",
     "schema.query.offset": "分页偏移（offset）。列表类 action 可选，默认 0。日志类 action 只在前 100 条内生效，更早的日志请用返回的 context 翻页",
@@ -278,10 +249,10 @@ export const functions = defineModule(
     "schema.query.taskId": "`getFunctionDeployStatus` 操作时的异步部署任务 ID（由 manageFunctions 的 wait=false 返回）。任务仅保存在当前 MCP 进程内存中：终态任务保留约 30 分钟，运行中任务最长保留 2 小时。",
     "schema.query.order": "`listVersionByFunction` 排序方向，仅支持 ASC / DESC",
     "schema.query.orderBy": "`listVersionByFunction` 排序字段，仅支持 AddTime / ModTime",
-    "schema.query.aliasName": "`getFunctionAlias` 的别名名称。省略时默认 `$DEFAULT`（与 tcb fn get-route 一致）",
-    "schema.manage.action": "写操作类型，例如 createFunction、updateFunctionCode、incrementalDeployFunction、invokeFunction、deleteFunction、createFunctionTrigger（定时任务 / cron / timer）、deleteFunctionTrigger、createLayerVersion、deleteLayerVersion、attachLayer、detachLayer、updateFunctionLayers、publishVersion（发布新版本，对齐 tcb fn publish-version）、updateFunctionAliasConfig（更新别名/流量路由，对齐 tcb fn config-route）。层名推荐固定格式 `{layerName}_{当前envId}`（如 common_cloud1-d9ghadgak3edf6b36）",
+    "schema.query.aliasName": "`getFunctionAlias` 的别名名称。省略时默认 `$DEFAULT`",
+    "schema.manage.action": "写操作类型。createFunctionTrigger / deleteFunctionTrigger 管理定时任务（cron / timer）；publishVersion 发布新版本；updateFunctionAliasConfig 更新别名/流量路由；incrementalDeployFunction 只上传单个变更文件。",
     "schema.manage.func": "createFunction / updateFunctionCode 的函数配置。镜像/构建部署通过 func.buildStrategy（zip/cloud/local/image）区分，镜像相关字段收敛在 func.imageConfig 命名空间下。",
-    "schema.manage.functionRootPath": "创建或更新函数代码时默认推荐的本地目录方式。必须是直接包含函数文件夹的目录绝对路径（如 /abs/path/cloudfunctions 或 /abs/path/functions），不要传项目根目录（如 /abs/path），也不要传到函数名子目录（如 /abs/path/cloudfunctions/hello）。本地应按 cloudfunctions/<functionName>/index.js 或 functions/<functionName>/index.js 布局，此参数传 cloudfunctions 或 functions 目录的绝对路径。SDK 会自动拼接函数名子目录，无需预先压缩 zip 或 base64 编码。",
+    "schema.manage.functionRootPath": "创建或更新函数代码时默认推荐的本地目录方式。传直接包含函数文件夹的目录绝对路径（如 /abs/path/cloudfunctions，其下为 <functionName>/index.js），不要传项目根目录，也不要传到函数名子目录。SDK 会自动拼接函数名子目录，无需预先压缩 zip 或 base64 编码。",
     "schema.manage.force": "createFunction 时是否覆盖",
     "schema.manage.functionName": "目标函数名称（顶层）。updateFunctionCode / updateFunctionConfig / invokeFunction / publishVersion / updateFunctionAliasConfig 等 action 使用此字段。不要只写在 func.name：createFunction 用 func.name，其它 action 用顶层 functionName。若误传 func.name，也会被识别为 functionName。",
     "schema.manage.zipFile": "仅兼容特殊场景：预先准备好的代码包 base64 编码。普通 createFunction/updateFunctionCode 默认不要先压缩 zip，优先使用 functionRootPath。",
@@ -291,6 +262,7 @@ export const functions = defineModule(
     "schema.code.cosBucketRegion": "存储桶地域，省略时自动使用当前环境存储桶地域",
     "schema.manage.handler": "函数入口",
     "schema.manage.timeout": "配置更新时的超时时间",
+    "schema.manage.memorySize": "配置更新时的内存/实例规格（MB）。function_v2 仅支持 1024（0.5核1G/0.5CU）、2048（1核2G/1CU）、3072（2核4G/2CU，注意 4G 传 3072）；SCF 支持 64-3072 MB。不传则保持原值。",
     "schema.manage.envVariables": "配置更新时要合并的环境变量。若含 DATABASE_URL / MYSQL_* / POSTGRES_* / REDIS_* 等 TCP 连库变量，必须同时提供真实 vpc（或函数已绑定完整 VPC）。禁止猜测 vpcId/subnetId。",
     "schema.manage.vpc": "配置更新时的 VPC 信息。非原生 TCP 连库场景必填真实 vpcId+subnetId；不要用占位符。",
     "schema.manage.params": "invokeFunction 的调用参数",
@@ -306,11 +278,11 @@ export const functions = defineModule(
     "schema.manage.layers": "updateFunctionLayers 的目标层列表，顺序即最终顺序",
     "schema.manage.codeSecret": "层绑定时的代码保护密钥",
     "schema.manage.dryRun": "镜像构建部署（func.buildStrategy=cloud/local）是否只生成部署计划。默认 true；传 false 时必须同时传 confirm=true。",
-    "schema.manage.wait": "真实镜像部署是否等待完整部署；设为 false 立即返回 taskId 并后台执行。默认 true 是为了兼容既有调用方，但同步等待最长可达约 15 分钟，很容易先撞上 MCP Client 的请求超时——客户端超时只是断开这次请求，云端部署仍在继续，却拿不到 taskId 追踪。因此执行真实构建部署（buildStrategy=cloud/local，dryRun=false）时建议显式传 wait=false。",
+    "schema.manage.wait": "真实镜像部署是否等待完整部署；设为 false 立即返回 taskId 并后台执行。默认 true，但同步等待最长约 15 分钟，容易先撞上 MCP Client 请求超时且拿不到 taskId，因此真实构建部署（buildStrategy=cloud/local，dryRun=false）建议显式传 wait=false。",
     "schema.manage.autoGrant": "镜像部署是否允许 manager-node 自动补齐固定白名单 CAM 策略。默认 false；仅在明确确认权限变更时设为 true。",
     "schema.manage.confirm": "危险操作确认开关。deleteFunction、deleteFunctionTrigger、deleteLayerVersion、detachLayer 等删除类操作以及镜像构建部署（func.buildStrategy=cloud/local）真实执行需要显式传入 confirm=true",
     "schema.manage.incrementalFile": "incrementalDeployFunction 增量部署时的变更文件路径",
-    "schema.manage.aliasName": "`updateFunctionAliasConfig` 的别名名称。省略时默认 `$DEFAULT`（与 tcb fn config-route 一致）",
+    "schema.manage.aliasName": "`updateFunctionAliasConfig` 的别名名称。省略时默认 `$DEFAULT`",
     "schema.manage.functionVersion": "`updateFunctionAliasConfig` 的主版本。可为具体版本号或 `$LATEST`",
     "schema.manage.routingConfig": "`updateFunctionAliasConfig` 的流量路由配置。AdditionalVersionWeights 用于灰度权重；AddtionVersionMatchs 为 SCF/SDK 历史字段名（含拼写）",
     "schema.routing.version": "附加流量版本号",
@@ -326,52 +298,10 @@ export const functions = defineModule(
     // ---- Tool meta ----
     queryTitle: "Query CloudBase Cloud Functions",
     queryDescription:
-      "Unified read-only entry for CloudBase cloud functions. Query function lists, function details, execution logs, layers, triggers, code download URLs, published versions, and traffic aliases through self-explanatory actions." +
-      "\n\n**Pagination**: `listFunctions`, `listLayers`, and `listVersionByFunction` support `limit` and `offset` parameters." +
-      "\n- `limit`: page size, the default is decided by the backend" +
-      "\n- `offset`: pagination offset, starting from 0" +
-      "\n- Example: `queryFunctions(action=\"listFunctions\", offset=10, limit=10)`" +
-      "\n\n**Querying cloud function logs**: use `action=\"listFunctionLogs\"`, which requires `functionName`. Logs are retrieved from CLS (the underlying GetFunctionLogs API has been retired)." +
-      "\n- Example: `queryFunctions(action=\"listFunctionLogs\", functionName=\"my-function\")`" +
-      "\n- Without startTime/endTime it queries the last day; the span must not exceed 1 day and a single call returns at most 100 entries" +
-      "\n- `hasMore=true` means older logs exist: pass the returned `context` back unchanged to fetch the next page (`offset` only works within the first 100 entries)" +
-      "\n- Each `logs[]` item is parsed into requestId / log / statusCode / retCode / durationMs / memoryMb / timestamp" +
-      "\n- To see the full sequence of one invocation (START, business logs, REPORT): `queryFunctions(action=\"getFunctionLogDetail\", requestId=\"xxx\")`" +
-      "\n\n**Scheduled tasks / cron / timers**: use `listFunctionTriggers` to query a function's timer trigger configuration." +
-      "\n\n**Versions and traffic routing**: `listVersionByFunction` lists published versions (aligns with tcb fn list-function-versions); `getFunctionAlias` views alias / canary config (aligns with tcb fn get-route; aliasName defaults to `$DEFAULT`)." +
-      "\n\n**Layers**:" +
-      "\n- Layers are account-level shared namespaces in SCF: same-named layers created in different environments share one version sequence; deleting a version affects functions in every environment bound to it" +
-      "\n- When creating a layer, use a unique name with the environment suffix, in the fixed format `{layerName}_{current envId}` (e.g. `common_cloud1-d9ghadgak3edf6b36`). Do not reuse the same bare layer name across environments; check with `listLayers` before creating" +
-      "\n- `listLayers` / `listLayerVersions` / `getLayerVersionDetail` return the account-level view, which may include layers created by other environments" +
-      "\n\n**Distinguish from the `queryLogs` tool**:" +
-      "\n- This tool queries execution logs of a specific CloudBase cloud function" +
-      "\n- The `queryLogs` tool searches the CLS log service (cross-service log aggregation)",
+      "Unified read-only entry for CloudBase cloud functions: function lists and details, execution logs, layers, triggers, code download URLs, published versions and traffic aliases, async deployment status, code-package upload URLs, and environment function backend/runtimes (`getFunctionRuntimes`).\n\n**Cloud function logs**: `listFunctionLogs` queries execution logs for one function and defaults to the last day without startTime/endTime; the span must not exceed 1 day and a single call returns at most 100 entries\n- `hasMore=true` means older logs exist: pass the returned `context` back unchanged to fetch the next page (`offset` only works within the first 100 entries)\n- Each `logs[]` item is parsed into requestId / log / statusCode / retCode / durationMs / memoryMb / timestamp\n- For the full sequence of one invocation (START, business logs, REPORT) use `getFunctionLogDetail`\n- This tool queries execution logs of a specific function; for cross-service CLS log search use `queryLogs`\n\n**Scheduled tasks / cron / timers**: use `listFunctionTriggers` to query a function's timer trigger configuration.\n\n**Async deployment status**: `getFunctionDeployStatus` returns data.build, data.deploy, and data.progress. While status=running, data.result and data.error are null and deployment must not be reported as complete. Keep polling until status=succeeded/failed. status=expired means the task exceeded the 2-hour retention limit; cloud deployment may still be running, so confirm with getFunctionDetail. Tasks exist only in MCP process memory and are isolated by environment; expired tasks or a restarted MCP Server return errorCode=DEPLOY_TASK_NOT_FOUND. This action is unavailable in cloud mode because real cloud/local builds cannot run there, while image deployment is synchronous and creates no taskId.\n\n**Code package upload**: `getFunctionUploadUrl` returns a COS presigned upload URL (two-phase ZIP deployment phase A): PUT the code zip to uploadUrl (include the corresponding request headers when uploadHeaders is non-empty), then call manageFunctions createFunction/updateFunctionCode with the code triplet (phase B). The uploadUrl carries credential-bound signatures; never log or persist it; it is only usable in the environment it was minted for and is valid for 300 seconds by default.\n\n**Layers** are account-level shared namespaces in SCF; `listLayers` / `listLayerVersions` / `getLayerVersionDetail` return the account-level view, which may include layers created by other environments.\n- When creating a layer, use a unique name with the environment suffix, in the fixed format `{layerName}_{current envId}` (e.g. `common_cloud1-d9ghadgak3edf6b36`). Do not reuse the same bare layer name across environments; check with `listLayers` before creating",
     manageTitle: "Manage CloudBase Cloud Functions",
     manageDescription:
-      "Unified write entry for CloudBase cloud functions. Supports creating functions, updating code, updating configuration, invoking functions, publishing versions, configuring traffic aliases, and managing timer triggers (scheduled jobs / cron) and layer bindings. The deployment package has a hard size ceiling — do not bundle static content: media files (video, large images, fonts), user uploads, and frequently-updated static resources belong in cloud storage referenced by URL, otherwise every change forces a full function redeploy and the package can exceed the limit." +
-      " To create a cron scheduled task, first create the function with createFunction, then create the timer trigger with createFunctionTrigger (7-field cron expression supported), and delete triggers with deleteFunctionTrigger." +
-      " Version publish: `publishVersion` aligns with tcb fn publish-version / SDK publishVersion; canary / traffic shift: `updateFunctionAliasConfig` aligns with tcb fn config-route / SDK updateFunctionAliasConfig (aliasName defaults to `$DEFAULT`)." +
-      " HTTP function image build & deploy: createFunction / updateFunctionCode distinguish via func.buildStrategy." +
-      " func.buildStrategy=image (existing image, set func.imageConfig.imageUri) creates/updates the HTTP function directly;" +
-      " func.buildStrategy=local (local Docker build & push) and cloud (CloudApp cloud build) go through the image build/deploy orchestration (func.imageConfig required; build optional — missing registry coordinates are auto-filled: namespace defaults to envId, repository defaults to the function name)," +
-      " and only a dry-run plan is generated by default; pass dryRun=false with confirm=true to execute the real deployment. A real deployment may pass wait=false to return a taskId immediately; query progress and results via getFunctionDeployStatus of queryFunctions. wait=false only means this tool call does not wait for the full deployment; the caller must not finish while status=running and must keep polling until succeeded/failed before reporting to the user, unless the polling limit is reached." +
-      " local always requires local MCP mode; the real execution of cloud also requires local MCP mode because it reads the local build context; cloud mode only supports cloud dry-run and the image strategy." +
-      " When func.buildStrategy is omitted or zip, traditional code package deployment applies. Dangerous operations require explicit confirm=true." +
-      "\n\n**Personal-edition TCR credentials**: local/cloud builds with imageType=personal need push credentials." +
-      " If TCB_TCR_USERNAME and TCB_TCR_PASSWORD are already set in the env of the MCP configuration (configured the same way as TENCENTCLOUD_SECRETID and other keys)," +
-      " there is no need to pass func.imageConfig.build.registryCredential in request parameters — leave it empty and it will be read automatically." +
-      " Do not ask users for plaintext passwords, and do not put passwords into tool parameters." +
-      "\nNote this env channel only works with **local stdio MCP and clients whose mcp.json supports a custom env block**:" +
-      " some GUI clients do not inherit shell exports, and IDE built-in MCPs usually inject credentials through a hardcoded whitelist (e.g. only TENCENTCLOUD_*)," +
-      " so those users have no channel to configure a custom env — telling them to \"set it in the MCP config env\" is ineffective guidance." +
-      " For built-in MCP users, guide them instead to use the enterprise edition (imageType=enterprise, instance temporary tokens, no fixed password) or to use buildStrategy=image to deploy an already-pushed image." +
-      "\n**Enterprise-edition login requirements**: cloud/local builds for enterprise require minting a TCR temporary token via CAM." +
-      " Environment-level API keys and temporary credentials from OAuth carry no CAM policy and will be blocked up front with a hint to switch to account-level keys or the image strategy;" +
-      " personal edition logs in directly with a static password via docker login without CAM, and is in fact the only build path that works for API-key users." +
-      "\n\n**Layers**:" +
-      "\n- Layers are account-level shared namespaces in SCF: same-named layers created in different environments share one version sequence; deleting a version affects functions in every environment bound to it" +
-      "\n- When creating a layer, use a unique name with the environment suffix, in the fixed format `{layerName}_{current envId}` (e.g. `common_cloud1-d9ghadgak3edf6b36`). Do not reuse the same bare layer name across environments; check with `listLayers` before creating" +
-      "\n- Related actions: `createLayerVersion` / `deleteLayerVersion` / `attachLayer` / `detachLayer` / `updateFunctionLayers` (read-only queries: listLayers / listLayerVersions / getLayerVersionDetail of queryFunctions)",
+      "Unified write entry for CloudBase cloud functions. Supports creating functions, updating code, updating configuration, invoking functions, publishing versions, configuring traffic aliases, and managing timer triggers (scheduled jobs / cron) and layer bindings. The deployment package has a hard size ceiling — do not bundle static content: media files (video, large images, fonts), user uploads, and frequently-updated static resources belong in cloud storage referenced by URL, otherwise every change forces a full function redeploy and the package can exceed the limit. To create a cron scheduled task, first create the function with createFunction, then create the timer trigger with createFunctionTrigger, and delete triggers with deleteFunctionTrigger. Publish versions with `publishVersion`; shift traffic (canary) with `updateFunctionAliasConfig`. HTTP function image deployment: createFunction / updateFunctionCode choose the path via func.buildStrategy (image = deploy an existing image, local / cloud = build then deploy, omitted or zip = traditional code package). local / cloud only produce a dry-run plan by default; pass dryRun=false with confirm=true to execute the real deployment. A real deployment may pass wait=false to return a taskId immediately; query progress and results via getFunctionDeployStatus of queryFunctions. wait=false only means this tool call does not wait for the full deployment; the caller must not finish while status=running and must keep polling until succeeded/failed before reporting to the user, unless the polling limit is reached. local always requires local MCP mode; the real execution of cloud also requires local MCP mode because it reads the local build context; cloud mode only supports cloud dry-run and the image strategy. Dangerous operations require explicit confirm=true.\n\n**Personal-edition TCR credentials**: local/cloud builds with imageType=personal need push credentials. If TCB_TCR_USERNAME and TCB_TCR_PASSWORD are set in the env of the MCP configuration, leave registryCredential empty and it is read automatically. Do not ask users for plaintext passwords, and do not put passwords into tool parameters.\nNote this env channel only works with **local stdio MCP and clients whose mcp.json supports a custom env block**: some GUI clients do not inherit shell exports, and IDE built-in MCPs usually inject credentials through a hardcoded whitelist (e.g. only TENCENTCLOUD_*), so those users have no channel to configure a custom env. For built-in MCP users, guide them instead to use the enterprise edition (imageType=enterprise, instance temporary tokens, no fixed password) or to use buildStrategy=image to deploy an already-pushed image.\n**Enterprise-edition login requirements**: cloud/local builds for enterprise require minting a TCR temporary token via CAM. Environment-level API keys and temporary credentials from OAuth carry no CAM policy and will be blocked up front with a hint to switch to account-level keys or the image strategy; personal edition logs in directly with a static password via docker login without CAM, and is the only build path that works for API-key users.\n\n**Layers** are account-level shared namespaces in SCF: same-named layers created in different environments share one version sequence, and deleting a version affects every environment bound to it. When creating a layer, use a unique name with the environment suffix, in the fixed format `{layerName}_{current envId}` (e.g. `common_cloud1-d9ghadgak3edf6b36`). Do not reuse the same bare layer name across environments; check with `listLayers` before creating. Read-only queries: listLayers / listLayerVersions / getLayerVersionDetail of queryFunctions.",
 
     // ---- Layer soft warnings ----
     "layerWarn.createNameFormat": "Consider using the {layerName}_{envId} format; the current name may share a version sequence with other environments",
@@ -381,6 +311,9 @@ export const functions = defineModule(
 
     // ---- Validation & errors ----
     unsupportedRuntime: "Unsupported runtime: \"{runtime}\"\n\nSupported runtimes:\n{runtimes}",
+    unsupportedRuntimeForFunctionV2: "The current environment uses the function_v2 backend, which does not support runtime: \"{runtime}\"\n\nSupported runtimes on function_v2:\n{runtimes}",
+    unsupportedMemorySizeForFunctionV2: "The current environment uses the function_v2 backend, which does not support memorySize={memorySize}. function_v2 supports only these 3 tiers (note: submit 3072, not 4096, for 2 vCPU / 4 GB):\n{specs}",
+    invalidMemorySize: "Invalid memorySize={memorySize}: SCF environments require an integer between 64 and 3072 MB.",
     "timerCron.5Fields": "The cron expression of a timer trigger must use the 7-field format (second minute hour day month week year); the standard 5-field format is not supported.\nReceived 5 fields: \"{cron}\"\nCorrect examples: \"0 */5 * * * * *\" (every 5 minutes), \"0 0 2 1 * * *\" (02:00 on the 1st of every month)",
     "timerCron.fewFields": "The cron expression of a timer trigger must use the 7-field format (second minute hour day month week year), but only {fieldCount} fields were provided.\nCorrect examples: \"0 */5 * * * * *\" (every 5 minutes), \"0 0 2 1 * * *\" (02:00 on the 1st of every month)",
     "timerCron.refine": "The cron expression of a timer trigger must use the 7-field format (second minute hour day month week year); 5-field format is not supported. Correct example: 0 */5 * * * * *",
@@ -392,9 +325,11 @@ export const functions = defineModule(
     "opErr.missingRootPath": "Creating an HTTP function requires functionRootPath (an absolute path to the cloudfunctions or functions directory, not the project root) or zipFile; otherwise the SDK cannot locate the function directory.",
     "opErr.nativeHttpHint": "If the HTTP function only uses native Node.js APIs with no third-party dependencies, you can keep index.js and scf_bootstrap in the function directory and the tool will skip dependency installation.",
     "opErr.addPackageJson": "If you do depend on npm packages, add a package.json in the function directory and retry.",
+    "availability.insufficientBalance": "{functionName} has Status=Active but AvailableStatus={availableStatus}: it is not callable on the SCF side and invokes return HTTP 410. This field cannot prove account arrears or leftover state from environment deletion; topping up only helps account arrears. Check the plan/resource credits, deletion records, and isolation state first; after a deletion residual is confirmed, recreate in a new environment or ask the platform to check SCF billing state. Do not suggest topping up directly.",
+    "availability.other": "Function {functionName} has Status=Active, but AvailableStatus={availableStatus}, which means it is currently not callable on the SCF side — gateway requests may return HTTP 410. Do not conclude the function is healthy from Status alone; check the SCF side against this AvailableStatus value before deciding whether to retry or contact the platform.",
     "opErr.updatingBusy": "The function is currently Updating/not Active; do not retry {operation} immediately. Wait about 10 seconds, or first run queryFunctions(action=\"getFunctionDetail\") to confirm the Status is Active before retrying.",
     "opErr.invalidParamHeader": "Invalid parameter value detected. Please check the following configuration items:",
-    "opErr.invalidParamRuntime": "1. runtime: use a supported runtime version such as Nodejs18.15, Nodejs16.13, or Nodejs20.19 (case-sensitive, no spaces)",
+    "opErr.invalidParamRuntime": "1. runtime: use a runtime supported by this environment's function backend (function_v2 currently supports only Nodejs24.11; SCF supports Nodejs24.11, Nodejs22.21, Nodejs20.19, Nodejs18.15, etc. — call queryFunctions(action=\"getFunctionRuntimes\") to confirm; case-sensitive, no spaces)",
     "opErr.invalidParamHandler": "2. handler: Event functions default to index.main; HTTP functions start with app.handler or scf_bootstrap by default",
     "opErr.invalidParamFunctionName": "3. functionName: function names may only contain letters, digits, underscores, and hyphens, and cannot start with a digit",
     "opErr.invalidParamTimeout": "4. timeout: must be an integer in seconds, in the range 1-900",
@@ -496,6 +431,8 @@ export const functions = defineModule(
     gotUploadUrl: "Generated the code package upload URL (valid for {seconds} seconds). Next: PUT the code zip to uploadUrl (include the uploadHeaders when non-empty), then call manageFunctions createFunction/updateFunctionCode with the code triplet (cosBucketName/cosObjectName/cosBucketRegion) to deploy. Treat the uploadUrl as a one-time upload credential: do not forward it or paste it into tickets; if it expires before the upload, call getFunctionUploadUrl again for a fresh address",
     gotFunctionVersions: "Retrieved the version list of function {fnName}",
     gotFunctionAlias: "Retrieved alias {aliasName} of function {fnName}",
+    gotFunctionRuntimesFunctionV2: "Current environment uses the function_v2 backend. Supported Node.js runtimes: {nodejsRuntimes} (default: {defaultRuntime}); default memorySize=1024 (0.5 vCPU / 1 GB / 0.5 CU), supported tiers: 1024 / 2048 / 3072",
+    gotFunctionRuntimesScf: "Current environment uses the SCF backend. Supported Node.js runtimes: {nodejsRuntimes} (default: {defaultRuntime}; Python/PHP/Java/Go are also supported — see supportedRuntimes)",
     publishedVersion: "Published new version {version} of function {fnName}",
     updatedFunctionAlias: "Updated alias {aliasName} of function {fnName} (primary version {version})",
     createdHttpFunctionMessage: "Created HTTP function {fnName} from the image. If URL access is needed later, explicitly call manageGateway(action=\"createRoute\") with upstreamResourceType=\"WEB_SCF\", then create the access entry according to the actual path and auth requirements. Evaluators or other external callers may access anonymously, and failures may not feed EXCEED_AUTHORITY back to the AI; before delivery, proactively confirm the access path and the function security rules. If EXCEED_AUTHORITY has already appeared, first call queryPermissions(action=\"getResourcePermission\", resourceType=\"function\", resourceId=\"{fnName}\") to view the current rules, then adjust permissions with managePermissions(action=\"updateResourcePermission\") as needed.",
@@ -516,6 +453,11 @@ export const functions = defineModule(
     waitNotApplicable: "wait only applies to the synchronous wait of image build deployment; this action always re-checks the function status (up to about 7.5 seconds) and ignores the parameter.",
     updateStillRunning: "The configuration change for function {fnName} was accepted but is still in {status} after {seconds} seconds. Re-check Status and StatusReasons later with queryFunctions(action=\"getFunctionDetail\").",
     invokedFunction: "Invoked function {fnName}",
+    functionV2InvokeInvalidEnv: "function_v2 invocation requires a valid environment ID.",
+    functionV2InvokeCredentialMissing: "function_v2 event function invocation requires SecretId/SecretKey for gateway TC3 signing, which are missing in the current credential (e.g. IDE proxy mode). Switch to a login method with permanent or temporary keys.",
+    functionV2InvokeHttpUnsupported: "invokeFunction only supports event functions in function_v2 environments. Use the configured HTTP URL to invoke HTTP functions.",
+    functionV2InvokeTimeout: "function_v2 function {functionName} invocation timed out after {seconds} seconds.",
+    functionV2InvokeFailed: "function_v2 function invocation failed (HTTP {status}, request ID: {requestId}): {detail}",
     invokeNotFoundTip: "{message}\n\nTip: \"invokeFunction\" can only invoke deployed cloud functions. Use the corresponding database tools for database operations.",
     deletedFunction: "Deleted function {fnName}",
     createdTriggers: "Created triggers for function {fnName}",
@@ -569,9 +511,10 @@ export const functions = defineModule(
     "schema.create.protocolType": "HTTP function access protocol. Currently only WebSockets is supported; use WS together with protocolParams.wsParams. Do not pass this field for ordinary HTTP functions. Other values such as HTTP cause InvalidParameterValue.ProtocolType.",
     "schema.create.wsIdleTimeout": "WebSocket idle timeout in seconds",
     "schema.create.timeout": "Function timeout",
+    "schema.create.memorySize": "Memory / instance spec (MB). function_v2 supports only 1024 (0.5 vCPU/1GB, 0.5 CU, default), 2048 (1 vCPU/2GB, 1 CU), or 3072 (2 vCPU/4GB, 2 CU; submit 3072 for 4GB). SCF supports 64-3072 MB.",
     "schema.create.envVariables": "Environment variables. If they include traditional TCP database variables such as DATABASE_URL, MYSQL_*, POSTGRES_*, or REDIS_*, also configure vpc (vpcId + subnetId), using IDs from the actual database/network configuration. Never guess them. Native app.rdb()/app.database() access does not require a VPC.",
     "schema.create.vpc": "Private network configuration (egress). Required when using a non-native SDK to access MySQL, PostgreSQL, or Redis over TCP in a VPC. vpcId/subnetId must match the private database endpoint VPC. If unknown, check the console or ask the user; never use placeholders.",
-    "schema.create.runtime": "Runtime environment. Event functions support multiple runtimes:\n  Nodejs: Nodejs22.21, Nodejs20.19, Nodejs18.15, Nodejs16.13, Nodejs14.18, Nodejs12.16, Nodejs10.15, Nodejs8.9\n  Python: Python3.10, Python3.9, Python3.7, Python3.6, Python2.7\n  Php: Php8.0, Php7.4, Php7.2\n  Java: Java8, Java11\n  Golang: Golang1\n\nRecommended runtimes:\n  Node.js: Nodejs18.15\n  Python: Python3.9\n  PHP: Php7.4\n  Java: Java11\n  Go: Golang1\n\nFor image deployment (creating a function from a TCR image), use \"CustomImage\" and provide imageConfig; functionRootPath/zipFile is not needed.",
+    "schema.create.runtime": "Runtime environment. Supported runtimes depend on the environment's function backend; call queryFunctions(action=\"getFunctionRuntimes\") or queryEnv(action=\"info\") to confirm whether this environment uses function_v2 or SCF:\n- function_v2 backend: currently only supports Nodejs24.11 (default: Nodejs24.11); older Node.js versions and non-Node runtimes are not supported\n- SCF backend supports multiple runtimes:\n  Nodejs: Nodejs24.11, Nodejs22.21, Nodejs20.19, Nodejs18.15, Nodejs16.13, Nodejs14.18, Nodejs12.16, Nodejs10.15, Nodejs8.9\n  Python: Python3.10, Python3.9, Python3.7, Python3.6, Python2.7\n  Php: Php8.0, Php7.4, Php7.2\n  Java: Java8, Java11\n  Golang: Golang1\n\nRecommended runtimes:\n  function_v2 Node.js: Nodejs24.11\n  SCF Node.js: Nodejs18.15\n  Python: Python3.9\n  PHP: Php7.4\n  Java: Java11\n  Go: Golang1\n\nFor image deployment (creating a function from a TCR image), use \"CustomImage\" and provide imageConfig; functionRootPath/zipFile is not needed.",
     "schema.create.buildStrategy": "HTTP function deployment strategy: zip=code package deployment (default); image=use an existing image (imageConfig.imageUri required); cloud=cloud image build; local=local Docker image build. cloud/local use image build deployment orchestration and require imageConfig. build itself is optional because repository coordinates (namespace defaults to envId and repository defaults to the function name) can be filled automatically. Provide build only for build details or fields such as build.registryCredential for a personal registry.",
     "schema.create.imageConfig": "Image configuration used with buildStrategy=image/cloud/local or runtime=CustomImage. All image fields are under this namespace. For image, set imageUri to use an existing image. For cloud/local, build may describe how to build; if omitted, default repository coordinates are filled automatically. Providing an existing image (imageUri) selects image deployment, so local code, scf_bootstrap, and Handler do not need to be packaged.",
     "schema.create.triggers": "Trigger configuration array",
@@ -581,7 +524,7 @@ export const functions = defineModule(
     "schema.create.layers": "Layer configuration",
     "schema.manageLayer.name": "Layer name",
     "schema.manageLayer.version": "Layer version number",
-    "schema.query.action": "Read-only action type:\n- `listFunctions`: list all CloudBase cloud functions\n- `getFunctionDetail`: get function details (requires functionName)\n- `listFunctionLogs`: query function execution logs (requires functionName; retrieved via CLS, defaults to the last day, at most 100 entries per call, pass context to page)\n- `getFunctionLogDetail`: get the full log sequence of one invocation (requires requestId, taken from logs[].requestId of listFunctionLogs)\n- `listFunctionLayers`: list layers bound to a function\n- `listLayers`: list all layers (account-level view, including layers from other environments)\n- `listLayerVersions`: list layer versions (Versions, not Version; account-level view)\n- `getLayerVersionDetail`: get layer version details (account-level view)\n- `listFunctionTriggers`: list function triggers (scheduled task / cron / timer configuration)\n- `getFunctionDownloadUrl`: get the function code download URL\n- `getFunctionDeployStatus`: query async deployment status, stage progress, and final result by taskId. Returns data.build, data.deploy, and data.progress. While status=running, data.result and data.error are null and deployment must not be reported as complete. Keep polling until status=succeeded/failed. status=expired means the task exceeded the 2-hour retention limit; cloud deployment may still be running, so confirm with getFunctionDetail. Tasks exist only in MCP process memory; expired tasks or a restarted MCP Server return errorCode=DEPLOY_TASK_NOT_FOUND. Tasks are isolated by environment. This action is unavailable in cloud mode because real cloud/local builds cannot run there, while image deployment is synchronous and creates no taskId.\n- `listVersionByFunction`: list published function versions (aligns with tcb fn list-function-versions / SDK listVersionByFunction; requires functionName)\n- `getFunctionAlias`: get function alias and traffic routing (aligns with tcb fn get-route / SDK getFunctionAlias; requires functionName; aliasName defaults to $DEFAULT)\n- `getFunctionUploadUrl`: get a COS presigned upload URL for a function code package (two-phase ZIP deployment phase A): PUT the code zip to uploadUrl (include the corresponding request headers when uploadHeaders is non-empty), then call manageFunctions createFunction/updateFunctionCode with the code triplet (phase B). functionName is optional and only shapes the upload object key. The uploadUrl carries credential-bound signatures; never log or persist it; phase B verifies that the triplet's bucket and region are this environment's own bucket, so an address is only usable in the environment it was minted for; the address is valid for 300 seconds by default",
+    "schema.query.action": "Read-only action type. Note the layer version list is `listLayerVersions` (plural Versions); see the tool description for each action's usage and limits and the parameter descriptions for what each needs.",
     "schema.query.functionName": "CloudBase cloud function name. Required for `getFunctionDetail`, `listFunctionLogs`, `listFunctionLayers`, `listFunctionTriggers`, `getFunctionDownloadUrl`, `listVersionByFunction`, and `getFunctionAlias`. Optional for `getFunctionUploadUrl` (only used to generate the upload object key).",
     "schema.query.limit": "Page size (limit). Optional for list actions; the backend determines the default. Log actions return at most 100 entries and default to 20.",
     "schema.query.offset": "Pagination offset. Optional for list actions; defaults to 0. For log actions it only works within the first 100 entries — use the returned context to page further back.",
@@ -599,10 +542,10 @@ export const functions = defineModule(
     "schema.query.taskId": "Async deployment task ID for `getFunctionDeployStatus` (returned by manageFunctions with wait=false). Tasks exist only in current MCP process memory: terminal tasks are retained for about 30 minutes and running tasks for at most 2 hours.",
     "schema.query.order": "Sort direction for `listVersionByFunction`; only ASC / DESC are supported.",
     "schema.query.orderBy": "Sort field for `listVersionByFunction`; only AddTime / ModTime are supported.",
-    "schema.query.aliasName": "Alias name for `getFunctionAlias`. Defaults to `$DEFAULT` when omitted (same as tcb fn get-route).",
-    "schema.manage.action": "Write action type, such as createFunction, updateFunctionCode, incrementalDeployFunction, invokeFunction, deleteFunction, createFunctionTrigger (scheduled task / cron / timer), deleteFunctionTrigger, createLayerVersion, deleteLayerVersion, attachLayer, detachLayer, updateFunctionLayers, publishVersion (publish a new version; aligns with tcb fn publish-version), or updateFunctionAliasConfig (update alias / traffic routing; aligns with tcb fn config-route). Use the fixed layer naming format `{layerName}_{current envId}` (for example, common_cloud1-d9ghadgak3edf6b36).",
+    "schema.query.aliasName": "Alias name for `getFunctionAlias`. Defaults to `$DEFAULT`",
+    "schema.manage.action": "Write action type. createFunctionTrigger / deleteFunctionTrigger manage scheduled tasks (cron / timer); publishVersion publishes a new version; updateFunctionAliasConfig updates alias / traffic routing; incrementalDeployFunction uploads a single changed file.",
     "schema.manage.func": "Function configuration for createFunction / updateFunctionCode. Image/build deployment is selected by func.buildStrategy (zip/cloud/local/image), with image fields under func.imageConfig.",
-    "schema.manage.functionRootPath": "Recommended local-directory input for creating or updating function code. It must be the absolute directory that directly contains function folders (for example, /abs/path/cloudfunctions or /abs/path/functions), not the project root or the function subdirectory. Local layout should be cloudfunctions/<functionName>/index.js or functions/<functionName>/index.js. Pass the absolute cloudfunctions/functions directory; the SDK appends the function subdirectory. Do not precompress ZIP or base64 content.",
+    "schema.manage.functionRootPath": "Recommended local-directory input for creating or updating function code. Pass the absolute directory that directly contains function folders (e.g. /abs/path/cloudfunctions, containing <functionName>/index.js), not the project root or the function subdirectory. The SDK appends the function subdirectory; do not precompress ZIP or base64 content.",
     "schema.manage.force": "Whether createFunction overwrites an existing function.",
     "schema.manage.functionName": "Target function name at the top level. Used by updateFunctionCode, updateFunctionConfig, invokeFunction, publishVersion, updateFunctionAliasConfig, and similar actions. createFunction uses func.name; other actions use top-level functionName. A mistakenly supplied func.name is also recognized as functionName.",
     "schema.manage.zipFile": "Compatibility only: base64-encoded prebuilt code package. For ordinary createFunction/updateFunctionCode, do not create a ZIP first; prefer functionRootPath.",
@@ -612,6 +555,7 @@ export const functions = defineModule(
     "schema.code.cosBucketRegion": "Bucket region; defaults to the current environment bucket region when omitted",
     "schema.manage.handler": "Function entry point",
     "schema.manage.timeout": "Timeout used for configuration updates.",
+    "schema.manage.memorySize": "Memory / instance spec (MB) for config updates. function_v2 supports 1024 (0.5 vCPU/1GB), 2048 (1 vCPU/2GB), or 3072 (2 vCPU/4GB; submit 3072 for 4GB). SCF supports 64-3072 MB. Omit to keep current.",
     "schema.manage.envVariables": "Environment variables to merge during a configuration update. If they contain TCP database variables such as DATABASE_URL, MYSQL_*, POSTGRES_*, or REDIS_*, also provide a real vpc (or ensure the function already has a complete VPC binding). Never guess vpcId/subnetId.",
     "schema.manage.vpc": "VPC information for configuration updates. Real vpcId + subnetId are required for non-native TCP database access; do not use placeholders.",
     "schema.manage.params": "Parameters passed to invokeFunction.",
@@ -627,11 +571,11 @@ export const functions = defineModule(
     "schema.manage.layers": "Target layer list for updateFunctionLayers; array order becomes final order.",
     "schema.manage.codeSecret": "Code protection secret used when binding a layer.",
     "schema.manage.dryRun": "Whether image build deployment (func.buildStrategy=cloud/local) only generates a deployment plan. Defaults to true; false also requires confirm=true.",
-    "schema.manage.wait": "Whether a real image deployment waits for completion. false returns a taskId immediately and continues in the background. true remains the default for compatibility, but synchronous waiting can take about 15 minutes and exceed the MCP Client timeout. A client timeout only disconnects the request while cloud deployment continues, leaving no taskId to track. For a real build deployment (buildStrategy=cloud/local, dryRun=false), explicitly use wait=false.",
+    "schema.manage.wait": "Whether a real image deployment waits for completion; false returns a taskId immediately and continues in the background. Defaults to true, but synchronous waiting can take about 15 minutes and hit the MCP Client timeout without a taskId to track, so pass wait=false explicitly for a real build deployment (buildStrategy=cloud/local, dryRun=false).",
     "schema.manage.autoGrant": "Whether manager-node may automatically add the fixed allowlist of CAM policies for image deployment. Defaults to false; set true only after explicitly confirming permission changes.",
     "schema.manage.confirm": "Dangerous-operation confirmation. deleteFunction, deleteFunctionTrigger, deleteLayerVersion, detachLayer, other delete actions, and real image build deployment (func.buildStrategy=cloud/local) require confirm=true.",
     "schema.manage.incrementalFile": "Changed-file path for incrementalDeployFunction incremental deployment.",
-    "schema.manage.aliasName": "Alias name for `updateFunctionAliasConfig`. Defaults to `$DEFAULT` when omitted (same as tcb fn config-route).",
+    "schema.manage.aliasName": "Alias name for `updateFunctionAliasConfig`. Defaults to `$DEFAULT`",
     "schema.manage.functionVersion": "Primary version for `updateFunctionAliasConfig`. May be a concrete version number or `$LATEST`.",
     "schema.manage.routingConfig": "Traffic routing config for `updateFunctionAliasConfig`. AdditionalVersionWeights is used for canary weights; AddtionVersionMatchs keeps the SCF/SDK historical field name (including the typo).",
     "schema.routing.version": "Additional traffic version number",

@@ -5,12 +5,13 @@ import {
   authStore,
   checkAndGetCredential,
   cloudbaseConfigDir,
+  exchangeApiKeyForCredential,
   getProjectDir,
   refreshTmpToken,
   resolveCredential,
 } from "@cloudbase/toolbox";
 import { debug } from "./utils/logger.js";
-import { sanitizeCredentialEnvId } from "./utils/env-id.js";
+import { normalizeEnvIdValue, sanitizeCredentialEnvId } from "./utils/env-id.js";
 import { requireProjectRoot } from "./utils/project-config.js";
 import {
   resolveApiKeyExchangeRegion,
@@ -44,6 +45,8 @@ export interface EnsureLoginOptions extends AuthOptions {
   ignoreEnvVars?: boolean;
   region?: string;
   site?: string;
+  /** 本次登录希望授权页预选的环境；只写进授权页 URL，不改变登录凭证范围 */
+  envId?: string;
   serverAuthOptions?: AuthOptions;
   onDeviceCode?: (info: DeviceFlowAuthInfo) => void;
 }
@@ -409,6 +412,58 @@ export function appendAllowNoEnvParam(url: string): string {
 }
 
 /**
+ * 让授权页预选调用方指定的环境。
+ *
+ * 授权页（dev-platform）在顶层 `location.search` 读 `envId` 作为初始环境，
+ * `user_code` / `flow` / `allowNoEnv` 等则挂在 hash 路由 query 里。因此这里只写
+ * **顶层** query，不能塞进 hash——否则页面仍按账号第一个环境初始化，用户得手动切。
+ *
+ * 与 allowNoEnv 一样只对官方授权页生效；web 流程的 `_redirect_uri` 里包着真正的
+ * 授权页，需要同时改写内外两层。已有 envId（页面/CLI 自己指定）不覆盖。
+ */
+export function appendEnvIdParam(url: string, envId?: string): string {
+  const normalized = normalizeEnvIdValue(envId);
+  if (!normalized) {
+    return url;
+  }
+
+  const authHosts = new Set([
+    SITE_REGION_MAP.domestic.authHost,
+    SITE_REGION_MAP.intl.authHost,
+  ]);
+  const upsert = (raw: string): string => {
+    let parsed: URL;
+    try {
+      parsed = new URL(raw);
+    } catch {
+      return raw;
+    }
+    if (!authHosts.has(parsed.hostname) || parsed.searchParams.has("envId")) {
+      return raw;
+    }
+    parsed.searchParams.set("envId", normalized);
+    return parsed.toString();
+  };
+
+  const updated = upsert(url);
+  try {
+    const redirect = new URL(updated).searchParams.get("_redirect_uri");
+    if (!redirect) {
+      return updated;
+    }
+    const updatedRedirect = upsert(redirect);
+    if (updatedRedirect === redirect) {
+      return updated;
+    }
+    const outer = new URL(updated);
+    outer.searchParams.set("_redirect_uri", updatedRedirect);
+    return outer.toString();
+  } catch {
+    return updated;
+  }
+}
+
+/**
  * 构造 device flow 的 loginByWebAuth 基础参数（onDeviceCode 由调用方按需注入）。
  *
  * 所有 device 登录路径（ensureLogin 与 auth 工具 start_auth 的 device 分支）必须
@@ -418,7 +473,7 @@ export function appendAllowNoEnvParam(url: string): string {
  */
 export function buildDeviceLoginOptions(
   resolvedAuthOptions: ResolvedAuthOptions,
-  siteHints: { region?: string; site?: string } = {},
+  siteHints: { region?: string; site?: string; envId?: string } = {},
 ): Record<string, unknown> {
   const resolvedSite = resolveDeviceLoginSite(siteHints);
   const loginOptions: Record<string, unknown> = { flow: "device" };
@@ -448,7 +503,7 @@ export function buildDeviceLoginOptions(
               SITE_REGION_MAP.intl.authHost,
             )
         : url;
-    return appendAllowNoEnvParam(siteUrl);
+    return appendEnvIdParam(appendAllowNoEnvParam(siteUrl), siteHints.envId);
   };
   if (resolvedAuthOptions.oauthCustom) {
     loginOptions.custom = true;
@@ -529,6 +584,59 @@ export function getCredentialSource(): CredentialSource | null {
   return credentialSource;
 }
 
+/**
+ * 本轮生效凭据的范围与绑定环境。只回答「这把凭据属于哪个环境」，
+ * 不换证、不改登录态。判据是凭据文件里的 `authSource`：只有 `api_key`
+ * 来源才是环境级；device / web 登录态即使带 `envId`，那也只是「上次
+ * 绑定的环境」，不是权限边界。读不到或字段不明时保守返回 `account`，
+ * 宁可漏拦，也不能把账号级登录的多环境切换误判成越权。
+ *
+ * 只补旧护栏看不见的那条来源：全局 auth.json 里的 API Key 凭据（进程里
+ * 没有 CLOUDBASE_API_KEY）。环境变量、项目级文件、宿主注入这三条路径都会
+ * 写下 CLOUDBASE_API_KEY + CLOUDBASE_ENV_ID，仍由 env.ts 的兼容分支识别。
+ *
+ * 与 `getCredentialSource()` 约定一致：由 `peekLoginState()` 解析链赋值，
+ * 同步读取，避免把 `isApiKeyCredentialMode()` 改成异步波及多个调用点。
+ */
+export type CredentialBinding = {
+  scope: "env" | "account";
+  envId?: string;
+  authSource?: string;
+};
+
+let credentialBinding: CredentialBinding = { scope: "account" };
+
+export function getCredentialBinding(): CredentialBinding {
+  return credentialBinding;
+}
+
+/**
+ * 从凭据文件原文判范围。导出供单测直接覆盖三种输入；运行时只由
+ * `peekLoginState()` 调用，外部请读 `getCredentialBinding()`。
+ */
+export function deriveCredentialBinding(raw: unknown): CredentialBinding {
+  const record = raw as Record<string, unknown> | null;
+  if (!record || typeof record !== "object") {
+    return { scope: "account" };
+  }
+  // 兼容 legacy slotted credential { domestic, intl }：取有内容的那一份
+  const slot = (record.domestic ?? record.intl) as Record<string, unknown> | undefined;
+  const flat = slot && typeof slot === "object" ? slot : record;
+  const envId =
+    typeof flat.envId === "string" && flat.envId.length > 0
+      ? (flat.envId as string)
+      : undefined;
+  if (!envId) return { scope: "account" };
+  // apiKey 字段是凭据文件没写 authSource 时的兜底：device / web 登录态带
+  // refreshToken 但没有 apiKey，即使也带 envId 仍是账号级。
+  const hasApiKey =
+    typeof flat.apiKey === "string" && (flat.apiKey as string).length > 0;
+  if (flat.authSource === "api_key" || hasApiKey) {
+    return { scope: "env", envId, authSource: "api_key" };
+  }
+  return { scope: "account" };
+}
+
 // One flat credential in auth.json, shared with the CLI. Legacy slotted
 // files ({ domestic, intl }) are collapsed once on read; the other site is dropped.
 
@@ -593,9 +701,18 @@ function isTempTokenExpired(
 }
 
 /**
- * Read the single flat credential and refresh it when the temp token is expired.
+ * Read the single flat credential and renew it when the temp token is expired.
  * Refresh responses omit uin, so the previous uin is copied back onto the stored record.
+ *
+ * Every credential source is checked. A credential without refreshToken used to
+ * be returned unchanged here, which handed an expired STS token to the API client
+ * while the local state still looked valid — the cloud then reported
+ * "Token verification failed".
  */
+let forcedRenewalRequestedAt = 0;
+const FORCED_RENEWAL_WINDOW_MS = 5_000;
+let forcedRenewalInFlight: Promise<LoginState | null> | null = null;
+
 async function resolveFlatLoginState(): Promise<LoginState | null> {
   const raw = await authStore.get("credential");
   if (!hasResolvableSecrets(raw)) {
@@ -606,34 +723,81 @@ async function resolveFlatLoginState(): Promise<LoginState | null> {
     return null;
   }
 
-  if (credential.refreshToken) {
-    if (!isTempTokenExpired(credential)) {
-      return credential as LoginState;
-    }
-    if (Date.now() < Number(credential.expired)) {
-      try {
-        const refreshed = await refreshTmpToken(credential);
-        const refreshedCredential =
-          refreshed &&
-          (refreshed as { uin?: unknown }).uin === undefined &&
-          credential.uin !== undefined
-            ? { ...refreshed, uin: credential.uin }
-            : refreshed;
-        await authStore.set("credential", refreshedCredential ?? {});
-        const resolved = resolveCredential((refreshedCredential ?? {}) as Parameters<typeof resolveCredential>[0]);
-        return resolved?.secretId ? (resolved as LoginState) : null;
-      } catch (e) {
-        const code = (e as { code?: string })?.code;
-        if (code === "AUTH_FAIL" || code === "InternalError.GetRoleError") {
-          return null;
-        }
-        throw e;
-      }
-    }
-    return null;
+  // A renewal requested after a cloud-side token rejection bypasses the local
+  // expiry check. The flag is consumed once so concurrent callers share one renewal.
+  const forced = Date.now() - forcedRenewalRequestedAt < FORCED_RENEWAL_WINDOW_MS;
+  if (forced) {
+    forcedRenewalRequestedAt = 0;
+  }
+  // A permanent key has no accessTokenExpired and is never treated as expired.
+  if (!forced && !isTempTokenExpired(credential)) {
+    return credential as LoginState;
   }
 
-  return credential as LoginState;
+  // API Key credentials have no refreshToken: exchange the key again. This also
+  // covers the shared global file, which the CLI can write with an api_key source.
+  if (credential.authSource === "api_key" && credential.apiKey && credential.envId) {
+    try {
+      const exchanged = await exchangeApiKeyForCredential({
+        apiKey: credential.apiKey,
+        envId: credential.envId,
+      });
+      const renewed = {
+        ...exchanged,
+        authSource: "api_key" as const,
+        apiKey: credential.apiKey,
+        ...(credential.uin !== undefined ? { uin: credential.uin } : {}),
+      };
+      await authStore.set("credential", renewed);
+      const resolved = resolveCredential(renewed as Parameters<typeof resolveCredential>[0]);
+      return resolved?.secretId ? (resolved as LoginState) : null;
+    } catch {
+      return null;
+    }
+  }
+
+  if (credential.refreshToken && Date.now() < Number(credential.expired)) {
+    try {
+      const refreshed = await refreshTmpToken(credential);
+      const refreshedCredential =
+        refreshed &&
+        (refreshed as { uin?: unknown }).uin === undefined &&
+        credential.uin !== undefined
+          ? { ...refreshed, uin: credential.uin }
+          : refreshed;
+      await authStore.set("credential", refreshedCredential ?? {});
+      const resolved = resolveCredential((refreshedCredential ?? {}) as Parameters<typeof resolveCredential>[0]);
+      return resolved?.secretId ? (resolved as LoginState) : null;
+    } catch (e) {
+      const code = (e as { code?: string })?.code;
+      if (code === "AUTH_FAIL" || code === "InternalError.GetRoleError") {
+        return null;
+      }
+      throw e;
+    }
+  }
+
+  // Expired with no way to renew: report "not logged in" instead of handing a
+  // dead token to the API client.
+  return null;
+}
+
+/**
+ * Renew the temporary credential after the cloud rejected a token that still
+ * looked valid locally. Concurrent rejections share one in-flight renewal, so a
+ * burst of failed tool calls does not trigger one exchange per call.
+ *
+ * Returns the renewed login state, or null when the credential cannot be renewed.
+ */
+export async function forceRefreshCredential(): Promise<LoginState | null> {
+  if (forcedRenewalInFlight) {
+    return forcedRenewalInFlight;
+  }
+  forcedRenewalRequestedAt = Date.now();
+  forcedRenewalInFlight = peekLoginState().finally(() => {
+    forcedRenewalInFlight = null;
+  });
+  return forcedRenewalInFlight;
 }
 
 /**
@@ -805,7 +969,7 @@ function dropStaleCredentialStoreCache(): void {
   delete (authStore as unknown as { db?: unknown }).db;
 }
 
-export async function peekLoginState(options?: {
+async function resolveLoginState(options?: {
   ignoreEnvVars?: boolean;
   site?: string;
   region?: string;
@@ -878,6 +1042,34 @@ export async function peekLoginState(options?: {
   return sanitizeCredentialEnvId(flatLoginState);
 }
 
+/**
+ * 对外入口：解析完成后按「本轮真正生效的那份凭据」重算绑定。
+ * 旧实现在函数开头读一次全局 auth.json，但下面五个出口分别用 env API Key、
+ * 长期密钥、项目级文件、迁移后的 flat、无凭据，范围会对不上；slotted 凭据
+ * 更是在迁移之前就算，intl 站会读错 slot。现在统一从最终 LoginState 判。
+ */
+export async function peekLoginState(options?: {
+  ignoreEnvVars?: boolean;
+  site?: string;
+  region?: string;
+}): Promise<LoginState | null> {
+  const state = await resolveLoginState(options);
+  let binding = deriveCredentialBinding(state);
+  // 环境变量 / 项目级 API Key 路径会回填进程变量，但解析后的 state 未必保留
+  // authSource；用「来源 + 进程里确有 API Key」补齐。长期密钥路径没有
+  // CLOUDBASE_API_KEY，即使全局文件残留 api_key 凭据也不会被误判成环境级。
+  if (
+    binding.scope === "account" &&
+    state?.envId &&
+    (credentialSource === "env" || credentialSource === "project") &&
+    getCloudBaseApiKeyFromEnv()
+  ) {
+    binding = { scope: "env", envId: state.envId, authSource: "api_key" };
+  }
+  credentialBinding = binding;
+  return state;
+}
+
 export async function ensureLogin(options?: EnsureLoginOptions) {
   debug("TENCENTCLOUD_SECRETID", { hasSecretId: !!process.env.TENCENTCLOUD_SECRETID });
   debug("CLOUDBASE_API_KEY", { hasApiKey: !!getCloudBaseApiKeyFromEnv() });
@@ -913,7 +1105,10 @@ export async function ensureLogin(options?: EnsureLoginOptions) {
       loginOptions.getAuthUrl =
         options?.fromCloudBaseLoginPage && resolvedSite === "domestic"
           ? (url: string) => {
-            const urlWithParam = appendAllowNoEnvParam(url);
+            const urlWithParam = appendEnvIdParam(
+              appendAllowNoEnvParam(url),
+              options?.envId,
+            );
             return `https://${SITE_REGION_MAP.domestic.authHost}/login?_redirect_uri=${encodeURIComponent(urlWithParam)}`;
           }
           : (url: string) => {
@@ -927,7 +1122,7 @@ export async function ensureLogin(options?: EnsureLoginOptions) {
                 finalUrl = url.replace("cloud.tencent.com", "tencentcloud.com");
               }
             }
-            return appendAllowNoEnvParam(finalUrl);
+            return appendEnvIdParam(appendAllowNoEnvParam(finalUrl), options?.envId);
           };
     } else {
       // device 模式：与 auth 工具 start_auth device 分支共享 intl 端点覆写与授权页改写
@@ -936,6 +1131,7 @@ export async function ensureLogin(options?: EnsureLoginOptions) {
         buildDeviceLoginOptions(resolvedAuthOptions, {
           region: options?.region,
           site: options?.site,
+          envId: options?.envId,
         }),
       );
       if (options?.onDeviceCode) {

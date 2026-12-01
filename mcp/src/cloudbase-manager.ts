@@ -18,6 +18,7 @@ import {
 } from './utils/env-binding.js';
 import { createLocalCloudApiRequestFn, resolveLocalEndpoint } from './local-endpoint.js';
 import { buildDescribeEnvsFilter } from './utils/describe-envs-query.js';
+import { normalizeEnvIdValue } from './utils/env-id.js';
 
 export type EnvCandidate = {
     envId: string;
@@ -319,7 +320,8 @@ export async function resolveEnvCandidateByEnvId(options: {
     return undefined;
 }
 
-function throwAuthRequiredError(): never {
+function throwAuthRequiredError(envId?: string): never {
+    const normalizedEnvId = normalizeEnvIdValue(envId);
     throwToolPayloadError({
         ok: false,
         code: "AUTH_REQUIRED",
@@ -328,6 +330,9 @@ function throwAuthRequiredError(): never {
             suggestedArgs: {
                 action: "start_auth",
                 authMode: "device",
+                // 回传调用方已经指定的环境，让后续 start_auth 预选同一个环境；
+                // 否则授权页会落到账号第一个环境，用户还得手动切换。
+                ...(normalizedEnvId ? { envId: normalizedEnvId } : {}),
             },
         }),
     });
@@ -575,7 +580,7 @@ async function getCloudBaseManagerCloudMode(options: GetManagerOptions): Promise
     const requireEnvId = options.requireEnvId !== false;
     const cloudBaseOptions = options.cloudBaseOptions;
     if (!requestHasCloudCredentials(cloudBaseOptions)) {
-        throwAuthRequiredError();
+        throwAuthRequiredError(cloudBaseOptions?.envId);
     }
     const resolvedEnvId = await resolveCloudModeEnvId(cloudBaseOptions, requireEnvId);
     return createCloudBaseManagerWithOptions({
@@ -862,7 +867,7 @@ export async function getCloudBaseManager(options: GetManagerOptions = {}): Prom
             if (authState.status === 'PENDING') {
                 await throwPendingAuthError();
             }
-            throwAuthRequiredError();
+            throwAuthRequiredError(cloudBaseOptions?.envId);
             return undefined as never; // unreachable, helps TypeScript narrow
         }
         const {

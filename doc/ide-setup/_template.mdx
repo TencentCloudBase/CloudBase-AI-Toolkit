@@ -13,7 +13,7 @@ import IDESelector from '../components/IDESelector';
   "mcpServers": {
     "cloudbase": {
       "command": "npx",
-      "args": ["npm-global-exec@latest", "@cloudbase/cloudbase-mcp@latest"],
+      "args": ["-y", "@cloudbase/npm-launcher@1.3.0", "@cloudbase/cloudbase-mcp@latest"],
       "env": {
         "INTEGRATION_IDE": "[IDE名称]"
       }
@@ -33,6 +33,9 @@ import IDESelector from '../components/IDESelector';
 ```
 
 ## 常见问题
+
+**Q: 连接反复失败，提示 `ENOTEMPTY`？**
+A: 本地 npx 缓存有残留文件。完全退出 [IDE名称] 后，按[常见问题](../faq#mcp-连接报-enotempty-怎么办)里的命令清理一次，再重新连接。
 
 **Q: MCP 连接失败？**
 A: 检查配置文件格式是否正确，重启 [IDE名称]，确认网络连接正常。

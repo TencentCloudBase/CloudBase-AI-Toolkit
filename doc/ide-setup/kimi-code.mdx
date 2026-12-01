@@ -73,7 +73,7 @@ Kimi Code 内置插件市场，CloudBase 已作为 Curated（精选）插件上�
   "mcpServers": {
     "cloudbase": {
       "command": "npx",
-      "args": ["-y", "@cloudbase/cloudbase-mcp@latest"],
+      "args": ["-y", "@cloudbase/npm-launcher@1.3.0", "@cloudbase/cloudbase-mcp@latest"],
       "env": {
         "INTEGRATION_IDE": "Kimi Code"
       }
@@ -120,6 +120,9 @@ Kimi Work 内置插件管理界面，支持一键启用：
 ```
 
 ## 常见问题
+
+**Q: 连接反复失败，提示 `ENOTEMPTY`？**
+A: 本地 npx 缓存有残留文件。完全退出当前 AI 工具后，按[常见问题](../faq#mcp-连接报-enotempty-怎么办)里的命令清理一次，再重新连接。
 
 **Q: `/plugins` 命令找不到 / 设置里没有“插件”入口？**
 A: 请确认已升级到最新版本。插件功能在较新版本中才开放。

@@ -13,7 +13,7 @@ Create `[config-path]` in your project root:
   "mcpServers": {
     "cloudbase": {
       "command": "npx",
-      "args": ["npm-global-exec@latest", "@cloudbase/cloudbase-mcp@latest"],
+      "args": ["-y", "@cloudbase/npm-launcher@1.3.0", "@cloudbase/cloudbase-mcp@latest"],
       "env": {
         "INTEGRATION_IDE": "[IDE Name]"
       }
@@ -33,6 +33,10 @@ Check if CloudBase tools are available
 ```
 
 ## FAQ
+
+**Q: Connection keeps failing with `ENOTEMPTY`?**
+
+A: Leftover files in the local npx cache. Fully quit [IDE Name], run the cleanup commands in the [FAQ](../faq#mcp-connection-fails-with-enotempty), then reconnect.
 
 **Q: MCP connection failed?**
 

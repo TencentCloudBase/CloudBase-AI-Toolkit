@@ -65,7 +65,7 @@ npx @cloudbase/cloudbase-mcp downloadTemplate --template rules --ide antigravity
      "mcpServers": {
        "cloudbase": {
          "command": "npx",
-         "args": ["@cloudbase/cloudbase-mcp@latest"],
+         "args": ["-y", "@cloudbase/npm-launcher@1.3.0", "@cloudbase/cloudbase-mcp@latest"],
          "env": {
            "INTEGRATION_IDE": "Antigravity"
          }
@@ -96,6 +96,10 @@ Check if CloudBase tools are available
 If successful, the AI should be able to access and use CloudBase tools.
 
 ## FAQ
+
+**Q: Connection keeps failing with `ENOTEMPTY`?**
+
+A: Leftover files in the local npx cache. Fully quit the AI tool, run the cleanup commands in the [FAQ](../faq#mcp-connection-fails-with-enotempty), then reconnect.
 
 **Q: MCP connection failed?**
 

@@ -15,7 +15,14 @@ import {
   isLogServiceNotEnabledMessage,
 } from "../utils/log-service.js";
 import { debug, warn } from "../utils/logger.js";
+import { resolveSiteAndRegion } from "../utils/site-map.js";
+import { invokeFunctionV2 } from "./function-v2-invoke.js";
 import { isToolPayloadError, throwToolPayloadError } from "../utils/tool-result.js";
+import {
+  diffTriggerCreation,
+  diffTriggerLists,
+  planTriggerCreation,
+} from "../utils/trigger-diff.js";
 import {
   DEPLOY_TASK_NOT_FOUND_ERROR_CODE,
   describeFunctionDeployTask,
@@ -46,6 +53,34 @@ import {
   isFunctionUpdatingError,
   waitUntilFunctionActive,
 } from "./function-updating.js";
+import {
+  ALL_SUPPORTED_RUNTIMES,
+  FUNCTION_V2_ALL_SUPPORTED_RUNTIMES,
+  FUNCTION_V2_DEFAULT_MEMORY_SIZE,
+  FUNCTION_V2_DEFAULT_RUNTIME,
+  FUNCTION_V2_INSTANCE_SPECS,
+  FUNCTION_V2_SUPPORTED_MEMORY_SIZES,
+  FUNCTION_V2_SUPPORTED_NODEJS_RUNTIMES,
+  FUNCTION_V2_SUPPORTED_RUNTIMES,
+  DEFAULT_NODEJS_RUNTIME,
+  DEFAULT_RUNTIME,
+  RECOMMENDED_RUNTIMES,
+  SUPPORTED_NODEJS_RUNTIMES,
+  SUPPORTED_RUNTIMES,
+  detectFunctionBackend,
+  extractFunctionBackend,
+  formatFunctionV2InstanceSpecList,
+  formatRuntimeList,
+  getFunctionV2InstanceSpec,
+  getDefaultRuntimeForBackend,
+  getFunctionRuntimeInfo,
+  getSupportedRuntimesForBackend,
+  resolveFunctionMemorySize,
+  type FunctionV2InstanceSpec,
+  type FunctionBackend,
+  type FunctionBackendManagerLike,
+  type FunctionRuntimeInfo,
+} from "./function-runtimes.js";
 import { t } from "../i18n/index.js";
 
 import { IEnvVariable } from "@cloudbase/manager-node/types/function/types.js";
@@ -57,6 +92,47 @@ export const FUNCTION_UPLOAD_TARGET_NOT_FOUND_ERROR_CODE =
 
 /** SCF 日志配对失败的错误码，两个病因共用这一句。 */
 export const CLS_MISMATCH_ERROR_CODE = "InvalidParameter.Cls";
+
+/** SCF 的 AvailableStatus 决定函数是否可调用；Status 只表示部署状态。 */
+export type FunctionAvailability =
+  | { state: "ok"; availableStatus: string | null }
+  | {
+      state: "unavailable";
+      availableStatus: string;
+      status: string | null;
+      reasonKey: "functions.availability.insufficientBalance" | "functions.availability.other";
+    };
+
+export function analyzeFunctionAvailability(
+  detail: unknown,
+): FunctionAvailability {
+  if (!detail || typeof detail !== "object") {
+    return { state: "ok", availableStatus: null };
+  }
+  const record = detail as Record<string, unknown>;
+  const availableStatus =
+    typeof record.AvailableStatus === "string" && record.AvailableStatus
+      ? record.AvailableStatus
+      : null;
+  const status =
+    typeof record.Status === "string" && record.Status ? record.Status : null;
+
+  if (!availableStatus) {
+    return { state: "ok", availableStatus: null };
+  }
+  if (availableStatus.toLowerCase() === "available") {
+    return { state: "ok", availableStatus };
+  }
+  return {
+    state: "unavailable",
+    availableStatus,
+    status,
+    reasonKey:
+      availableStatus.toLowerCase() === "insufficientbalance"
+        ? "functions.availability.insufficientBalance"
+        : "functions.availability.other",
+  };
+}
 
 /**
  * SDK 的错误文案里常带 `reqId=<uuid>`，但错误对象本身没有这个字段。
@@ -125,60 +201,34 @@ function assertFunctionUploadTarget(input: {
   });
 }
 
-export const SUPPORTED_RUNTIMES = {
-  nodejs: [
-    "Nodejs22.21",
-    "Nodejs20.19",
-    "Nodejs18.15",
-    "Nodejs16.13",
-    "Nodejs14.18",
-    "Nodejs12.16",
-    "Nodejs10.15",
-    "Nodejs8.9",
-  ],
-  python: [
-    "Python3.10",
-    "Python3.9",
-    "Python3.7",
-    "Python3.6",
-    "Python2.7",
-  ],
-  php: [
-    "Php8.0",
-    "Php7.4",
-    "Php7.2",
-  ],
-  java: [
-    "Java8",
-    "Java11",
-  ],
-  golang: [
-    "Golang1",
-  ],
-} as const;
-
-export const ALL_SUPPORTED_RUNTIMES = Object.values(SUPPORTED_RUNTIMES).flat();
-export const DEFAULT_RUNTIME = "Nodejs18.15";
-
-export const RECOMMENDED_RUNTIMES = {
-  nodejs: "Nodejs18.15",
-  python: "Python3.9",
-  php: "Php7.4",
-  java: "Java11",
-  golang: "Golang1",
-} as const;
-
-export const SUPPORTED_NODEJS_RUNTIMES = SUPPORTED_RUNTIMES.nodejs;
-export const DEFAULT_NODEJS_RUNTIME = DEFAULT_RUNTIME;
-
-export function formatRuntimeList(): string {
-  return Object.entries(SUPPORTED_RUNTIMES)
-    .map(([lang, runtimes]) => {
-      const capitalizedLang = lang.charAt(0).toUpperCase() + lang.slice(1);
-      return `  ${capitalizedLang}: ${runtimes.join(", ")}`;
-    })
-    .join("\n");
-}
+export {
+  ALL_SUPPORTED_RUNTIMES,
+  FUNCTION_V2_ALL_SUPPORTED_RUNTIMES,
+  FUNCTION_V2_DEFAULT_MEMORY_SIZE,
+  FUNCTION_V2_DEFAULT_RUNTIME,
+  FUNCTION_V2_INSTANCE_SPECS,
+  FUNCTION_V2_SUPPORTED_MEMORY_SIZES,
+  FUNCTION_V2_SUPPORTED_NODEJS_RUNTIMES,
+  FUNCTION_V2_SUPPORTED_RUNTIMES,
+  DEFAULT_NODEJS_RUNTIME,
+  DEFAULT_RUNTIME,
+  RECOMMENDED_RUNTIMES,
+  SUPPORTED_NODEJS_RUNTIMES,
+  SUPPORTED_RUNTIMES,
+  detectFunctionBackend,
+  extractFunctionBackend,
+  formatFunctionV2InstanceSpecList,
+  formatRuntimeList,
+  getFunctionV2InstanceSpec,
+  getDefaultRuntimeForBackend,
+  getFunctionRuntimeInfo,
+  getSupportedRuntimesForBackend,
+  resolveFunctionMemorySize,
+  type FunctionV2InstanceSpec,
+  type FunctionBackend,
+  type FunctionBackendManagerLike,
+  type FunctionRuntimeInfo,
+};
 
 export const SUPPORTED_TRIGGER_TYPES = [
   "timer",
@@ -214,6 +264,7 @@ export const QUERY_FUNCTION_ACTIONS = [
   "listVersionByFunction",
   "getFunctionAlias",
   "getFunctionUploadUrl",
+  "getFunctionRuntimes",
 ] as const;
 
 export const MANAGE_FUNCTION_ACTIONS = [
@@ -512,6 +563,7 @@ type ManageFunctionsInput = {
   zipFile?: string;
   handler?: string;
   timeout?: number;
+  memorySize?: number;
   envVariables?: Record<string, string>;
   vpc?: {
     vpcId: string;
@@ -524,6 +576,7 @@ type ManageFunctionsInput = {
     config: string;
   }>;
   triggerName?: string;
+  replaceAll?: boolean;
   layerName?: string;
   layerVersion?: number;
   contentPath?: string;
@@ -674,6 +727,13 @@ const CREATE_FUNCTION_SCHEMA = z.object({
     })
     .optional(),
   timeout: z.number().optional().describe("functions.schema.create.timeout"),
+  memorySize: z
+    .number()
+    .int()
+    .min(64)
+    .max(3072)
+    .optional()
+    .describe("functions.schema.create.memorySize"),
   envVariables: z
     .record(z.string(), z.string())
     .optional()
@@ -821,20 +881,33 @@ export function shouldInstallDependencyForFunction(
   return true;
 }
 
-export function resolveEventFunctionRuntime(runtime: unknown): string {
+export function resolveEventFunctionRuntime(
+  runtime: unknown,
+  backend: FunctionBackend = "scf",
+): string {
   if (typeof runtime !== "string" || !runtime.trim()) {
-    return DEFAULT_RUNTIME;
+    return getDefaultRuntimeForBackend(backend);
   }
 
   const normalizedRuntime = runtime.replace(/\s+/g, "");
-  if ((ALL_SUPPORTED_RUNTIMES as readonly string[]).includes(normalizedRuntime)) {
+  const allowedRuntimes = getFunctionRuntimeInfo(backend).all;
+  if (allowedRuntimes.includes(normalizedRuntime)) {
     return normalizedRuntime;
+  }
+
+  if (backend === "function_v2") {
+    throw new Error(
+      t("functions.unsupportedRuntimeForFunctionV2", {
+        runtime: String(runtime),
+        runtimes: formatRuntimeList("function_v2"),
+      }),
+    );
   }
 
   throw new Error(
     t("functions.unsupportedRuntime", {
       runtime: String(runtime),
-      runtimes: formatRuntimeList(),
+      runtimes: formatRuntimeList("scf"),
     }),
   );
 }
@@ -979,6 +1052,7 @@ export type FunctionConfigUpdateInput = {
   /** 必须是**合并后的全量**变量表：SCF 的 Environment 是整份替换，不是增量。 */
   envVariables: Record<string, string | number | boolean>;
   timeout?: number;
+  memorySize?: number;
   vpc?: { vpcId?: string; subnetId?: string };
 };
 
@@ -1015,6 +1089,10 @@ export function buildFunctionConfigUpdateParams(
 
   if (typeof input.timeout === "number") {
     params.Timeout = input.timeout;
+  }
+
+  if (typeof input.memorySize === "number") {
+    params.MemorySize = input.memorySize;
   }
 
   const vpcId = input.vpc?.vpcId;
@@ -1081,6 +1159,9 @@ export async function applyFunctionConfigUpdate(
     name: params.FunctionName,
     envVariables,
     timeout: params.Timeout,
+    ...(typeof params.MemorySize === "number"
+      ? { memorySize: params.MemorySize }
+      : {}),
     vpc: vpcConfig
       ? { vpcId: vpcConfig.VpcId, subnetId: vpcConfig.SubnetId }
       : undefined,
@@ -1193,8 +1274,8 @@ export function functionUpdateWaitedSeconds(): number {
 }
 
 /**
- * dryRun and wait only apply to image build deployment. Other actions still
- * run; the caller gets a warning instead of a silent ignore.
+ * dryRun and wait apply to image build deployment and to trigger create/delete.
+ * For other actions the caller gets a warning instead of a silent ignore.
  */
 export function functionUpdateMisuseWarnings(input: {
   dryRun?: boolean;
@@ -1591,6 +1672,48 @@ export function registerFunctionTools(server: ExtendedMcpServer) {
           : {}),
       };
     }
+    case "getFunctionRuntimes": {
+      const cloudbase = await getManager();
+      const envId =
+        cloudBaseOptions?.envId ??
+        (await getEnvId(cloudBaseOptions).catch(() => undefined));
+      const backend = await detectFunctionBackend(cloudbase as any, envId);
+      const runtimeInfo = getFunctionRuntimeInfo(backend);
+      return buildEnvelope(
+        {
+          action: input.action,
+          envId,
+          backend: runtimeInfo.backend,
+          defaultRuntime: runtimeInfo.defaultRuntime,
+          recommendedRuntime: runtimeInfo.recommendedRuntime,
+          nodejsRuntimes: runtimeInfo.nodejs,
+          supportedRuntimes: runtimeInfo.runtimes,
+          allSupportedRuntimes: runtimeInfo.all,
+          ...(runtimeInfo.defaultMemorySize !== undefined
+            ? { defaultMemorySize: runtimeInfo.defaultMemorySize }
+            : {}),
+          ...(runtimeInfo.instanceSpecs
+            ? { instanceSpecs: runtimeInfo.instanceSpecs }
+            : {}),
+        },
+        t(
+          backend === "function_v2"
+            ? "functions.gotFunctionRuntimesFunctionV2"
+            : "functions.gotFunctionRuntimesScf",
+          {
+            defaultRuntime: runtimeInfo.defaultRuntime,
+            nodejsRuntimes: runtimeInfo.nodejs.join(", "),
+          },
+        ),
+        [
+          {
+            tool: "manageFunctions",
+            action: "createFunction",
+            reason: t("functions.reason.createFn"),
+          },
+        ],
+      );
+    }
     case "listFunctions": {
       const cloudbase = await getManager();
       const result = await cloudbase.functions.getFunctionList(
@@ -1598,15 +1721,34 @@ export function registerFunctionTools(server: ExtendedMcpServer) {
         input.offset,
       );
       logCloudBaseResult(server.logger, result);
+      const functions = result.Functions || [];
+      const unavailable = functions
+        .map((fn) => ({ fn, availability: analyzeFunctionAvailability(fn) }))
+        .filter(
+          (
+            entry,
+          ): entry is {
+            fn: (typeof functions)[number];
+            availability: Extract<FunctionAvailability, { state: "unavailable" }>;
+          } => entry.availability.state === "unavailable",
+        );
+      const availabilityWarnings = unavailable.map(({ fn, availability }) => {
+        const rawName = (fn as Record<string, unknown> | null)?.FunctionName;
+        const functionName = typeof rawName === "string" ? rawName : "";
+        return t(availability.reasonKey, {
+          functionName,
+          availableStatus: availability.availableStatus,
+        });
+      });
       return buildEnvelope(
         {
           action: input.action,
-          functions: result.Functions || [],
+          functions,
           totalCount: result.TotalCount || 0,
           requestId: result.RequestId,
           raw: result,
         },
-        t("functions.listedFunctions", { count: result.Functions?.length || 0 }),
+        t("functions.listedFunctions", { count: functions.length }),
         [
           {
             tool: "queryFunctions",
@@ -1619,6 +1761,7 @@ export function registerFunctionTools(server: ExtendedMcpServer) {
             reason: t("functions.reason.createFn"),
           },
         ],
+        availabilityWarnings.length ? availabilityWarnings : undefined,
       );
     }
     case "getFunctionDetail": {
@@ -1636,11 +1779,34 @@ export function registerFunctionTools(server: ExtendedMcpServer) {
         input.revealEnvValues === true
           ? result
           : maskFunctionDetailEnvValues(result);
+      const envIdForDetail =
+        cloudBaseOptions?.envId ??
+        (await getEnvId(cloudBaseOptions).catch(() => undefined));
+      const detailBackend =
+        typeof result?.MemorySize === "number" &&
+        typeof (cloudbase as { env?: { getEnvInfo?: unknown } })?.env?.getEnvInfo ===
+          "function"
+          ? await detectFunctionBackend(cloudbase as any, envIdForDetail)
+          : undefined;
+      const instanceSpec =
+        detailBackend === "function_v2"
+          ? getFunctionV2InstanceSpec(result.MemorySize)
+          : undefined;
+      const availability = analyzeFunctionAvailability(result);
+      const availabilityWarning =
+        availability.state === "unavailable"
+          ? t(availability.reasonKey, {
+              functionName: input.functionName,
+              availableStatus: availability.availableStatus,
+            })
+          : undefined;
       return buildEnvelope(
         {
           action: input.action,
           functionName: input.functionName,
           functionDetail,
+          ...(instanceSpec ? { instanceSpec } : {}),
+          availability,
           layers: normalizeFunctionLayers(result.Layers),
           triggers: result.Triggers || [],
           requestId: result.RequestId,
@@ -1664,6 +1830,7 @@ export function registerFunctionTools(server: ExtendedMcpServer) {
             reason: t("functions.reason.checkGateway"),
           },
         ],
+        availabilityWarning ? [availabilityWarning] : undefined,
       );
     }
     case "listFunctionLogs": {
@@ -2462,6 +2629,21 @@ export function registerFunctionTools(server: ExtendedMcpServer) {
           imageConfig: createImageConfig,
         };
         delete (imageFunc as { installDependency?: unknown }).installDependency;
+        const imageEnvId =
+          cloudBaseOptions?.envId ??
+          (await getEnvId(cloudBaseOptions).catch(() => undefined));
+        const imageBackend = await detectFunctionBackend(
+          cloudbase as any,
+          imageEnvId,
+        );
+        const resolvedImageMemory = resolveFunctionMemorySize(
+          imageFunc.memorySize,
+          imageBackend,
+          { applyDefault: true },
+        );
+        if (resolvedImageMemory !== undefined) {
+          imageFunc.memorySize = resolvedImageMemory;
+        }
 
         let imageResult: unknown;
         try {
@@ -2531,8 +2713,23 @@ export function registerFunctionTools(server: ExtendedMcpServer) {
         if (input.func?.installDependency !== undefined) {
           codeFunc.installDependency = input.func.installDependency;
         }
-        if (codeFunc.type !== "HTTP") {
-          codeFunc.runtime = resolveEventFunctionRuntime(codeFunc.runtime);
+        const functionBackend = await detectFunctionBackend(
+          cloudbase as any,
+          storage.envId,
+        );
+        if (codeFunc.type !== "HTTP" || functionBackend === "function_v2") {
+          codeFunc.runtime = resolveEventFunctionRuntime(
+            codeFunc.runtime,
+            functionBackend,
+          );
+        }
+        const resolvedCodeMemory = resolveFunctionMemorySize(
+          codeFunc.memorySize,
+          functionBackend,
+          { applyDefault: true },
+        );
+        if (resolvedCodeMemory !== undefined) {
+          codeFunc.memorySize = resolvedCodeMemory;
         }
 
         let cosCreateResult: unknown;
@@ -2586,9 +2783,17 @@ export function registerFunctionTools(server: ExtendedMcpServer) {
         );
       }
 
-      if (func.type !== "HTTP") {
+      const envIdForBackend =
+        cloudBaseOptions?.envId ??
+        (await getEnvId(cloudBaseOptions).catch(() => undefined));
+      const functionBackend = await detectFunctionBackend(
+        cloudbase as any,
+        envIdForBackend,
+      );
+
+      if (func.type !== "HTTP" || functionBackend === "function_v2") {
         const originalRuntime = typeof func.runtime === "string" ? func.runtime : undefined;
-        func.runtime = resolveEventFunctionRuntime(func.runtime);
+        func.runtime = resolveEventFunctionRuntime(func.runtime, functionBackend);
 
         if (
           typeof originalRuntime === "string" &&
@@ -2599,6 +2804,14 @@ export function registerFunctionTools(server: ExtendedMcpServer) {
             t("functions.runtimeSpacesRemovedWarn", { runtime: originalRuntime }),
           );
         }
+      }
+      const resolvedMemory = resolveFunctionMemorySize(
+        func.memorySize,
+        functionBackend,
+        { applyDefault: true },
+      );
+      if (resolvedMemory !== undefined) {
+        func.memorySize = resolvedMemory;
       }
 
       const processedRootPath = processFunctionRootPath(
@@ -3120,9 +3333,17 @@ export function registerFunctionTools(server: ExtendedMcpServer) {
       );
 
       const envId = cloudBaseOptions?.envId ?? (await getEnvId(cloudBaseOptions));
+      const resolvedMemorySize =
+        input.memorySize !== undefined
+          ? resolveFunctionMemorySize(
+              input.memorySize,
+              await detectFunctionBackend(cloudbase as any, envId),
+              { applyDefault: false },
+            )
+          : undefined;
 
       try {
-        // 只提交环境变量 / 超时 / VPC；不提交 CLS 与 Role，SCF 保留原值。
+        // 只提交环境变量 / 超时 / 内存 / VPC；不提交 CLS 与 Role，SCF 保留原值。
         const result = await applyFunctionConfigUpdate(
           cloudbase,
           buildFunctionConfigUpdateParams({
@@ -3130,6 +3351,9 @@ export function registerFunctionTools(server: ExtendedMcpServer) {
             functionName: input.functionName,
             envVariables: mergedVariables,
             timeout: input.timeout ?? functionDetail.Timeout,
+            ...(resolvedMemorySize !== undefined
+              ? { memorySize: resolvedMemorySize }
+              : {}),
             vpc: Object.assign({}, currentVpc, input.vpc ?? {}),
           }),
         );
@@ -3206,10 +3430,43 @@ export function registerFunctionTools(server: ExtendedMcpServer) {
       }
       const cloudbase = await getManager();
       try {
-        const result = await cloudbase.functions.invokeFunction(
-          input.functionName,
-          input.params,
-        );
+        const auth = (
+          cloudbase as {
+            currentEnvironment?: () => {
+              getAuthConfig?: () => {
+                envId?: string;
+                secretId?: string;
+                secretKey?: string;
+                token?: string;
+              };
+            };
+          }
+        ).currentEnvironment?.()?.getAuthConfig?.();
+        const envId =
+          auth?.envId ??
+          cloudBaseOptions?.envId ??
+          (await getEnvId(cloudBaseOptions).catch(() => undefined));
+        const backend = await detectFunctionBackend(cloudbase, envId);
+        let result;
+        if (backend === "function_v2") {
+          if (!auth?.secretId || !auth.secretKey) {
+            throw new Error(t("functions.functionV2InvokeCredentialMissing"));
+          }
+          if (!envId) throw new Error(t("functions.functionV2InvokeInvalidEnv"));
+          const detail = await cloudbase.functions.getFunctionDetail(input.functionName);
+          if (String(detail?.Type ?? "").toUpperCase() === "HTTP") {
+            throw new Error(t("functions.functionV2InvokeHttpUnsupported"));
+          }
+          result = await invokeFunctionV2({
+            envId,
+            site: resolveSiteAndRegion(cloudBaseOptions).site,
+            functionName: input.functionName,
+            params: input.params,
+            credential: { secretId: auth.secretId, secretKey: auth.secretKey, token: auth.token },
+          });
+        } else {
+          result = await cloudbase.functions.invokeFunction(input.functionName, input.params);
+        }
         logCloudBaseResult(server.logger, result);
         return buildEnvelope(
           {
@@ -3272,25 +3529,130 @@ export function registerFunctionTools(server: ExtendedMcpServer) {
       if (!input.triggers?.length) {
         throw new Error(t("functions.paramRequired", { action: "createFunctionTrigger", param: "triggers" }));
       }
-      // Validate timer cron format before sending to CloudBase
       for (const trigger of input.triggers) {
         if (trigger.type === "timer") {
           validateTimerCron(trigger.config);
         }
       }
+
       const cloudbase = await getManager();
+      const plannedNames = input.triggers.map((trigger) => trigger.name);
+
+      // The backend replaces every timer trigger on the function with the
+      // submitted array. Read the current list first so a partial submission
+      // cannot silently delete the triggers that were left out.
+      const readTriggerNames = async (): Promise<string[] | null> => {
+        try {
+          const detail = await cloudbase.functions.getFunctionDetail(
+            input.functionName as string,
+          );
+          const triggers =
+            (detail as {
+              Triggers?: Array<{ TriggerName?: string; Name?: string; Type?: string }>;
+            } | undefined)?.Triggers ?? [];
+          return triggers
+            .filter((item) => !item?.Type || item.Type === "timer")
+            .map((item) => String(item?.TriggerName ?? item?.Name ?? ""))
+            .filter(Boolean);
+        } catch {
+          return null;
+        }
+      };
+
+      const before = await readTriggerNames();
+      const plan = planTriggerCreation(
+        before ?? [],
+        plannedNames,
+        input.replaceAll === true,
+      );
+
+      if (input.dryRun === true) {
+        return buildEnvelope(
+          {
+            action: input.action,
+            functionName: input.functionName,
+            executed: false,
+            plannedTriggers: plannedNames,
+            triggersBefore: before,
+            willRemove: before === null ? [] : plan.willRemove,
+            ...(before === null ? { triggerListUnavailable: true } : {}),
+          },
+          before === null
+            ? t("credential.trigger.listUnavailable")
+            : plan.willRemove.length > 0
+              ? t("credential.trigger.dryRunCreateWithRemoval", {
+                  triggers: plannedNames.join(", "),
+                  names: plan.willRemove.join(", "),
+                })
+              : t("credential.trigger.dryRunCreate", {
+                  triggers: plannedNames.join(", "),
+                }),
+          [],
+        );
+      }
+
+      if (before === null) {
+        throwToolPayloadError({
+          success: false,
+          errorCode: "TRIGGER_LIST_UNAVAILABLE",
+          data: {
+            action: input.action,
+            functionName: input.functionName,
+            next_step: { tool: "queryFunctions", action: "listFunctionTriggers" },
+          },
+          message: t("credential.trigger.listUnavailable"),
+        });
+      }
+
+      if (plan.action === "blocked") {
+        throwToolPayloadError({
+          success: false,
+          errorCode: "TRIGGER_REPLACE_BLOCKED",
+          data: {
+            action: input.action,
+            functionName: input.functionName,
+            triggersBefore: before,
+            plannedTriggers: plannedNames,
+            willRemove: plan.willRemove,
+            next_step: { tool: "queryFunctions", action: "listFunctionTriggers" },
+          },
+          message: t("credential.trigger.wouldReplace", {
+            names: plan.willRemove.join(", "),
+          }),
+        });
+      }
+
       const result = await cloudbase.functions.createFunctionTriggers(
         input.functionName,
         input.triggers,
       );
       logCloudBaseResult(server.logger, result);
+
+      const after = await readTriggerNames();
+      const diff = after === null
+        ? { added: [], removed: [] }
+        : diffTriggerCreation(before, after);
+      const unexpected =
+        after !== null && plan.action === "create" ? diff.removed : [];
       return buildEnvelope(
         {
           action: input.action,
           functionName: input.functionName,
+          executed: true,
           raw: result,
+          triggersBefore: before,
+          triggersAfter: after,
+          added: diff.added,
+          removed: diff.removed,
+          unexpected,
+          replaceAll: input.replaceAll === true,
+          ...(after === null ? { triggerListUnavailable: true } : {}),
         },
-        t("functions.createdTriggers", { fnName: input.functionName }),
+        unexpected.length > 0
+          ? t("credential.trigger.createdUnexpected", {
+              names: unexpected.join(", "),
+            })
+          : t("functions.createdTriggers", { fnName: input.functionName }),
         [
           {
             tool: "queryFunctions",
@@ -3298,6 +3660,7 @@ export function registerFunctionTools(server: ExtendedMcpServer) {
             reason: t("functions.reason.confirmTriggers"),
           },
         ],
+        after === null ? [t("credential.trigger.listUnavailableAfter")] : [],
       );
     }
     case "deleteFunctionTrigger": {
@@ -3307,20 +3670,99 @@ export function registerFunctionTools(server: ExtendedMcpServer) {
       if (!input.triggerName) {
         throw new Error(t("functions.paramRequired", { action: "deleteFunctionTrigger", param: "triggerName" }));
       }
-      requireConfirm(input.action, input.confirm);
       const cloudbase = await getManager();
+
+      // Read the list before and after deleting. Deleting by name must not be
+      // able to silently take other triggers with it: report every name that
+      // actually disappeared, not just the requested one.
+      const triggerNames = async (): Promise<string[] | null> => {
+        try {
+          const detail = await cloudbase.functions.getFunctionDetail(
+            input.functionName as string,
+          );
+          const triggers =
+            (detail as { Triggers?: Array<{ TriggerName?: string; Name?: string }> } | undefined)
+              ?.Triggers ?? [];
+          return triggers
+            .map((item) => String(item?.TriggerName ?? item?.Name ?? ""))
+            .filter(Boolean);
+        } catch {
+          return null;
+        }
+      };
+
+      const before = await triggerNames();
+      if (input.dryRun === true) {
+        return buildEnvelope(
+          {
+            action: input.action,
+            functionName: input.functionName,
+            triggerName: input.triggerName,
+            executed: false,
+            triggersBefore: before,
+            plannedRemoval: [input.triggerName],
+            ...(before === null ? { triggerListUnavailable: true } : {}),
+          },
+          before === null
+            ? t("credential.trigger.listUnavailable")
+            : t("credential.trigger.dryRunDelete", {
+                triggers: before.length ? before.join(", ") : "()",
+                triggerName: input.triggerName,
+              }),
+          [],
+        );
+      }
+
+      // A failed read must not turn into "nothing disappeared". Stop before
+      // the write so the caller never gets a false success.
+      if (before === null) {
+        throwToolPayloadError({
+          success: false,
+          errorCode: "TRIGGER_LIST_UNAVAILABLE",
+          data: {
+            action: input.action,
+            functionName: input.functionName,
+            next_step: { tool: "queryFunctions", action: "listFunctionTriggers" },
+          },
+          message: t("credential.trigger.listUnavailable"),
+        });
+      }
+
+      requireConfirm(input.action, input.confirm);
       await cloudbase.functions.deleteFunctionTrigger(
         input.functionName,
         input.triggerName,
       );
+      const after = await triggerNames();
+      const { removed, unexpected } = after === null
+        ? { removed: [], unexpected: [] }
+        : diffTriggerLists(before, after, input.triggerName);
+      const message = after === null
+        ? t("credential.trigger.listUnavailable")
+        : unexpected.length
+          ? t("credential.trigger.unexpected", {
+              fnName: input.functionName,
+              triggerName: input.triggerName,
+              names: unexpected.join(", "),
+            })
+          : t("functions.deletedTrigger", {
+              fnName: input.functionName,
+              triggerName: input.triggerName,
+            });
       return buildEnvelope(
         {
           action: input.action,
           functionName: input.functionName,
           triggerName: input.triggerName,
+          executed: true,
+          triggersBefore: before,
+          triggersAfter: after,
+          removed,
+          unexpected,
           raw: {},
+          ...(after === null ? { triggerListUnavailable: true } : {}),
         },
-        t("functions.deletedTrigger", { fnName: input.functionName, triggerName: input.triggerName }),
+        message,
         [
           {
             tool: "queryFunctions",
@@ -3328,6 +3770,7 @@ export function registerFunctionTools(server: ExtendedMcpServer) {
             reason: t("functions.reason.remainingTriggers"),
           },
         ],
+        after === null ? [t("credential.trigger.listUnavailableAfter")] : [],
       );
     }
     case "createLayerVersion": {
@@ -3724,6 +4167,13 @@ export function registerFunctionTools(server: ExtendedMcpServer) {
         code: FUNCTION_CODE_SCHEMA.optional().describe("functions.schema.manage.code"),
         handler: z.string().optional().describe("functions.schema.manage.handler"),
         timeout: z.number().optional().describe("functions.schema.manage.timeout"),
+        memorySize: z
+          .number()
+          .int()
+          .min(64)
+          .max(3072)
+          .optional()
+          .describe("functions.schema.manage.memorySize"),
         envVariables: z
           .record(z.string(), z.string())
           .optional()
@@ -3735,6 +4185,7 @@ export function registerFunctionTools(server: ExtendedMcpServer) {
           .optional()
           .describe("functions.schema.manage.triggers"),
         triggerName: z.string().optional().describe("functions.schema.manage.triggerName"),
+        replaceAll: z.boolean().optional().describe("credential.trigger.replaceAll"),
         layerName: z
           .string()
           .optional()
@@ -3753,7 +4204,6 @@ export function registerFunctionTools(server: ExtendedMcpServer) {
         dryRun: z
           .boolean()
           .optional()
-          .default(true)
           .describe("functions.schema.manage.dryRun"),
         wait: z
           .boolean()

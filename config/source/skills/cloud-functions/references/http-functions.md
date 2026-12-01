@@ -291,7 +291,7 @@ manageFunctions({
 
 - `type: "HTTP"` — marks the function as an HTTP Function (not an Event Function).
 - `protocolType: "HTTP"` — the wire protocol. Use `"WS"` for WebSocket.
-- `runtime` — the execution runtime. Must match the `scf_bootstrap` binary path. Default is `"Nodejs18.15"` if omitted, but always set it explicitly to avoid ambiguity.
+- `runtime` — the execution runtime. Check the environment's function backend first via `queryFunctions(action="getFunctionRuntimes")` or `queryEnv(action="info")`: **`function_v2`** environments currently only support `"Nodejs24.11"` (with 3 `memorySize` tiers: `1024` default / `2048` / `3072`, fixed port `9000`, and no VPC or `codeSecret`), while **SCF** environments support multiple runtimes (default `"Nodejs18.15"` if omitted) and require matching the `scf_bootstrap` binary path. Always set `runtime` explicitly to avoid ambiguity.
 - `functionRootPath` — the parent directory of the function folder (e.g. `/path/to/cloudfunctions` if the code lives in `/path/to/cloudfunctions/myHttpFunction/`).
 
 ### Security rule configuration

@@ -92,6 +92,27 @@ describe("cloudbase manager auth gate", () => {
     });
   });
 
+  it("AUTH_REQUIRED should replay the caller's envId for start_auth", async () => {
+    const { getCloudBaseManager } = await import("./cloudbase-manager.js");
+
+    await expect(
+      getCloudBaseManager({ cloudBaseOptions: { envId: "ethan01-d6gve6s8d57a1e48" } }),
+    ).rejects.toMatchObject({
+      name: "ToolPayloadError",
+      payload: expect.objectContaining({
+        code: "AUTH_REQUIRED",
+        next_step: expect.objectContaining({
+          tool: "auth",
+          action: "start_auth",
+          suggested_args: expect.objectContaining({
+            action: "start_auth",
+            envId: "ethan01-d6gve6s8d57a1e48",
+          }),
+        }),
+      }),
+    });
+  });
+
   it("getEnvId should also fail fast with AUTH_REQUIRED when login is missing", async () => {
     const { getEnvId } = await import("./cloudbase-manager.js");
 

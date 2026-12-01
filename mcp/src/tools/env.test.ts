@@ -40,6 +40,7 @@ const {
   mockResetCloudBaseManagerCache,
   mockProbeApiKeyCamCapability,
   mockResolveAuthOptions,
+  mockGetCredentialBinding,
   authStoreData,
 } = vi.hoisted(() => ({
   mockBuildAuthConfigSummary: vi.fn((options: any) => ({
@@ -97,6 +98,7 @@ const {
   mockGetCloudBaseManager: vi.fn(),
   mockResetCloudBaseManagerCache: vi.fn(),
   mockProbeApiKeyCamCapability: vi.fn().mockResolvedValue("capable"),
+  mockGetCredentialBinding: vi.fn((): any => ({ scope: "account" })),
   mockResolveAuthOptions: vi.fn((options: any = {}) => ({
     authMode: options.authMode ?? options.serverAuthOptions?.authMode ?? "device",
     clientId: options.clientId ?? options.serverAuthOptions?.clientId,
@@ -157,6 +159,7 @@ vi.mock("../auth.js", async (importOriginal) => {
     getAuthConfigValidationError: mockGetAuthConfigValidationError,
     getCloudBaseApiKeyFromEnv: () =>
       process.env.CLOUDBASE_API_KEY || process.env.CLOUDBASE_APIKEY || undefined,
+    getCredentialBinding: mockGetCredentialBinding,
     peekLoginState: mockPeekLoginState,
     getAuthProgressState: mockGetAuthProgressState,
     logout: mockLogout,
@@ -234,6 +237,7 @@ describe("env tools - auth", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     delete process.env.CLOUDBASE_ENV_ID;
+    mockGetCredentialBinding.mockReturnValue({ scope: "account" });
     mockGetCachedEnvId.mockReturnValue(null);
     mockListAvailableEnvCandidates.mockResolvedValue([]);
     mockResolveEnvCandidateByEnvId.mockResolvedValue(undefined);
@@ -696,6 +700,35 @@ describe("env tools - auth", () => {
     });
   });
 
+  it("auth(action=start_auth, envId=...) should make toolbox rewrite the auth URL with that env", async () => {
+    mockSupervisorLoginByWebAuth.mockImplementation(
+      async ({ onDeviceCode }: { onDeviceCode: (info: any) => void }) => {
+        onDeviceCode({
+          user_code: "WDJB-MJHT",
+          verification_uri: "https://example.com/device",
+          device_code: "device-code",
+          expires_in: 600,
+        });
+        return new Promise(() => {});
+      },
+    );
+
+    await tools.auth.handler({
+      action: "start_auth",
+      authMode: "device",
+      envId: "ethan01-d6gve6s8d57a1e48",
+    });
+
+    const callArgs = mockSupervisorLoginByWebAuth.mock.calls.at(-1)![0];
+    expect(
+      callArgs.getAuthUrl(
+        "https://tcb.cloud.tencent.com/dev#/cli-auth?user_code=WDJB-MJHT&from=cli&flow=device",
+      ),
+    ).toBe(
+      "https://tcb.cloud.tencent.com/dev?envId=ethan01-d6gve6s8d57a1e48#/cli-auth?user_code=WDJB-MJHT&from=cli&flow=device&allowNoEnv=true",
+    );
+  });
+
   it("auth(action=start_auth) should reject oauthCustom without endpoint", async () => {
     const result = await tools.auth.handler({
       action: "start_auth",
@@ -981,6 +1014,131 @@ describe("env tools - auth", () => {
     expect(payload.message).toContain("凭据权限边界");
     expect(mockEnvManagerSetEnvId).not.toHaveBeenCalled();
     delete process.env.CLOUDBASE_API_KEY;
+  });
+
+  // C1/C2 是对照组：同样「切到另一个环境」，只有凭据来源不同。
+  // 现场事故里 API Key 存在全局槽，进程环境变量一个都没有，旧护栏因此漏判。
+  it("C1: 全局槽里的环境级 API Key 切环境要拦，不依赖进程环境变量", async () => {
+    mockGetCredentialBinding.mockReturnValue({
+      scope: "env",
+      envId: "env-key-owned",
+      authSource: "api_key",
+    });
+    mockPeekLoginState.mockResolvedValue({
+      secretId: "sid",
+      secretKey: "skey",
+      envId: "env-key-owned",
+    });
+    mockListAvailableEnvCandidates.mockResolvedValue([
+      { envId: "env-key-owned" },
+    ]);
+
+    const result = await tools.auth.handler({
+      action: "set_env",
+      envId: "env-switched",
+    });
+    const payload = JSON.parse(result.content[0].text);
+
+    expect(payload).toMatchObject({
+      ok: false,
+      code: "CREDENTIAL_SCOPE_LIMITED",
+      credential_scope: "single_env",
+      credential_env_id: "env-key-owned",
+      current_env_id: "env-key-owned",
+    });
+    expect(mockEnvManagerSetEnvId).not.toHaveBeenCalled();
+  });
+
+  it("C2: 账号级 device 登录态切环境不该被拦，也不该多探一次云 API", async () => {
+    mockGetCredentialBinding.mockReturnValue({ scope: "account" });
+    mockPeekLoginState.mockResolvedValue({
+      secretId: "sid",
+      secretKey: "skey",
+      refreshToken: "rt",
+      envId: "env-last-bound",
+    });
+    mockListAvailableEnvCandidates.mockResolvedValue([]);
+    mockResolveEnvCandidateByEnvId.mockResolvedValue({
+      envId: "env-switched",
+      region: "ap-shanghai",
+    });
+
+    const result = await tools.auth.handler({
+      action: "set_env",
+      envId: "env-switched",
+    });
+    const payload = JSON.parse(result.content[0].text);
+
+    expect(payload).toMatchObject({
+      ok: true,
+      code: "ENV_READY",
+      credential_scope: "account",
+      current_env_id: "env-switched",
+    });
+    expect(payload.credential_env_id).toBeNull();
+    expect(mockEnvManagerSetEnvId).toHaveBeenCalledWith("env-switched");
+    expect(mockProbeApiKeyCamCapability).not.toHaveBeenCalled();
+  });
+
+  it("C3: 凭据带 apiKey 且目标环境被 CAM 拒绝时，绑定前就阻断", async () => {
+    mockGetCredentialBinding.mockReturnValue({ scope: "account" });
+    mockPeekLoginState.mockResolvedValue({
+      secretId: "sid",
+      secretKey: "skey",
+      apiKey: "key-of-old-env",
+      envId: "env-key-owned",
+    });
+    mockProbeApiKeyCamCapability.mockResolvedValueOnce("limited");
+    mockListAvailableEnvCandidates.mockResolvedValue([]);
+    mockResolveEnvCandidateByEnvId.mockResolvedValue({
+      envId: "env-switched",
+      region: "ap-shanghai",
+    });
+
+    const result = await tools.auth.handler({
+      action: "set_env",
+      envId: "env-switched",
+    });
+    const payload = JSON.parse(result.content[0].text);
+
+    expect(payload).toMatchObject({
+      ok: false,
+      code: "CREDENTIAL_SCOPE_LIMITED",
+      current_env_id: "env-switched",
+      next_step: { action: "login_by_api_key" },
+    });
+    expect(payload.message).toContain("API Key");
+    expect(payload.credential_warning).toBeUndefined();
+    expect(mockProbeApiKeyCamCapability).toHaveBeenCalledWith(
+      expect.objectContaining({ envId: "env-switched" }),
+    );
+    expect(mockEnvManagerSetEnvId).not.toHaveBeenCalled();
+  });
+
+  it("C4: 账号级凭据手设 CLOUDBASE_ENV_ID 时 credential_env_id 仍是 null", async () => {
+    delete process.env.CLOUDBASE_API_KEY;
+    process.env.CLOUDBASE_ENV_ID = "env-manual";
+    mockGetCredentialBinding.mockReturnValue({ scope: "account" });
+    mockPeekLoginState.mockResolvedValue({
+      secretId: "sid",
+      secretKey: "skey",
+      refreshToken: "rt",
+    });
+    mockListAvailableEnvCandidates.mockResolvedValue([]);
+    mockResolveEnvCandidateByEnvId.mockResolvedValue({
+      envId: "env-switched",
+      region: "ap-shanghai",
+    });
+
+    const result = await tools.auth.handler({
+      action: "set_env",
+      envId: "env-switched",
+    });
+    const payload = JSON.parse(result.content[0].text);
+
+    expect(payload.credential_scope).toBe("account");
+    expect(payload.credential_env_id).toBeNull();
+    expect(mockEnvManagerSetEnvId).toHaveBeenCalledWith("env-switched");
   });
 
   it("auth(action=logout) should clear session state", async () => {
@@ -1435,6 +1593,7 @@ describe("env tools - queryEnv", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     delete process.env.CLOUDBASE_ENV_ID;
+    mockGetCredentialBinding.mockReturnValue({ scope: "account" });
     mockGetCachedEnvId.mockReturnValue(null);
     mockListAvailableEnvCandidates.mockResolvedValue([]);
     mockResolveEnvCandidateByEnvId.mockResolvedValue(undefined);
@@ -1688,6 +1847,92 @@ describe("env tools - queryEnv", () => {
     expect(payload.EnvList).toEqual([
       { EnvId: "env-test", Alias: "apikey-env", Status: "NORMAL" },
     ]);
+  });
+
+  describe("queryEnv(list) degraded fallback on account-level rejection", () => {
+    const rejection = () =>
+      new Error("[DescribeEnvs] [request id:0]invalid token (AuthFailure.UnauthorizedOperation)");
+
+    it("returns the bound environment and a scope_note when DescribeEnvs is rejected", async () => {
+      mockGetCachedEnvId.mockReturnValue("env-bound");
+      const describeEnvInfo = vi.fn().mockResolvedValue({
+        EnvInfo: { EnvBaseInfo: { EnvId: "env-bound", Alias: "bound-env", Status: "NORMAL" } },
+      });
+      const commonServiceCall = vi.fn().mockRejectedValue(rejection());
+      const listEnvs = vi.fn();
+      mockGetCloudBaseManager.mockResolvedValue({
+        commonService: vi.fn(() => ({ call: commonServiceCall })),
+        env: { listEnvs, describeEnvInfo },
+      });
+
+      const { tools } = createMockServer();
+      const result = await tools.queryEnv.handler({ action: "list" });
+      const payload = JSON.parse(result.content[0].text);
+
+      expect(describeEnvInfo).toHaveBeenCalledWith({ EnvId: "env-bound" });
+      expect(listEnvs).not.toHaveBeenCalled();
+      expect(payload.EnvList).toEqual([
+        { EnvId: "env-bound", Alias: "bound-env", Status: "NORMAL" },
+      ]);
+      expect(payload.scope_note).toContain("env-bound");
+      expect(payload.AppliedFilters.currentEnvOnly).toBe(true);
+    });
+
+    it("keeps the original fallback for errors other than invalid token", async () => {
+      mockGetCachedEnvId.mockReturnValue("env-bound");
+      const describeEnvInfo = vi.fn();
+      const commonServiceCall = vi.fn().mockRejectedValue(new Error("ECONNRESET"));
+      const listEnvs = vi.fn().mockResolvedValue({ EnvList: [{ EnvId: "env-bound" }] });
+      mockGetCloudBaseManager.mockResolvedValue({
+        commonService: vi.fn(() => ({ call: commonServiceCall })),
+        env: { listEnvs, describeEnvInfo },
+      });
+
+      const { tools } = createMockServer();
+      const result = await tools.queryEnv.handler({ action: "list" });
+      const payload = JSON.parse(result.content[0].text);
+
+      expect(describeEnvInfo).not.toHaveBeenCalled();
+      expect(listEnvs).toHaveBeenCalled();
+      expect(payload.scope_note ?? "").not.toContain("invalid token");
+    });
+
+    it("falls back to listEnvs when no bound envId is available", async () => {
+      mockGetCachedEnvId.mockReturnValue(null);
+      const describeEnvInfo = vi.fn();
+      const commonServiceCall = vi.fn().mockRejectedValue(rejection());
+      const listEnvs = vi.fn().mockResolvedValue({ EnvList: [{ EnvId: "env-fallback" }] });
+      mockGetCloudBaseManager.mockResolvedValue({
+        commonService: vi.fn(() => ({ call: commonServiceCall })),
+        env: { listEnvs, describeEnvInfo },
+      });
+
+      const { tools } = createMockServer("TestIDE", undefined, {});
+      const result = await tools.queryEnv.handler({ action: "list" });
+      const payload = JSON.parse(result.content[0].text);
+
+      expect(describeEnvInfo).not.toHaveBeenCalled();
+      expect(listEnvs).toHaveBeenCalled();
+      expect(payload.EnvList).toEqual([{ EnvId: "env-fallback" }]);
+    });
+
+    it("keeps the original error when the degraded DescribeEnvInfo also fails", async () => {
+      mockGetCachedEnvId.mockReturnValue("env-bound");
+      const describeEnvInfo = vi.fn().mockRejectedValue(new Error("DescribeEnvInfo denied"));
+      const commonServiceCall = vi.fn().mockRejectedValue(rejection());
+      const listEnvs = vi.fn().mockRejectedValue(new Error("listEnvs denied"));
+      mockGetCloudBaseManager.mockResolvedValue({
+        commonService: vi.fn(() => ({ call: commonServiceCall })),
+        env: { listEnvs, describeEnvInfo },
+      });
+
+      const { tools } = createMockServer();
+      const result = await tools.queryEnv.handler({ action: "list" });
+
+      expect(describeEnvInfo).toHaveBeenCalledWith({ EnvId: "env-bound" });
+      expect(listEnvs).toHaveBeenCalled();
+      expect(result.isError).toBe(true);
+    });
   });
 
   it("queryEnv(info) should preserve detailed fields such as PackageId", async () => {
@@ -2599,12 +2844,13 @@ describe("env tools - queryEnv", () => {
     expect(tools.queryEnv.meta.inputSchema.metricName.unwrap().options).toEqual([
       ...ENV_METRIC_NAME_VALUES,
     ]);
-    expect(
-      tools.queryEnv.meta.inputSchema.period.unwrap().options.map((item: { value: number }) => item.value),
-    ).toEqual([...ENV_METRIC_PERIOD_VALUES]);
+    expect([...tools.queryEnv.meta.inputSchema.period.unwrap().values]).toEqual([
+      ...ENV_METRIC_PERIOD_VALUES,
+    ]);
+    expect(tools.queryEnv.meta.inputSchema.period.safeParse(60).success).toBe(false);
     const queryEnvDescription = t(tools.queryEnv.meta.description as MessageKey);
     expect(queryEnvDescription).toContain("action=metrics");
-    expect(queryEnvDescription).toContain("DescribeCurveData");
+    expect(queryEnvDescription).toContain("禁止用 callCloudApi 猜测监控 Action");
   });
 
   it("queryEnv(usage) should require envId", async () => {
@@ -3057,7 +3303,7 @@ describe("env tools - queryEnv", () => {
     expect(text).not.toContain("auth");
   });
 
-  it("queryEnv should keep auth guidance for real authentication errors", async () => {
+  it("queryEnv should keep credential guidance without naming unavailable tools", async () => {
     mockGetCloudBaseManager.mockResolvedValue({
       monitor: {
         describeCurveData: vi
@@ -3076,7 +3322,9 @@ describe("env tools - queryEnv", () => {
     ).content[0].text;
 
     expect(text).toContain("认证错误");
-    expect(text).toContain("auth(action=\"status\")");
+    expect(text).toContain("重新授权");
+    // Hosted remote mode does not register auth; the message must not point at it.
+    expect(text).not.toContain("auth(action=");
   });
 
   it("queryEnv(metrics) should call monitor.describeCurveData and summarize the curve", async () => {
@@ -4337,5 +4585,75 @@ describe("manageEnv", () => {
 
     expect(createEnv).not.toHaveBeenCalled();
     expect(result.content[0].text).toContain("alias");
+  });
+
+  it("queryEnv(info) exposes function_v2 FunctionBackend and FunctionRuntimes when Functions[0].Backend === 'cbf'", async () => {
+    mockGetCloudBaseManager.mockResolvedValue({
+      env: {
+        getEnvInfo: vi.fn().mockResolvedValue({
+          EnvInfo: {
+            EnvId: "env-cbf-info",
+            Functions: [{ Backend: "cbf", Namespace: "env-cbf-info" }],
+            Databases: [],
+            Storages: [],
+          },
+        }),
+      },
+    } as any);
+
+    const { tools } = createMockServer();
+    const result = await tools.queryEnv.handler({
+      action: "info",
+      envId: "env-cbf-info",
+    });
+    const payload = JSON.parse(result.content[0].text);
+
+    expect(payload.EnvInfo.FunctionBackend).toBe("function_v2");
+    expect(payload.EnvInfo.FunctionRuntimes).toEqual({
+      backend: "function_v2",
+      defaultRuntime: "Nodejs24.11",
+      recommendedRuntime: "Nodejs24.11",
+      nodejs: ["Nodejs24.11"],
+      runtimes: { nodejs: ["Nodejs24.11"] },
+      all: ["Nodejs24.11"],
+      defaultMemorySize: 1024,
+      instanceSpecs: [
+        { memorySize: 1024, memoryGb: 1, cpu: 0.5, cu: 0.5, pointsPerMinute: 1.8 },
+        { memorySize: 2048, memoryGb: 2, cpu: 1, cu: 1, pointsPerMinute: 3.7 },
+        { memorySize: 3072, memoryGb: 4, cpu: 2, cu: 2, pointsPerMinute: 7.3 },
+      ],
+    });
+    expect(payload.EnvInfo.RuntimeModeHints.Functions).toContain("function_v2");
+    expect(payload.EnvInfo.RuntimeModeHints.Functions).toContain("Nodejs24.11");
+    expect(payload.EnvInfo.RuntimeModeHints.Functions).toContain("1024");
+  });
+
+  it("queryEnv(info) exposes SCF FunctionBackend and full FunctionRuntimes by default", async () => {
+    mockGetCloudBaseManager.mockResolvedValue({
+      env: {
+        getEnvInfo: vi.fn().mockResolvedValue({
+          EnvInfo: {
+            EnvId: "env-scf-info",
+            Functions: [{ Backend: "scf", Namespace: "env-scf-info" }],
+            Databases: [],
+            Storages: [],
+          },
+        }),
+      },
+    } as any);
+
+    const { tools } = createMockServer();
+    const result = await tools.queryEnv.handler({
+      action: "info",
+      envId: "env-scf-info",
+    });
+    const payload = JSON.parse(result.content[0].text);
+
+    expect(payload.EnvInfo.FunctionBackend).toBe("scf");
+    expect(payload.EnvInfo.FunctionRuntimes.backend).toBe("scf");
+    expect(payload.EnvInfo.FunctionRuntimes.nodejs).toContain("Nodejs24.11");
+    expect(payload.EnvInfo.FunctionRuntimes.nodejs).toContain("Nodejs18.15");
+    expect(payload.EnvInfo.FunctionRuntimes.runtimes.python).toContain("Python3.9");
+    expect(payload.EnvInfo.RuntimeModeHints.Functions).toContain("SCF");
   });
 });

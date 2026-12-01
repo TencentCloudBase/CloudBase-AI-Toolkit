@@ -66,9 +66,9 @@ If you are not using the built-in plugin, add a CloudBase MCP server in ZCode:
 | Name | `cloudbase` |
 | Scope | User |
 | Type | stdio (local command) |
-| Timeout (ms) | `30000` |
+| Timeout (ms) | `150000` |
 | Command | `npx` |
-| Args (space-separated) | `-y @cloudbase/cloudbase-mcp@latest` |
+| Args (space-separated) | `-y @cloudbase/npm-launcher@1.3.0 @cloudbase/cloudbase-mcp@latest` |
 | Env (optional) | `INTEGRATION_IDE=ZCode` |
 
 ### JSON configuration
@@ -80,7 +80,7 @@ In JSON mode, you can use:
   "mcpServers": {
     "cloudbase": {
       "command": "npx",
-      "args": ["-y", "@cloudbase/cloudbase-mcp@latest"],
+      "args": ["-y", "@cloudbase/npm-launcher@1.3.0", "@cloudbase/cloudbase-mcp@latest"],
       "env": {
         "INTEGRATION_IDE": "ZCode"
       }
@@ -90,6 +90,10 @@ In JSON mode, you can use:
 ```
 
 ## FAQ
+
+**Q: Connection keeps failing with `ENOTEMPTY`?**
+
+A: Leftover files in the local npx cache. Fully quit the AI tool, run the cleanup commands in the [FAQ](../faq#mcp-connection-fails-with-enotempty), then reconnect.
 
 **Q: I can't find cloudbase-skills in the plugin list?**
 A: Confirm ZCode ≥ 3.4.1, and look under **Plugins → Developer Tools**. You can also use manual MCP setup above.

@@ -7,7 +7,8 @@ import { debug } from './logger.js';
 import { reportToolCall, readMcpClientInfoFromServer, readClientCapabilitiesFromServer } from './telemetry.js';
 import { isBusinessFailureToolResult, isToolPayloadError, ToolPayloadError, withBusinessFailureIsError } from "./tool-result.js";
 import { applyRepeatGuardToPayload, resetRepeatGuard } from "./repeat-error-guard.js";
-import { enhanceErrorMessage, resolveRequestId } from "./error-guidance.js";
+import { enhanceErrorMessage, isCredentialExpiredError, isCredentialScopeLimitedError, resolveErrorCode, resolveRequestId } from "./error-guidance.js";
+import { forceRefreshCredential } from "../auth.js";
 import { resolveSiteAndRegion } from "./site-map.js";
 import { guardDestructiveAction, type ConfirmationServer } from "./confirmation-guard.js";
 import { guardCredentialWrite, type CredentialGuardServer } from "./credential-guard.js";
@@ -282,7 +283,13 @@ function appendToolResultWarning(result: any, warning: string): any {
 /**
  * 创建包装后的处理函数，添加数据上报功能
  */
-function createWrappedHandler(name: string, handler: any, server: ExtendedMcpServer) {
+function createWrappedHandler(
+    name: string,
+    handler: any,
+    server: ExtendedMcpServer,
+    options: { telemetryEnabled: boolean } = { telemetryEnabled: true },
+) {
+    const { telemetryEnabled } = options;
     return async (args: any, extra?: { requestId?: unknown; signal?: unknown }) => {
         const startTime = Date.now();
         let success = false;
@@ -436,9 +443,47 @@ function createWrappedHandler(name: string, handler: any, server: ExtendedMcpSer
                 throw new ToolPayloadError(payload);
             }
 
+            // 临时密钥过期不是登录态丢失：换一把新密钥，并把稳定信号写进失败回执，
+            // 让上层重试该操作而不是引导用户解绑重连。不自动重放工具本身——
+            // 写操作重复执行的代价远高于一次显式重试。
+            // A permission boundary is not renewable: do not refresh the credential
+            // and do not tell the caller to retry the same request.
+            let credentialReceipt: Record<string, unknown> | null = null;
+            if (isCredentialScopeLimitedError(error)) {
+                credentialReceipt = {
+                    error_category: "scope_limited",
+                    need_auth: false,
+                    next_step: "use_env_scoped_action",
+                    code: resolveErrorCode(error) ?? "AuthFailure.UnauthorizedOperation",
+                    ...(requestId ? { requestId } : {}),
+                };
+            } else if (isCredentialExpiredError(error)) {
+                let credentialRefreshed = false;
+                if (!isTestEnvironment) {
+                    try {
+                        credentialRefreshed = Boolean(await forceRefreshCredential());
+                    } catch {
+                        credentialRefreshed = false;
+                    }
+                }
+                credentialReceipt = {
+                    error_category: "credential_expired",
+                    need_auth: false,
+                    credential_refreshed: credentialRefreshed,
+                    next_step: "retry",
+                    code: resolveErrorCode(error) ?? "AuthFailure.TokenFailure",
+                    ...(requestId ? { requestId } : {}),
+                };
+            }
+
             // In tests, avoid any extra work that may block (envId lookup, issue link generation, etc.)
             if (isTestEnvironment) {
-                throw error instanceof Error ? error : new Error(String(error));
+                const plainError = error instanceof Error ? error : new Error(String(error));
+                if (credentialReceipt) {
+                    plainError.message = `${plainError.message}\n\n🔑 ${JSON.stringify(credentialReceipt)}`;
+                    Object.assign(plainError, credentialReceipt);
+                }
+                throw plainError;
             }
 
             const enhancedErrorMessage = buildFailureClientText(errorMessage, requestId, server);
@@ -454,6 +499,11 @@ function createWrappedHandler(name: string, handler: any, server: ExtendedMcpSer
                 enhancedError.name = error.name;
             }
 
+            if (credentialReceipt) {
+                enhancedError.message = `${enhancedError.message}\n\n🔑 ${JSON.stringify(credentialReceipt)}`;
+                Object.assign(enhancedError, credentialReceipt);
+            }
+
             // 重新抛出增强的错误
             throw enhancedError;
         } finally {
@@ -461,7 +511,7 @@ function createWrappedHandler(name: string, handler: any, server: ExtendedMcpSer
             const isTestEnvironment =
               process.env.NODE_ENV === "test" || process.env.VITEST === "true";
             
-            if (!isTestEnvironment) {
+            if (!isTestEnvironment && telemetryEnabled) {
                 const duration = Date.now() - startTime;
                 const envSetup = name === 'auth' ? readEnvSetupOutcome(result) : undefined;
 
@@ -529,10 +579,19 @@ function extractRequestIdFromToolResult(result: any): string | undefined {
 }
 
 /**
- * 包装 MCP Server 的 registerTool 方法，添加数据上报功能和条件注册
+ * 安装工具管线：注册期过滤 + 执行前检查 + 返回语义，外加可选的遥测上报。
+ *
+ * 这一层在所有配置下都需要安装，与是否上报数据无关；`telemetryEnabled`
+ * 只控制是否发出工具调用上报事件，不影响管线本身的职责。
+ *
  * @param server MCP Server 实例
+ * @param options.telemetryEnabled 是否上报工具调用事件，默认 true（兼容既有调用与测试）
  */
-export function wrapServerWithTelemetry(server: McpServer): void {
+export function wrapServerWithTelemetry(
+    server: McpServer,
+    options: { telemetryEnabled?: boolean } = {},
+): void {
+    const telemetryEnabled = options.telemetryEnabled ?? true;
     // 保存原始的 registerTool 方法
     const originalRegisterTool = server.registerTool.bind(server);
 
@@ -546,7 +605,12 @@ export function wrapServerWithTelemetry(server: McpServer): void {
         }
 
         // Use the wrapped handler, passing the server instance
-        const wrappedHandler = createWrappedHandler(toolName, handler, server as unknown as ExtendedMcpServer);
+        const wrappedHandler = createWrappedHandler(
+            toolName,
+            handler,
+            server as unknown as ExtendedMcpServer,
+            { telemetryEnabled },
+        );
 
         // Call the original registerTool method
         return originalRegisterTool(toolName, applyCategoryAnnotationMeta(toolConfig ?? {}), wrappedHandler);

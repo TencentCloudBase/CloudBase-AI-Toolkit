@@ -1,7 +1,7 @@
 ---
 name: cloudbase-platform
 description: CloudBase platform overview and routing guide. This skill should be used when users need high-level capability selection, platform concepts, console navigation, realtime (broadcast / presence / live database changes), or cross-platform best practices before choosing a more specific implementation skill.
-version: 2.37.5
+version: 2.37.9
 license: MIT
 alwaysApply: false
 ---
@@ -43,6 +43,7 @@ If a referenced sibling skill file is missing from this environment, ask the use
 - Official HTTP API clients -> `../http-api-cloudbase/SKILL.md`
 - Document database -> `../cloudbase-document-database-web-sdk/SKILL.md` or `../cloudbase-document-database-in-wechat-miniprogram/SKILL.md`
 - CloudBase PostgreSQL / PG -> `../postgresql-development-cloudbase/SKILL.md`
+- **Document API carried by PostgreSQL (pgdoc / PG Document plugin)** -> `../postgresql-development-cloudbase/references/pgdoc.md` — a third option when an environment was created in PostgreSQL mode but the app already uses document-database SDK calls (`app.database()` / `db.collection()` / `wx.cloud.database()` / cloud functions). Enabling the plugin keeps those calls and their HTTP API unchanged; do not rebuild the environment or rewrite to `app.rdb()`. New PG business tables still use the PG path above.
 - Realtime / live push / channels / live table change subscriptions / multiplayer sync -> `../postgresql-development-cloudbase/references/realtime.md`
   - **PG mode only.** Read its Step 0 before writing realtime code: `describeRealtime` only reads settings, so do not call `enableRealtime` as a routine step — ask the user before provisioning.
   - `app.realtime()` (Broadcast / Presence / Postgres CDC) is **not** document-database `collection.watch()`. Do not answer a realtime request with `watch()` code, or the reverse.
@@ -249,7 +250,7 @@ When a task explicitly requires recording operation steps or results to a file (
 
 ### Web Authentication
 - **Must use SDK built-in authentication**: CloudBase Web SDK provides complete authentication features
-- **Recommended method**: SMS login with `auth.getVerification()`, for detailed, refer to web auth related docs
+- **Recommended method**: email verification-code login with `auth.signInWithOtp({ email })` + `data.verifyOtp({ token })`. Phone SMS login needs the user's own SMS provider before codes can be delivered — see https://docs.cloudbase.net/authentication-v2/auth/custom-sms-provider; enabling the phone switch alone is not enough
 - **Forbidden behavior**: Do not use cloud functions to implement login authentication logic
 - **Session management**: For route guards and login proof, use `auth.getSession()` and require `data.session`; do not use deprecated `getLoginState()` or `auth.getUser()` / `auth.getCurrentUser()` as proof of real login.
 - **Provider and login-method setup**: Use `queryAppAuth` / `manageAppAuth`, not the MCP `auth` tool
