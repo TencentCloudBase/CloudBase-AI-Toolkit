@@ -1,24 +1,24 @@
 {
   "zh": {
     "tools": 42,
-    "wireBytes": 197941,
-    "toolDescriptionChars": 28968,
-    "paramDescriptionChars": 44168,
+    "wireBytes": 202332,
+    "toolDescriptionChars": 28986,
+    "paramDescriptionChars": 45199,
     "perTool": {
       "auth": {
-        "bytes": 3701,
+        "bytes": 3841,
         "toolDescriptionChars": 425,
-        "paramDescriptionChars": 954
+        "paramDescriptionChars": 1034
       },
       "queryEnv": {
-        "bytes": 9317,
-        "toolDescriptionChars": 1997,
+        "bytes": 9335,
+        "toolDescriptionChars": 2015,
         "paramDescriptionChars": 1930
       },
       "envDomainManagement": {
-        "bytes": 2240,
+        "bytes": 2364,
         "toolDescriptionChars": 764,
-        "paramDescriptionChars": 105
+        "paramDescriptionChars": 132
       },
       "manageEnv": {
         "bytes": 5583,
@@ -26,39 +26,39 @@
         "paramDescriptionChars": 1690
       },
       "readNoSqlDatabaseStructure": {
-        "bytes": 1431,
+        "bytes": 1555,
         "toolDescriptionChars": 95,
-        "paramDescriptionChars": 263
+        "paramDescriptionChars": 290
       },
       "writeNoSqlDatabaseStructure": {
-        "bytes": 2459,
+        "bytes": 2583,
         "toolDescriptionChars": 222,
-        "paramDescriptionChars": 304
+        "paramDescriptionChars": 331
       },
       "readNoSqlDatabaseContent": {
-        "bytes": 2171,
+        "bytes": 2295,
         "toolDescriptionChars": 171,
-        "paramDescriptionChars": 368
+        "paramDescriptionChars": 395
       },
       "writeNoSqlDatabaseContent": {
-        "bytes": 2798,
+        "bytes": 2922,
         "toolDescriptionChars": 317,
-        "paramDescriptionChars": 575
+        "paramDescriptionChars": 602
       },
       "manageDataModel": {
-        "bytes": 1439,
+        "bytes": 1563,
         "toolDescriptionChars": 158,
-        "paramDescriptionChars": 234
+        "paramDescriptionChars": 261
       },
       "modifyDataModel": {
-        "bytes": 2309,
+        "bytes": 2433,
         "toolDescriptionChars": 102,
-        "paramDescriptionChars": 1063
+        "paramDescriptionChars": 1090
       },
       "queryPgDatabase": {
-        "bytes": 1823,
+        "bytes": 1947,
         "toolDescriptionChars": 351,
-        "paramDescriptionChars": 288
+        "paramDescriptionChars": 315
       },
       "managePgDatabase": {
         "bytes": 9717,
@@ -66,59 +66,59 @@
         "paramDescriptionChars": 3370
       },
       "queryPgStorage": {
-        "bytes": 1821,
+        "bytes": 1945,
         "toolDescriptionChars": 118,
-        "paramDescriptionChars": 269
+        "paramDescriptionChars": 296
       },
       "queryMysqlDatabase": {
-        "bytes": 3374,
+        "bytes": 3498,
         "toolDescriptionChars": 236,
-        "paramDescriptionChars": 706
+        "paramDescriptionChars": 733
       },
       "manageMysqlDatabase": {
-        "bytes": 2257,
+        "bytes": 2381,
         "toolDescriptionChars": 214,
-        "paramDescriptionChars": 363
+        "paramDescriptionChars": 390
       },
       "queryFunctions": {
-        "bytes": 6890,
+        "bytes": 7014,
         "toolDescriptionChars": 1464,
-        "paramDescriptionChars": 1501
+        "paramDescriptionChars": 1528
       },
       "manageFunctions": {
-        "bytes": 23358,
+        "bytes": 23499,
         "toolDescriptionChars": 1721,
-        "paramDescriptionChars": 7316
+        "paramDescriptionChars": 7376
       },
       "queryHosting": {
-        "bytes": 1960,
+        "bytes": 2084,
         "toolDescriptionChars": 205,
-        "paramDescriptionChars": 378
+        "paramDescriptionChars": 405
       },
       "manageHosting": {
-        "bytes": 7520,
+        "bytes": 7644,
         "toolDescriptionChars": 836,
-        "paramDescriptionChars": 1564
+        "paramDescriptionChars": 1591
       },
       "queryStorage": {
-        "bytes": 2468,
+        "bytes": 2592,
         "toolDescriptionChars": 922,
-        "paramDescriptionChars": 145
+        "paramDescriptionChars": 172
       },
       "manageStorage": {
-        "bytes": 3157,
+        "bytes": 3281,
         "toolDescriptionChars": 1185,
-        "paramDescriptionChars": 225
+        "paramDescriptionChars": 252
       },
       "downloadTemplate": {
-        "bytes": 2556,
+        "bytes": 2680,
         "toolDescriptionChars": 1053,
-        "paramDescriptionChars": 44
+        "paramDescriptionChars": 71
       },
       "searchKnowledgeBase": {
-        "bytes": 4397,
+        "bytes": 4521,
         "toolDescriptionChars": 1185,
-        "paramDescriptionChars": 486
+        "paramDescriptionChars": 513
       },
       "queryCloudRun": {
         "bytes": 4646,
@@ -131,9 +131,9 @@
         "paramDescriptionChars": 5791
       },
       "deployBuild": {
-        "bytes": 1657,
+        "bytes": 1781,
         "toolDescriptionChars": 542,
-        "paramDescriptionChars": 89
+        "paramDescriptionChars": 116
       },
       "deployPlan": {
         "bytes": 3257,
@@ -146,97 +146,97 @@
         "paramDescriptionChars": 438
       },
       "queryGateway": {
-        "bytes": 3008,
+        "bytes": 3132,
         "toolDescriptionChars": 432,
-        "paramDescriptionChars": 653
+        "paramDescriptionChars": 680
       },
       "manageGateway": {
-        "bytes": 20126,
+        "bytes": 20250,
         "toolDescriptionChars": 1571,
-        "paramDescriptionChars": 5046
+        "paramDescriptionChars": 5073
       },
       "queryAppAuth": {
-        "bytes": 1895,
+        "bytes": 2019,
         "toolDescriptionChars": 406,
-        "paramDescriptionChars": 155
+        "paramDescriptionChars": 182
       },
       "manageAppAuth": {
-        "bytes": 3717,
+        "bytes": 3841,
         "toolDescriptionChars": 705,
-        "paramDescriptionChars": 479
+        "paramDescriptionChars": 506
       },
       "queryApps": {
-        "bytes": 2036,
+        "bytes": 2160,
         "toolDescriptionChars": 291,
-        "paramDescriptionChars": 365
+        "paramDescriptionChars": 392
       },
       "manageApps": {
-        "bytes": 5891,
+        "bytes": 6015,
         "toolDescriptionChars": 1184,
-        "paramDescriptionChars": 1406
+        "paramDescriptionChars": 1433
       },
       "queryPermissions": {
-        "bytes": 3193,
+        "bytes": 3317,
         "toolDescriptionChars": 1103,
-        "paramDescriptionChars": 229
+        "paramDescriptionChars": 256
       },
       "managePermissions": {
-        "bytes": 7026,
+        "bytes": 7150,
         "toolDescriptionChars": 2220,
-        "paramDescriptionChars": 1175
+        "paramDescriptionChars": 1202
       },
       "queryLogs": {
-        "bytes": 3591,
+        "bytes": 3715,
         "toolDescriptionChars": 426,
-        "paramDescriptionChars": 1391
+        "paramDescriptionChars": 1418
       },
       "manageLogs": {
-        "bytes": 1075,
+        "bytes": 1199,
         "toolDescriptionChars": 246,
-        "paramDescriptionChars": 112
+        "paramDescriptionChars": 139
       },
       "queryAgents": {
-        "bytes": 694,
+        "bytes": 818,
         "toolDescriptionChars": 37,
-        "paramDescriptionChars": 0
+        "paramDescriptionChars": 27
       },
       "manageAgents": {
-        "bytes": 1067,
+        "bytes": 1191,
         "toolDescriptionChars": 42,
-        "paramDescriptionChars": 0
+        "paramDescriptionChars": 27
       },
       "callCloudApi": {
-        "bytes": 4952,
+        "bytes": 5076,
         "toolDescriptionChars": 1434,
-        "paramDescriptionChars": 932
+        "paramDescriptionChars": 959
       },
       "prepareFeedback": {
-        "bytes": 1003,
+        "bytes": 1127,
         "toolDescriptionChars": 216,
-        "paramDescriptionChars": 37
+        "paramDescriptionChars": 64
       }
     }
   },
   "en": {
     "tools": 42,
-    "wireBytes": 211473,
-    "toolDescriptionChars": 55021,
-    "paramDescriptionChars": 87950,
+    "wireBytes": 215039,
+    "toolDescriptionChars": 55049,
+    "paramDescriptionChars": 90026,
     "perTool": {
       "auth": {
-        "bytes": 4139,
+        "bytes": 4326,
         "toolDescriptionChars": 930,
-        "paramDescriptionChars": 2017
+        "paramDescriptionChars": 2204
       },
       "queryEnv": {
-        "bytes": 10488,
-        "toolDescriptionChars": 3909,
+        "bytes": 10516,
+        "toolDescriptionChars": 3937,
         "paramDescriptionChars": 4354
       },
       "envDomainManagement": {
-        "bytes": 2513,
+        "bytes": 2611,
         "toolDescriptionChars": 1649,
-        "paramDescriptionChars": 222
+        "paramDescriptionChars": 277
       },
       "manageEnv": {
         "bytes": 6214,
@@ -244,39 +244,39 @@
         "paramDescriptionChars": 3560
       },
       "readNoSqlDatabaseStructure": {
-        "bytes": 1503,
+        "bytes": 1601,
         "toolDescriptionChars": 284,
-        "paramDescriptionChars": 479
+        "paramDescriptionChars": 534
       },
       "writeNoSqlDatabaseStructure": {
-        "bytes": 2538,
+        "bytes": 2636,
         "toolDescriptionChars": 428,
-        "paramDescriptionChars": 648
+        "paramDescriptionChars": 703
       },
       "readNoSqlDatabaseContent": {
-        "bytes": 2328,
+        "bytes": 2426,
         "toolDescriptionChars": 337,
-        "paramDescriptionChars": 846
+        "paramDescriptionChars": 901
       },
       "writeNoSqlDatabaseContent": {
-        "bytes": 3015,
+        "bytes": 3113,
         "toolDescriptionChars": 670,
-        "paramDescriptionChars": 1218
+        "paramDescriptionChars": 1273
       },
       "manageDataModel": {
-        "bytes": 1501,
+        "bytes": 1599,
         "toolDescriptionChars": 401,
-        "paramDescriptionChars": 530
+        "paramDescriptionChars": 585
       },
       "modifyDataModel": {
-        "bytes": 2369,
+        "bytes": 2467,
         "toolDescriptionChars": 279,
-        "paramDescriptionChars": 1304
+        "paramDescriptionChars": 1359
       },
       "queryPgDatabase": {
-        "bytes": 1868,
+        "bytes": 1966,
         "toolDescriptionChars": 603,
-        "paramDescriptionChars": 517
+        "paramDescriptionChars": 572
       },
       "managePgDatabase": {
         "bytes": 10635,
@@ -284,59 +284,59 @@
         "paramDescriptionChars": 6529
       },
       "queryPgStorage": {
-        "bytes": 1905,
+        "bytes": 2003,
         "toolDescriptionChars": 280,
-        "paramDescriptionChars": 535
+        "paramDescriptionChars": 590
       },
       "queryMysqlDatabase": {
-        "bytes": 3549,
+        "bytes": 3647,
         "toolDescriptionChars": 556,
-        "paramDescriptionChars": 1322
+        "paramDescriptionChars": 1377
       },
       "manageMysqlDatabase": {
-        "bytes": 2367,
+        "bytes": 2465,
         "toolDescriptionChars": 474,
-        "paramDescriptionChars": 637
+        "paramDescriptionChars": 692
       },
       "queryFunctions": {
-        "bytes": 7359,
+        "bytes": 7457,
         "toolDescriptionChars": 2768,
-        "paramDescriptionChars": 2931
+        "paramDescriptionChars": 2986
       },
       "manageFunctions": {
-        "bytes": 25009,
+        "bytes": 25126,
         "toolDescriptionChars": 3704,
-        "paramDescriptionChars": 13783
+        "paramDescriptionChars": 13857
       },
       "queryHosting": {
-        "bytes": 2030,
+        "bytes": 2128,
         "toolDescriptionChars": 455,
-        "paramDescriptionChars": 811
+        "paramDescriptionChars": 866
       },
       "manageHosting": {
-        "bytes": 7823,
+        "bytes": 7921,
         "toolDescriptionChars": 1576,
-        "paramDescriptionChars": 3049
+        "paramDescriptionChars": 3104
       },
       "queryStorage": {
-        "bytes": 2543,
+        "bytes": 2641,
         "toolDescriptionChars": 1613,
-        "paramDescriptionChars": 296
+        "paramDescriptionChars": 351
       },
       "manageStorage": {
-        "bytes": 3320,
+        "bytes": 3418,
         "toolDescriptionChars": 2100,
-        "paramDescriptionChars": 466
+        "paramDescriptionChars": 521
       },
       "downloadTemplate": {
-        "bytes": 2724,
+        "bytes": 2822,
         "toolDescriptionChars": 1710,
-        "paramDescriptionChars": 160
+        "paramDescriptionChars": 215
       },
       "searchKnowledgeBase": {
-        "bytes": 4545,
+        "bytes": 4643,
         "toolDescriptionChars": 2094,
-        "paramDescriptionChars": 876
+        "paramDescriptionChars": 931
       },
       "queryCloudRun": {
         "bytes": 4879,
@@ -349,9 +349,9 @@
         "paramDescriptionChars": 13866
       },
       "deployBuild": {
-        "bytes": 1842,
+        "bytes": 1940,
         "toolDescriptionChars": 1162,
-        "paramDescriptionChars": 193
+        "paramDescriptionChars": 248
       },
       "deployPlan": {
         "bytes": 3646,
@@ -364,74 +364,74 @@
         "paramDescriptionChars": 1089
       },
       "queryGateway": {
-        "bytes": 3153,
+        "bytes": 3251,
         "toolDescriptionChars": 782,
-        "paramDescriptionChars": 1224
+        "paramDescriptionChars": 1279
       },
       "manageGateway": {
-        "bytes": 20854,
+        "bytes": 20952,
         "toolDescriptionChars": 2469,
-        "paramDescriptionChars": 8841
+        "paramDescriptionChars": 8896
       },
       "queryAppAuth": {
-        "bytes": 1988,
+        "bytes": 2086,
         "toolDescriptionChars": 792,
-        "paramDescriptionChars": 290
+        "paramDescriptionChars": 345
       },
       "manageAppAuth": {
-        "bytes": 3968,
+        "bytes": 4066,
         "toolDescriptionChars": 1467,
-        "paramDescriptionChars": 915
+        "paramDescriptionChars": 970
       },
       "queryApps": {
-        "bytes": 2149,
+        "bytes": 2247,
         "toolDescriptionChars": 568,
-        "paramDescriptionChars": 753
+        "paramDescriptionChars": 808
       },
       "manageApps": {
-        "bytes": 6330,
+        "bytes": 6428,
         "toolDescriptionChars": 2001,
-        "paramDescriptionChars": 3021
+        "paramDescriptionChars": 3076
       },
       "queryPermissions": {
-        "bytes": 3422,
+        "bytes": 3520,
         "toolDescriptionChars": 1895,
-        "paramDescriptionChars": 409
+        "paramDescriptionChars": 464
       },
       "managePermissions": {
-        "bytes": 7574,
+        "bytes": 7672,
         "toolDescriptionChars": 3789,
-        "paramDescriptionChars": 1946
+        "paramDescriptionChars": 2001
       },
       "queryLogs": {
-        "bytes": 3679,
+        "bytes": 3777,
         "toolDescriptionChars": 688,
-        "paramDescriptionChars": 2121
+        "paramDescriptionChars": 2176
       },
       "manageLogs": {
-        "bytes": 1119,
+        "bytes": 1217,
         "toolDescriptionChars": 393,
-        "paramDescriptionChars": 208
+        "paramDescriptionChars": 263
       },
       "queryAgents": {
-        "bytes": 711,
+        "bytes": 809,
         "toolDescriptionChars": 96,
-        "paramDescriptionChars": 0
+        "paramDescriptionChars": 55
       },
       "manageAgents": {
-        "bytes": 1095,
+        "bytes": 1193,
         "toolDescriptionChars": 109,
-        "paramDescriptionChars": 0
+        "paramDescriptionChars": 55
       },
       "callCloudApi": {
-        "bytes": 5338,
+        "bytes": 5436,
         "toolDescriptionChars": 2171,
-        "paramDescriptionChars": 1961
+        "paramDescriptionChars": 2016
       },
       "prepareFeedback": {
-        "bytes": 1020,
+        "bytes": 1118,
         "toolDescriptionChars": 471,
-        "paramDescriptionChars": 85
+        "paramDescriptionChars": 140
       }
     }
   }

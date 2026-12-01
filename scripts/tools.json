@@ -50,8 +50,8 @@
             ]
           },
           "envId": {
-            "type": "string",
-            "description": "环境ID(CloudBase 环境唯一标识)，绑定后工具将操作该环境。action=set_env 时必填；action=start_auth 时可选，授权页会预选该环境"
+            "description": "环境ID(CloudBase 环境唯一标识)，绑定后工具将操作该环境。action=set_env 时必填；action=start_auth 时可选，授权页会预选该环境；set_env 只在本进程生效，跨会话请把 envId 写入 cloudbaserc.json",
+            "type": "string"
           },
           "region": {
             "description": "地域（如 ap-shanghai / ap-guangzhou / ap-singapore）。用于 region→site 推断与 API Key 换取网关选择；显式 site 优先",
@@ -276,6 +276,10 @@
               "type": "string"
             },
             "description": "安全域名数组（格式：host:port，例如 localhost:5173 或 127.0.0.1:4173）。注意：不是自定义域名，不需要证书。"
+          },
+          "envId": {
+            "description": "本次调用指定环境，优先于已绑定的环境，只对本次调用生效",
+            "type": "string"
           }
         },
         "required": [
@@ -421,6 +425,10 @@
           "indexName": {
             "description": "索引名称(checkIndex 操作时必填)",
             "type": "string"
+          },
+          "envId": {
+            "description": "本次调用指定环境，优先于已绑定的环境，只对本次调用生效",
+            "type": "string"
           }
         },
         "required": [
@@ -525,6 +533,10 @@
                 }
               }
             }
+          },
+          "envId": {
+            "description": "本次调用指定环境，优先于已绑定的环境，只对本次调用生效",
+            "type": "string"
           }
         },
         "required": [
@@ -611,6 +623,10 @@
           "offset": {
             "description": "跳过的记录数",
             "type": "number"
+          },
+          "envId": {
+            "description": "本次调用指定环境，优先于已绑定的环境，只对本次调用生效",
+            "type": "string"
           }
         },
         "required": [
@@ -685,6 +701,10 @@
           "upsert": {
             "description": "是否在不存在时插入(update 操作可选)",
             "type": "boolean"
+          },
+          "envId": {
+            "description": "本次调用指定环境，优先于已绑定的环境，只对本次调用生效",
+            "type": "string"
           }
         },
         "required": [
@@ -720,6 +740,10 @@
             "items": {
               "type": "string"
             }
+          },
+          "envId": {
+            "description": "本次调用指定环境，优先于已绑定的环境，只对本次调用生效",
+            "type": "string"
           }
         },
         "required": [
@@ -759,6 +783,10 @@
               "MYSQL",
               "FLEXDB"
             ]
+          },
+          "envId": {
+            "description": "本次调用指定环境，优先于已绑定的环境，只对本次调用生效",
+            "type": "string"
           }
         },
         "required": [
@@ -801,6 +829,10 @@
             "type": "integer",
             "minimum": 1,
             "maximum": 200
+          },
+          "envId": {
+            "description": "本次调用指定环境，优先于已绑定的环境，只对本次调用生效",
+            "type": "string"
           }
         },
         "required": [
@@ -1074,6 +1106,10 @@
             "type": "integer",
             "minimum": 60,
             "maximum": 86400
+          },
+          "envId": {
+            "description": "本次调用指定环境，优先于已绑定的环境，只对本次调用生效",
+            "type": "string"
           }
         },
         "required": [
@@ -1199,6 +1235,10 @@
             "items": {
               "type": "string"
             }
+          },
+          "envId": {
+            "description": "本次调用指定环境，优先于已绑定的环境，只对本次调用生效",
+            "type": "string"
           }
         },
         "required": [
@@ -1281,6 +1321,10 @@
                 "type": "string"
               }
             }
+          },
+          "envId": {
+            "description": "本次调用指定环境，优先于已绑定的环境，只对本次调用生效",
+            "type": "string"
           }
         },
         "required": [
@@ -1394,6 +1438,10 @@
           },
           "aliasName": {
             "description": "`getFunctionAlias` 的别名名称。省略时默认 `$DEFAULT`",
+            "type": "string"
+          },
+          "envId": {
+            "description": "本次调用指定环境，优先于已绑定的环境，只对本次调用生效",
             "type": "string"
           }
         },
@@ -2033,6 +2081,10 @@
                 }
               }
             }
+          },
+          "envId": {
+            "description": "本次调用指定环境，优先于已绑定的环境，只对本次调用生效",
+            "type": "string"
           }
         },
         "required": [
@@ -2079,6 +2131,10 @@
             "items": {
               "type": "string"
             }
+          },
+          "envId": {
+            "description": "本次调用指定环境，优先于已绑定的环境，只对本次调用生效",
+            "type": "string"
           }
         },
         "required": [
@@ -2352,6 +2408,10 @@
                 ]
               }
             }
+          },
+          "envId": {
+            "description": "本次调用指定环境，优先于已绑定的环境，只对本次调用生效",
+            "type": "string"
           }
         },
         "required": [
@@ -2386,6 +2446,10 @@
             "type": "number",
             "minimum": 1,
             "maximum": 86400
+          },
+          "envId": {
+            "description": "本次调用指定环境，优先于已绑定的环境，只对本次调用生效",
+            "type": "string"
           }
         },
         "required": [
@@ -2427,6 +2491,10 @@
             "default": false,
             "description": "是否为目录操作，true=目录操作，false=文件操作，默认false",
             "type": "boolean"
+          },
+          "envId": {
+            "description": "本次调用指定环境，优先于已绑定的环境，只对本次调用生效",
+            "type": "string"
           }
         },
         "required": [
@@ -2481,6 +2549,10 @@
           "overwrite": {
             "description": "是否覆盖已存在的文件，默认为false（不覆盖）",
             "type": "boolean"
+          },
+          "envId": {
+            "description": "本次调用指定环境，优先于已绑定的环境，只对本次调用生效",
+            "type": "string"
           }
         },
         "required": [
@@ -2492,7 +2564,7 @@
     },
     {
       "name": "searchKnowledgeBase",
-      "description": "云开发知识库检索工具，支持 CloudBase 官方文档 (docs)、固定技能文档 (skill) 和 OpenAPI 文档 (openapi) 查询。\n\n按场景选择 mode：\n- 工具调用报错且错误信息含具体错误码（如 OperationDenied.FreePackageDenied）时：mode=docs + action=searchDocs（query=错误码），先查错误码官方含义与处理指引再行动，不要凭猜测重试\n- 不确定答案在哪、需要对官方文档做全文检索时：mode=docs + action=searchDocs\n- 已知文档标题、层级路径或 URL 时：mode=docs + action=findByName 或 action=readDoc\n- 需要某个场景的落地指南 / 最佳实践时：mode=skill + skillName\n- 需要 HTTP API 的接口定义时：mode=openapi + apiName\n\n⚠️ 重要：当 CloudBase skills 处于禁用状态或当前 IDE 不支持 skill 文件读取时，必须使用 searchKnowledgeBase(mode=skill, skillName=...) 来获取 CloudBase 技能文档内容，而不是尝试直接读取 skill 文件。直接读取可能返回 400 错误。示例：最小 Web+数据库 Demo 用 searchKnowledgeBase(mode=skill, skillName=minimal-web-baas-demo)；登录方式配置用 skillName=auth-tool-cloudbase；Web 前端登录用 skillName=auth-web-cloudbase；Agent 开发用 skillName=cloudbase-agent；MCP 接入方式（本地 / 远程）、用 mcporter 在命令行调用工具、站点 / 插件开关用 skillName=cloudbase-mcp。\n\nskill 返回 SKILL.md 全文，以及它在远端聚合仓（CNB raw）中全部 .md 文件的地址清单（可直接 HTTP 抓取）；正文里的相对链接已改写为绝对地址，远端仓不存在该 skill 时只返回内联内容并明确标注。\n\n不确定该选哪个时：mode=skill 下不传 skillName、mode=openapi 下不传 apiName 直接调用，会返回当前可用清单及各自的适用场景 / 接口简介（skill 共 31 个，API 共 8 个）。\n\n注意：OpenAPI 文档 (openapi) 查询只需要传 mode=\"openapi\" 和 apiName，不要传 action；action 仅用于 mode=\"docs\"。",
+      "description": "云开发知识库检索工具，支持 CloudBase 官方文档 (docs)、固定技能文档 (skill) 和 OpenAPI 文档 (openapi) 查询。\n\n按场景选择 mode：\n- 工具调用报错且错误信息含具体错误码（如 OperationDenied.FreePackageDenied）时：mode=docs + action=searchDocs（query=错误码），先查错误码官方含义与处理指引再行动，不要凭猜测重试\n- 不确定答案在哪、需要对官方文档做全文检索时：mode=docs + action=searchDocs\n- 已知文档标题、层级路径或 URL 时：mode=docs + action=findByName 或 action=readDoc\n- 需要某个场景的落地指南 / 最佳实践时：mode=skill + skillName\n- 需要 HTTP API 的接口定义时：mode=openapi + apiName\n\n⚠️ 重要：当 CloudBase skills 处于禁用状态或当前 IDE 不支持 skill 文件读取时，必须使用 searchKnowledgeBase(mode=skill, skillName=...) 来获取 CloudBase 技能文档内容，而不是尝试直接读取 skill 文件。直接读取可能返回 400 错误。示例：最小 Web+数据库 Demo 用 searchKnowledgeBase(mode=skill, skillName=minimal-web-baas-demo)；登录方式配置用 skillName=auth-tool-cloudbase；Web 前端登录用 skillName=auth-web-cloudbase；Agent 开发用 skillName=cloudbase-agent；MCP 接入方式（本地 / 远程）、用 mcporter 在命令行调用工具、站点 / 插件开关用 skillName=cloudbase-mcp。\n\nskill 返回 SKILL.md 全文，以及它在远端聚合仓（CNB raw）中全部 .md 文件的地址清单（可直接 HTTP 抓取）；正文里的相对链接已改写为绝对地址，远端仓不存在该 skill 时只返回内联内容并明确标注。\n\n不确定该选哪个时：mode=skill 下不传 skillName、mode=openapi 下不传 apiName 直接调用，会返回当前可用清单及各自的适用场景 / 接口简介（skill 共 32 个，API 共 8 个）。\n\n注意：OpenAPI 文档 (openapi) 查询只需要传 mode=\"openapi\" 和 apiName，不要传 action；action 仅用于 mode=\"docs\"。",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -2508,6 +2580,7 @@
             "description": "mode=skill 时指定。技能名称。",
             "type": "string",
             "enum": [
+              "cloudbase-all-in-one",
               "ai-model-nodejs",
               "ai-model-web",
               "ai-model-wechat",
@@ -2580,6 +2653,10 @@
           },
           "query": {
             "description": "mode=docs 且 action=searchDocs 时指定。全文检索关键词。",
+            "type": "string"
+          },
+          "envId": {
+            "description": "本次调用指定环境，优先于已绑定的环境，只对本次调用生效",
             "type": "string"
           }
         },
@@ -3171,6 +3248,10 @@
           "mode": {
             "description": "环境名（如 production/staging），命中 envOverrides.<mode> 时合并覆盖",
             "type": "string"
+          },
+          "envId": {
+            "description": "本次调用指定环境，优先于已绑定的环境，只对本次调用生效",
+            "type": "string"
           }
         },
         "$schema": "http://json-schema.org/draft-07/schema#"
@@ -3379,6 +3460,10 @@
             "type": "integer",
             "minimum": 1,
             "maximum": 9007199254740991
+          },
+          "envId": {
+            "description": "本次调用指定环境，优先于已绑定的环境，只对本次调用生效",
+            "type": "string"
           }
         },
         "required": [
@@ -4257,6 +4342,10 @@
             "items": {
               "type": "string"
             }
+          },
+          "envId": {
+            "description": "本次调用指定环境，优先于已绑定的环境，只对本次调用生效",
+            "type": "string"
           }
         },
         "required": [
@@ -4310,6 +4399,10 @@
             "type": "integer",
             "exclusiveMinimum": 0,
             "maximum": 9007199254740991
+          },
+          "envId": {
+            "description": "本次调用指定环境，优先于已绑定的环境，只对本次调用生效",
+            "type": "string"
           }
         },
         "required": [
@@ -4418,6 +4511,10 @@
           "keyId": {
             "description": "deleteApiKey 时的 API key 唯一标识",
             "type": "string"
+          },
+          "envId": {
+            "description": "本次调用指定环境，优先于已绑定的环境，只对本次调用生效",
+            "type": "string"
           }
         },
         "required": [
@@ -4473,6 +4570,10 @@
           "start": {
             "description": "构建日志偏移量，用于分页拉取后续日志。仅 action=getBuildLog 时使用，不传时从开头返回。",
             "type": "number"
+          },
+          "envId": {
+            "description": "本次调用指定环境，优先于已绑定的环境，只对本次调用生效",
+            "type": "string"
           }
         },
         "required": [
@@ -4559,6 +4660,10 @@
           "versionName": {
             "description": "要删除的历史版本名，仅 action=deleteAppVersion 时必填。",
             "type": "string"
+          },
+          "envId": {
+            "description": "本次调用指定环境，优先于已绑定的环境，只对本次调用生效",
+            "type": "string"
           }
         },
         "required": [
@@ -4637,6 +4742,10 @@
             "enum": [
               "policy"
             ]
+          },
+          "envId": {
+            "description": "本次调用指定环境，优先于已绑定的环境，只对本次调用生效",
+            "type": "string"
           }
         },
         "required": [
@@ -4771,6 +4880,10 @@
           "confirm": {
             "description": "仅 action=setPolicy。设置 Rego 后会立即禁用旧网关鉴权，必须显式传 confirm=true（对齐 CLI 确认提示）。",
             "type": "boolean"
+          },
+          "envId": {
+            "description": "本次调用指定环境，优先于已绑定的环境，只对本次调用生效",
+            "type": "string"
           }
         },
         "required": [
@@ -4828,6 +4941,10 @@
               "asc",
               "desc"
             ]
+          },
+          "envId": {
+            "description": "本次调用指定环境，优先于已绑定的环境，只对本次调用生效",
+            "type": "string"
           }
         },
         "required": [
@@ -4852,6 +4969,10 @@
           "confirm": {
             "description": "开通日志服务前的显式确认。必须传 `confirm=true`；未传时返回 CONFIRM_REQUIRED。",
             "type": "boolean"
+          },
+          "envId": {
+            "description": "本次调用指定环境，优先于已绑定的环境，只对本次调用生效",
+            "type": "string"
           }
         },
         "required": [
@@ -4889,6 +5010,10 @@
               "type": "string"
             },
             "additionalProperties": {}
+          },
+          "envId": {
+            "description": "本次调用指定环境，优先于已绑定的环境，只对本次调用生效",
+            "type": "string"
           }
         },
         "required": [
@@ -4957,6 +5082,10 @@
               "type": "string"
             },
             "additionalProperties": {}
+          },
+          "envId": {
+            "description": "本次调用指定环境，优先于已绑定的环境，只对本次调用生效",
+            "type": "string"
           }
         },
         "required": [
@@ -5055,6 +5184,10 @@
           "region": {
             "description": "云 API 地域（X-TC-Region），如 ap-shanghai。跨地域必须传此顶层参数，不要写进 params。⚠️ ap-singapore 同属国内站与国际站，未指定站点按国际站（site=intl）处理：要操作国内站该地域环境，先 auth(action=\"start_auth\", site=\"domestic\") 或设 TCB_SITE=domestic。",
             "type": "string"
+          },
+          "envId": {
+            "description": "本次调用指定环境，优先于已绑定的环境，只对本次调用生效",
+            "type": "string"
           }
         },
         "required": [
@@ -5077,6 +5210,10 @@
               "retrospective"
             ],
             "description": "`case` 打开案例模板；`retrospective` 打开复盘模板。"
+          },
+          "envId": {
+            "description": "本次调用指定环境，优先于已绑定的环境，只对本次调用生效",
+            "type": "string"
           }
         },
         "required": [
@@ -5106,6 +5243,10 @@
               "listSupportedEvents"
             ],
             "description": "list: 查询当前消息推送配置列表（含 pushMode/containerConfig）\nlistSupportedEvents: 查询全部合法消息推送事件约束（按 msgType 分组）"
+          },
+          "envId": {
+            "description": "本次调用指定环境，优先于已绑定的环境，只对本次调用生效",
+            "type": "string"
           }
         },
         "required": [
@@ -5192,6 +5333,10 @@
           },
           "confirm": {
             "description": "写操作确认：确认执行请传 confirm=\"yes\"；不传或传其他值将返回待确认的配置摘要（CONFIRM_REQUIRED），核对后再重试。集合无变化时无需确认。",
+            "type": "string"
+          },
+          "envId": {
+            "description": "本次调用指定环境，优先于已绑定的环境，只对本次调用生效",
             "type": "string"
           }
         },
