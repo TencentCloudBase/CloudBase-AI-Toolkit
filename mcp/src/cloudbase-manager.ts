@@ -344,7 +344,11 @@ async function throwPendingAuthError() {
     throwToolPayloadError({
         ok: false,
         code: "AUTH_PENDING",
-        message: authState.lastError || "设备码授权进行中，请先完成登录后再重试当前工具。",
+        message:
+            authState.lastError ||
+            (authState.authMode === "web"
+                ? "网页授权进行中，请先完成本机浏览器授权后再重试当前工具。"
+                : "设备码授权进行中，请先完成登录后再重试当前工具。"),
         auth_challenge: buildDeviceAuthChallengePayload(authState.authChallenge),
         next_step: buildAuthNextStep("status", {
             suggestedArgs: {

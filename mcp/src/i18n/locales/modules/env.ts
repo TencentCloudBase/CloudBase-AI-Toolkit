@@ -16,7 +16,7 @@ export const env = defineModule(
 
     // ---- Tool input schemas ----
     "schema.auth.action": "动作：status=查询状态，start_auth=发起登录，login_by_api_key=API Key登录，set_env=绑定环境(传envId)，logout=退出登录",
-    "schema.auth.authMode": "认证模式：device=设备码授权，web=浏览器回调授权",
+    "schema.auth.authMode": "认证模式：device=设备码授权（默认，浏览器可在另一台机器完成）；web=本机浏览器回调授权，授权页可直接填 API Key，要求 agent 与浏览器在同一台机器",
     "schema.auth.oauthEndpoint": "高级可选：自定义 device-code 登录 endpoint。配置后 oauthCustom 默认按 true 处理",
     "schema.auth.clientId": "高级可选：自定义 device-code 登录 client_id，不传则使用默认值",
     "schema.auth.oauthCustom": "高级可选：自定义 endpoint 返回格式开关。未配置 endpoint 时默认 false；配置 endpoint 后默认 true。标准 {code,result} 包装格式的端点（如国际站 tcb-api.tencentcloud.com）应显式传 false",
@@ -25,7 +25,7 @@ export const env = defineModule(
     "schema.toolEnvId": "本次调用指定环境，优先于已绑定的环境，只对本次调用生效",
     "schema.auth.region": "地域（如 ap-shanghai / ap-guangzhou / ap-singapore）。用于 region→site 推断与 API Key 换取网关选择；显式 site 优先",
     "schema.auth.lang": "输出语言：zh=中文（默认），en=英文。覆盖实例级语言（createCloudBaseMcpServer lang 选项 / TCB_LANG / project.json）",
-    "schema.auth.apiKey": "CloudBase API Key，action=login_by_api_key 时必填",
+    "schema.auth.apiKey": "CloudBase API Key，action=login_by_api_key 时必填。不要把生产密钥粘进对话：同机时改用 auth(start_auth, authMode=web) 在本机授权页填写，或执行 tcb login --flow web",
     "schema.auth.apiKeyEnvId": "CloudBase 环境ID(EnvId)，action=login_by_api_key 时必填，用于指定 API Key 所属环境",
     "schema.auth.confirm": "action=logout 时确认操作，传 yes",
     "schema.auth.reveal": "action=get_temp_credentials 时可选。true=返回明文临时密钥；默认 false 仅返回脱敏结果",
@@ -236,7 +236,7 @@ export const env = defineModule(
     "auth.apiKeyAutoLogin": "当前使用 API Key 认证模式，已自动完成登录，无需手动授权。",
     "auth.apiKeyEnvExchangeFailed": "当前配置了 API Key 认证模式，但换取临时密钥失败。",
     "auth.apiKeyDiagEnv":
-      "\n\n诊断信息：\n- CLOUDBASE_ENV_ID: {envId}\n- CLOUDBASE_API_KEY: {apiKeyPrefix}...（已截断）\n- TCB_SITE: {site}\n- 换取网关地域: {gatewayRegion}\n- Endpoint: {endpoint}\n\n可能原因：\n1. API Key 已过期或被删除\n2. Endpoint 不可达（网络/DNS 问题）\n3. CLOUDBASE_ENV_ID 与 API Key 所属环境不匹配\n4. API Key 与站点不匹配：国际站环境的 Key 需配置 TCB_SITE=intl（走 ap-singapore 网关）；国内站环境（含 ap-guangzhou/ap-singapore 地域）不要配置 intl\n\n建议：检查 MCP 配置中的 CLOUDBASE_API_KEY（或兼容的 CLOUDBASE_APIKEY）和 CLOUDBASE_ENV_ID 环境变量是否正确。",
+      "\n\n诊断信息：\n- CLOUDBASE_ENV_ID: {envId}\n- CLOUDBASE_API_KEY: 已设置（值不回显）\n- TCB_SITE: {site}\n- 换取网关地域: {gatewayRegion}\n- Endpoint: {endpoint}\n\n可能原因：\n1. API Key 已过期或被删除\n2. Endpoint 不可达（网络/DNS 问题）\n3. CLOUDBASE_ENV_ID 与 API Key 所属环境不匹配\n4. API Key 与站点不匹配：国际站环境的 Key 需配置 TCB_SITE=intl（走 ap-singapore 网关）；国内站环境（含 ap-guangzhou/ap-singapore 地域）不要配置 intl\n\n建议：检查 MCP 配置中的 CLOUDBASE_API_KEY（或兼容的 CLOUDBASE_APIKEY）和 CLOUDBASE_ENV_ID 环境变量是否正确。",
     "auth.gatewayRegionDefault": "ap-shanghai（国内站默认，多地域环境均经其路由）",
     "auth.siteUnset": "(未设置)",
     "auth.devicePendingBrowser":
@@ -245,12 +245,20 @@ export const env = defineModule(
     "auth.deviceCodeMissing": "未获取到设备码信息，请重试设备码登录",
     "auth.deviceStarted":
       "已发起设备码登录，请在浏览器中打开 verification_uri 并输入 user_code 完成授权。授权完成后请再次调用 auth(action=\"status\")。",
+    "auth.webPending":
+      "网页授权进行中，请完成本机浏览器授权后再次调用 auth(action=\"status\")",
+    "auth.webPendingBrowser":
+      "网页授权进行中，请在已打开的本机浏览器完成授权（或在授权页填写 API Key），完成后再次调用 auth(action=\"status\")。",
+    "auth.webStarted":
+      "已发起本机网页授权，请在自动打开的浏览器中完成授权；若浏览器没有打开，请检查本机浏览器设置后重试。授权完成后再次调用 auth(action=\"status\")。",
+    "auth.webInitFailed": "网页授权初始化失败: {message}",
+    "auth.webStartTimeout": "网页授权启动超时，未能拉起本机浏览器",
     "auth.loginStateMissing": "未获取到登录态，请先完成认证",
     "auth.apiKeyArgsRequired": "action=login_by_api_key 时必须同时提供 apiKey 和 apiKeyEnvId。",
     "auth.apiKeySuccess": "API Key 认证成功，已获取临时密钥。",
     "auth.apiKeyExchangeFailed": "API Key 换取临时密钥失败。",
     "auth.apiKeyDiagLogin":
-      "\n\n诊断信息：\n- CLOUDBASE_ENV_ID: {envId}\n- CLOUDBASE_API_KEY: {apiKeyPrefix}...（已截断）\n- TCB_SITE: {site}\n\n可能原因：\n1. API Key 已过期或被删除\n2. CLOUDBASE_ENV_ID 与 API Key 所属环境不匹配\n3. API Key 与站点不匹配：国际站环境的 Key 需配置 TCB_SITE=intl（走 ap-singapore 网关）；国内站环境（含 ap-guangzhou/ap-singapore 地域）不要配置 intl\n4. 网络连接问题\n\n建议：请检查 API Key 和环境 ID 是否正确。",
+      "\n\n诊断信息：\n- CLOUDBASE_ENV_ID: {envId}\n- CLOUDBASE_API_KEY: 已设置（值不回显）\n- TCB_SITE: {site}\n\n可能原因：\n1. API Key 已过期或被删除\n2. CLOUDBASE_ENV_ID 与 API Key 所属环境不匹配\n3. API Key 与站点不匹配：国际站环境的 Key 需配置 TCB_SITE=intl（走 ap-singapore 网关）；国内站环境（含 ap-guangzhou/ap-singapore 地域）不要配置 intl\n4. 网络连接问题\n\n建议：请检查 API Key 和环境 ID 是否正确。",
     "auth.apiKeyException": "API Key 认证异常: {message}",
     "auth.setEnvIdRequired": "action=set_env 时必须提供 envId",
     "auth.credentialScopeLimited":
@@ -369,7 +377,7 @@ export const env = defineModule(
 
     // ---- Tool input schemas ----
     "schema.auth.action": "Action: status=query status, start_auth=start login, login_by_api_key=log in with an API Key, set_env=bind an environment (pass envId), logout=log out",
-    "schema.auth.authMode": "Authentication mode: device=device-code authorization, web=browser callback authorization",
+    "schema.auth.authMode": "Authentication mode: device=device-code authorization (default; the browser can be on another machine); web=local browser callback, the authorization page accepts an API Key directly, requires the agent and browser on the same machine",
     "schema.auth.oauthEndpoint": "Advanced optional setting: custom device-code login endpoint. When configured, oauthCustom defaults to true",
     "schema.auth.clientId": "Advanced optional setting: custom client_id for device-code login; the default is used when omitted",
     "schema.auth.oauthCustom": "Advanced optional setting: toggles the custom endpoint response format. Defaults to false without an endpoint and true when an endpoint is configured. Endpoints using the standard {code,result} wrapper format (such as the international-site tcb-api.tencentcloud.com) should explicitly pass false",
@@ -378,7 +386,7 @@ export const env = defineModule(
     "schema.toolEnvId": "Environment for this call only; overrides the bound env",
     "schema.auth.region": "Region (such as ap-shanghai / ap-guangzhou / ap-singapore). Used for region-to-site inference and API Key exchange gateway selection; an explicit site takes precedence",
     "schema.auth.lang": "Output language: zh=Chinese (default), en=English. Overrides the instance language (createCloudBaseMcpServer lang option / TCB_LANG / project.json)",
-    "schema.auth.apiKey": "CloudBase API Key; required when action=login_by_api_key",
+    "schema.auth.apiKey": "CloudBase API Key; required when action=login_by_api_key. Do not paste a production key into the conversation: on the same machine use auth(start_auth, authMode=web) and fill it on the local authorization page, or run tcb login --flow web",
     "schema.auth.apiKeyEnvId": "CloudBase environment ID (EnvId); required when action=login_by_api_key to identify the environment the API Key belongs to",
     "schema.auth.confirm": "Confirmation for action=logout; pass yes",
     "schema.auth.reveal": "Optional when action=get_temp_credentials. true returns plaintext temporary credentials; the default false returns only masked values",
@@ -614,7 +622,7 @@ export const env = defineModule(
     "auth.apiKeyEnvExchangeFailed":
       "API Key authentication mode is configured, but exchanging it for temporary credentials failed.",
     "auth.apiKeyDiagEnv":
-      "\n\nDiagnostics:\n- CLOUDBASE_ENV_ID: {envId}\n- CLOUDBASE_API_KEY: {apiKeyPrefix}... (truncated)\n- TCB_SITE: {site}\n- Exchange gateway region: {gatewayRegion}\n- Endpoint: {endpoint}\n\nPossible causes:\n1. The API Key has expired or was deleted\n2. The Endpoint is unreachable (network/DNS issue)\n3. CLOUDBASE_ENV_ID does not match the environment the API Key belongs to\n4. The API Key does not match the site: keys for international-site environments need TCB_SITE=intl (routed via the ap-singapore gateway); do not set intl for domestic-site environments (including the ap-guangzhou/ap-singapore regions)\n\nSuggestion: check that the CLOUDBASE_API_KEY (or the compatible CLOUDBASE_APIKEY) and CLOUDBASE_ENV_ID environment variables in the MCP configuration are correct.",
+      "\n\nDiagnostics:\n- CLOUDBASE_ENV_ID: {envId}\n- CLOUDBASE_API_KEY: set (value not shown)\n- TCB_SITE: {site}\n- Exchange gateway region: {gatewayRegion}\n- Endpoint: {endpoint}\n\nPossible causes:\n1. The API Key has expired or was deleted\n2. The Endpoint is unreachable (network/DNS issue)\n3. CLOUDBASE_ENV_ID does not match the environment the API Key belongs to\n4. The API Key does not match the site: keys for international-site environments need TCB_SITE=intl (routed via the ap-singapore gateway); do not set intl for domestic-site environments (including the ap-guangzhou/ap-singapore regions)\n\nSuggestion: check that the CLOUDBASE_API_KEY (or the compatible CLOUDBASE_APIKEY) and CLOUDBASE_ENV_ID environment variables in the MCP configuration are correct.",
     "auth.gatewayRegionDefault":
       "ap-shanghai (domestic-site default; multi-region environments are all routed through it)",
     "auth.siteUnset": "(not set)",
@@ -624,6 +632,14 @@ export const env = defineModule(
     "auth.deviceCodeMissing": "No device code info was returned; please retry device-code login",
     "auth.deviceStarted":
       "Device-code login started. Open verification_uri in the browser and enter user_code to complete the authorization. Once authorized, call auth(action=\"status\") again.",
+    "auth.webPending":
+      "Web authorization is in progress. Finish it in the local browser, then call auth(action=\"status\") again",
+    "auth.webPendingBrowser":
+      "Web authorization is in progress. Finish it in the local browser window (or enter the API Key there), then call auth(action=\"status\") again.",
+    "auth.webStarted":
+      "Local web authorization started. Finish it in the browser that opens automatically; if no browser opens, check the local browser settings and retry. Then call auth(action=\"status\") again.",
+    "auth.webInitFailed": "Web authorization initialization failed: {message}",
+    "auth.webStartTimeout": "Web authorization did not start: the local browser could not be launched",
     "auth.loginStateMissing": "No login state was obtained; please complete authentication first",
     "auth.apiKeyArgsRequired":
       "Both apiKey and apiKeyEnvId must be provided when action=login_by_api_key.",
@@ -632,7 +648,7 @@ export const env = defineModule(
     "auth.apiKeyExchangeFailed":
       "Failed to exchange the API Key for temporary credentials.",
     "auth.apiKeyDiagLogin":
-      "\n\nDiagnostics:\n- CLOUDBASE_ENV_ID: {envId}\n- CLOUDBASE_API_KEY: {apiKeyPrefix}... (truncated)\n- TCB_SITE: {site}\n\nPossible causes:\n1. The API Key has expired or was deleted\n2. CLOUDBASE_ENV_ID does not match the environment the API Key belongs to\n3. The API Key does not match the site: keys for international-site environments need TCB_SITE=intl (routed via the ap-singapore gateway); do not set intl for domestic-site environments (including the ap-guangzhou/ap-singapore regions)\n4. Network connectivity issue\n\nSuggestion: check that the API Key and environment ID are correct.",
+      "\n\nDiagnostics:\n- CLOUDBASE_ENV_ID: {envId}\n- CLOUDBASE_API_KEY: set (value not shown)\n- TCB_SITE: {site}\n\nPossible causes:\n1. The API Key has expired or was deleted\n2. CLOUDBASE_ENV_ID does not match the environment the API Key belongs to\n3. The API Key does not match the site: keys for international-site environments need TCB_SITE=intl (routed via the ap-singapore gateway); do not set intl for domestic-site environments (including the ap-guangzhou/ap-singapore regions)\n4. Network connectivity issue\n\nSuggestion: check that the API Key and environment ID are correct.",
     "auth.apiKeyException": "API Key authentication error: {message}",
     "auth.setEnvIdRequired": "envId must be provided when action=set_env",
     "auth.credentialScopeLimited":

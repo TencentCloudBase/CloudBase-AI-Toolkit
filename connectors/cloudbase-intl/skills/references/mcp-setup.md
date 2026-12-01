@@ -248,6 +248,8 @@ When your IDE does not support native MCP or Plugin install, use **mcporter** as
   `npx mcporter call cloudbase.auth action=status --output json`
 - Start device-flow login:
   `npx mcporter call cloudbase.auth action=start_auth authMode=device --output json`
+- Start local web authorization (same machine only; the authorization page accepts an API Key):
+  `npx mcporter call cloudbase.auth action=start_auth authMode=web --output json`
 - Resolve env alias to full EnvId:
   `npx mcporter call cloudbase.queryEnv action=list alias=demo aliasExact=true fields='["EnvId","Alias","Status","IsDefault"]' --output json`
 - Bind environment after login:

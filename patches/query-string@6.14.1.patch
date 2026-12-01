@@ -1,0 +1,21 @@
+diff --git a/index.js b/index.js
+index 423b9d6bce4dddc076b7a5f21c6076f9a07b577d..c32e2465454cc4c6c0b6c0c45e883035f13ac082 100644
+--- a/index.js
++++ b/index.js
+@@ -1,6 +1,15 @@
+ 'use strict';
+ const strictUriEncode = require('strict-uri-encode');
+-const decodeComponent = require('decode-uri-component');
++// Local patch: the pinned decode-uri-component release is ESM-only, while this
++// package is CommonJS. Use the platform decoder instead so the callback query
++// parses on every supported Node version.
++const decodeComponent = (value) => {
++	try {
++		return decodeURIComponent(String(value).replace(/\+/g, ' '));
++	} catch {
++		return String(value);
++	}
++};
+ const splitOnFirst = require('split-on-first');
+ const filterObject = require('filter-obj');
+ 

@@ -46,6 +46,11 @@ overrides:
   vitest: 4.1.12
   adm-zip: 0.6.1
 
+patchedDependencies:
+  query-string@6.14.1:
+    hash: c95c3985b792e1602c1163e78ab2a55b9da59cd9e98dec328a03e11f360afa38
+    path: patches/query-string@6.14.1.patch
+
 importers:
 
   .:
@@ -140,8 +145,8 @@ importers:
         specifier: 1.0.0-beta.25
         version: 1.0.0-beta.25
       '@cloudbase/toolbox':
-        specifier: 0.8.4
-        version: 0.8.4
+        specifier: 0.9.3
+        version: 0.9.3
       '@modelcontextprotocol/sdk':
         specifier: 1.32.2
         version: 1.32.2(zod@4.6.6)
@@ -350,9 +355,6 @@ packages:
 
   '@cloudbase/signature-nodejs@2.0.0':
     resolution: {integrity: sha512-eFtRiZuD21+/s/4opejhcN8msFLBK5POwkT445yyA47kps35qXrHGqlLQgt00bmRU4VtjwN6LHr2O3PjHjWW6Q==}
-
-  '@cloudbase/toolbox@0.8.4':
-    resolution: {integrity: sha512-v5fOhz3l3ms+7sL0DuLEMkfIBx2yCfaHtLVI912SNAd0QP46Coi6chBCRYJqdklANAVbF12BgdRDaJy5ZFBFeg==}
 
   '@cloudbase/toolbox@0.9.3':
     resolution: {integrity: sha512-nrKvsWriWb+zb5wukVOer3PBJgT8z/Uhr3TyWAwrddAjodH2BxfimqinOjYR3L98pysTzr0zTpfQ2AlJzUAiiA==}
@@ -4486,7 +4488,7 @@ snapshots:
       '@cloudbase/signature-nodejs': 2.0.0
       https-proxy-agent: 5.0.1
       node-fetch: 2.7.0
-      query-string: 6.14.1
+      query-string: 6.14.1(patch_hash=c95c3985b792e1602c1163e78ab2a55b9da59cd9e98dec328a03e11f360afa38)
     transitivePeerDependencies:
       - encoding
       - supports-color
@@ -4546,7 +4548,7 @@ snapshots:
       micromatch: 4.0.8
       mime-types: 3.0.2
       node-fetch: 2.7.0
-      query-string: 6.14.1
+      query-string: 6.14.1(patch_hash=c95c3985b792e1602c1163e78ab2a55b9da59cd9e98dec328a03e11f360afa38)
       tus-js-client: 4.3.1
       unzipper: 0.12.5
       uuid: 11.1.1
@@ -4585,40 +4587,6 @@ snapshots:
       is-stream: 2.0.1
       url: 0.11.4
 
-  '@cloudbase/toolbox@0.8.4':
-    dependencies:
-      '@cloudbase/cloud-api': 0.5.5
-      '@types/lowdb': 1.0.15
-      address: 1.2.2
-      ajv: 6.14.0
-      archiver: 5.3.2
-      decompress: '@xhmikosr/decompress@11.1.4'
-      del: 5.1.0
-      dotenv: 8.6.0
-      import-fresh: 3.3.1
-      jsonfile: 6.2.0
-      lodash: 4.18.1
-      log-symbols: 4.1.0
-      lowdb: 1.0.0
-      make-dir: 3.1.0
-      mustache: 4.2.0
-      nanoid: 3.3.18
-      node-fetch: 2.7.0
-      open: 7.1.0
-      ora: 5.4.1
-      parse-json: 5.2.0
-      path-type: 4.0.0
-      portfinder: 1.0.38
-      query-string: 6.14.1
-      terminal-link: 2.1.1
-      yaml: 1.10.3
-      yargs: 15.4.1
-    transitivePeerDependencies:
-      - bare-abort-controller
-      - encoding
-      - react-native-b4a
-      - supports-color
-
   '@cloudbase/toolbox@0.9.3':
     dependencies:
       '@cloudbase/cloud-api': 0.5.5
@@ -4643,7 +4611,7 @@ snapshots:
       parse-json: 5.2.0
       path-type: 4.0.0
       portfinder: 1.0.38
-      query-string: 6.14.1
+      query-string: 6.14.1(patch_hash=c95c3985b792e1602c1163e78ab2a55b9da59cd9e98dec328a03e11f360afa38)
       terminal-link: 2.1.1
       yaml: 1.10.3
       yargs: 15.4.1
@@ -7805,7 +7773,7 @@ snapshots:
       es-define-property: 1.0.1
       side-channel: 1.1.1
 
-  query-string@6.14.1:
+  query-string@6.14.1(patch_hash=c95c3985b792e1602c1163e78ab2a55b9da59cd9e98dec328a03e11f360afa38):
     dependencies:
       decode-uri-component: 0.5.1
       filter-obj: 1.1.0
