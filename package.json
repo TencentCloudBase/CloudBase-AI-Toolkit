@@ -105,6 +105,9 @@
       "zod": "4.6.6",
       "conf": "10.2.0",
       "decode-uri-component": "0.5.1"
+    },
+    "patchedDependencies": {
+      "query-string@6.14.1": "patches/query-string@6.14.1.patch"
     }
   }
 }

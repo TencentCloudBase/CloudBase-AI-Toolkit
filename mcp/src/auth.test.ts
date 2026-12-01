@@ -1600,3 +1600,100 @@ describe("credential binding through the real resolution chain", () => {
     }
   });
 });
+
+describe("web auth progress state", () => {
+  let api: typeof import("./auth.js");
+
+  beforeEach(async () => {
+    api = await import("./auth.js");
+    api.resetAuthProgressState();
+  });
+
+  afterEach(() => {
+    api.resetAuthProgressState();
+  });
+
+  it("an active web PENDING stays PENDING and carries its deadline", () => {
+    const expiresAt = Date.now() + 600_000;
+    api.setPendingAuthProgressState(undefined, "web", expiresAt);
+
+    expect(api.getAuthProgressStateSync()).toMatchObject({
+      status: "PENDING",
+      authMode: "web",
+      expiresAt,
+    });
+    expect(api.getAuthProgressStateSync().authChallenge).toBeUndefined();
+  });
+
+  it("an expired web PENDING becomes EXPIRED instead of hanging forever", async () => {
+    api.setPendingAuthProgressState(undefined, "web", Date.now() - 1_000);
+
+    const state = await api.getAuthProgressState();
+
+    expect(state.status).toBe("EXPIRED");
+    expect(state.lastError).toContain("网页授权");
+    expect(state.expiresAt).toBeUndefined();
+  });
+
+  it("a callback timeout error is classified as EXPIRED", () => {
+    api.rejectAuthProgressState(
+      new Error("等待浏览器授权回调超时(600s)!"),
+    );
+
+    expect(api.getAuthProgressStateSync().status).toBe("EXPIRED");
+  });
+
+  it("resolving the web flow clears its deadline", () => {
+    api.setPendingAuthProgressState(undefined, "web", Date.now() + 600_000);
+    api.resolveAuthProgressState();
+
+    expect(api.getAuthProgressStateSync()).toMatchObject({
+      status: "READY",
+      expiresAt: undefined,
+    });
+  });
+
+  it("buildWebLoginOptions passes the awaiting hook through to toolbox 0.9.3", () => {
+    let signalled = 0;
+    const options = api.buildWebLoginOptions(
+      {},
+      {
+        callbackTimeoutMs: 1234,
+        onAwaitingCallback: () => {
+          signalled += 1;
+        },
+      },
+    );
+
+    expect(options.flow).toBe("web");
+    expect(options.silent).toBe(true);
+    expect(options.callbackTimeout).toBe(1234);
+    expect(typeof options.onAwaitingCallback).toBe("function");
+    // getAuthUrl 只改写授权链接，不再承担提前返回的信号
+    expect(
+      (options.getAuthUrl as (url: string) => string)(
+        "https://tcb.cloud.tencent.com/login?cliAuth=1",
+      ),
+    ).toContain("allowNoEnv=true");
+    expect(signalled).toBe(0);
+    (options.onAwaitingCallback as () => void)();
+    expect(signalled).toBe(1);
+  });
+
+  it("a written credential resolves a web PENDING through the real status lookup", async () => {
+    delete process.env.CLOUDBASE_API_KEY;
+    delete process.env.CLOUDBASE_APIKEY;
+    delete process.env.CLOUDBASE_ENV_ID;
+    api.setPendingAuthProgressState(undefined, "web", Date.now() + 600_000);
+    authStoreData.credential = {
+      secretId: "sid",
+      secretKey: "skey",
+      authSource: "device",
+    };
+
+    const state = await api.getAuthProgressState();
+
+    expect(state.status).toBe("READY");
+    expect(state.expiresAt).toBeUndefined();
+  });
+});

@@ -5,6 +5,7 @@ import {
   buildDeviceAuthChallengePayload,
   buildDeviceLoginOptions,
   buildVerificationUriComplete,
+  buildWebLoginOptions,
   ensureLogin,
   getAuthConfigValidationError,
   getAuthProgressState,
@@ -2568,7 +2569,13 @@ export function registerEnvTools(server: ExtendedMcpServer) {
                 ? `${envPreparation.message} ${credentialBoundary.scope_note}`
                 : credentialBoundary.scope_note
               : authStatus === "PENDING"
-                ? t("env.auth.devicePending", undefined, outLang)
+                ? t(
+                    authFlowState.authMode === "web"
+                      ? "env.auth.webPending"
+                      : "env.auth.devicePending",
+                    undefined,
+                    outLang,
+                  )
                 : authFlowFailed
                   ? t(
                       "env.auth.deviceFailed",
@@ -2676,7 +2683,6 @@ export function registerEnvTools(server: ExtendedMcpServer) {
                   "env.auth.apiKeyDiagEnv",
                   {
                     envId: String(apiKeyEnvId),
-                    apiKeyPrefix: apiKeyFromEnv.slice(0, 20),
                     site: process.env.TCB_SITE || t("env.auth.siteUnset", undefined, outLang),
                     gatewayRegion:
                       exchangeRegion ?? t("env.auth.gatewayRegionDefault", undefined, outLang),
@@ -2702,14 +2708,28 @@ export function registerEnvTools(server: ExtendedMcpServer) {
           const auth = AuthSupervisor.getInstance({});
           const authFlowState = await getAuthProgressState();
 
-          if (authFlowState.status === "PENDING" && authFlowState.authChallenge) {
+          if (
+            authFlowState.status === "PENDING" &&
+            authFlowState.authMode === resolvedAuthOptions.authMode
+          ) {
+            const webPending = authFlowState.authMode === "web";
             return buildJsonToolResult({
               ok: true,
               code: "AUTH_PENDING",
-              message: t("env.auth.devicePendingBrowser", undefined, outLang),
-              auth_challenge: buildDeviceAuthChallengePayload(
-                authFlowState.authChallenge,
+              message: t(
+                webPending
+                  ? "env.auth.webPendingBrowser"
+                  : "env.auth.devicePendingBrowser",
+                undefined,
+                outLang,
               ),
+              ...(authFlowState.authChallenge
+                ? {
+                    auth_challenge: buildDeviceAuthChallengePayload(
+                      authFlowState.authChallenge,
+                    ),
+                  }
+                : {}),
               next_step: buildAuthNextStep("status", {
                 suggestedArgs: { action: "status" },
               }),
@@ -2851,40 +2871,94 @@ export function registerEnvTools(server: ExtendedMcpServer) {
             }, buildEnvCandidateUiMeta(server, envCandidates));
           }
 
-          // 3. 非 Device Flow（显式 web 模式）仍然使用 getLoginState 阻塞等待
-          const loginState = await ensureLogin({
-            region: toolRegion ?? region,
-            site: toolSite ?? server.cloudBaseOptions?.site,
-            envId: targetEnvId,
-            authMode: effectiveMode,
-            clientId: resolvedAuthOptions.clientId,
-            oauthEndpoint: resolvedAuthOptions.oauthEndpoint,
-            oauthCustom: resolvedAuthOptions.oauthCustom,
+          // 3. web 模式：与 device 同样提前返回，后台等待本机回调写凭据。
+          // 不再 await ensureLogin —— 工具调用挂在浏览器回调上会先撞客户端请求超时。
+          const WEB_AUTH_TIMEOUT_MS = 600_000;
+          let webAwaitingStarted = false;
+          let resolveAwaiting: (() => void) | undefined;
+          let rejectAwaiting: ((reason?: unknown) => void) | undefined;
+          const awaitingReady = new Promise<void>((resolve, reject) => {
+            resolveAwaiting = resolve;
+            rejectAwaiting = reject;
           });
 
-          if (!loginState) {
+          const webLoginOptions = buildWebLoginOptions(
+            {
+              region: toolRegion ?? region,
+              site: toolSite ?? server.cloudBaseOptions?.site,
+              envId: targetEnvId,
+            },
+            {
+              callbackTimeoutMs: WEB_AUTH_TIMEOUT_MS,
+              onAwaitingCallback: () => {
+                webAwaitingStarted = true;
+                setPendingAuthProgressState(
+                  undefined,
+                  "web",
+                  Date.now() + WEB_AUTH_TIMEOUT_MS,
+                );
+                resolveAwaiting?.();
+              },
+            },
+          );
+
+          try {
+            // toolbox 负责起本地 server、拉起浏览器、接收回调并写入 auth.json；
+            // 这里只挂后台任务，不等待它完成
+            auth
+              .loginByWebAuth(
+                webLoginOptions as Parameters<typeof auth.loginByWebAuth>[0],
+              )
+              .then(() => {
+                resolveAuthProgressState();
+                if (!webAwaitingStarted) {
+                  rejectAwaiting?.(
+                    new Error(t("env.auth.webStartTimeout", undefined, outLang)),
+                  );
+                }
+              })
+              .catch((err: unknown) => {
+                rejectAuthProgressState(err);
+                if (!webAwaitingStarted) {
+                  rejectAwaiting?.(err);
+                }
+              });
+          } catch (err) {
+            rejectAwaiting?.(err);
+          }
+
+          // 信号始终不触发时也要在客户端超时前返回，不能把工具调用挂死
+          const startTimeout = setTimeout(() => {
+            if (!webAwaitingStarted) {
+              rejectAwaiting?.(
+                new Error(t("env.auth.webStartTimeout", undefined, outLang)),
+              );
+            }
+          }, 15_000);
+          try {
+            await awaitingReady;
+          } catch (err) {
+            const message =
+              err instanceof Error ? err.message : String(err ?? "unknown error");
             return buildJsonToolResult({
               ok: false,
               code: "AUTH_REQUIRED",
-              message: t("env.auth.loginStateMissing", undefined, outLang),
+              message: t("env.auth.webInitFailed", { message }, outLang),
               next_step: buildAuthNextStep("start_auth", {
-                suggestedArgs: { action: "start_auth", authMode: effectiveMode },
+                suggestedArgs: { action: "start_auth", authMode: "web" },
               }),
             });
+          } finally {
+            clearTimeout(startTimeout);
           }
 
-          const envPreparation = await prepareAuthEnvironment({
-            server,
-            cloudBaseOptions,
-            loginState,
-          });
           return buildJsonToolResult({
             ok: true,
-            code: "AUTH_READY",
-            message: envPreparation.message,
-            auth_challenge: authChallenge(),
-            ...buildAuthEnvSetupPayload(envPreparation),
-            next_step: envPreparation.nextStep,
+            code: "AUTH_PENDING",
+            message: t("env.auth.webStarted", undefined, outLang),
+            next_step: buildAuthNextStep("status", {
+              suggestedArgs: { action: "status" },
+            }),
           });
         }
 
@@ -2943,7 +3017,6 @@ export function registerEnvTools(server: ExtendedMcpServer) {
                 "env.auth.apiKeyDiagLogin",
                 {
                   envId: toolApiKeyEnvId,
-                  apiKeyPrefix: toolApiKey.slice(0, 20),
                   site: process.env.TCB_SITE || t("env.auth.siteUnset", undefined, outLang),
                 },
                 outLang,

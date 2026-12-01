@@ -901,14 +901,15 @@ describe("env tools - auth", () => {
     expect(payload.message).toBe(t("env.auth.invalidSite", { site: "us-east" }));
   });
 
-  it("auth(action=start_auth, authMode=web) should hand off to console when the account has no env", async () => {
+  it("auth(action=start_auth, authMode=web) returns AUTH_PENDING without waiting for the browser", async () => {
     mockPeekLoginState.mockResolvedValue(null);
-    mockEnsureLogin.mockResolvedValue({
-      secretId: "sid",
-      secretKey: "skey",
-    });
-    mockListAvailableEnvCandidates.mockResolvedValue([]);
-    mockResolveEnvCandidateByEnvId.mockResolvedValue(undefined);
+    mockSupervisorLoginByWebAuth.mockImplementation(
+      async ({ onAwaitingCallback }: { onAwaitingCallback?: () => void }) => {
+        // toolbox 0.9.3 在浏览器拉起后调用该 hook
+        onAwaitingCallback?.();
+        return new Promise(() => {});
+      },
+    );
 
     const result = await tools.auth.handler({
       action: "start_auth",
@@ -916,15 +917,144 @@ describe("env tools - auth", () => {
     });
     const payload = JSON.parse(result.content[0].text);
 
-    expect(payload).toMatchObject({
-      code: "AUTH_READY",
-      current_env_id: null,
-      env_status: "NONE",
-      env_setup_status: "ACTION_REQUIRED",
-      env_setup_reason: "no_env",
-    });
-    // 登录成功后不替用户建环境，只给开通入口
+    expect(payload).toMatchObject({ code: "AUTH_PENDING" });
+    expect(payload.next_step).toMatchObject({ tool: "auth", action: "status" });
+    expect(payload.auth_challenge).toBeUndefined();
+    expect(mockEnsureLogin).not.toHaveBeenCalled();
     expect(mockEnvManagerSetEnvId).not.toHaveBeenCalled();
+  });
+
+  it("auth(action=start_auth, authMode=web) reuses an existing web PENDING", async () => {
+    mockPeekLoginState.mockResolvedValue(null);
+    mockGetAuthProgressState.mockResolvedValue({
+      status: "PENDING",
+      authMode: "web",
+      updatedAt: Date.now(),
+    });
+
+    const result = await tools.auth.handler({
+      action: "start_auth",
+      authMode: "web",
+    });
+    const payload = JSON.parse(result.content[0].text);
+
+    expect(payload.code).toBe("AUTH_PENDING");
+    expect(payload.message).toBe(t("env.auth.webPendingBrowser"));
+    expect(mockSupervisorLoginByWebAuth).not.toHaveBeenCalled();
+  });
+
+  it("auth(action=start_auth, authMode=web) reports a startup failure instead of hanging", async () => {
+    mockPeekLoginState.mockResolvedValue(null);
+    mockSupervisorLoginByWebAuth.mockRejectedValue(
+      new Error("local server unavailable"),
+    );
+
+    const result = await tools.auth.handler({
+      action: "start_auth",
+      authMode: "web",
+    });
+    const payload = JSON.parse(result.content[0].text);
+
+    expect(payload.code).toBe("AUTH_REQUIRED");
+    expect(payload.message).toContain("local server unavailable");
+    expect(payload.next_step.suggested_args).toMatchObject({
+      action: "start_auth",
+      authMode: "web",
+    });
+  });
+
+  it("auth(action=start_auth, authMode=web) keeps the authorization URL out of the tool result", async () => {
+    mockPeekLoginState.mockResolvedValue(null);
+    mockSupervisorLoginByWebAuth.mockImplementation(
+      async (opts: {
+        silent?: boolean;
+        getAuthUrl?: (url: string) => string;
+        onAwaitingCallback?: () => void;
+      }) => {
+        expect(opts.silent).toBe(true);
+        opts.getAuthUrl?.("https://tcb.cloud.tencent.com/login?cliAuth=1&mac=aa:bb");
+        opts.onAwaitingCallback?.();
+        return new Promise(() => {});
+      },
+    );
+
+    const result = await tools.auth.handler({
+      action: "start_auth",
+      authMode: "web",
+    });
+    const payload = JSON.parse(result.content[0].text);
+
+    expect(payload.code).toBe("AUTH_PENDING");
+    expect(result.content[0].text).not.toContain("mac=");
+    expect(payload.authorization_url).toBeUndefined();
+  });
+
+  it("auth(action=start_auth, authMode=web) fails fast when no browser signal arrives", async () => {
+    vi.useFakeTimers();
+    try {
+      mockPeekLoginState.mockResolvedValue(null);
+      mockSupervisorLoginByWebAuth.mockImplementation(
+        async () => new Promise(() => {}),
+      );
+
+      const pending = tools.auth.handler({
+        action: "start_auth",
+        authMode: "web",
+      });
+      await vi.advanceTimersByTimeAsync(15_000);
+      const result = await pending;
+      const payload = JSON.parse(result.content[0].text);
+
+      expect(payload.code).toBe("AUTH_REQUIRED");
+      expect(payload.message).toContain(t("env.auth.webStartTimeout"));
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("auth(action=start_auth, authMode=web) is not blocked by a device PENDING", async () => {
+    mockPeekLoginState.mockResolvedValue(null);
+    mockGetAuthProgressState.mockResolvedValue({
+      status: "PENDING",
+      authMode: "device",
+      authChallenge: {
+        user_code: "ABCD-EFGH",
+        device_code: "dc",
+        expires_in: 600,
+      },
+      updatedAt: Date.now(),
+    });
+    mockSupervisorLoginByWebAuth.mockImplementation(
+      async ({ onAwaitingCallback }: { onAwaitingCallback?: () => void }) => {
+        onAwaitingCallback?.();
+        return new Promise(() => {});
+      },
+    );
+
+    const result = await tools.auth.handler({
+      action: "start_auth",
+      authMode: "web",
+    });
+
+    expect(JSON.parse(result.content[0].text).code).toBe("AUTH_PENDING");
+    expect(mockSupervisorLoginByWebAuth).toHaveBeenCalled();
+  });
+
+  it("auth(action=status) reports web PENDING without a device challenge", async () => {
+    mockPeekLoginState.mockResolvedValue(null);
+    mockGetAuthProgressState.mockResolvedValue({
+      status: "PENDING",
+      authMode: "web",
+      updatedAt: Date.now(),
+    });
+
+    const result = await tools.auth.handler({ action: "status" });
+    const payload = JSON.parse(result.content[0].text);
+
+    expect(payload.auth_status).toBe("PENDING");
+    expect(payload.message).toBe(t("env.auth.webPending"));
+    expect(payload.auth_challenge).toBeUndefined();
+    expect(payload.next_step).toMatchObject({ tool: "auth", action: "status" });
   });
 
   it("auth(action=set_env, envId) should accept direct env binding", async () => {
@@ -1376,6 +1506,10 @@ describe("env tools - auth", () => {
 
     expect(payload).toHaveProperty("ok", false);
     expect(payload).toHaveProperty("code", "API_KEY_AUTH_FAILED");
+    // 失败诊断不得把 API Key 的明文片段送回模型上下文
+    expect(result.content[0].text).not.toContain("invalid-api-key");
+    expect(result.content[0].text).not.toContain("invalid-api");
+    expect(payload.message).toContain("env-test");
     // 三个 next_step 出口都要给出实现真正读取的字段名，只锁一处会漏掉回归
     expect(payload.next_step.suggested_args).toHaveProperty("apiKeyEnvId");
 
@@ -1403,6 +1537,41 @@ describe("env tools - auth", () => {
     // env vars should be cleaned up on exception
     expect(process.env.CLOUDBASE_API_KEY).toBeUndefined();
     expect(process.env.CLOUDBASE_ENV_ID).toBeUndefined();
+  });
+
+  it("auth(action=login_by_api_key) failure diagnostics never echo the key", async () => {
+    mockPeekLoginState.mockResolvedValue(null);
+    const secret = "cb_secret_0123456789abcdef";
+
+    const result = await tools.auth.handler({
+      action: "login_by_api_key",
+      apiKey: secret,
+      apiKeyEnvId: "env-test",
+    });
+    const text = result.content[0].text;
+
+    expect(text).not.toContain(secret);
+    expect(text).not.toContain(secret.slice(0, 12));
+    expect(text).toContain("env-test");
+    expect(text).toContain("CLOUDBASE_API_KEY");
+  });
+
+  it("auth(action=start_auth) failure diagnostics never echo an env API key", async () => {
+    const secret = "cb_secret_fedcba9876543210";
+    process.env.CLOUDBASE_API_KEY = secret;
+    process.env.CLOUDBASE_ENV_ID = "env-test";
+    mockPeekLoginState.mockResolvedValue(null);
+    mockIsEnvCredentialRemovableByLogout.mockReturnValue(false);
+
+    const result = await tools.auth.handler({ action: "start_auth" });
+    const text = result.content[0].text;
+
+    expect(text).not.toContain(secret);
+    expect(text).not.toContain(secret.slice(0, 12));
+    expect(text).toContain("CLOUDBASE_API_KEY");
+
+    delete process.env.CLOUDBASE_API_KEY;
+    delete process.env.CLOUDBASE_ENV_ID;
   });
 
   it("auth(action=status) should detect api_key mode from CLOUDBASE_APIKEY fallback", async () => {
