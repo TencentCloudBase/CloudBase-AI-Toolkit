@@ -32,6 +32,7 @@ import { credential } from "./modules/credential.js";
 import { mcpUi } from "./modules/mcpUi.js";
 import { mcpUiCredits } from "./modules/mcpUiCredits.js";
 import { mcpUiArtifact } from "./modules/mcpUiArtifact.js";
+import { envCapability } from "./modules/envCapability.js";
 
 export const zh = {
   env: env.zh,
@@ -67,6 +68,7 @@ export const zh = {
   mcpUi: mcpUi.zh,
   mcpUiCredits: mcpUiCredits.zh,
   mcpUiArtifact: mcpUiArtifact.zh,
+  envCapability: envCapability.zh,
 };
 
 export type Messages = typeof zh;

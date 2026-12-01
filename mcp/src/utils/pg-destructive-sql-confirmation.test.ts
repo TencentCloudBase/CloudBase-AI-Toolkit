@@ -8,6 +8,16 @@ import { wrapServerWithTelemetry } from "./tool-wrapper.js";
 import { resolveDestructiveAction } from "./destructive-actions.js";
 import { t } from "../i18n/index.js";
 
+vi.mock("../cloudbase-manager.js", () => ({
+  getCloudBaseManager: vi.fn(async () => ({
+    env: {
+      getEnvInfo: vi.fn(async () => ({
+        EnvInfo: { profile: { schemaVersion: 1, postgres: { enabled: true } } },
+      })),
+    },
+  })),
+}));
+
 /**
  * PostgreSQL 破坏性 SQL 的执行前确认（#52）。
  *

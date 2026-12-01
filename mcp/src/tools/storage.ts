@@ -6,6 +6,7 @@ import { getCloudBaseManager, getEnvId } from '../cloudbase-manager.js';
 import { ExtendedMcpServer } from '../server.js';
 import { buildJsonToolResult } from '../utils/tool-result.js';
 import { t } from "../i18n/index.js";
+import { getEnvCapabilityKindForServer } from "../utils/env-capability-guard.js";
 
 const MAX_INLINE_TEXT_BYTES = 256 * 1024;
 const STORAGE_READ_TEMP_PREFIX = 'cloudbase-mcp-storage-read-';
@@ -21,28 +22,63 @@ const STORAGE_READ_TEMP_PREFIX = 'cloudbase-mcp-storage-read-';
  */
 const STORAGE_NOT_SUPPORTED_PATTERN = /STORAGE_NOT_SUPPORTED/i;
 
-function buildStorageNotSupportedResult(action: string, cloudPath?: string) {
+function buildStorageNotSupportedResult(
+  action: string,
+  cloudPath?: string,
+  options: { write?: boolean } = {},
+) {
+  const write = options.write === true;
+  const note = write
+    ? t("envCapability.pgStorageWriteUnsupported")
+    : t("envCapability.pgStorageReadPlanOnly");
+  const recommendedAction = write ? "uploadPlan" : "buckets";
   return buildJsonToolResult({
     success: false,
     errorCode: "STORAGE_NOT_SUPPORTED",
-    message: t("storage.notSupportedInPg"),
+    message: `${t("storage.notSupportedInPg")} ${note}`,
     action,
     cloudPath,
     data: {
       storageBackend: "postgres",
       recommendedTool: "queryPgStorage",
-      recommendedAction: "buckets",
-      note: t("storage.notSupportedInPgNote"),
+      recommendedAction,
+      // queryPgStorage only returns a plan; it cannot finish the original task.
+      replacementCanCompleteTask: false,
+      note,
+      legacyNote: t("storage.notSupportedInPgNote"),
     },
     nextActions: [
       {
         tool: "queryPgStorage",
-        action: "buckets",
-        reason: t("storage.notSupportedInPgNote"),
-        suggested_args: { action: "buckets" },
+        action: recommendedAction,
+        reason: note,
+        suggested_args: { action: recommendedAction },
       },
     ],
   });
+}
+
+/**
+ * Pre-flight capability check for classic storage tools.
+ *
+ * The server still returns STORAGE_NOT_SUPPORTED on PG environments, but that
+ * happens only after the request; this gate surfaces the same answer before
+ * touching the classic storage service (and before the caller upgrades the SDK
+ * on the misleading server message).
+ */
+async function checkStorageCapability(
+  server: ExtendedMcpServer,
+  action: string,
+  write: boolean,
+) {
+  if (!server.cloudBaseOptions?.envId) {
+    return undefined;
+  }
+  const kind = await getEnvCapabilityKindForServer(server);
+  if (kind !== "postgres") {
+    return undefined;
+  }
+  return buildStorageNotSupportedResult(action, undefined, { write });
 }
 
 // Input schema for queryStorage tool
@@ -196,6 +232,14 @@ export function registerStorageTools(server: ExtendedMcpServer) {
     },
     async (args: QueryStorageInput) => {
       const input = args;
+      const capabilityBlock = await checkStorageCapability(
+        server,
+        input.action,
+        false,
+      );
+      if (capabilityBlock) {
+        return capabilityBlock;
+      }
       try {
         const manager = await getManager();
 
@@ -391,6 +435,14 @@ export function registerStorageTools(server: ExtendedMcpServer) {
     },
     async (args: ManageStorageInput) => {
       const input = args;
+      const capabilityBlock = await checkStorageCapability(
+        server,
+        input.action,
+        true,
+      );
+      if (capabilityBlock) {
+        return capabilityBlock;
+      }
       try {
         const manager = await getManager();
 

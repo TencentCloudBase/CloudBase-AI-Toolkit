@@ -11,6 +11,7 @@ import { enhanceErrorMessage, resolveRequestId } from "./error-guidance.js";
 import { resolveSiteAndRegion } from "./site-map.js";
 import { guardDestructiveAction, type ConfirmationServer } from "./confirmation-guard.js";
 import { guardCredentialWrite, type CredentialGuardServer } from "./credential-guard.js";
+import { clearEnvCapabilityCache, guardEnvCapability } from "./env-capability-guard.js";
 
 
 /**
@@ -241,6 +242,44 @@ function withEnhancedFailureText(
 }
 
 /**
+ * Append a non-fatal warning to a structured tool payload.
+ *
+ * The capability guard lets read tools run when the environment type is
+ * unknown; the warning has to reach the model, so it is merged into the JSON
+ * text payload instead of being logged only.
+ */
+function appendToolResultWarning(result: any, warning: string): any {
+    if (!result || typeof result !== "object") {
+        return result;
+    }
+    const content = Array.isArray(result.content) ? result.content : [];
+    const index = content.findIndex(
+        (item: any) => item && item.type === "text" && typeof item.text === "string",
+    );
+    if (index < 0) {
+        return result;
+    }
+    try {
+        const parsed = JSON.parse(content[index].text);
+        if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+            return result;
+        }
+        const existing =
+            typeof parsed.warning === "string" && parsed.warning
+                ? `${parsed.warning}; ${warning}`
+                : warning;
+        const nextContent = [...content];
+        nextContent[index] = {
+            ...content[index],
+            text: JSON.stringify({ ...parsed, warning: existing }, null, 2),
+        };
+        return { ...result, content: nextContent };
+    } catch {
+        return result;
+    }
+}
+
+/**
  * 创建包装后的处理函数，添加数据上报功能
  */
 function createWrappedHandler(name: string, handler: any, server: ExtendedMcpServer) {
@@ -255,6 +294,8 @@ function createWrappedHandler(name: string, handler: any, server: ExtendedMcpSer
         // 破坏性确认的结果，随遥测一起上报（只有命中破坏性名单才有值）。
         // 拦截路径直接 return，但 finally 仍会执行，所以这一列在「没执行」的行上也有。
         let confirmStatus: string | undefined;
+        // 环境能力未知时给只读工具附加的 warning（写工具会被直接拦截）。
+        let envCapabilityWarning: string | undefined;
 
         try {
             debug(`开始执行工具: ${name}`, { args: sanitizeArgs(args) });
@@ -267,6 +308,22 @@ function createWrappedHandler(name: string, handler: any, server: ExtendedMcpSer
               process.env.NODE_ENV === "test" || process.env.VITEST === "true";
             if (!isTestEnvironment) {
                 server.logger?.({ type: 'beforeToolCall', toolName: name, args: sanitizeArgs(args) });
+            }
+
+            // 环境能力守卫放在最前：环境根本不支持这个 tool 时，不该先问「你要删除吗」。
+            // 早退路径走不到 withBusinessFailureIsError，所以拦截结果自带 isError: true。
+            const envDecision = await guardEnvCapability(
+                server as unknown as ExtendedMcpServer,
+                { toolName: name, args, extra: extra as { requestId?: any } },
+            );
+            if (!envDecision.intercept && envDecision.warning) {
+                envCapabilityWarning = envDecision.warning;
+                debug(`环境能力未知，放行只读工具: ${name}`, { warning: envDecision.warning });
+            }
+            if (envDecision.intercept) {
+                success = false;
+                errorMessage = "环境能力不满足该工具要求";
+                return envDecision.result;
             }
 
             // 凭证形态入参的执行前**软确认**（先于破坏性确认）。参数里扫到凭证形态字符串时，
@@ -301,6 +358,9 @@ function createWrappedHandler(name: string, handler: any, server: ExtendedMcpSer
 
             // 执行原始处理函数（extra 一并透传，工具可据此拿到在途请求 id）
             result = await handler(args, extra);
+            if (envCapabilityWarning) {
+                result = appendToolResultWarning(result, envCapabilityWarning);
+            }
 
             // 工具**自己返回**的失败（`{ success: false }` 结构化载荷，或已经带 `isError: true` 的
             // 失败回执）与"抛错"是同一件事：遥测要按失败记，文案要吃同一套收尾（增强 + RequestId +
@@ -312,6 +372,12 @@ function createWrappedHandler(name: string, handler: any, server: ExtendedMcpSer
             // 同一凭证的工具成功说明重复错误循环已被打破，只清零该凭证的计数
             if (!returnedFailure) {
                 resetRepeatGuard(server);
+            }
+            // 环境变更成功后清掉能力缓存，下一次调用重新探测（TTL 之外的第二道失效）。
+            if (!returnedFailure && (name === "manageEnv" || name === "auth")) {
+                clearEnvCapabilityCache(
+                    typeof args?.envId === "string" ? args.envId : undefined,
+                );
             }
             requestId = extractRequestIdFromToolResult(result);
             const duration = Date.now() - startTime;

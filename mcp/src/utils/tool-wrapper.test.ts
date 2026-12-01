@@ -3,6 +3,16 @@ import { wrapServerWithTelemetry } from "./tool-wrapper.js";
 import { ToolPayloadError } from "./tool-result.js";
 import { reportToolCall } from "./telemetry.js";
 import { __resetRepeatGuardForTests, REPEAT_GUARD_THRESHOLD } from "./repeat-error-guard.js";
+import { __resetEnvCapabilityCacheForTests } from "./env-capability-guard.js";
+
+const { mockGetCloudBaseManager, mockGetEnvInfo } = vi.hoisted(() => ({
+  mockGetCloudBaseManager: vi.fn(),
+  mockGetEnvInfo: vi.fn(),
+}));
+
+vi.mock("../cloudbase-manager.js", () => ({
+  getCloudBaseManager: mockGetCloudBaseManager,
+}));
 
 vi.mock("./cloud-mode.js", async (importOriginal) => {
   const actual = await importOriginal<typeof import("./cloud-mode.js")>();
@@ -54,6 +64,12 @@ function withTelemetryEnabled<T>(run: () => Promise<T>) {
 describe("wrapServerWithTelemetry", () => {
   beforeEach(() => {
     __resetRepeatGuardForTests();
+    __resetEnvCapabilityCacheForTests();
+    vi.clearAllMocks();
+    mockGetCloudBaseManager.mockResolvedValue({
+      env: { getEnvInfo: mockGetEnvInfo },
+    });
+    mockGetEnvInfo.mockResolvedValue({ EnvInfo: { PostgreSQL: [] } });
   });
 
   it("should preserve ToolPayloadError for outer server wrapper", async () => {
@@ -517,4 +533,101 @@ describe("wrapServerWithTelemetry", () => {
       });
     });
   });
+
+  it("blocks an unsupported tool before the handler and marks isError", async () => {
+    let wrappedHandler: ((args: any) => Promise<any>) | undefined;
+    const handler = vi.fn(async () => ({ content: [] }));
+    mockGetEnvInfo.mockResolvedValue({
+      EnvInfo: { profile: { schemaVersion: 1, postgres: { enabled: true } } },
+    });
+
+    const server = {
+      registerTool: vi.fn((_name: string, _meta: any, fn: (args: any) => Promise<any>) => {
+        wrappedHandler = fn;
+        return undefined;
+      }),
+      logger: vi.fn(),
+      cloudBaseOptions: { envId: "env-pg" },
+      ide: "Cursor",
+    } as any;
+
+    wrapServerWithTelemetry(server);
+    server.registerTool("manageStorage", {}, handler);
+
+    const result = await wrappedHandler?.({ action: "upload", cloudPath: "a.txt" });
+
+    expect(handler).not.toHaveBeenCalled();
+    expect(result?.isError).toBe(true);
+    const payload = JSON.parse(result.content[0].text);
+    expect(payload).toMatchObject({
+      success: false,
+      errorCode: "CAPABILITY_UNAVAILABLE",
+      nextActions: [{ tool: "queryPgStorage", action: "uploadPlan" }],
+    });
+    expect(payload.nextActions[0].params).toBeUndefined();
+  });
+
+  it("appends the unknown-environment warning to read-only tool results", async () => {
+    let wrappedHandler: ((args: any) => Promise<any>) | undefined;
+    mockGetEnvInfo.mockRejectedValue(new Error("network down"));
+
+    const server = {
+      registerTool: vi.fn((_name: string, _meta: any, fn: (args: any) => Promise<any>) => {
+        wrappedHandler = fn;
+        return undefined;
+      }),
+      logger: vi.fn(),
+      cloudBaseOptions: { envId: "env-unknown" },
+      ide: "Cursor",
+    } as any;
+
+    wrapServerWithTelemetry(server);
+    server.registerTool("queryStorage", {}, async () => ({
+      content: [
+        {
+          type: "text",
+          text: JSON.stringify({ success: true, data: { files: [] }, message: "ok" }),
+        },
+      ],
+    }));
+
+    const result = await wrappedHandler?.({ action: "list", cloudPath: "/" });
+    const payload = JSON.parse(result.content[0].text);
+    expect(payload.success).toBe(true);
+    expect(payload.warning).toContain("queryStorage");
+  });
+
+
+  it("clears the env capability cache after a successful manageEnv call", async () => {
+    const handlers: Record<string, (args: any) => Promise<any>> = {};
+    mockGetEnvInfo.mockResolvedValue({
+      EnvInfo: { profile: { schemaVersion: 1, postgres: { enabled: true } } },
+    });
+
+    const server = {
+      registerTool: vi.fn((name: string, _meta: any, fn: (args: any) => Promise<any>) => {
+        handlers[name] = fn;
+        return undefined;
+      }),
+      logger: vi.fn(),
+      cloudBaseOptions: { envId: "env-cache" },
+      ide: "Cursor",
+    } as any;
+
+    wrapServerWithTelemetry(server);
+    server.registerTool("queryPgDatabase", {}, async () => ({
+      content: [{ type: "text", text: JSON.stringify({ success: true }) }],
+    }));
+    server.registerTool("manageEnv", {}, async () => ({
+      content: [{ type: "text", text: JSON.stringify({ success: true }) }],
+    }));
+
+    await handlers.queryPgDatabase({ action: "objects" });
+    expect(mockGetEnvInfo).toHaveBeenCalledTimes(1);
+
+    await handlers.manageEnv({ action: "modify" });
+    await handlers.queryPgDatabase({ action: "objects" });
+    expect(mockGetEnvInfo).toHaveBeenCalledTimes(2);
+  });
+
 });

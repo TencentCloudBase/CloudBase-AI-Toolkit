@@ -3,6 +3,7 @@ import { getCloudBaseManager, getEnvId, logCloudBaseResult } from "../cloudbase-
 import type { ExtendedMcpServer } from "../server.js";
 import { jsonContent } from "../utils/json-content.js";
 import { t } from "../i18n/index.js";
+import { resolveEnvCapability } from "../utils/env-profile.js";
 
 const QUERY_PERMISSION_ACTIONS = [
   "getResourcePermission",
@@ -144,6 +145,20 @@ function mapResourceType(resourceType: LegacyResourceType) {
 function isPostgresqlPermissionApiUnsupported(error: unknown): boolean {
   const message = error instanceof Error ? error.message : String(error);
   return /does not support PostgreSQL type environments/i.test(message);
+}
+
+/**
+ * C5: prefer the shared environment capability over reverse-engineering the
+ * backend error text. The regex stays as a fallback for backends that reject
+ * before an env profile can be read.
+ */
+async function envLooksPostgres(cloudbase: any): Promise<boolean> {
+  try {
+    const info = await cloudbase?.env?.getEnvInfo?.();
+    return resolveEnvCapability(info?.EnvInfo).kind === "postgres";
+  } catch {
+    return false;
+  }
 }
 
 function looksLikeUserRego(value: string): boolean {
@@ -328,7 +343,10 @@ async function describeResourcePermissionWithFunctionPgFallback(options: {
     });
     return result;
   } catch (error) {
-    if (resourceType !== "function" || !isPostgresqlPermissionApiUnsupported(error)) {
+    if (
+      resourceType !== "function" ||
+      (!isPostgresqlPermissionApiUnsupported(error) && !(await envLooksPostgres(cloudbase)))
+    ) {
       throw error;
     }
     const fallback = await describeEnvAuthzUserRego(cloudbase);
@@ -369,7 +387,10 @@ async function modifyFunctionPermissionWithPgFallback(options: {
     });
     return { result };
   } catch (error) {
-    if (!isPostgresqlPermissionApiUnsupported(error)) {
+    if (
+      !isPostgresqlPermissionApiUnsupported(error) &&
+      !(await envLooksPostgres(cloudbase))
+    ) {
       throw error;
     }
     if (permission !== "CUSTOM") {

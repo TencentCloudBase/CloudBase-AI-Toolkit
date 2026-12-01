@@ -22,7 +22,7 @@ vi.mock("../cloudbase-manager.js", () => ({
   logCloudBaseResult: mockLogCloudBaseResult,
 }));
 
-function createMockServer() {
+function createMockServer(envId = "env-test") {
   const tools: Record<
     string,
     {
@@ -33,7 +33,7 @@ function createMockServer() {
 
   const server: ExtendedMcpServer = {
     cloudBaseOptions: {
-      envId: "env-test",
+      envId,
       region: "ap-guangzhou",
     },
     logger: vi.fn(),
@@ -791,6 +791,68 @@ describe("SQL database tools", () => {
         instanceId: "cynosdbmysql-xyz",
         totalCount: 2,
       },
+    });
+  });
+
+  it("blocks MySQL tools when the env has PostgreSQL instances", async () => {
+    mockGetEnvInfo.mockResolvedValue({
+      EnvInfo: {
+        PostgreSQL: [{ InstanceName: "postgres-1" }],
+        Databases: [],
+      },
+    });
+
+    const { tools } = createMockServer("env-pg-gate");
+    const result = await tools.queryMysqlDatabase.handler({
+      action: "getInstanceInfo",
+    });
+    const payload = JSON.parse(result.content[0].text);
+
+    expect(payload).toMatchObject({
+      success: false,
+      errorCode: "MYSQL_NOT_AVAILABLE",
+    });
+    expect(mockCommonServiceCall).not.toHaveBeenCalled();
+  });
+
+  it("allows MySQL tools when the env has no PostgreSQL instances", async () => {
+    mockGetEnvInfo.mockResolvedValue({
+      EnvInfo: {
+        PostgreSQL: [],
+        Databases: [{ InstanceId: "default", Status: "ONLINE" }],
+      },
+    });
+
+    const { tools } = createMockServer("env-non-pg-gate");
+    const result = await tools.queryMysqlDatabase.handler({
+      action: "getInstanceInfo",
+    });
+    const payload = JSON.parse(result.content[0].text);
+
+    expect(payload.errorCode).not.toBe("MYSQL_NOT_AVAILABLE");
+    expect(mockCommonServiceCall).toHaveBeenCalled();
+  });
+
+  it("does not cache a failed environment probe as available", async () => {
+    mockGetEnvInfo.mockRejectedValueOnce(new Error("network down"));
+    mockGetEnvInfo.mockResolvedValue({
+      EnvInfo: { PostgreSQL: [{ InstanceName: "postgres-1" }] },
+    });
+
+    const { tools } = createMockServer("env-probe-fail");
+    const first = await tools.queryMysqlDatabase.handler({
+      action: "getInstanceInfo",
+    });
+    const firstPayload = JSON.parse(first.content[0].text);
+    expect(firstPayload.errorCode).not.toBe("MYSQL_NOT_AVAILABLE");
+
+    const second = await tools.queryMysqlDatabase.handler({
+      action: "getInstanceInfo",
+    });
+    const secondPayload = JSON.parse(second.content[0].text);
+    expect(secondPayload).toMatchObject({
+      success: false,
+      errorCode: "MYSQL_NOT_AVAILABLE",
     });
   });
 });
