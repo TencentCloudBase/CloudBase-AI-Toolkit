@@ -1,4 +1,3 @@
-import { createHash } from "node:crypto";
 import { AuthSupervisor } from "@cloudbase/toolbox";
 import { z } from "zod";
 import {
@@ -926,10 +925,6 @@ function maskSensitiveValue(value: string): string {
   }
 
   return `${value.slice(0, 2)}******${value.slice(-2)}`;
-}
-
-function apiKeyFingerprint(value: string): string {
-  return createHash("sha256").update(value).digest("hex").slice(0, 12);
 }
 
 function isTemporaryCredentialLoginState(loginState: Record<string, unknown>): boolean {
@@ -2681,7 +2676,6 @@ export function registerEnvTools(server: ExtendedMcpServer) {
                   "env.auth.apiKeyDiagEnv",
                   {
                     envId: String(apiKeyEnvId),
-                    apiKeyPrefix: apiKeyFingerprint(apiKeyFromEnv),
                     site: process.env.TCB_SITE || t("env.auth.siteUnset", undefined, outLang),
                     gatewayRegion:
                       exchangeRegion ?? t("env.auth.gatewayRegionDefault", undefined, outLang),
@@ -2948,7 +2942,6 @@ export function registerEnvTools(server: ExtendedMcpServer) {
                 "env.auth.apiKeyDiagLogin",
                 {
                   envId: toolApiKeyEnvId,
-                  apiKeyPrefix: apiKeyFingerprint(toolApiKey),
                   site: process.env.TCB_SITE || t("env.auth.siteUnset", undefined, outLang),
                 },
                 outLang,

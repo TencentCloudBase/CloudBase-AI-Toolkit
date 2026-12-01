@@ -236,7 +236,7 @@ export const env = defineModule(
     "auth.apiKeyAutoLogin": "当前使用 API Key 认证模式，已自动完成登录，无需手动授权。",
     "auth.apiKeyEnvExchangeFailed": "当前配置了 API Key 认证模式，但换取临时密钥失败。",
     "auth.apiKeyDiagEnv":
-      "\n\n诊断信息：\n- CLOUDBASE_ENV_ID: {envId}\n- CLOUDBASE_API_KEY: 指纹 {apiKeyPrefix}（值不回显）\n- TCB_SITE: {site}\n- 换取网关地域: {gatewayRegion}\n- Endpoint: {endpoint}\n\n可能原因：\n1. API Key 已过期或被删除\n2. Endpoint 不可达（网络/DNS 问题）\n3. CLOUDBASE_ENV_ID 与 API Key 所属环境不匹配\n4. API Key 与站点不匹配：国际站环境的 Key 需配置 TCB_SITE=intl（走 ap-singapore 网关）；国内站环境（含 ap-guangzhou/ap-singapore 地域）不要配置 intl\n\n建议：检查 MCP 配置中的 CLOUDBASE_API_KEY（或兼容的 CLOUDBASE_APIKEY）和 CLOUDBASE_ENV_ID 环境变量是否正确。",
+      "\n\n诊断信息：\n- CLOUDBASE_ENV_ID: {envId}\n- CLOUDBASE_API_KEY: 已设置（值不回显）\n- TCB_SITE: {site}\n- 换取网关地域: {gatewayRegion}\n- Endpoint: {endpoint}\n\n可能原因：\n1. API Key 已过期或被删除\n2. Endpoint 不可达（网络/DNS 问题）\n3. CLOUDBASE_ENV_ID 与 API Key 所属环境不匹配\n4. API Key 与站点不匹配：国际站环境的 Key 需配置 TCB_SITE=intl（走 ap-singapore 网关）；国内站环境（含 ap-guangzhou/ap-singapore 地域）不要配置 intl\n\n建议：检查 MCP 配置中的 CLOUDBASE_API_KEY（或兼容的 CLOUDBASE_APIKEY）和 CLOUDBASE_ENV_ID 环境变量是否正确。",
     "auth.gatewayRegionDefault": "ap-shanghai（国内站默认，多地域环境均经其路由）",
     "auth.siteUnset": "(未设置)",
     "auth.devicePendingBrowser":
@@ -250,7 +250,7 @@ export const env = defineModule(
     "auth.apiKeySuccess": "API Key 认证成功，已获取临时密钥。",
     "auth.apiKeyExchangeFailed": "API Key 换取临时密钥失败。",
     "auth.apiKeyDiagLogin":
-      "\n\n诊断信息：\n- CLOUDBASE_ENV_ID: {envId}\n- CLOUDBASE_API_KEY: 指纹 {apiKeyPrefix}（值不回显）\n- TCB_SITE: {site}\n\n可能原因：\n1. API Key 已过期或被删除\n2. CLOUDBASE_ENV_ID 与 API Key 所属环境不匹配\n3. API Key 与站点不匹配：国际站环境的 Key 需配置 TCB_SITE=intl（走 ap-singapore 网关）；国内站环境（含 ap-guangzhou/ap-singapore 地域）不要配置 intl\n4. 网络连接问题\n\n建议：请检查 API Key 和环境 ID 是否正确。",
+      "\n\n诊断信息：\n- CLOUDBASE_ENV_ID: {envId}\n- CLOUDBASE_API_KEY: 已设置（值不回显）\n- TCB_SITE: {site}\n\n可能原因：\n1. API Key 已过期或被删除\n2. CLOUDBASE_ENV_ID 与 API Key 所属环境不匹配\n3. API Key 与站点不匹配：国际站环境的 Key 需配置 TCB_SITE=intl（走 ap-singapore 网关）；国内站环境（含 ap-guangzhou/ap-singapore 地域）不要配置 intl\n4. 网络连接问题\n\n建议：请检查 API Key 和环境 ID 是否正确。",
     "auth.apiKeyException": "API Key 认证异常: {message}",
     "auth.setEnvIdRequired": "action=set_env 时必须提供 envId",
     "auth.credentialScopeLimited":
@@ -614,7 +614,7 @@ export const env = defineModule(
     "auth.apiKeyEnvExchangeFailed":
       "API Key authentication mode is configured, but exchanging it for temporary credentials failed.",
     "auth.apiKeyDiagEnv":
-      "\n\nDiagnostics:\n- CLOUDBASE_ENV_ID: {envId}\n- CLOUDBASE_API_KEY: fingerprint {apiKeyPrefix} (value not shown)\n- TCB_SITE: {site}\n- Exchange gateway region: {gatewayRegion}\n- Endpoint: {endpoint}\n\nPossible causes:\n1. The API Key has expired or was deleted\n2. The Endpoint is unreachable (network/DNS issue)\n3. CLOUDBASE_ENV_ID does not match the environment the API Key belongs to\n4. The API Key does not match the site: keys for international-site environments need TCB_SITE=intl (routed via the ap-singapore gateway); do not set intl for domestic-site environments (including the ap-guangzhou/ap-singapore regions)\n\nSuggestion: check that the CLOUDBASE_API_KEY (or the compatible CLOUDBASE_APIKEY) and CLOUDBASE_ENV_ID environment variables in the MCP configuration are correct.",
+      "\n\nDiagnostics:\n- CLOUDBASE_ENV_ID: {envId}\n- CLOUDBASE_API_KEY: set (value not shown)\n- TCB_SITE: {site}\n- Exchange gateway region: {gatewayRegion}\n- Endpoint: {endpoint}\n\nPossible causes:\n1. The API Key has expired or was deleted\n2. The Endpoint is unreachable (network/DNS issue)\n3. CLOUDBASE_ENV_ID does not match the environment the API Key belongs to\n4. The API Key does not match the site: keys for international-site environments need TCB_SITE=intl (routed via the ap-singapore gateway); do not set intl for domestic-site environments (including the ap-guangzhou/ap-singapore regions)\n\nSuggestion: check that the CLOUDBASE_API_KEY (or the compatible CLOUDBASE_APIKEY) and CLOUDBASE_ENV_ID environment variables in the MCP configuration are correct.",
     "auth.gatewayRegionDefault":
       "ap-shanghai (domestic-site default; multi-region environments are all routed through it)",
     "auth.siteUnset": "(not set)",
@@ -632,7 +632,7 @@ export const env = defineModule(
     "auth.apiKeyExchangeFailed":
       "Failed to exchange the API Key for temporary credentials.",
     "auth.apiKeyDiagLogin":
-      "\n\nDiagnostics:\n- CLOUDBASE_ENV_ID: {envId}\n- CLOUDBASE_API_KEY: fingerprint {apiKeyPrefix} (value not shown)\n- TCB_SITE: {site}\n\nPossible causes:\n1. The API Key has expired or was deleted\n2. CLOUDBASE_ENV_ID does not match the environment the API Key belongs to\n3. The API Key does not match the site: keys for international-site environments need TCB_SITE=intl (routed via the ap-singapore gateway); do not set intl for domestic-site environments (including the ap-guangzhou/ap-singapore regions)\n4. Network connectivity issue\n\nSuggestion: check that the API Key and environment ID are correct.",
+      "\n\nDiagnostics:\n- CLOUDBASE_ENV_ID: {envId}\n- CLOUDBASE_API_KEY: set (value not shown)\n- TCB_SITE: {site}\n\nPossible causes:\n1. The API Key has expired or was deleted\n2. CLOUDBASE_ENV_ID does not match the environment the API Key belongs to\n3. The API Key does not match the site: keys for international-site environments need TCB_SITE=intl (routed via the ap-singapore gateway); do not set intl for domestic-site environments (including the ap-guangzhou/ap-singapore regions)\n4. Network connectivity issue\n\nSuggestion: check that the API Key and environment ID are correct.",
     "auth.apiKeyException": "API Key authentication error: {message}",
     "auth.setEnvIdRequired": "envId must be provided when action=set_env",
     "auth.credentialScopeLimited":

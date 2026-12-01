@@ -1,4 +1,3 @@
-import { createHash } from "node:crypto";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   ENV_METRIC_NAME_VALUES,
@@ -1424,7 +1423,7 @@ describe("env tools - auth", () => {
     expect(text).not.toContain(secret);
     expect(text).not.toContain(secret.slice(0, 12));
     expect(text).toContain("env-test");
-    expect(text).toContain(createHash("sha256").update(secret).digest("hex").slice(0, 12));
+    expect(text).toContain("CLOUDBASE_API_KEY");
   });
 
   it("auth(action=start_auth) failure diagnostics never echo an env API key", async () => {
@@ -1439,7 +1438,7 @@ describe("env tools - auth", () => {
 
     expect(text).not.toContain(secret);
     expect(text).not.toContain(secret.slice(0, 12));
-    expect(text).toContain(createHash("sha256").update(secret).digest("hex").slice(0, 12));
+    expect(text).toContain("CLOUDBASE_API_KEY");
 
     delete process.env.CLOUDBASE_API_KEY;
     delete process.env.CLOUDBASE_ENV_ID;
