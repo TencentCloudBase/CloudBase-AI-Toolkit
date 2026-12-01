@@ -103,8 +103,7 @@
       "@modelcontextprotocol/sdk": "1.32.2",
       "browserslist": "^4.28.8",
       "zod": "4.6.6",
-      "conf": "10.2.0",
-      "decode-uri-component": "0.5.1"
+      "conf": "10.2.0"
     }
   }
 }
