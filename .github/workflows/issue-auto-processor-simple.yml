@@ -42,7 +42,7 @@ jobs:
           node-version: '20'
 
       - name: Install CodeBuddy CLI
-        run: npm cache clean --force && npm install -g @tencent-ai/codebuddy-code@latest
+        run: npm cache clean --force && npm install -g @tencent-ai/codebuddy-code@2.187.0
 
       - name: Validate CodeBuddy credentials
         env:

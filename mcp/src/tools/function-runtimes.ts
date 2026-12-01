@@ -49,10 +49,13 @@ export const SUPPORTED_RUNTIMES = {
 } as const;
 
 export const ALL_SUPPORTED_RUNTIMES = Object.values(SUPPORTED_RUNTIMES).flat();
-export const DEFAULT_RUNTIME = "Nodejs18.15";
+// SCF 底座默认运行时与 @cloudbase/manager-node 的非 function_v2 默认保持一致
+// （lib/function/index.js 用 Nodejs20.19）。Nodejs18.15 已 EOL，仍保留在白名单里供
+// 存量函数显式选择，但不再作为新建函数的默认/推荐值。
+export const DEFAULT_RUNTIME = "Nodejs20.19";
 
 export const RECOMMENDED_RUNTIMES = {
-  nodejs: "Nodejs18.15",
+  nodejs: "Nodejs20.19",
   python: "Python3.9",
   php: "Php7.4",
   java: "Java11",

@@ -606,13 +606,9 @@ ${CREDENTIAL_GUARD_JS}
     expiredNote: ${S("mcpUiCredits.expired.note")},
     stateUnknown: ${S("mcpUiCredits.state.unknown")},
     stateFiltered: ${S("mcpUiCredits.state.filtered")},
-    stateNotCredits: ${S("mcpUiCredits.state.notCredits")},
     stateNormal: ${S("mcpUiCredits.state.normal")},
     hintUnknown: ${S("mcpUiCredits.hint.unknown")},
-    hintNotCredits: ${S("mcpUiCredits.hint.notCredits")},
     hintNormal: ${S("mcpUiCredits.hint.normal")},
-    actionSwitchEnv: ${S("mcpUiCredits.action.switchEnv")},
-    messageSwitchEnv: ${S("mcpUiCredits.message.switchEnv")},
     plan: {
       trial: ${S("mcpUiCredits.plan.trial")},
       personal: ${S("mcpUiCredits.plan.personal")},
@@ -1065,21 +1061,6 @@ ${CREDENTIAL_GUARD_JS}
   }
 
   /**
-   * True when this payload is actually a credit reading: a known credit plan, a non-zero used
-   * figure, module rows, or a sparkline. A zero used with none of those is an empty usage list,
-   * which old non-credit packages also return. Absence of a payload is the list/info case.
-   */
-  function hasCreditSignal(payload) {
-    if (!payload) { return false; }
-    if (payload.plan && T.plan[payload.plan]) { return true; }
-    var credits = payload.credits;
-    if (credits && typeof credits.used === "number" && credits.used > 0) { return true; }
-    if (payload.modules && payload.modules.length) { return true; }
-    if (payload.spark && payload.spark.length) { return true; }
-    return false;
-  }
-
-  /**
    * A column that ends up with nothing in it must stop taking half the width. The two columns are
    * declared in CSS, so hiding every field inside one still leaves its share of the grid reserved
    * and pushes the survivor to one side - on an environment that is not billed by credits that
@@ -1165,14 +1146,11 @@ ${CREDENTIAL_GUARD_JS}
       if (filteredScope) { setText(el("st-text"), T.stateFiltered); }
       setHint(filteredScope ? T.hintFiltered : T.hintUnknownWithUsage);
     }
-    var notCredits = key === "unknown" && !hasCreditSignal(payload);
-    // A list/info result, or an environment that is not billed by credits, has no credit figure.
-    // Name it as non-credit and offer a prompt CTA to switch / review plans.
-    if (notCredits) {
-      setText(el("st-text"), T.stateNotCredits);
-      setHint(T.hintNotCredits);
-      current.mainMsg = T.messageSwitchEnv;
-    }
+    // Do not turn "no data" into a verdict about the environment's billing type. This used to
+    // label key === "unknown" && !hasCreditSignal(payload) as a non-credit environment and show
+    // a switch-environment CTA. A missing credit signal can just mean a failed/timed-out query
+    // or a classification miss, while the environment itself may well be billed by credits.
+    // When we cannot read usage, we honestly show "usage not confirmed" and make no guess.
     var ubarBox = el("ubar-box");
     ubarBox.hidden = pct === null;
     if (pct !== null) {
@@ -1287,8 +1265,8 @@ ${CREDENTIAL_GUARD_JS}
     if (!expiredNote.hidden) { setText(expiredNote, T.expiredNote.replace("{days}", String(days))); }
 
     var mainBtn = el("btn-main");
-    var mainLabel = notCredits ? T.actionSwitchEnv : branch.main;
-    var mainIcon = notCredits ? "rocket" : (branch.icon || "rocket");
+    var mainLabel = branch.main;
+    var mainIcon = branch.icon || "rocket";
     mainBtn.hidden = !mainLabel;
     if (mainLabel) {
       // Label and glyph sit in their own nodes: writing textContent on the button would delete

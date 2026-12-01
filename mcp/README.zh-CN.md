@@ -163,8 +163,8 @@ IDE 支持时优先用 Plugin；只需 MCP 配置时用本包即可。
 
 ## 环境面板（MCP Apps）
 
-当客户端声明了 `io.modelcontextprotocol/ui` 扩展时，`auth` 会额外打开一个面板
-（`ui://cloudbase/get-started`）。面板默认开启，`CLOUDBASE_MCP_UI=off` 可以关掉。
+当客户端声明了 `io.modelcontextprotocol/ui` 扩展、且已开启面板开关时，`auth` 会额外打开一个面板
+（`ui://cloudbase/get-started`）。面板默认关闭（实验性），设 `CLOUDBASE_MCP_UI=on` 开启；不设置或设为其它值（含拼错的值）都保持关闭。
 它直接消费这次 `auth` 调用已经送回来的结构化结果，展示连接状态
 ——地域、范围与环境 ID。未登录时给出登录；已登录未绑定环境时，点列表中的一行即可绑定。
 

@@ -44,12 +44,12 @@ describe('Multi-Language Runtime Support', () => {
     expect(ALL_SUPPORTED_RUNTIMES).toContain('Golang1');
   });
 
-  test('DEFAULT_RUNTIME should be Nodejs18.15', () => {
-    expect(DEFAULT_RUNTIME).toBe('Nodejs18.15');
+  test('DEFAULT_RUNTIME should be Nodejs20.19', () => {
+    expect(DEFAULT_RUNTIME).toBe('Nodejs20.19');
   });
 
   test('RECOMMENDED_RUNTIMES should have all languages', () => {
-    expect(RECOMMENDED_RUNTIMES.nodejs).toBe('Nodejs18.15');
+    expect(RECOMMENDED_RUNTIMES.nodejs).toBe('Nodejs20.19');
     expect(RECOMMENDED_RUNTIMES.python).toBe('Python3.9');
     expect(RECOMMENDED_RUNTIMES.php).toBe('Php7.4');
     expect(RECOMMENDED_RUNTIMES.java).toBe('Java11');

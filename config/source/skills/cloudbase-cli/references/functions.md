@@ -57,7 +57,7 @@ Covers both Event Functions (普通云函数) and HTTP Functions (HTTP 云函数
 > **not recommended for use** — always answer with `tcb fn`:
 > - **`tcb cloudfunction <deploy|download|run>`** — 云函数服务 (older service API; uses
 >   `-s/--serviceName` + `--source`, not `fn`'s `--path` / `--dir` / `[name]` shape)
-> - **`tcb cloudrunfunction <deploy|download|run>`** — 云函数 2.0 服务 (函数型云托管 lineage)
+> - **`tcb cloudrunfunction <deploy|download|run>`** — 函数型云托管 lineage 的旧命令族（历史资料里曾写作「云函数 2.0」，与当前官方「云函数 V2 / `function_v2` 后端」不是同一套服务，勿按 2.0 字面理解）
 >
 > Status: **not recommended** (product decision). They carry **no `[已废弃]` marker** and are absent from
 > `tcb --help`, so this status is not discoverable from code — but do not propose them for new work, and
@@ -119,6 +119,11 @@ tcb config update fn --all
 
 > ⚠️ **Runtime is locked after creation.** To change (e.g., Nodejs16 → Nodejs18):
 > delete the function and create a new one.
+
+> ℹ️ **云函数 V2 后端（`function_v2`）**: 当环境使用 `function_v2` 云函数后端（旧内部代号 CBF）时，函数只提供 `Nodejs24.11`
+> 一个运行时，不支持定时触发器，也无需配置执行角色（role）。它与上方
+> `tcb cloudrunfunction`（函数型云托管 lineage 的旧命令族）是两套不同的服务，命令不能混用；
+> 后者的「不推荐、无废弃标记」产品定位保持不变。
 
 ### Deploy Modes
 
