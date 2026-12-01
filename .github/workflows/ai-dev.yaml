@@ -33,8 +33,8 @@ jobs:
         with:
           node-version: '18'
       - name: Install @cloudbase/cli
-        # TODO: Consider pinning to a known good version or using npx for better control
-        run: npm install -g @cloudbase/cli@latest
+        # Pinned to a known-good version for supply-chain hardening; bump deliberately.
+        run: npm install -g @cloudbase/cli@3.9.5
       - name: Run Claude Code
         id: claude
         uses: anthropics/claude-code-action@28f83620103c48a57093dcc2837eec89e036bb9f # beta (pinned from branch head)

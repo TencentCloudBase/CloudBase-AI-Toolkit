@@ -351,8 +351,10 @@ export async function createCloudBaseMcpServer(options?: {
       capabilities: {
         tools: {},
         // MCP Apps 扩展声明：服务端按通用扩展机制用**空对象**（无 settings）。
+        // 面板默认关闭（CLOUDBASE_MCP_UI=on 才开），默认态不能在 initialize 里声明一个
+        // 实际不提供资源的 ui 扩展能力位——否则宿主以为支持、却拉不到任何 ui:// 资源。
         // 注意不手写 `resources`——`registerResource` 会自己在 connect 前带上能力位。
-        extensions: { "io.modelcontextprotocol/ui": {} },
+        ...(isMcpUiEnabled() ? { extensions: { "io.modelcontextprotocol/ui": {} } } : {}),
         ...(ide === "CodeBuddy" ? { logging: {} } : {}),
       },
       // 免协商的「怎么用我」自述：不占 tools/list 的上下文，客户端不支持时自然忽略。
@@ -544,7 +546,8 @@ export async function createCloudBaseMcpServer(options?: {
 
   // MCP Apps 三张卡（get-started / env-credits / artifact-card）。与工具同生命周期、一次性注册；
   // 必须在 connect 前完成，否则 registerCapabilities 会抛错。resources/list 仍为空。
-  // CLOUDBASE_MCP_UI=off 时整块跳过：工具也不再带 `_meta.ui`，宿主不会为卡片留位置。
+  // 面板默认关闭（CLOUDBASE_MCP_UI=on 才开）；关闭时整块跳过，工具也不带 `_meta.ui`，
+  // initialize 里也不声明 ui 扩展能力位（见上面 capabilities）。宿主看到的是普通 MCP server。
   if (isMcpUiEnabled()) {
     registerGetStartedResource(server);
 

@@ -76,7 +76,7 @@ describe("面板开关不改变工具的文本回退", () => {
         const off = captureEnvTools("off");
         const on = captureEnvTools("on");
 
-        // 默认（未设置）也应该是「开」，与显式 on 等价
+        // 默认（未设置）是「关」，与显式 off 等价：面板默认不开启
         const unset = captureEnvTools(undefined);
 
         expect(Object.keys(on).sort()).toEqual(Object.keys(off).sort());
@@ -85,10 +85,10 @@ describe("面板开关不改变工具的文本回退", () => {
             expect(off[name], `${name} 未注册`).toBeDefined();
             expect(on[name], `${name} 未注册`).toBeDefined();
 
-            // 关着：不带 _meta；开着：带 _meta.ui.resourceUri
+            // 关着（含默认未设置）：不带 _meta；显式开着：带 _meta.ui.resourceUri
             expect(off[name].meta._meta).toBeUndefined();
+            expect(unset[name].meta._meta).toBeUndefined();
             expect(on[name].meta._meta).toBeDefined();
-            expect(unset[name].meta._meta).toBeDefined();
 
             // 除 _meta 外，定义逐字段相同 —— 开关不可能改掉标题/描述/schema。
             // 不直接 toEqual 整个 meta：里面的 zod schema 是类实例，跨两次注册不会深度相等，

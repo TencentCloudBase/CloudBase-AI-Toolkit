@@ -1369,7 +1369,7 @@ describe("env tools - auth", () => {
     }
   });
 
-  it("面板默认开启：不设环境变量时 status 带 _meta，工具照常工作", async () => {
+  it("面板默认关闭：不设环境变量时 status 不带 _meta，工具照常工作", async () => {
     mockPeekLoginState.mockResolvedValue({ secretId: "sid", secretKey: "skey" });
     mockListAvailableEnvCandidates.mockResolvedValue(
       Array.from({ length: 3 }, (_, index) => ({ envId: `env-${index + 1}`, alias: `alias-${index + 1}` })),
@@ -1381,7 +1381,8 @@ describe("env tools - auth", () => {
       const result = await tools.auth.handler({ action: "status" });
       expect(result.content[0].type).toBe("text");
       expect(JSON.parse(result.content[0].text).code).toBe("STATUS");
-      expect(result._meta?.["cloudbase/ui"]?.env_candidates).toHaveLength(3);
+      // 默认关闭：环境候选列表不该塞进 _meta（宿主没声明 UI 扩展时只会进模型上下文）。
+      expect(result._meta?.["cloudbase/ui"]).toBeUndefined();
     } finally {
       if (previous === undefined) {
         delete process.env.CLOUDBASE_MCP_UI;

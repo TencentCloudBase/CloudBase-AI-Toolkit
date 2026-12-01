@@ -365,7 +365,7 @@ Help shows API doc link?
 > ⚠️ **`tcb --help` is a hand-maintained static list, not an enumeration of what exists** (the CLI
 > source has a hardcoded `COMMAND_LINES` array). Commands absent from it are **not** deprecated — this
 > group includes `tcb init --without-template`, `tcb new`, `tcb open`, `tcb rollback`, `tcb self-update`,
-> `tcb monitor`, `tcb integration`, `tcb service`, `tcb cloudfunction`, `tcb cloudrunfunction` and
+> `tcb monitor`, `tcb integration`, `tcb service` and
 > `tcb run:deprecated`.
 >
 > **Two different things must not be conflated:**
@@ -390,7 +390,6 @@ Absence/presence in `tcb --help` is **not** the criterion — the table below is
 | `tcb init --without-template` / `new` / `open` / `rollback` / `self-update` | ✗ | — | ✅ Normal commands, just not listed |
 | `tcb ai` / `lowcode` / `sync-model-dts` / `validate` | ✓ | — | ✅ Normal |
 | `tcb service` | ✗ | — | 🚫 **Not recommended** (product decision, no marker) → use `tcb routes` / `tcb domains` |
-| `tcb cloudfunction` / `tcb cloudrunfunction` | ✗ | — | 🚫 **Not recommended** (legacy families, no marker) → use `tcb fn` |
 | `tcb permission` | ✓ | `[已下线]` | ⛔ Offline — calling it only prints a migration notice → use `tcb policy` |
 | `tcb pull` | ✗ | `已废弃` | ⛔ Offline since 2026-11 — only prints a migration notice, exits `1` → `tcb ai --template <name>` or clone the examples repo |
 | `tcb init` without `--without-template`, and `tcb init --template <name>` | ✗ | `--template` 标 `已废弃` | ⛔ Template branch offline — exits `1` → `tcb ai --template <name>`, or `tcb init --without-template` for an empty project |

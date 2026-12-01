@@ -432,3 +432,47 @@ describe("MCP Apps 资源声明的协议级行为（真实握手）", () => {
     }
   });
 });
+
+describe("MCP Apps 默认关闭（opt-in）", () => {
+  // 与上面「打开之后的协议面」那组对称：这组显式把开关清掉，验默认态不声明
+  // ui 扩展、不注册 ui:// 资源。面板默认不开启是本版的既定行为。
+  let previousUiFlag: string | undefined;
+  beforeAll(() => {
+    previousUiFlag = process.env.CLOUDBASE_MCP_UI;
+    delete process.env.CLOUDBASE_MCP_UI;
+  });
+  afterAll(() => {
+    if (previousUiFlag === undefined) {
+      delete process.env.CLOUDBASE_MCP_UI;
+    } else {
+      process.env.CLOUDBASE_MCP_UI = previousUiFlag;
+    }
+  });
+
+  it("默认态 initialize 不声明 io.modelcontextprotocol/ui 扩展能力位", async () => {
+    const { server, client } = await handshake();
+    try {
+      const capabilities = client.getServerCapabilities();
+      expect(capabilities?.tools).toBeDefined();
+      // 默认关闭：不能对宿主声明一个实际不提供资源的 ui 扩展。
+      expect(
+        capabilities?.extensions?.["io.modelcontextprotocol/ui"],
+      ).toBeUndefined();
+    } finally {
+      await client.close();
+      await server.close();
+    }
+  });
+
+  it("默认态不声明 resources 能力位（ui:// 资源未注册）", async () => {
+    const { server, client } = await handshake();
+    try {
+      // 默认关闭时三张 ui:// 卡一张都没注册，server 连 resources 能力位都不带，
+      // 宿主也不会去调 resources/list。这比「列出来是空」更强：压根没有这个面。
+      expect(client.getServerCapabilities()?.resources).toBeUndefined();
+    } finally {
+      await client.close();
+      await server.close();
+    }
+  });
+});
