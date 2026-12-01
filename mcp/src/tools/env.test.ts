@@ -901,14 +901,15 @@ describe("env tools - auth", () => {
     expect(payload.message).toBe(t("env.auth.invalidSite", { site: "us-east" }));
   });
 
-  it("auth(action=start_auth, authMode=web) should hand off to console when the account has no env", async () => {
+  it("auth(action=start_auth, authMode=web) returns AUTH_PENDING without waiting for the browser", async () => {
     mockPeekLoginState.mockResolvedValue(null);
-    mockEnsureLogin.mockResolvedValue({
-      secretId: "sid",
-      secretKey: "skey",
-    });
-    mockListAvailableEnvCandidates.mockResolvedValue([]);
-    mockResolveEnvCandidateByEnvId.mockResolvedValue(undefined);
+    mockSupervisorLoginByWebAuth.mockImplementation(
+      async ({ getAuthUrl }: { getAuthUrl?: (url: string) => string }) => {
+        // 0.8.4 的 toolbox 起好本地 server 后调用 getAuthUrl 构造授权链接
+        getAuthUrl?.("https://tcb.cloud.tencent.com/login?cliAuth=1");
+        return new Promise(() => {});
+      },
+    );
 
     const result = await tools.auth.handler({
       action: "start_auth",
@@ -916,15 +917,142 @@ describe("env tools - auth", () => {
     });
     const payload = JSON.parse(result.content[0].text);
 
-    expect(payload).toMatchObject({
-      code: "AUTH_READY",
-      current_env_id: null,
-      env_status: "NONE",
-      env_setup_status: "ACTION_REQUIRED",
-      env_setup_reason: "no_env",
-    });
-    // 登录成功后不替用户建环境，只给开通入口
+    expect(payload).toMatchObject({ code: "AUTH_PENDING" });
+    expect(payload.next_step).toMatchObject({ tool: "auth", action: "status" });
+    expect(payload.auth_challenge).toBeUndefined();
+    expect(mockEnsureLogin).not.toHaveBeenCalled();
     expect(mockEnvManagerSetEnvId).not.toHaveBeenCalled();
+  });
+
+  it("auth(action=start_auth, authMode=web) reuses an existing web PENDING", async () => {
+    mockPeekLoginState.mockResolvedValue(null);
+    mockGetAuthProgressState.mockResolvedValue({
+      status: "PENDING",
+      authMode: "web",
+      updatedAt: Date.now(),
+    });
+
+    const result = await tools.auth.handler({
+      action: "start_auth",
+      authMode: "web",
+    });
+    const payload = JSON.parse(result.content[0].text);
+
+    expect(payload.code).toBe("AUTH_PENDING");
+    expect(payload.message).toBe(t("env.auth.webPendingBrowser"));
+    expect(mockSupervisorLoginByWebAuth).not.toHaveBeenCalled();
+  });
+
+  it("auth(action=start_auth, authMode=web) reports a startup failure instead of hanging", async () => {
+    mockPeekLoginState.mockResolvedValue(null);
+    mockSupervisorLoginByWebAuth.mockRejectedValue(
+      new Error("local server unavailable"),
+    );
+
+    const result = await tools.auth.handler({
+      action: "start_auth",
+      authMode: "web",
+    });
+    const payload = JSON.parse(result.content[0].text);
+
+    expect(payload.code).toBe("AUTH_REQUIRED");
+    expect(payload.message).toContain("local server unavailable");
+    expect(payload.next_step.suggested_args).toMatchObject({
+      action: "start_auth",
+      authMode: "web",
+    });
+  });
+
+  it("auth(action=start_auth, authMode=web) keeps the authorization URL out of the tool result", async () => {
+    mockPeekLoginState.mockResolvedValue(null);
+    mockSupervisorLoginByWebAuth.mockImplementation(
+      async (opts: {
+        silent?: boolean;
+        getAuthUrl?: (url: string) => string;
+      }) => {
+        expect(opts.silent).toBe(true);
+        opts.getAuthUrl?.("https://tcb.cloud.tencent.com/login?cliAuth=1&mac=aa:bb");
+        return new Promise(() => {});
+      },
+    );
+
+    const result = await tools.auth.handler({
+      action: "start_auth",
+      authMode: "web",
+    });
+    const payload = JSON.parse(result.content[0].text);
+
+    expect(payload.code).toBe("AUTH_PENDING");
+    expect(result.content[0].text).not.toContain("mac=");
+    expect(payload.authorization_url).toBeUndefined();
+  });
+
+  it("auth(action=start_auth, authMode=web) fails fast when no browser signal arrives", async () => {
+    vi.useFakeTimers();
+    try {
+      mockPeekLoginState.mockResolvedValue(null);
+      mockSupervisorLoginByWebAuth.mockImplementation(
+        async () => new Promise(() => {}),
+      );
+
+      const pending = tools.auth.handler({
+        action: "start_auth",
+        authMode: "web",
+      });
+      await vi.advanceTimersByTimeAsync(15_000);
+      const result = await pending;
+      const payload = JSON.parse(result.content[0].text);
+
+      expect(payload.code).toBe("AUTH_REQUIRED");
+      expect(payload.message).toContain(t("env.auth.webStartTimeout"));
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("auth(action=start_auth, authMode=web) is not blocked by a device PENDING", async () => {
+    mockPeekLoginState.mockResolvedValue(null);
+    mockGetAuthProgressState.mockResolvedValue({
+      status: "PENDING",
+      authMode: "device",
+      authChallenge: {
+        user_code: "ABCD-EFGH",
+        device_code: "dc",
+        expires_in: 600,
+      },
+      updatedAt: Date.now(),
+    });
+    mockSupervisorLoginByWebAuth.mockImplementation(
+      async ({ getAuthUrl }: { getAuthUrl?: (url: string) => string }) => {
+        getAuthUrl?.("https://tcb.cloud.tencent.com/login?cliAuth=1");
+        return new Promise(() => {});
+      },
+    );
+
+    const result = await tools.auth.handler({
+      action: "start_auth",
+      authMode: "web",
+    });
+
+    expect(JSON.parse(result.content[0].text).code).toBe("AUTH_PENDING");
+    expect(mockSupervisorLoginByWebAuth).toHaveBeenCalled();
+  });
+
+  it("auth(action=status) reports web PENDING without a device challenge", async () => {
+    mockPeekLoginState.mockResolvedValue(null);
+    mockGetAuthProgressState.mockResolvedValue({
+      status: "PENDING",
+      authMode: "web",
+      updatedAt: Date.now(),
+    });
+
+    const result = await tools.auth.handler({ action: "status" });
+    const payload = JSON.parse(result.content[0].text);
+
+    expect(payload.auth_status).toBe("PENDING");
+    expect(payload.message).toBe(t("env.auth.webPending"));
+    expect(payload.auth_challenge).toBeUndefined();
+    expect(payload.next_step).toMatchObject({ tool: "auth", action: "status" });
   });
 
   it("auth(action=set_env, envId) should accept direct env binding", async () => {

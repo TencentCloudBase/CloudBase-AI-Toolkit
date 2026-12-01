@@ -245,6 +245,14 @@ export const env = defineModule(
     "auth.deviceCodeMissing": "未获取到设备码信息，请重试设备码登录",
     "auth.deviceStarted":
       "已发起设备码登录，请在浏览器中打开 verification_uri 并输入 user_code 完成授权。授权完成后请再次调用 auth(action=\"status\")。",
+    "auth.webPending":
+      "网页授权进行中，请完成本机浏览器授权后再次调用 auth(action=\"status\")",
+    "auth.webPendingBrowser":
+      "网页授权进行中，请在已打开的本机浏览器完成授权（或在授权页填写 API Key），完成后再次调用 auth(action=\"status\")。",
+    "auth.webStarted":
+      "已发起本机网页授权，请在自动打开的浏览器中完成授权；若浏览器没有打开，请检查本机浏览器设置后重试。授权完成后再次调用 auth(action=\"status\")。",
+    "auth.webInitFailed": "网页授权初始化失败: {message}",
+    "auth.webStartTimeout": "网页授权启动超时，未能拉起本机浏览器",
     "auth.loginStateMissing": "未获取到登录态，请先完成认证",
     "auth.apiKeyArgsRequired": "action=login_by_api_key 时必须同时提供 apiKey 和 apiKeyEnvId。",
     "auth.apiKeySuccess": "API Key 认证成功，已获取临时密钥。",
@@ -624,6 +632,14 @@ export const env = defineModule(
     "auth.deviceCodeMissing": "No device code info was returned; please retry device-code login",
     "auth.deviceStarted":
       "Device-code login started. Open verification_uri in the browser and enter user_code to complete the authorization. Once authorized, call auth(action=\"status\") again.",
+    "auth.webPending":
+      "Web authorization is in progress. Finish it in the local browser, then call auth(action=\"status\") again",
+    "auth.webPendingBrowser":
+      "Web authorization is in progress. Finish it in the local browser window (or enter the API Key there), then call auth(action=\"status\") again.",
+    "auth.webStarted":
+      "Local web authorization started. Finish it in the browser that opens automatically; if no browser opens, check the local browser settings and retry. Then call auth(action=\"status\") again.",
+    "auth.webInitFailed": "Web authorization initialization failed: {message}",
+    "auth.webStartTimeout": "Web authorization did not start: the local browser could not be launched",
     "auth.loginStateMissing": "No login state was obtained; please complete authentication first",
     "auth.apiKeyArgsRequired":
       "Both apiKey and apiKeyEnvId must be provided when action=login_by_api_key.",
