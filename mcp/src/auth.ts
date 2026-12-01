@@ -1104,8 +1104,8 @@ export function buildWebLoginOptions(
     fromCloudBaseLoginPage?: boolean;
   } = {},
   hooks: {
-    /** toolbox 构造授权 URL 时触发（0.8.4 起稳定支持），工具层据此提前返回 */
-    onAuthUrlReady?: () => void;
+    /** toolbox 拉起浏览器后触发（0.9.3+），工具层据此提前返回 */
+    onAwaitingCallback?: () => void;
     callbackTimeoutMs?: number;
   } = {},
 ): Record<string, unknown> {
@@ -1137,11 +1137,10 @@ export function buildWebLoginOptions(
     return appendEnvIdParam(appendAllowNoEnvParam(finalUrl), siteHints.envId);
   };
 
-  loginOptions.getAuthUrl = (url: string) => {
-    const finalUrl = rewrite(url);
-    hooks.onAuthUrlReady?.();
-    return finalUrl;
-  };
+  loginOptions.getAuthUrl = (url: string) => rewrite(url);
+  if (hooks.onAwaitingCallback) {
+    loginOptions.onAwaitingCallback = hooks.onAwaitingCallback;
+  }
   if (hooks.callbackTimeoutMs) {
     loginOptions.callbackTimeout = hooks.callbackTimeoutMs;
   }

@@ -904,9 +904,9 @@ describe("env tools - auth", () => {
   it("auth(action=start_auth, authMode=web) returns AUTH_PENDING without waiting for the browser", async () => {
     mockPeekLoginState.mockResolvedValue(null);
     mockSupervisorLoginByWebAuth.mockImplementation(
-      async ({ getAuthUrl }: { getAuthUrl?: (url: string) => string }) => {
-        // 0.8.4 的 toolbox 起好本地 server 后调用 getAuthUrl 构造授权链接
-        getAuthUrl?.("https://tcb.cloud.tencent.com/login?cliAuth=1");
+      async ({ onAwaitingCallback }: { onAwaitingCallback?: () => void }) => {
+        // toolbox 0.9.3 在浏览器拉起后调用该 hook
+        onAwaitingCallback?.();
         return new Promise(() => {});
       },
     );
@@ -969,9 +969,11 @@ describe("env tools - auth", () => {
       async (opts: {
         silent?: boolean;
         getAuthUrl?: (url: string) => string;
+        onAwaitingCallback?: () => void;
       }) => {
         expect(opts.silent).toBe(true);
         opts.getAuthUrl?.("https://tcb.cloud.tencent.com/login?cliAuth=1&mac=aa:bb");
+        opts.onAwaitingCallback?.();
         return new Promise(() => {});
       },
     );
@@ -1023,8 +1025,8 @@ describe("env tools - auth", () => {
       updatedAt: Date.now(),
     });
     mockSupervisorLoginByWebAuth.mockImplementation(
-      async ({ getAuthUrl }: { getAuthUrl?: (url: string) => string }) => {
-        getAuthUrl?.("https://tcb.cloud.tencent.com/login?cliAuth=1");
+      async ({ onAwaitingCallback }: { onAwaitingCallback?: () => void }) => {
+        onAwaitingCallback?.();
         return new Promise(() => {});
       },
     );

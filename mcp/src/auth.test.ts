@@ -1653,13 +1653,13 @@ describe("web auth progress state", () => {
     });
   });
 
-  it("buildWebLoginOptions signals when toolbox builds the authorization URL", () => {
+  it("buildWebLoginOptions passes the awaiting hook through to toolbox 0.9.3", () => {
     let signalled = 0;
     const options = api.buildWebLoginOptions(
       {},
       {
         callbackTimeoutMs: 1234,
-        onAuthUrlReady: () => {
+        onAwaitingCallback: () => {
           signalled += 1;
         },
       },
@@ -1668,13 +1668,15 @@ describe("web auth progress state", () => {
     expect(options.flow).toBe("web");
     expect(options.silent).toBe(true);
     expect(options.callbackTimeout).toBe(1234);
-    // 0.8.4 不认识 onAwaitingCallback，绝不能依赖它
-    expect(options.onAwaitingCallback).toBeUndefined();
+    expect(typeof options.onAwaitingCallback).toBe("function");
+    // getAuthUrl 只改写授权链接，不再承担提前返回的信号
     expect(
       (options.getAuthUrl as (url: string) => string)(
         "https://tcb.cloud.tencent.com/login?cliAuth=1",
       ),
     ).toContain("allowNoEnv=true");
+    expect(signalled).toBe(0);
+    (options.onAwaitingCallback as () => void)();
     expect(signalled).toBe(1);
   });
 

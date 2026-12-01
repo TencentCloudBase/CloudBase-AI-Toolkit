@@ -2890,7 +2890,7 @@ export function registerEnvTools(server: ExtendedMcpServer) {
             },
             {
               callbackTimeoutMs: WEB_AUTH_TIMEOUT_MS,
-              onAuthUrlReady: () => {
+              onAwaitingCallback: () => {
                 webAwaitingStarted = true;
                 setPendingAuthProgressState(
                   undefined,
