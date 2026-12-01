@@ -4,7 +4,7 @@ Currently includes 44 tools, grouped by function as follows.
 
 Source data: [tools.json](https://github.com/TencentCloudBase/CloudBase-AI-ToolKit/blob/main/scripts/tools.json)
 
-> Every tool accepts an optional `envId`. When supplied, it takes priority over the bound environment for that call only. `auth(action="set_env")` binds only the current MCP process; to keep the choice across restarts, write the full `envId` into the workspace's `.cloudbase/project.json` (merged write, alongside `site` / `lang`). Never write it into `~/.config/.cloudbase/auth.json`.
+> Every tool accepts an optional `envId`. When supplied, it takes priority over the bound environment for that call only. `auth(action="set_env")` binds only the current MCP process; to keep the choice across restarts, write the full `envId` into the project's `cloudbaserc.json`. That file is also the `tcb` CLI config for declarative deployment, so a CI pipeline can reuse the same entry without passing `envId` again. MCP only reads it; do not put credentials in it.
 
 ---
 

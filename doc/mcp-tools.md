@@ -191,7 +191,7 @@ CloudBase（腾讯云开发）开发阶段登录与环境绑定。不确定该�
     {
       name: "envId",
       type: "string",
-      description: `环境ID(CloudBase 环境唯一标识)，绑定后工具将操作该环境。action=set_env 时必填；action=start_auth 时可选，授权页会预选该环境；set_env 只在本进程生效，跨会话请把 envId 写入 .cloudbase/project.json`,
+      description: `环境ID(CloudBase 环境唯一标识)，绑定后工具将操作该环境。action=set_env 时必填；action=start_auth 时可选，授权页会预选该环境；set_env 只在本进程生效，跨会话请把 envId 写入 cloudbaserc.json`,
     },
     {
       name: "region",

@@ -1,14 +1,14 @@
 {
   "zh": {
     "tools": 42,
-    "wireBytes": 202339,
+    "wireBytes": 202332,
     "toolDescriptionChars": 28986,
-    "paramDescriptionChars": 45206,
+    "paramDescriptionChars": 45199,
     "perTool": {
       "auth": {
-        "bytes": 3848,
+        "bytes": 3841,
         "toolDescriptionChars": 425,
-        "paramDescriptionChars": 1041
+        "paramDescriptionChars": 1034
       },
       "queryEnv": {
         "bytes": 9335,
@@ -219,14 +219,14 @@
   },
   "en": {
     "tools": 42,
-    "wireBytes": 215046,
+    "wireBytes": 215039,
     "toolDescriptionChars": 55049,
-    "paramDescriptionChars": 90033,
+    "paramDescriptionChars": 90026,
     "perTool": {
       "auth": {
-        "bytes": 4333,
+        "bytes": 4326,
         "toolDescriptionChars": 930,
-        "paramDescriptionChars": 2211
+        "paramDescriptionChars": 2204
       },
       "queryEnv": {
         "bytes": 10516,

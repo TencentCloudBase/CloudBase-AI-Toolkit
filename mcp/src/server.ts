@@ -382,9 +382,13 @@ export async function createCloudBaseMcpServer(options?: {
     if (typeof toolMeta?.title === "string") {
       toolMeta.title = resolveToolText(toolMeta.title, server.lang);
     }
+    const hasOwnEnvIdParam =
+      toolMeta?.inputSchema && typeof toolMeta.inputSchema === "object" &&
+      "envId" in toolMeta.inputSchema;
     if (toolMeta?.inputSchema && typeof toolMeta.inputSchema === "object") {
-      // Every tool accepts a per-call envId; it wins over the bound env for this call only.
-      if (!("envId" in toolMeta.inputSchema)) {
+      // Tools that already declare envId keep their own parameter semantics:
+      // do not add a second one and do not route their value through the slot.
+      if (!hasOwnEnvIdParam) {
         toolMeta.inputSchema = {
           ...toolMeta.inputSchema,
           envId: z.string().optional().describe("env.schema.toolEnvId"),
@@ -403,7 +407,8 @@ export async function createCloudBaseMcpServer(options?: {
       handler,
     });
     return originalRegisterTool(name, toolMeta, async (args: any) => {
-      return withRequestedEnvId(normalizeEnvIdValue(args?.envId), async () => {
+      const requestedEnvId = hasOwnEnvIdParam ? undefined : normalizeEnvIdValue(args?.envId);
+      return withRequestedEnvId(requestedEnvId, async () => {
       try {
         return await handler(args);
       } catch (error) {
