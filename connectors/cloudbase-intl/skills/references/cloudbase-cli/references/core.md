@@ -83,6 +83,7 @@ the failure looks like an auth problem rather than a site problem.
 | User has a Tencent Cloud account | Device code (`tcb login`) — default / recommended |
 | Same machine + local browser OK | Web flow (`tcb login --flow web`) |
 | No Tencent Cloud account; only an environment API Key | `--cloudbase-api-key` **with** `-e` / `--env-id` |
+| Only an API Key, and you do not want the AI to see it | `tcb login --flow web`, then choose **Use API Key** on the authorization page (same machine only) |
 | CI / automation with SecretId + SecretKey | `--apiKeyId` + `--apiKey` (+ optional `--token`) |
 
 > Do **not** confuse `--cloudbase-api-key` (CloudBase **environment** API Key) with `--apiKeyId` / `--apiKey` (Tencent Cloud **account** credentials).
