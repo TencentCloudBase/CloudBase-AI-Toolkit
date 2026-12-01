@@ -125,7 +125,7 @@ tcb login --cloudbase-api-key <cloudbaseApiKey> -e <cloudbaseEnvId>
 # tcb login --cloudbase-api-key <cloudbaseApiKey> --env-id <cloudbaseEnvId>
 ```
 
-> 💡 API Keys can be created in the [CloudBase console](https://tcb.cloud.tencent.com/dev) environment settings (when you have admin access).
+> 💡 API Keys can be created in the [CloudBase console](https://tcb.tencentcloud.com/dev) environment settings (when you have admin access).
 >
 > ⚠️ Environment API Keys grant env-scoped privileges. Never commit them to git or paste into screenshots.
 > ⚠️ **Never hardcode credentials.** Prefer env vars / secrets injection when scripting.
