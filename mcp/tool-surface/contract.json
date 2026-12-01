@@ -257,6 +257,9 @@
           "items": {
             "type": "string"
           }
+        },
+        "envId": {
+          "type": "string"
         }
       },
       "required": [
@@ -395,6 +398,9 @@
         },
         "indexName": {
           "type": "string"
+        },
+        "envId": {
+          "type": "string"
         }
       },
       "required": [
@@ -493,6 +499,9 @@
               }
             }
           }
+        },
+        "envId": {
+          "type": "string"
         }
       },
       "required": [
@@ -575,6 +584,9 @@
         },
         "offset": {
           "type": "number"
+        },
+        "envId": {
+          "type": "string"
         }
       },
       "required": [
@@ -647,6 +659,9 @@
         },
         "upsert": {
           "type": "boolean"
+        },
+        "envId": {
+          "type": "string"
         }
       },
       "required": [
@@ -684,6 +699,9 @@
           "items": {
             "type": "string"
           }
+        },
+        "envId": {
+          "type": "string"
         }
       },
       "required": [
@@ -725,6 +743,9 @@
             "MYSQL",
             "FLEXDB"
           ]
+        },
+        "envId": {
+          "type": "string"
         }
       },
       "required": [
@@ -767,6 +788,9 @@
           "type": "integer",
           "minimum": 1,
           "maximum": 200
+        },
+        "envId": {
+          "type": "string"
         }
       },
       "required": [
@@ -1010,6 +1034,9 @@
           "type": "integer",
           "minimum": 60,
           "maximum": 86400
+        },
+        "envId": {
+          "type": "string"
         }
       },
       "required": [
@@ -1124,6 +1151,9 @@
           "items": {
             "type": "string"
           }
+        },
+        "envId": {
+          "type": "string"
         }
       },
       "required": [
@@ -1204,6 +1234,9 @@
               "type": "string"
             }
           }
+        },
+        "envId": {
+          "type": "string"
         }
       },
       "required": [
@@ -1303,6 +1336,9 @@
           ]
         },
         "aliasName": {
+          "type": "string"
+        },
+        "envId": {
           "type": "string"
         }
       },
@@ -1851,6 +1887,9 @@
               }
             }
           }
+        },
+        "envId": {
+          "type": "string"
         }
       },
       "required": [
@@ -1897,6 +1936,9 @@
           "items": {
             "type": "string"
           }
+        },
+        "envId": {
+          "type": "string"
         }
       },
       "required": [
@@ -2139,6 +2181,9 @@
               ]
             }
           }
+        },
+        "envId": {
+          "type": "string"
         }
       },
       "required": [
@@ -2175,6 +2220,9 @@
           "type": "number",
           "minimum": 1,
           "maximum": 86400
+        },
+        "envId": {
+          "type": "string"
         }
       },
       "required": [
@@ -2217,6 +2265,9 @@
         "isDirectory": {
           "default": false,
           "type": "boolean"
+        },
+        "envId": {
+          "type": "string"
         }
       },
       "required": [
@@ -2274,6 +2325,9 @@
         },
         "overwrite": {
           "type": "boolean"
+        },
+        "envId": {
+          "type": "string"
         }
       },
       "required": [
@@ -2367,6 +2421,9 @@
           "type": "string"
         },
         "query": {
+          "type": "string"
+        },
+        "envId": {
           "type": "string"
         }
       },
@@ -2884,6 +2941,9 @@
         },
         "mode": {
           "type": "string"
+        },
+        "envId": {
+          "type": "string"
         }
       }
     }
@@ -3079,6 +3139,9 @@
           "type": "integer",
           "minimum": 1,
           "maximum": 9007199254740991
+        },
+        "envId": {
+          "type": "string"
         }
       },
       "required": [
@@ -3910,6 +3973,9 @@
           "items": {
             "type": "string"
           }
+        },
+        "envId": {
+          "type": "string"
         }
       },
       "required": [
@@ -3963,6 +4029,9 @@
           "type": "integer",
           "exclusiveMinimum": 0,
           "maximum": 9007199254740991
+        },
+        "envId": {
+          "type": "string"
         }
       },
       "required": [
@@ -4067,6 +4136,9 @@
         },
         "keyId": {
           "type": "string"
+        },
+        "envId": {
+          "type": "string"
         }
       },
       "required": [
@@ -4120,6 +4192,9 @@
         },
         "start": {
           "type": "number"
+        },
+        "envId": {
+          "type": "string"
         }
       },
       "required": [
@@ -4199,6 +4274,9 @@
           }
         },
         "versionName": {
+          "type": "string"
+        },
+        "envId": {
           "type": "string"
         }
       },
@@ -4281,6 +4359,9 @@
           "enum": [
             "policy"
           ]
+        },
+        "envId": {
+          "type": "string"
         }
       },
       "required": [
@@ -4415,6 +4496,9 @@
         },
         "confirm": {
           "type": "boolean"
+        },
+        "envId": {
+          "type": "string"
         }
       },
       "required": [
@@ -4469,6 +4553,9 @@
             "asc",
             "desc"
           ]
+        },
+        "envId": {
+          "type": "string"
         }
       },
       "required": [
@@ -4497,6 +4584,9 @@
         },
         "confirm": {
           "type": "boolean"
+        },
+        "envId": {
+          "type": "string"
         }
       },
       "required": [
@@ -4539,6 +4629,9 @@
             "type": "string"
           },
           "additionalProperties": {}
+        },
+        "envId": {
+          "type": "string"
         }
       },
       "required": [
@@ -4613,6 +4706,9 @@
             "type": "string"
           },
           "additionalProperties": {}
+        },
+        "envId": {
+          "type": "string"
         }
       },
       "required": [
@@ -4712,6 +4808,9 @@
         },
         "region": {
           "type": "string"
+        },
+        "envId": {
+          "type": "string"
         }
       },
       "required": [
@@ -4738,6 +4837,9 @@
             "case",
             "retrospective"
           ]
+        },
+        "envId": {
+          "type": "string"
         }
       },
       "required": [

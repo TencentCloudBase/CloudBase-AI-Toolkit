@@ -352,6 +352,21 @@ describe("auth config resolution", () => {
     );
   });
 
+  it("appendEnvIdParam should not overwrite an existing envId", async () => {
+    const { appendEnvIdParam } = await import("./auth.js");
+    const url = "https://tcb.cloud.tencent.com/dev?envId=env-existing#/cli-auth?user_code=WDJB-MJHT";
+    expect(appendEnvIdParam(url, "env-requested")).toBe(url);
+  });
+
+  it("appendEnvIdParam should skip invalid values and non-official hosts", async () => {
+    const { appendEnvIdParam } = await import("./auth.js");
+    const custom = "https://example.com/dev#/cli-auth?user_code=WDJB-MJHT";
+    expect(appendEnvIdParam(custom, "env-requested")).toBe(custom);
+    const official = "https://tcb.cloud.tencent.com/dev#/cli-auth";
+    expect(appendEnvIdParam(official, "undefined")).toBe(official);
+    expect(appendEnvIdParam(official, "  ")).toBe(official);
+  });
+
   it("buildDeviceLoginOptions should leave a custom verification_uri untouched", async () => {
     const { buildDeviceLoginOptions } = await import("./auth.js");
 
