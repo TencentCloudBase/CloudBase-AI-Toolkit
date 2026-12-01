@@ -86,6 +86,8 @@ Run this before concluding MCP is unavailable, and before reaching for any worka
 
 Credentials live in `~/.config/.cloudbase/auth.json` (mode 600); `authSource` records how they were obtained, and a connector reads the same file through `login_by_api_key`. Do not write a key into `mcp.json`: that copy drifts from the CLI and the two disagree about which environment is current.
 
+When the user holds only an API Key and does not want it pasted into the conversation, use `auth(action="start_auth", authMode="web")` on the same machine: the local authorization page accepts the key directly, so it never enters the model context. Device code stays the default; remote agents keep using device flow or environment variables.
+
 Fallback is not a workaround. If MCP tools are missing, configure them for the next session and use the `tcb` CLI now (`../cloudbase-cli/SKILL.md`). Do not use an application's data-plane SDK or API key to perform a control-plane operation (create tables, deploy, bind domains) — it fails with errors that point at the wrong cause, and the detour costs more than the fallback.
 
 ## Calling tools with mcporter

@@ -132,7 +132,7 @@ Prefer CloudBase MCP for management/deploy when tools are loaded in the current 
 
 - **Preferred install:** `npx plugins add TencentCloudBase/cloudbase-plugin -y --scope user`. Supported `--target` IDs: `claude-code`, `cursor`, `codex`, `grok`, `kimi`, `github-copilot`, `vscode`. See `references/mcp-setup.md`. When `plugins add` fails with `program not found`, use the no-git tarball path in that file.
 - Verify with `npx mcporter list | grep cloudbase` or the IDE MCP panel. If `npm`/`npx` are missing, see `references/tooling-fallback.md` (install Node LTS or use IDE marketplace MCP). If MCP is missing or not yet visible after config, **still proceed**: finish install/config, tell the user a restart unlocks MCP next time, and use `tcb` CLI now via `cloudbase-cli` domain skills — **do not** recommend `tcb deploy`.
-- Prefer device-code login via MCP `auth` when available; otherwise `tcb login`. Do not hard-code secrets.
+- Prefer device-code login via MCP `auth` when available; otherwise `tcb login`. Do not hard-code secrets. Exception: on the same machine, when the user holds only an API Key and does not want it pasted into the conversation, use `auth(action="start_auth", authMode="web")` (the local authorization page accepts the key) or `tcb login --flow web`.
 
 ## On-demand references
 
