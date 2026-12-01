@@ -166,7 +166,7 @@ CloudBase（腾讯云开发）开发阶段登录与环境绑定。不确定该�
     {
       name: "authMode",
       type: "string",
-      description: `认证模式：device=设备码授权，web=浏览器回调授权 可填写的值: "device", "web"`,
+      description: `认证模式：device=设备码授权（默认，浏览器可在另一台机器完成）；web=本机浏览器回调授权，授权页可直接填 API Key，要求 agent 与浏览器在同一台机器 可填写的值: "device", "web"`,
     },
     {
       name: "oauthEndpoint",
@@ -206,7 +206,7 @@ CloudBase（腾讯云开发）开发阶段登录与环境绑定。不确定该�
     {
       name: "apiKey",
       type: "string",
-      description: `CloudBase API Key，action=login_by_api_key 时必填`,
+      description: `CloudBase API Key，action=login_by_api_key 时必填。不要把生产密钥粘进对话：同机时改用 auth(start_auth, authMode=web) 在本机授权页填写，或执行 tcb login --flow web`,
     },
     {
       name: "apiKeyEnvId",

@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   ENV_METRIC_NAME_VALUES,
@@ -1376,6 +1377,10 @@ describe("env tools - auth", () => {
 
     expect(payload).toHaveProperty("ok", false);
     expect(payload).toHaveProperty("code", "API_KEY_AUTH_FAILED");
+    // 失败诊断不得把 API Key 的明文片段送回模型上下文
+    expect(result.content[0].text).not.toContain("invalid-api-key");
+    expect(result.content[0].text).not.toContain("invalid-api");
+    expect(payload.message).toContain("env-test");
     // 三个 next_step 出口都要给出实现真正读取的字段名，只锁一处会漏掉回归
     expect(payload.next_step.suggested_args).toHaveProperty("apiKeyEnvId");
 
@@ -1403,6 +1408,41 @@ describe("env tools - auth", () => {
     // env vars should be cleaned up on exception
     expect(process.env.CLOUDBASE_API_KEY).toBeUndefined();
     expect(process.env.CLOUDBASE_ENV_ID).toBeUndefined();
+  });
+
+  it("auth(action=login_by_api_key) failure diagnostics never echo the key", async () => {
+    mockPeekLoginState.mockResolvedValue(null);
+    const secret = "cb_secret_0123456789abcdef";
+
+    const result = await tools.auth.handler({
+      action: "login_by_api_key",
+      apiKey: secret,
+      apiKeyEnvId: "env-test",
+    });
+    const text = result.content[0].text;
+
+    expect(text).not.toContain(secret);
+    expect(text).not.toContain(secret.slice(0, 12));
+    expect(text).toContain("env-test");
+    expect(text).toContain(createHash("sha256").update(secret).digest("hex").slice(0, 12));
+  });
+
+  it("auth(action=start_auth) failure diagnostics never echo an env API key", async () => {
+    const secret = "cb_secret_fedcba9876543210";
+    process.env.CLOUDBASE_API_KEY = secret;
+    process.env.CLOUDBASE_ENV_ID = "env-test";
+    mockPeekLoginState.mockResolvedValue(null);
+    mockIsEnvCredentialRemovableByLogout.mockReturnValue(false);
+
+    const result = await tools.auth.handler({ action: "start_auth" });
+    const text = result.content[0].text;
+
+    expect(text).not.toContain(secret);
+    expect(text).not.toContain(secret.slice(0, 12));
+    expect(text).toContain(createHash("sha256").update(secret).digest("hex").slice(0, 12));
+
+    delete process.env.CLOUDBASE_API_KEY;
+    delete process.env.CLOUDBASE_ENV_ID;
   });
 
   it("auth(action=status) should detect api_key mode from CLOUDBASE_APIKEY fallback", async () => {
