@@ -36,11 +36,10 @@ If a referenced sibling skill file is missing from this environment, ask the use
    `tcb docs search "<keyword>"` — never conclude a command does not exist from a help error.
    `tcb --help` itself is a **hand-maintained static list**, so absence from it says nothing about
    lifecycle: `init --without-template`, `new`, `open`, `rollback`, `self-update`, `monitor`, `integration`,
-   `service`, `cloudfunction`, `cloudrunfunction` and `run:deprecated` are all registered yet unlisted.
+   `service` and `run:deprecated` are all registered yet unlisted.
    **Absence from help ≠ deprecated**, and **"no marker" ≠ endorsed** — the statuses differ:
    `tcb monitor` / `tcb integration` are **officially supported** (recommend normally), while
-   `tcb service` and `tcb cloudfunction` / `tcb cloudrunfunction` are **not recommended**
-   (product decision, no code marker). Full status table: `references/core.md`.
+   `tcb service` is **not recommended** (product decision, no code marker). Full status table: `references/core.md`.
 
 2. **Confirm the site (国内站 / 国际站) as well as the envId.**
    A credential from one site does not work on the other, and the failure looks like an auth error.
