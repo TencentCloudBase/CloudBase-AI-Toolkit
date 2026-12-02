@@ -188,20 +188,58 @@ jobs:
           tar -xzf mcp-publisher.tar.gz mcp-publisher
           chmod +x mcp-publisher
 
+      # The MCP Registry validates that the npm package/version exists before
+      # accepting server.json. Right after `npm publish` the new version may not
+      # be visible on the registry yet (v2.33.2 incident, again on v2.37.1 /
+      # v2.37.2 where it appeared ~8 min later). Wait for propagation FIRST
+      # using a token-free read-only poll, and only THEN authenticate.
+      #
+      # GitHub's OIDC JWT is short-lived (~5 min). The old single retry loop
+      # logged in once up front and kept publishing for up to 15 min, so the
+      # token expired mid-retry (v2.38.0: every attempt from #6 onward failed
+      # with 401 "token is expired"). Decoupling "wait" from "use" keeps the
+      # token fresh for the single publish that follows.
+      - name: Wait for npm package to be visible
+        env:
+          PACKAGE_VERSION: ${{ needs.publish.outputs.version }}
+        run: |
+          set -euo pipefail
+          test -n "$PACKAGE_VERSION"
+          PKG_NAME=$(node -p "require('./mcp/package.json').name")
+          # Percent-encode the scoped name for the registry URL (@scope%2fname).
+          PKG_ENC=$(node -e 'process.stdout.write(encodeURIComponent(process.argv[1]))' "$PKG_NAME")
+          echo "Waiting for ${PKG_NAME}@${PACKAGE_VERSION} on the npm registry..."
+          for i in $(seq 1 20); do
+            if curl -fsSL "https://registry.npmjs.org/${PKG_ENC}" \
+              | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{const v=process.argv[1];try{const j=JSON.parse(s);process.exit(j.versions?.[v]?0:1)}catch(e){process.exit(1)}})' "$PACKAGE_VERSION"; then
+              echo "Version ${PACKAGE_VERSION} is visible (attempt ${i})."
+              exit 0
+            fi
+            echo "attempt ${i}: not visible yet; waiting 30s"
+            sleep 30
+          done
+          echo "::error::${PKG_NAME}@${PACKAGE_VERSION} did not appear on the npm registry within 10 minutes"
+          exit 1
+
       - name: Authenticate to MCP Registry
         run: ./mcp-publisher login github-oidc
 
       - name: Publish server.json
-        # The MCP Registry validates the npm package exists; right after a fresh
-        # publish it may not be propagated yet (v2.33.2 incident, again on
-        # v2.37.1 / v2.37.2 where the new version appeared ~8 min later).
-        # Retry window ≈ 15 min.
+        env:
+          PACKAGE_VERSION: ${{ needs.publish.outputs.version }}
         run: |
-          for i in $(seq 1 15); do
+          # Authenticate immediately before the single publish so the OIDC JWT
+          # A short bounded retry only covers transient network/5xx flakes; on
+          # any failure we re-login before retrying so an expired JWT (401) is
+          # never reused, instead of hammering the registry with a dead token.
+          for i in $(seq 1 3); do
             if ./mcp-publisher publish mcp/server.json; then
+              echo "Published server.json for ${PACKAGE_VERSION}"
               exit 0
             fi
-            echo "publish attempt $i failed (npm registry propagation may be pending); retrying in 60s"
-            sleep 60
+            echo "publish attempt ${i} failed; re-authenticating before retry"
+            ./mcp-publisher login github-oidc
+            sleep 10
           done
+          echo "::error::Failed to publish server.json for ${PACKAGE_VERSION}"
           exit 1
