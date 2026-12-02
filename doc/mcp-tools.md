@@ -166,7 +166,7 @@ CloudBase（腾讯云开发）开发阶段登录与环境绑定。不确定该�
     {
       name: "authMode",
       type: "string",
-      description: `认证模式：device=设备码授权（默认，浏览器可在另一台机器完成）；web=本机浏览器回调授权，授权页可直接填 API Key，要求 agent 与浏览器在同一台机器 可填写的值: "device", "web"`,
+      description: `认证模式：device=设备码授权（默认，浏览器可在另一台机器完成）；web=本机浏览器回调授权，授权页可直接填 API Key，要求 agent 与浏览器在同一台机器。若当前已有账号级登录，start_auth 会直接返回 AUTH_READY 而不拉起浏览器；要用 API Key 登录，先 auth(logout, confirm="yes") 再 start_auth(authMode="web")。API Key 登录优先顺序：本机 web 授权页填 key（同机）> MCP 配置环境变量（无人值守）> login_by_api_key（key 会进对话，仅兜底） 可填写的值: "device", "web"`,
     },
     {
       name: "oauthEndpoint",
@@ -206,7 +206,7 @@ CloudBase（腾讯云开发）开发阶段登录与环境绑定。不确定该�
     {
       name: "apiKey",
       type: "string",
-      description: `CloudBase API Key，action=login_by_api_key 时必填。不要把生产密钥粘进对话：同机时改用 auth(start_auth, authMode=web) 在本机授权页填写，或执行 tcb login --flow web`,
+      description: `CloudBase API Key，login_by_api_key 登录时必填。生产密钥不要粘进对话：同机优先在本机 web 授权页填写（完整步骤见 authMode），无人值守走 MCP 环境变量。已有账号级登录时先 logout，否则授权页不会拉起。环境级 key 登录后只能看到绑定环境，管理面云 API 不可用`,
     },
     {
       name: "apiKeyEnvId",
