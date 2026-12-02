@@ -319,7 +319,7 @@ describe("manageCloudRun initEnv action", () => {
     mockGetEnvId.mockResolvedValue("env-configured");
   });
 
-  it("returns already-opened (idempotent) when env Status=normal, without calling CreateCloudRunEnv", async () => {
+  it("returns already-opened (idempotent) when env Status=normal, without calling InitializeCloudRunResource", async () => {
     const calls: unknown[] = [];
     mockGetCloudBaseManager.mockReturnValue({
       commonService: vi.fn().mockReturnValue({
@@ -349,7 +349,7 @@ describe("manageCloudRun initEnv action", () => {
     expect(calls.map((c: any) => c.Action)).toEqual(["DescribeEnvBaseInfo"]);
   });
 
-  it("returns already-creating (idempotent) when env Status=creating, without calling CreateCloudRunEnv", async () => {
+  it("returns already-creating (idempotent) when env Status=creating, without calling InitializeCloudRunResource", async () => {
     const calls: unknown[] = [];
     mockGetCloudBaseManager.mockReturnValue({
       commonService: vi.fn().mockReturnValue({
@@ -384,7 +384,7 @@ describe("manageCloudRun initEnv action", () => {
           if (req.Action === "DescribeEnvBaseInfo") {
             return { EnvBaseInfo: {}, IsExist: false };
           }
-          if (req.Action === "CreateCloudRunEnv") {
+          if (req.Action === "InitializeCloudRunResource") {
             return { EnvId: "env-test", TranId: "tran-123" };
           }
           return {};
@@ -402,20 +402,23 @@ describe("manageCloudRun initEnv action", () => {
     expect(parsed.success).toBe(true);
     expect(parsed.data.status).toBe("creating");
     expect(parsed.data.created).toBe(true);
+    // packageType is a backward-compatible placeholder: echoed but explicitly flagged.
     expect(parsed.data.packageType).toBe("Professional");
+    expect(parsed.data.packageTypeIgnored).toBe(true);
+    expect(parsed.message).toMatch(/packageType|兼容占位|not sent/i);
     expect(parsed.data.tranId).toBe("tran-123");
     expect(calls.map((c: any) => c.Action)).toEqual([
       "DescribeEnvBaseInfo",
-      "CreateCloudRunEnv",
+      "InitializeCloudRunResource",
     ]);
+    // Only official input-table fields are sent; PackageType/Region/Source/Channel absent.
     expect((calls[1] as any).Param).toEqual({
       EnvId: "env-test",
-      PackageType: "Professional",
       EnvType: "baas",
     });
   });
 
-  it("defaults packageType to Trial when not provided", async () => {
+  it("does not send packageType placeholder into the provisioning Param", async () => {
     const calls: unknown[] = [];
     mockGetCloudBaseManager.mockReturnValue({
       commonService: vi.fn().mockReturnValue({
@@ -431,11 +434,16 @@ describe("manageCloudRun initEnv action", () => {
     });
     const tools = await createCloudRunTools();
     await tools.manageCloudRun.handler({ action: "initEnv", envId: "env-test" });
-    expect((calls[1] as any).Param.PackageType).toBe("Trial");
-    expect((calls[1] as any).Param.EnvType).toBe("baas");
+    const param = (calls[1] as any).Param;
+    expect(param.EnvId).toBe("env-test");
+    expect(param.EnvType).toBe("baas");
+    expect(param.PackageType).toBeUndefined();
+    expect(param.Region).toBeUndefined();
+    expect(param.Source).toBeUndefined();
+    expect(param.Channel).toBeUndefined();
   });
 
-  it("passes optional vpcId/subnetIds through to CreateCloudRunEnv", async () => {
+  it("passes optional vpcId/subnetIds through to InitializeCloudRunResource", async () => {
     const calls: unknown[] = [];
     mockGetCloudBaseManager.mockReturnValue({
       commonService: vi.fn().mockReturnValue({
@@ -458,7 +466,6 @@ describe("manageCloudRun initEnv action", () => {
     });
     expect((calls[1] as any).Param).toEqual({
       EnvId: "env-test",
-      PackageType: "Trial",
       EnvType: "baas",
       VpcId: "vpc-26vsxozo",
       SubNetIds: ["subnet-hyiwt4ut"],
@@ -497,7 +504,7 @@ describe("manageCloudRun initEnv action", () => {
           if (req.Action === "DescribeEnvBaseInfo") {
             return { EnvBaseInfo: {}, IsExist: false };
           }
-          throw new Error("UnauthorizedOperation: [CAM] not authorized to perform: tcbr:CreateCloudRunEnv");
+          throw new Error("UnauthorizedOperation: [CAM] not authorized to perform: tcbr:InitializeCloudRunResource");
         },
       }),
       cloudrun: {},
@@ -506,6 +513,28 @@ describe("manageCloudRun initEnv action", () => {
     await expect(
       tools.manageCloudRun.handler({ action: "initEnv", envId: "env-test" }),
     ).rejects.toThrow(/device code|SecretId\/SecretKey|start_auth/);
+    // initEnv-specific resource-level CAM guidance is present too.
+    await expect(
+      tools.manageCloudRun.handler({ action: "initEnv", envId: "env-test" }),
+    ).rejects.toThrow(/InitializeCloudRunResource|资源级|resource-level/i);
+  });
+
+  it("hints at the official input table on parameter errors during initEnv", async () => {
+    mockGetCloudBaseManager.mockReturnValue({
+      commonService: vi.fn().mockReturnValue({
+        call: async (req: any) => {
+          if (req.Action === "DescribeEnvBaseInfo") {
+            return { EnvBaseInfo: {}, IsExist: false };
+          }
+          throw new Error("InvalidParameter: `EnvType` is not recognized");
+        },
+      }),
+      cloudrun: {},
+    });
+    const tools = await createCloudRunTools();
+    await expect(
+      tools.manageCloudRun.handler({ action: "initEnv", envId: "env-test" }),
+    ).rejects.toThrow(/EnvType|EnvId|官方入参表|official input table/i);
   });
 });
 
@@ -673,15 +702,39 @@ describe("queryCloudRun envStatus action", () => {
 });
 
 describe("cloudrun VPC helpers", () => {
-  it("buildCreateCloudRunEnvParam always sets EnvType=baas", async () => {
-    const { buildCreateCloudRunEnvParam } = await import("./cloudrun.js");
+  it("buildInitializeCloudRunResourceParam emits only official input-table fields", async () => {
+    const { buildInitializeCloudRunResourceParam } = await import("./cloudrun.js");
+    // Minimal param: EnvId + EnvType only; no PackageType/Region/Source/Channel.
     expect(
-      buildCreateCloudRunEnvParam({ envId: "env-x", packageType: "Trial" }),
+      buildInitializeCloudRunResourceParam({ envId: "env-x" }),
     ).toEqual({
       EnvId: "env-x",
-      PackageType: "Trial",
       EnvType: "baas",
     });
+    // Explicit EnvType is honoured (provisional default remains "baas" otherwise).
+    expect(
+      buildInitializeCloudRunResourceParam({ envId: "env-x", envType: "run" }).EnvType,
+    ).toBe("run");
+  });
+
+  it("buildInitializeCloudRunResourceParam passes through VPC and filters blank subnets", async () => {
+    const { buildInitializeCloudRunResourceParam } = await import("./cloudrun.js");
+    expect(
+      buildInitializeCloudRunResourceParam({
+        envId: "env-x",
+        vpcId: "  vpc-a  ",
+        subnetIds: [" subnet-a ", "", "  ", "subnet-b"],
+      }),
+    ).toEqual({
+      EnvId: "env-x",
+      EnvType: "baas",
+      VpcId: "vpc-a",
+      SubNetIds: ["subnet-a", "subnet-b"],
+    });
+    // Empty/blank vpcId and subnetIds produce no VPC keys at all.
+    expect(
+      buildInitializeCloudRunResourceParam({ envId: "env-x", vpcId: "  ", subnetIds: ["", "  "] }),
+    ).toEqual({ EnvId: "env-x", EnvType: "baas" });
   });
 
   it("resolveCloudRunDeployVpcInfo prefers VpcConf then env base info", async () => {

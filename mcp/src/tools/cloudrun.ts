@@ -34,7 +34,8 @@ export type CloudRunServiceType = typeof CLOUDRUN_SERVICE_TYPES[number];
 export const CLOUDRUN_ACCESS_TYPES = ['OA', 'PUBLIC', 'MINIAPP', 'VPC'] as const;
 export type CloudRunAccessType = typeof CLOUDRUN_ACCESS_TYPES[number];
 
-// CloudRun env package types (CreateCloudRunEnv.PackageType)
+// Legacy CreateCloudRunEnv package types. Kept only for the `packageType` input's
+// backward-compatible placeholder; InitializeCloudRunResource has no PackageType param.
 export const CLOUDRUN_PACKAGE_TYPES = ['Trial', 'Standard', 'Professional', 'Enterprise'] as const;
 export type CloudRunPackageType = typeof CLOUDRUN_PACKAGE_TYPES[number];
 
@@ -493,6 +494,16 @@ export function buildManageCloudRunErrorMessage(action: ManageCloudRunInput["act
 
   if (isCamAuthError(baseMessage)) {
     suggestions.push(buildCamAuthGuidance());
+    // InitializeCloudRunResource is a resource-level CAM action (env/${EnvId}),
+    // unlike the old operation-level CreateCloudRunEnv. Add actionable guidance
+    // without leaking any concrete account/uin/envId values.
+    if (action === 'initEnv') {
+      suggestions.push(t("cloudrun.error.initEnvResourceAuth"));
+    }
+  }
+
+  if (action === 'initEnv' && /InvalidParameter|MissingParameter|not recognized/i.test(baseMessage)) {
+    suggestions.push(t("cloudrun.error.initEnvParamHint"));
   }
 
   if (/已有部署发布任务运行中|部署发布任务运行中/i.test(baseMessage)) {
@@ -1050,7 +1061,13 @@ export function isCloudRunEnvNotOpenedError(error: unknown): boolean {
   );
 }
 
-/** CloudRun EnvType for CreateCloudRunEnv (baas DescribeEnvBaseInfo enum). */
+/**
+ * EnvType for InitializeCloudRunResource (official enum: tcbr|run|weda|baas).
+ * "baas" is the value the previous CreateCloudRunEnv path used, and the official
+ * InitializeCloudRunResource example also uses "baas". NOTE: the platform-side
+ * per-scenario value is still unconfirmed (design Q2) — treat this as a
+ * provisional default, not a verified platform contract.
+ */
 export const CLOUDRUN_ENV_TYPE = "baas" as const;
 
 export type CloudRunVpcInfo = {
@@ -1110,19 +1127,27 @@ export function resolveCloudRunDeployVpcInfo(options: {
 }
 
 /**
- * Build CreateCloudRunEnv Param, always including EnvType=baas.
- * Optional vpcId/subnetIds are used when the platform requires an explicit VPC.
+ * Build InitializeCloudRunResource Param (tcbr / 2022-02-17).
+ *
+ * Only fields listed in the official input table are emitted:
+ *   EnvId (required), EnvType (required), VpcId (optional), SubNetIds.N (optional),
+ *   Source / Channel (optional). Region is NOT sent (the official page says the
+ *   interface does not need it); PackageType is NOT sent (this interface has no
+ *   such parameter — see the backward-compatible `packageType` input placeholder).
+ *
+ * EnvType/Sources/SubNetIds key shape for the baas scenario are still unconfirmed
+ * on the platform side (design Q2); until then EnvType uses the provisional
+ * "baas" default and Source/Channel are omitted. Never put guessed values here.
  */
-export function buildCreateCloudRunEnvParam(options: {
+export function buildInitializeCloudRunResourceParam(options: {
   envId: string;
-  packageType: string;
+  envType?: string;
   vpcId?: string;
   subnetIds?: string[];
 }): Record<string, unknown> {
   const param: Record<string, unknown> = {
     EnvId: options.envId,
-    PackageType: options.packageType,
-    EnvType: CLOUDRUN_ENV_TYPE,
+    EnvType: options.envType ?? CLOUDRUN_ENV_TYPE,
   };
   const vpcId = options.vpcId?.trim();
   const subnetIds = (options.subnetIds ?? [])
@@ -2089,17 +2114,18 @@ export function registerCloudRunTools(server: ExtendedMcpServer) {
               };
             }
 
-            // 未开通 → 发起异步开通（CreateCloudRunEnv 异步，不阻塞等待）。
-            // Always pass EnvType=baas; optional vpcId/subnetIds when an explicit VPC is required.
+            // 未开通 → 发起异步开通（InitializeCloudRunResource 异步，不阻塞等待）。
+            // packageType is a backward-compatible input placeholder only: the
+            // interface has no PackageType parameter, so it is never sent.
+            // EnvType defaults to the provisional "baas" value (design Q2 unconfirmed).
             let createResult: any;
             try {
               createResult = await manager
                 .commonService("tcbr", "2022-02-17")
                 .call({
-                  Action: "CreateCloudRunEnv",
-                  Param: buildCreateCloudRunEnvParam({
+                  Action: "InitializeCloudRunResource",
+                  Param: buildInitializeCloudRunResourceParam({
                     envId,
-                    packageType,
                     vpcId: input.vpcId,
                     subnetIds: input.subnetIds,
                   }),
@@ -2122,10 +2148,16 @@ export function registerCloudRunTools(server: ExtendedMcpServer) {
                       envId,
                       status: "creating",
                       packageType,
+                      // Backward-compatible placeholder: never sent to InitializeCloudRunResource.
+                      packageTypeIgnored: true,
                       created: true,
                       ...(tranId ? { tranId } : {})
                     },
-                    message: t("cloudrun.initEnv.started", { envId })
+                    message:
+                      t("cloudrun.initEnv.started", { envId }) +
+                      (input.packageType !== undefined
+                        ? " " + t("cloudrun.initEnv.packageTypeIgnored")
+                        : "")
                   }, null, 2)
                 }
               ]

@@ -1372,7 +1372,7 @@ General cloud API calling tool, mainly used for CloudBase / Tencent Cloud manage
 **Cloud Functions**: `DescribeFunctions`, `CreateFunction`, `UpdateFunctionCode`, `DeleteFunction`
 **Database**: `CreateMySQLInstance`, `DescribeMySQLInstances`, `DestroyMySQLInstance`
 
-⚠️ CloudBase Run uses the `tcbr` service for `CreateCloudRunEnv`, `CreateCloudRunServer`, `DescribeEnvBaseInfo`, and `DescribeCloudRunEnvs` with version `2022-02-17`. Legacy small-tenant actions under `tcb`, such as CreateCloudBaseRunResource, are disabled; use manageCloudRun for deployment. Use DescribeEnvBaseInfo with required EnvId to query one environment's base information or enablement state; use DescribeCloudRunEnvs, optionally filtered by EnvId, for environment lists and resource information.
+⚠️ CloudBase Run uses the `tcbr` service for `InitializeCloudRunResource`, `CreateCloudRunServer`, `DescribeEnvBaseInfo`, and `DescribeCloudRunEnvs` with version `2022-02-17`. Legacy small-tenant actions under `tcb`, such as CreateCloudBaseRunResource, are disabled; use manageCloudRun for deployment. Use DescribeEnvBaseInfo with required EnvId to query one environment's base information or enablement state; use DescribeCloudRunEnvs, optionally filtered by EnvId, for environment lists and resource information.
 
 ⚠️ Pass Region through the tool's top-level `region` parameter, which maps to X-TC-Region / the regional endpoint. Do not place Region in params; a Region value there is stripped and treated as the top-level region.
 
