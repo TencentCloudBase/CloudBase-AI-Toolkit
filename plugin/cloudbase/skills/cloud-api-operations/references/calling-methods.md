@@ -45,7 +45,7 @@
 | 云函数 | `DescribeFunctions` / `CreateFunction` |
 | 数据库 | `CreateMySQLInstance` |
 
-`tcbr`（云托管）：`CreateCloudRunEnv`（初始化）、`DescribeEnvBaseInfo`（查单个环境，`EnvId` 必填）、`DescribeCloudRunEnvs`（查环境列表 / 资源，`EnvId` 可选过滤）、`CreateCloudRunServer` / `DescribeCloudRunServers`。
+`tcbr`（云托管）：`InitializeCloudRunResource`（初始化 / 开通环境）、`DescribeEnvBaseInfo`（查单个环境，`EnvId` 必填）、`DescribeCloudRunEnvs`（查环境列表 / 资源，`EnvId` 可选过滤）、`CreateCloudRunServer` / `DescribeCloudRunServers`。
 
 参数示例：
 
