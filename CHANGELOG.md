@@ -4,6 +4,15 @@ All notable changes to this project will be documented in this file. Follow the 
 
 ## Unreleased
 
+### Documentation
+
+* **mcp**: the English tool reference now describes `serverConfig.InternalAccess` as the `open` / `close` enum that the schema and the generated contract baseline already use. This is a documentation correction; no runtime schema change in this change set.
+
+### Receipt changes
+
+* **mcp**: `next_step` on credential-failure receipts is now a `ToolNextStep` object (`{ tool, action, ... }`) instead of the strings `"use_env_scoped_action"` / `"retry"`. Clients reading the field as a string should switch to `next_step.action` and `next_step.tool`.
+* **mcp**: `callCloudApi` failures can now report `error_category: "credential_expired"`. Both the thrown-error path and `callCloudApi` now use the same `credential_*` category values. `credential_env_id` is now `null` unless the credential is env-scoped, even when `CLOUDBASE_ENV_ID` is set manually.
+
 ### Features
 
 * **auth**: the `auth` tool now says when to use local web authorization instead of pasting an API Key into the conversation. Device code stays the default and still works when the browser is on another machine; `auth(start_auth, authMode=web)` and `tcb login --flow web` open a local authorization page that accepts the key directly (same machine only). Failed API Key exchanges no longer echo any part of the key: diagnostics state that a key is set without showing its value, alongside the environment ID and the site. `auth(start_auth, authMode=web)` returns `AUTH_PENDING` once the local browser has been launched: the browser callback finishes in the background, and `auth(action="status")` reports READY once credentials are written. A pending web authorization expires after 10 minutes, and a second `start_auth` reuses the existing wait.
