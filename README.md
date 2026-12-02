@@ -24,19 +24,19 @@ The CloudBase integration layer for AI coding tools: Plugin installs the stack, 
 
 ## Recent updates
 
+**v2.38.x** (2026-12)
+
+- Cloud Functions V2: support for the new `function_v2` backend — Node.js 24 runtime, CPU/memory instance tiers and gateway invocation; the tool reports each function's availability status
+- Auth & environments: local web authorization for API Keys (no key pasted into the chat), API Keys bound to their environment, and a per-call `envId` on every tool
+- Credentials & errors: one unified error-code registry, consistent credential-failure classification and structured next-step receipts; env-scoped rejections are no longer mistaken for expired tokens
+- CloudRun & deployment: environment provisioning moves to `InitializeCloudRunResource`; static deploy paths default to the service-name directory
+
 **v2.37.x** (2026-11)
 
 - Diagnostics: opaque backend errors become next-step guidance; function CLS failures carry RequestId and two parallel self-check paths; code updates say when Status is still running
 - Safety / CloudRun: bulk deletes fail closed when the client cannot confirm; CloudRun target paths must stay inside the project and cannot point at host credential directories
 - PostgreSQL: migrationVersion must be a real calendar timestamp; migrationDetail only needs a version; several false-positive path and SQL guards are relaxed
 - Ecosystem: Codex plugin variant in Agent Plugins format; Qianwen skill-market packages; China-site WorkBuddy connector package
-
-**v2.36.x** (2026-10)
-
-- MCP Apps: three panels — environment, environment usage and deployment result — are on by default; set `CLOUDBASE_MCP_UI=off` to hide them
-- Safety: deletes, destructive SQL and the matching `callCloudApi` delete actions pause for a confirmation that names the target; a credential-shaped argument gets one delta check (length plus a sha256 fingerprint, never the value itself)
-- Environment: the usage panel gains a metrics view (QPS, invocations, errors, timeouts, MySQL and CloudRun load) with human names, and MySQL provisioning is retired from the tool surface
-- Onboarding: every `initialize` response carries `instructions` with the first read-only call to make; the remote setup docs now lead with OAuth
 
 [Releases][changelog] · [Star][github-stars-link] · Watch → Releases
 
