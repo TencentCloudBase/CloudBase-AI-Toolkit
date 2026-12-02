@@ -120,7 +120,7 @@ const SERVICE_NAMING_HINT =
 /**
  * Legacy tcb small-tenant CloudRun (CloudBase Run) API family — blocked.
  *
- * CloudRun must use tcbr (CreateCloudRunEnv / CreateCloudRunServer). tcb
+ * CloudRun must use tcbr (InitializeCloudRunResource / CreateCloudRunServer). tcb
  * CreateCloudBaseRunResource is the 2018 small-tenant open API and is no longer
  * publicly listed; calling it on an env without a large-tenant record creates
  * wrong small-tenant services/versions (user incident 2026-08-13; ATO research

@@ -35,6 +35,10 @@ export const cloudrun = defineModule(
       "注意：`force=true` 仅跳过本工具的确认提示，不会取消或覆盖平台上的发布任务。请先用 queryCloudRun(action=\"getManageTask\", serverName=\"{serverName}\") 确认任务真实状态：若任务已结束却仍报此错，或任务长时间停在非终态，请携带该输出联系 CloudBase 平台排查该环境的发布任务。",
     "error.vpcRequired":
       "CreateCloudRunServer 需要有效 VPC：请传 serverConfig.VpcConf（VpcId+SubnetId），或在 initEnv 时传入 vpcId/subnetIds（环境开通后 deploy 会自动从 EnvBaseInfo 回填）。若平台拒绝系统创建网络，必须指定上海地域 VPC。",
+    "error.initEnvResourceAuth":
+      "云托管开通（InitializeCloudRunResource）是资源级 CAM 授权（作用范围到具体环境）。请确认当前账号/角色是否被授予该 Action，或改用控制台 环境 → 云托管 → 开通。",
+    "error.initEnvParamHint":
+      "请按官方入参表检查 initEnv 的参数：EnvType / EnvId 必填，VpcId / SubNetIds 可选；该接口不需要 Region，也没有 PackageType 参数。",
     "error.genericRetry": "请检查服务状态、部署参数和目标目录后重试。",
     "error.targetPathRequired": "{action} 操作需要提供 targetPath",
     "error.agentConfigRequired": "createAgent 操作需要提供 agentConfig",
@@ -112,6 +116,8 @@ export const cloudrun = defineModule(
       "环境 {envId} 云托管正在开通中（Status=creating），无需重复开通。请稍后用 queryCloudRun(action=\"envStatus\", envId=\"{envId}\") 查询，Status=normal 后即可 deploy。",
     "initEnv.started":
       "已发起云托管开通（异步，Status=creating）。请稍后用 queryCloudRun(action=\"envStatus\", envId=\"{envId}\") 查询状态，Status=normal 后即可 manageCloudRun(action=\"deploy\")。",
+    "initEnv.packageTypeIgnored":
+      "注意：packageType 为兼容占位入参，当前开通接口 InitializeCloudRunResource 没有该参数，本次未透传、也不影响开通。",
 
     "traffic.set.message":
       "已调整服务 '{serverName}' 的流量：稳定版 {stable}% / 灰度版 {canary}%",
@@ -244,11 +250,11 @@ export const cloudrun = defineModule(
     "schema.manage.envId":
       "环境 ID（action=initEnv 时使用；不传则使用当前配置的环境）。格式如 env-xxxxxx",
     "schema.manage.packageType":
-      "云托管环境套餐类型（action=initEnv 时使用）：Trial=试用，Standard=标准，Professional=专业，Enterprise=企业。默认 Trial",
+      "兼容占位入参（仅保留旧调用方兼容）：InitializeCloudRunResource 没有 PackageType 参数，本入参不透传、不影响开通；传入时 initEnv 会在结果中明确提示。取值：Trial=试用，Standard=标准，Professional=专业，Enterprise=企业。默认 Trial",
     "schema.manage.vpcId":
-      "VPC 网络 ID（action=initEnv 时可选）。当平台拒绝系统创建网络时必填，格式如 vpc-xxxxxxxx。与 subnetIds 一起透传给 CreateCloudRunEnv 的 VpcId/SubNetIds。多数场景可不传（由系统创建网络）",
+      "VPC 网络 ID（action=initEnv 时可选）。当平台拒绝系统创建网络时必填，格式如 vpc-xxxxxxxx。与 subnetIds 一起透传给 InitializeCloudRunResource 的 VpcId/SubNetIds。多数场景可不传（由系统创建网络）",
     "schema.manage.subnetIds":
-      "子网 ID 列表（action=initEnv 时可选）。当需指定自有 VPC 时必填，如 [\"subnet-xxxxxxxx\"]。与 vpcId 一起透传给 CreateCloudRunEnv 的 SubNetIds",
+      "子网 ID 列表（action=initEnv 时可选）。当需指定自有 VPC 时必填，如 [\"subnet-xxxxxxxx\"]。与 vpcId 一起透传给 InitializeCloudRunResource 的 SubNetIds",
     "schema.manage.targetPath":
       "本地代码路径，必须是绝对路径。deploy 时为要部署的代码目录，download 时为下载目标目录，init 时为云托管服务的上级目录。建议约定：项目根目录下的 cloudrun/ 目录。必须指向具体的项目目录：文件系统根、家目录本身、/Users 本身、系统目录（含 /bin、/etc），以及 .ssh / Library / .config/.cloudbase 这类凭据或主机数据目录都会被拒绝。updateConfig 与使用 imageUrl 部署已有镜像时可省略。本地有源码目录不等于必须走源码构建；用户指定镜像时优先传 imageUrl。",
     "schema.manage.imageUrl":
@@ -404,6 +410,10 @@ export const cloudrun = defineModule(
       "Note: `force=true` only skips this tool's confirmation prompt; it does not cancel or override the platform-side deploy task. First confirm the real task state with queryCloudRun(action=\"getManageTask\", serverName=\"{serverName}\"): if the task has already finished but this error persists, or it stays in a non-terminal state for a long time, contact the CloudBase platform with that output to investigate this environment's deploy task.",
     "error.vpcRequired":
       "CreateCloudRunServer requires a valid VPC: pass serverConfig.VpcConf (VpcId+SubnetId), or pass vpcId/subnetIds during initEnv (after provisioning, deploy auto-fills from EnvBaseInfo). If the platform rejects system-created networks, you must specify a Shanghai-region VPC.",
+    "error.initEnvResourceAuth":
+      "CloudRun provisioning (InitializeCloudRunResource) uses resource-level CAM authorization (scoped to a specific environment). Confirm the current account/role is granted this Action, or use the console: Environment → CloudRun → Provision.",
+    "error.initEnvParamHint":
+      "Check initEnv parameters against the official input table: EnvType / EnvId are required, VpcId / SubNetIds are optional; this interface does not need Region and has no PackageType parameter.",
     "error.genericRetry":
       "Check the service status, deploy parameters, and target directory, then retry.",
     "error.targetPathRequired": "targetPath is required for {action} operation",
@@ -488,6 +498,8 @@ export const cloudrun = defineModule(
       "CloudRun for environment {envId} is being provisioned (Status=creating); no need to provision again. Later, query via queryCloudRun(action=\"envStatus\", envId=\"{envId}\"); deploy is available once Status=normal.",
     "initEnv.started":
       "CloudRun provisioning started (async, Status=creating). Later, query status via queryCloudRun(action=\"envStatus\", envId=\"{envId}\"); once Status=normal, call manageCloudRun(action=\"deploy\").",
+    "initEnv.packageTypeIgnored":
+      "Note: packageType is a backward-compatible placeholder input; InitializeCloudRunResource has no such parameter, so it was not sent and does not affect provisioning.",
 
     "traffic.set.message":
       "Set traffic for service '{serverName}': stable {stable}% / canary {canary}%",
@@ -623,11 +635,11 @@ export const cloudrun = defineModule(
     "schema.manage.envId":
       "Environment ID (used with action=initEnv; the currently configured env is used when omitted). Format: env-xxxxxx",
     "schema.manage.packageType":
-      "CloudRun env package type (used with action=initEnv): Trial, Standard, Professional, Enterprise. Default Trial",
+      "Backward-compatible placeholder input (kept only for old callers): InitializeCloudRunResource has no PackageType parameter, so this input is not sent and does not affect provisioning; when passed, initEnv clearly notes it in the result. Values: Trial, Standard, Professional, Enterprise. Default Trial",
     "schema.manage.vpcId":
-      "VPC network ID (optional with action=initEnv). Required when the platform refuses to create the network for you; format: vpc-xxxxxxxx. Passed through to VpcId/SubNetIds of CreateCloudRunEnv together with subnetIds. It can be omitted in most cases (the system creates the network)",
+      "VPC network ID (optional with action=initEnv). Required when the platform refuses to create the network for you; format: vpc-xxxxxxxx. Passed through to VpcId/SubNetIds of InitializeCloudRunResource together with subnetIds. It can be omitted in most cases (the system creates the network)",
     "schema.manage.subnetIds":
-      "Subnet ID list (optional with action=initEnv). Required when you need to specify your own VPC, e.g. [\"subnet-xxxxxxxx\"]. Passed through to SubNetIds of CreateCloudRunEnv together with vpcId",
+      "Subnet ID list (optional with action=initEnv). Required when you need to specify your own VPC, e.g. [\"subnet-xxxxxxxx\"]. Passed through to SubNetIds of InitializeCloudRunResource together with vpcId",
     "schema.manage.targetPath":
       "Local code path; must be absolute. For deploy it is the code directory to deploy, for download the download target directory, and for init the parent directory of the CloudRun service. Recommended convention: the cloudrun/ directory under the project root. It must name a specific project directory: the filesystem root, the home directory itself, /Users itself, system directories (including /bin and /etc), and host-data directories such as .ssh, Library, or .config/.cloudbase are rejected. May be omitted for updateConfig and when deploying an existing image via imageUrl. Having a local source directory does not mean a source build is required; when the user specifies an image, prefer imageUrl.",
     "schema.manage.imageUrl":

@@ -139,8 +139,8 @@ describe("buildCapiErrorMessage", () => {
   it("guides device code / SecretKey on CAM auth failures", () => {
     const message = buildCapiErrorMessage(
       "tcbr",
-      "CreateCloudRunEnv",
-      new Error("UnauthorizedOperation: [CAM] not authorized to perform: tcbr:CreateCloudRunEnv"),
+      "InitializeCloudRunResource",
+      new Error("UnauthorizedOperation: [CAM] not authorized to perform: tcbr:InitializeCloudRunResource"),
     );
 
     expect(message).toMatch(/device code|start_auth/);
@@ -166,7 +166,7 @@ describe("assertTcbCloudRunActionAllowed", () => {
       /已禁用/,
     );
     expect(() => assertTcbCloudRunActionAllowed("tcb", "CreateCloudBaseRunResource")).toThrow(
-      /CreateCloudRunEnv/,
+      /InitializeCloudRunResource/,
     );
     expect(() => assertTcbCloudRunActionAllowed("tcb", "CreateCloudBaseRunResource")).toThrow(
       /tcbr/,
@@ -201,6 +201,10 @@ describe("assertTcbCloudRunActionAllowed", () => {
   it("does not block tcbr actions or non-tcb services", () => {
     expect(() =>
       assertTcbCloudRunActionAllowed("tcbr", "CreateCloudRunServer"),
+    ).not.toThrow();
+    // The new provisioning action must not be caught by the legacy tcb small-tenant guard.
+    expect(() =>
+      assertTcbCloudRunActionAllowed("tcbr", "InitializeCloudRunResource"),
     ).not.toThrow();
     expect(() =>
       assertTcbCloudRunActionAllowed("scf", "CreateCloudBaseRunResource"),
