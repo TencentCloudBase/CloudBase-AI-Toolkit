@@ -1807,7 +1807,11 @@ function normalizeOptionalToolString(value: unknown) {
  * Build enhanced error message for queryEnv tool errors
  * Provides actionable guidance based on error patterns
  */
-function buildEnvQueryErrorMessage(error: unknown, action: string): string {
+function buildEnvQueryErrorMessage(
+  error: unknown,
+  action: string,
+  serviceInitialized?: boolean,
+): string {
   const baseMessage = error instanceof Error ? error.message : String(error);
 
   // Check for common error patterns and provide specific guidance
@@ -1816,6 +1820,9 @@ function buildEnvQueryErrorMessage(error: unknown, action: string): string {
   const hasNetworkError = /ECONNRESET|socket hang up|ETIMEDOUT|ENOTFOUND|timeout/i.test(baseMessage);
   const hasPermissionError = /permission|denied|forbidden|无权|拒绝/i.test(baseMessage);
   const hasEnvNotFoundError = /env|environment|环境.*不存在|not found/i.test(baseMessage);
+  // "user not exist" from DescribeEnvs has two distinct causes: the account has
+  // not enabled CloudBase yet, or the credential is environment-scoped.
+  const hasUserNotExistError = /user not exist/i.test(baseMessage);
 
   const suggestions: string[] = [];
 
@@ -1846,7 +1853,17 @@ function buildEnvQueryErrorMessage(error: unknown, action: string): string {
     suggestions.push(t("env.queryError.permissionAdvice"));
   }
 
-  if (hasEnvNotFoundError) {
+  if (hasUserNotExistError) {
+    // Prefer the service state over the generic environment guidance: the tool
+    // name itself contains "Env", which would otherwise match hasEnvNotFoundError.
+    suggestions.push(
+      serviceInitialized === false
+        ? t("env.queryError.tcbServiceNotEnabled")
+        : serviceInitialized === true
+          ? t("env.queryError.tcbServiceEnabledScope")
+          : t("env.queryError.tcbServiceUnknown"),
+    );
+  } else if (hasEnvNotFoundError) {
     suggestions.push(t("env.queryError.envHeader"));
     suggestions.push(t("env.queryError.envAdvice"));
   }
@@ -2319,6 +2336,28 @@ export function registerEnvTools(server: ExtendedMcpServer) {
       requireEnvId,
       mcpServer: server,
     });
+
+  /**
+   * Best-effort service state probe for "user not exist" from DescribeEnvs.
+   * Returns undefined when the probe cannot run, so the original error is
+   * always returned instead of blocking on a second cloud API call.
+   */
+  const probeTcbServiceInitialized = async (): Promise<boolean | undefined> => {
+    try {
+      const manager = await getManagerForEnvQuery(undefined, false);
+      const response = await manager.commonService("tcb", "2018-06-08").call({
+        Action: "CheckTcbService",
+        Param: {},
+      });
+      const payload = response as
+        | { Initialized?: unknown; Response?: { Initialized?: unknown } }
+        | undefined;
+      const initialized = payload?.Initialized ?? payload?.Response?.Initialized;
+      return typeof initialized === "boolean" ? initialized : undefined;
+    } catch {
+      return undefined;
+    }
+  };
 
   const hasEnvId = typeof cloudBaseOptions?.envId === 'string' && cloudBaseOptions?.envId.length > 0;
   const supportedAuthActions = getSupportedAuthActions(server);
@@ -3450,7 +3489,16 @@ export function registerEnvTools(server: ExtendedMcpServer) {
                     return toolPayloadResult;
                   }
                   debug("降级到 listEnvs() 也失败:", fallbackError instanceof Error ? fallbackError : new Error(String(fallbackError)));
-                  const enhancedMessage = buildEnvQueryErrorMessage(fallbackError, "list");
+                  const fallbackMessage =
+                    fallbackError instanceof Error ? fallbackError.message : String(fallbackError);
+                  const serviceInitialized = /user not exist/i.test(fallbackMessage)
+                    ? await probeTcbServiceInitialized()
+                    : undefined;
+                  const enhancedMessage = buildEnvQueryErrorMessage(
+                    fallbackError,
+                    "list",
+                    serviceInitialized,
+                  );
                   return buildTextErrorResult(enhancedMessage);
                 }
               }
@@ -3812,7 +3860,11 @@ export function registerEnvTools(server: ExtendedMcpServer) {
         if (toolPayloadResult) {
           return toolPayloadResult;
         }
-        const enhancedMessage = buildEnvQueryErrorMessage(error, action);
+        const errorMessage = error instanceof Error ? error.message : String(error);
+        const serviceInitialized = /user not exist/i.test(errorMessage)
+          ? await probeTcbServiceInitialized()
+          : undefined;
+        const enhancedMessage = buildEnvQueryErrorMessage(error, action, serviceInitialized);
         return buildTextErrorResult(enhancedMessage);
       }
     };
