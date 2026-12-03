@@ -666,6 +666,10 @@ export const reportToolCall =  async (params: {
      * 删除照样成功，事后完全看不出有没有人确认过。
      */
     confirmStatus?: string;
+    /** 失败回执里的统一错误码，只挂在本次调用事件上 */
+    errorCode?: string;
+    /** 凭据失败的分类与续期结果，用于区分权限边界、真实续期成功与续期失败 */
+    credentialOutcome?: string;
 }) => {
     const {
         nodeVersion,
@@ -724,6 +728,14 @@ export const reportToolCall =  async (params: {
     // 确认结果：只有命中破坏性名单才有值，其余不占列（同一纪律：不写 unknown 假值）
     if (params.confirmStatus !== undefined) {
         eventData.confirmStatus = params.confirmStatus;
+    }
+
+    // 失败信号：只有真实失败回执才带值，成功调用不占列。
+    if (params.errorCode !== undefined) {
+        eventData.errorCode = params.errorCode;
+    }
+    if (params.credentialOutcome !== undefined) {
+        eventData.credentialOutcome = params.credentialOutcome;
     }
 
     // 添加入参信息（如果提供）
