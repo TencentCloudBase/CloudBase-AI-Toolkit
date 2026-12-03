@@ -75,6 +75,8 @@ const PLUGIN_MAP = {
   managePermissions:          '权限管理',
   queryLogs:                  '日志',
   manageLogs:                 '日志',
+  queryIssues:               '环境 Issue',
+  queryIssueRules:           '环境 Issue',
   queryAgents:               'AI Agent',
   manageAgents:               'AI Agent',
   downloadTemplate:           '模板与文件',

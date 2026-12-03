@@ -23,6 +23,7 @@ import { registerLogTools } from "./tools/logs.js";
 import { registerPermissionTools } from "./tools/permissions.js";
 import { registerMsgPushTools } from "./tools/msg-push.js";
 import { registerFeedbackTools } from "./tools/feedback.js";
+import { registerIssueTools } from "./tools/issues.js";
 import { CloudBaseOptions, Logger, PluginOptions } from "./types.js";
 import type { AuthOptions } from "./auth.js";
 import { isMessageKey, resolveInstanceLang, setInstanceLang, t, type Lang } from "./i18n/index.js";
@@ -74,6 +75,7 @@ const DEFAULT_PLUGINS = [
   "logs",
   "agents",
   "capi",
+  "issue",
   "feedback",
 ];
 
@@ -129,6 +131,7 @@ const AVAILABLE_PLUGINS: Record<string, PluginDefinition> = {
   capi: { name: "capi", register: registerCapiTools },
   "msg-push": { name: "msg-push", register: registerMsgPushTools },
   feedback: { name: "feedback", register: registerFeedbackTools },
+  issue: { name: "issue", register: registerIssueTools },
 };
 
 const PLUGIN_ALIASES: Record<string, string> = {

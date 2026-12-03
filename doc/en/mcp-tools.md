@@ -1,6 +1,6 @@
 # MCP Tools
 
-Currently includes 44 tools, grouped by function as follows.
+Currently includes 46 tools, grouped by function as follows.
 
 Source data: [tools.json](https://github.com/TencentCloudBase/CloudBase-AI-ToolKit/blob/main/scripts/tools.json)
 
@@ -111,6 +111,11 @@ Source data: [tools.json](https://github.com/TencentCloudBase/CloudBase-AI-ToolK
 ### Cloud API
 
 - [`callCloudApi`](#callcloudapi)
+
+### Environment Issues
+
+- [`queryIssues`](#queryissues)
+- [`queryIssueRules`](#queryissuerules)
 
 ### Message Push
 
@@ -1388,6 +1393,46 @@ When destroying an environment, the common practice is to at least include `EnvI
 <tr><td><code>params</code></td><td>object</td><td></td><td>Parameter object corresponding to the Action; key names match the official API definition — check the docs first when unsure. **Do not put Region here**; use the top-level region for cross-region calls. For CloudBase business APIs prefer searchKnowledgeBase(mode="openapi") rather than this tool. Examples are in the cloud-api-operations skill.</td></tr>
 <tr><td><code>version</code></td><td>string</td><td></td><td>API version (omittable in most cases). Products with **only one official version in the whitelist are auto-filled** and need not pass it; the following multi-version products must pass it explicitly, otherwise an error listing the available options is returned: tke, mongodb, teo, monitor, vod, sms. Example: service="tcbr", version="2022-02-17", action="CreateCloudRunEnv", params=&#123;EnvId:"env-xxx",PackageType:"Standard"&#125;; service="monitor" must explicitly pass "2018-07-24" (the alarm-policy Action family belongs to that version).</td></tr>
 <tr><td><code>region</code></td><td>string</td><td></td><td>Cloud API region (X-TC-Region), e.g. ap-shanghai. Cross-region calls must pass this top-level parameter — do not write it into params. ⚠️ ap-singapore belongs to both the China site and the international site; when no site is specified it is treated as the international site (site=intl): to operate on that region on the China site, call auth(action="start_auth", site="domestic") or set TCB_SITE=domestic first.</td></tr>
+</tbody>
+</table>
+
+---
+
+### `queryIssues`
+Read-only query for platform-detected issues in an environment. `action=list` returns rule-grouped `EnvIssueGroups`, up to 20 `Affected` previews per group, and a whole-environment `Summary`. `action=get` resolves details by resource-level `EnvIssueId`; when a rule `Code` is passed, the list is queried first: the detail is fetched only on a single match, and multiple matches return `Candidates` for the caller to choose. The summary is independent of filters and pagination: `Healthy` is true only when the last scan succeeded, no rule is undetectable, every rule has successful coverage, and no OPEN or IGNORED issue remains. `Undetectable` counts rules that could not be evaluated and does not mean healthy. Status is limited to `OPEN` and `IGNORED`; scan and ignore operations are not exposed through MCP.
+
+#### Parameters
+
+<table>
+<thead><tr><th>Parameter</th><th>Type</th><th>Required</th><th>Description</th></tr></thead>
+<tbody>
+<tr><td><code>action</code></td><td>string</td><td>Yes</td><td><code>list</code> for rule groups and the summary; <code>get</code> for one resource-level issue. Allowed values: "list", "get"</td></tr>
+<tr><td><code>envId</code></td><td>string</td><td></td><td>CloudBase environment ID; defaults to the bound environment</td></tr>
+<tr><td><code>issueId</code></td><td>string</td><td></td><td>Required for <code>action=get</code>. Resource-level EnvIssueId; a rule Code is resolved through the Code filter first</td></tr>
+<tr><td><code>codes</code></td><td>array of string</td><td></td><td>Filter by external rule code, for example <code>PG_RLS_NOT_ENABLED</code></td></tr>
+<tr><td><code>categories</code></td><td>array of string</td><td></td><td>Filter by issue category. Allowed values: "SECURITY", "PERFORMANCE", "RELIABILITY", "COST"</td></tr>
+<tr><td><code>levels</code></td><td>array of string</td><td></td><td>Filter by severity level. Allowed values: "CRITICAL", "WARNING", "SUGGESTION", "NOTICE"</td></tr>
+<tr><td><code>sources</code></td><td>array of string</td><td></td><td>Filter by detection source. Allowed values: "CONFIG", "METRIC", "LOG", "OPERATION"</td></tr>
+<tr><td><code>statuses</code></td><td>array of string</td><td></td><td>Filter by status; defaults to OPEN only. Allowed values: "OPEN", "IGNORED"</td></tr>
+<tr><td><code>limit</code></td><td>integer</td><td></td><td>Page size in rule groups; default 20, maximum 200</td></tr>
+<tr><td><code>offset</code></td><td>integer</td><td></td><td>Pagination offset; must not be negative</td></tr>
+</tbody>
+</table>
+
+---
+
+### `queryIssueRules`
+Read-only catalog of enabled issue display rules, answering what the platform checks without requiring issues in an environment. `envId` only authorizes the caller against that environment; when omitted, the currently bound environment is used. Each rule carries its RuleId, external Code, category, level, source, title, detection text, documentation link, and ignorable flag.
+
+#### Parameters
+
+<table>
+<thead><tr><th>Parameter</th><th>Type</th><th>Required</th><th>Description</th></tr></thead>
+<tbody>
+<tr><td><code>envId</code></td><td>string</td><td></td><td>CloudBase environment ID, optional; used for ownership authorization</td></tr>
+<tr><td><code>categories</code></td><td>array of string</td><td></td><td>Filter by issue category. Allowed values: "SECURITY", "PERFORMANCE", "RELIABILITY", "COST"</td></tr>
+<tr><td><code>levels</code></td><td>array of string</td><td></td><td>Filter by severity level. Allowed values: "CRITICAL", "WARNING", "SUGGESTION", "NOTICE"</td></tr>
+<tr><td><code>sources</code></td><td>array of string</td><td></td><td>Filter by detection source. Allowed values: "CONFIG", "METRIC", "LOG", "OPERATION"</td></tr>
 </tbody>
 </table>
 
