@@ -56,6 +56,7 @@
     "check:doc-en": "node scripts/check-doc-en-parity.mjs",
     "check:usage-modules": "node scripts/check-usage-modules.mjs",
     "check:error-codes": "node scripts/check-error-codes.mjs",
+    "check:supply-chain": "node scripts/check-supply-chain-invariants.mjs",
     "analyze:skill-usage": "node scripts/analyze-skill-usage.mjs"
   },
   "devDependencies": {

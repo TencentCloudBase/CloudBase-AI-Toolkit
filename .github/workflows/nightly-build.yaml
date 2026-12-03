@@ -75,5 +75,5 @@ jobs:
         # Preview-only artifact: an upstream pkg.pr.new outage must not turn the gate red.
         continue-on-error: true
         working-directory: ./mcp
-        # Not a workspace dependency; keep npx for one-shot publish tooling.
-        run: npx pkg-pr-new publish --comment=off
+        # Pinned one-shot publisher. --ignore-scripts blocks install-time code execution.
+        run: npm exec --yes --ignore-scripts -- pkg-pr-new@0.0.95 publish --comment=off
