@@ -32,6 +32,16 @@ Infer it when you can (console domain, envId, an existing error); otherwise **as
 
 Details and copy-paste configs: `references/mcp-setup.md`. CLI specifics: `references/tooling-fallback.md`. First-run orchestration (trigger/skip, conflict arbitration, MCP-down fallback): `references/site-onboarding.md`.
 
+## Step 0.2 — API Key login (no scannable account)
+
+When the user has only an environment-level API Key and no account to scan a QR code:
+
+1. `auth(action="status")`. If an account-level login already exists, `start_auth` returns `AUTH_READY` without opening a browser — call `auth(action="logout", confirm="yes")` first.
+2. `auth(action="start_auth", authMode="web")`, then fill `envId` + API Key in the local browser page. Never paste the key into the conversation.
+3. `auth(action="status")` should show `credential_scope=single_env`. Only the bound `envId` is visible; management-plane cloud APIs are unavailable, data-plane tools work.
+4. Unattended/CI: set `CLOUDBASE_API_KEY` + `CLOUDBASE_ENV_ID` in the MCP env. `login_by_api_key` is the last resort.
+5. CLI `tcb login --flow web` is only the fallback when the built-in connector page (QR scan only) is the only entry.
+
 ## Step 0.1 — Decide the project type before installing anything
 
 Read the project root, or the user's own words (e.g. "我主要做微信小程序开发"). A WeChat mini program has `project.config.json` plus `app.json` / `miniprogram/app.json`. For a mini program project, generic CloudBase setup only connects the backend — it does **not** let the agent open the simulator or preview the mini program. Route to `miniprogram-development` first, recommend configuring the 微信开发者工具 Skill (WeChat DevTools Skill), and verify the simulator preview before taking business requests. The mini program tutorial is not a fallback-only step.
