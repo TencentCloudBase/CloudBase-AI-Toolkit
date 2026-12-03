@@ -54,7 +54,7 @@ describe("PBT: Plugin Prompt Normalization & Skill-Inject Matching (commits 6405
         } else if (wrapper === "url") {
           prompt = `https://example.com/${secretAmbient}/page ${userIntent}`;
         } else {
-          prompt = `"/Users/dev/${secretAmbient}/index.ts" ${userIntent}`;
+          prompt = `"/Users/user/${secretAmbient}/index.ts" ${userIntent}`;
         }
 
         const once = normalizePromptText(prompt);
