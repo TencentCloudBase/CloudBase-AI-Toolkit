@@ -1,4 +1,4 @@
-import { ExtendedMcpServer } from '../server.js';
+import type { ExtendedMcpServer } from '../server-contract.js';
 import { error, info } from './logger.js';
 
 /**

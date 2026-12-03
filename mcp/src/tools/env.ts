@@ -34,7 +34,7 @@ import {
   resolveEnvCandidateByEnvId,
   type EnvCandidate,
 } from "../cloudbase-manager.js";
-import { ExtendedMcpServer } from "../server.js";
+import type { ExtendedMcpServer } from "../server-contract.js";
 import { debug } from "../utils/logger.js";
 import {
   normalizeSite,

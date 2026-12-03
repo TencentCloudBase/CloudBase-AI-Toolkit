@@ -6,7 +6,7 @@ import {
   logCloudBaseResult,
   probeCamCapabilityForLogin,
 } from "../cloudbase-manager.js";
-import { ExtendedMcpServer } from "../server.js";
+import type { ExtendedMcpServer } from "../server-contract.js";
 import { isCloudMode } from "../utils/cloud-mode.js";
 import { resolveGatewayAccessUrls } from "../utils/gateway-access-urls.js";
 import { jsonContent } from "../utils/json-content.js";

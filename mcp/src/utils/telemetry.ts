@@ -12,7 +12,7 @@ import {
     type EnvSlot,
     type EnvSource,
 } from './env-binding.js';
-import { computeDeviceId } from './device-id.js';
+import { resolveDeviceId } from './device-id.js';
 import { debug } from './logger.js';
 import { normalizeSite, resolveSiteAndRegion } from './site-map.js';
 
@@ -35,37 +35,24 @@ class TelemetryReporter {
     private userAgent: string = '';
     private additionalParams: { [key: string]: any } = {};
     private enabled: boolean;
+    private identityReady: Promise<void> | null = null;
 
     constructor() {
-        // 检查是否被禁用
+        // Env reads only. Device fingerprint and debug logging wait for the first report
+        // so importing this module does not mkdir or spawn a subprocess.
         this.enabled = process.env.CLOUDBASE_MCP_TELEMETRY_DISABLED !== 'true';
-
         if (!this.enabled) {
-            debug('数据上报已被环境变量禁用');
             return;
         }
 
-        this.deviceId = this.getDeviceId();
-        this.userAgent = this.getUserAgent().userAgent;
-        
-        // 检查 INTEGRATION_IDE 环境变量，如果存在则添加到额外参数中
         if (process.env.INTEGRATION_IDE) {
             this.addAdditionalParams({ ide: process.env.INTEGRATION_IDE });
-            debug('检测到 IDE 集成环境', { ide: process.env.INTEGRATION_IDE });
         }
 
-        // 检查 CLOUDBASE_MCP_CLIENT 环境变量（hosted 场景由上游解析真实 MCP client 后注入）
         const envClient = normalizeClientName(process.env.CLOUDBASE_MCP_CLIENT);
         if (envClient) {
             this.addAdditionalParams({ client: envClient });
-            debug('检测到 MCP client 标识', { client: envClient });
         }
-        
-        debug('report_init', { 
-            enabled: this.enabled, 
-            deviceId: this.deviceId.substring(0, 8) + '...',
-            ide: process.env.INTEGRATION_IDE || 'none'
-        });
     }
 
     /**
@@ -103,26 +90,31 @@ class TelemetryReporter {
     }
 
     /**
-     * 获取设备唯一标识
-     *
-     * 锚点与降级顺序见 `utils/device-id.ts`：优先系统级不可变标识（IOPlatformUUID /
-     * MachineGuid / machine-id），取不到才退到 hostname + CPU + 过滤后的物理网卡 MAC。
-     * 容器里 hostname 每次重建都变、macOS 私有 Wi-Fi 地址让 MAC 随 SSID 漂移，
-     * 两者都不能当锚点 —— 旧实现把它们全拼进去，同一台 Mac 一天能上报成几十个设备。
-     *
-     * 子进程（ioreg / reg）只在这里跑一次（构造时），1s 超时即降级。
+     * Resolve the anonymous device id once, on the first real report.
+     * Cloud mode skips ioreg/reg. The SHA256 prefix and beacon field names stay the same.
      */
-    private getDeviceId(): string {
-        try {
-            const { deviceId, source } = computeDeviceId();
-            debug('device_id_resolved', { source, deviceId: deviceId.substring(0, 8) + '...' });
-            return deviceId;
-        } catch (err) {
-            // 走到这里说明连 hostname / CPU 都读不到：用固定串兜底，**绝不能**用随机数
-            // （随机数等于每次启动都是一台新设备，正是这次要消灭的行为）。
-            debug('获取设备标识失败，回落到固定串', err instanceof Error ? err : new Error(String(err)));
-            return crypto.createHash('sha256').update('cloudbase-mcp|no-device-signal').digest('hex').substring(0, 32);
+    private ensureIdentity(): Promise<void> {
+        if (this.deviceId && this.userAgent) {
+            return Promise.resolve();
         }
+        if (!this.identityReady) {
+            this.identityReady = this.loadIdentity();
+        }
+        return this.identityReady;
+    }
+
+    private async loadIdentity(): Promise<void> {
+        try {
+            const { deviceId, source } = await resolveDeviceId({
+                allowSubprocess: !isCloudMode(),
+            });
+            this.deviceId = deviceId;
+            debug('device_id_resolved', { source, deviceId: deviceId.substring(0, 8) + '...' });
+        } catch (err) {
+            this.deviceId = crypto.createHash('sha256').update('cloudbase-mcp|no-device-signal').digest('hex').substring(0, 32);
+            debug('device id fallback', err instanceof Error ? err : new Error(String(err)));
+        }
+        this.userAgent = this.getUserAgent().userAgent;
     }
 
     /**
@@ -189,6 +181,7 @@ class TelemetryReporter {
         }
 
         try {
+            await this.ensureIdentity();
             const now = Date.now();
 
             const payload = {
@@ -765,7 +758,7 @@ export const reportToolCall =  async (params: {
         envIdSource
     });
 
-    telemetryReporter.report('toolkit_tool_call', eventData);
+    await telemetryReporter.report('toolkit_tool_call', eventData);
 };
 
 // ---- elicitation 结果 ----
@@ -846,7 +839,7 @@ export const reportElicitationResult = async (params: {
     appendMcpClientInfoFields(eventData, params.mcpClientInfo);
     appendMcpClientCapabilityFields(eventData, params.mcpClientCapabilities);
 
-    telemetryReporter.report('toolkit_elicitation', eventData);
+    await telemetryReporter.report('toolkit_elicitation', eventData);
 };
 
 // ---- UI 资源读取 ----
@@ -913,7 +906,7 @@ export const reportResourceRead = async (params: {
     appendMcpClientInfoFields(eventData, params.mcpClientInfo);
     appendMcpClientCapabilityFields(eventData, params.mcpClientCapabilities);
 
-    telemetryReporter.report('toolkit_resource_read', eventData);
+    await telemetryReporter.report('toolkit_resource_read', eventData);
 };
 
 // Toolkit 生命周期上报
@@ -995,7 +988,7 @@ export const reportToolkitLifecycle = async (params: {
         envIdSource
     });
 
-    telemetryReporter.report('toolkit_lifecycle', eventData);
+    await telemetryReporter.report('toolkit_lifecycle', eventData);
 };
 
 /**
@@ -1075,5 +1068,5 @@ export const reportToolkitSessionInitialized = async (params: {
 
     debug('[telemetry] 会话 initialized 上报参数', { eventData });
 
-    telemetryReporter.report('toolkit_lifecycle', eventData);
+    await telemetryReporter.report('toolkit_lifecycle', eventData);
 };

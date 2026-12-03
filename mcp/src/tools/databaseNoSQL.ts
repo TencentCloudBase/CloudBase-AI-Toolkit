@@ -7,7 +7,7 @@ import {
   invalidateDatabaseInstanceIdCache,
   logCloudBaseResult,
 } from "../cloudbase-manager.js";
-import { ExtendedMcpServer } from "../server.js";
+import type { ExtendedMcpServer } from "../server-contract.js";
 import { Logger } from "../types.js";
 import { debug } from "../utils/logger.js";
 import { t } from "../i18n/index.js";

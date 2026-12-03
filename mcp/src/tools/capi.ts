@@ -2,7 +2,7 @@ import { z } from "zod";
 import { getCloudBaseManager, logCloudBaseResult } from "../cloudbase-manager.js";
 import { TCB_ACTION_INDEX_MAP } from "../generated/tcb-action-index.js";
 import { t } from "../i18n/index.js";
-import { ExtendedMcpServer } from "../server.js";
+import type { ExtendedMcpServer } from "../server-contract.js";
 import {
   CAM_AUTH_ERROR_PATTERN,
   classifyCredentialFailure,

@@ -5,7 +5,7 @@ import path from 'path';
 import { z } from "zod";
 import { getCloudBaseManager, getEnvId } from '../cloudbase-manager.js';
 import { t } from '../i18n/index.js';
-import { ExtendedMcpServer } from '../server.js';
+import type { ExtendedMcpServer } from '../server-contract.js';
 import type { CloudBaseOptions } from '../types.js';
 import { debug } from '../utils/logger.js';
 import { requireProjectRoot } from '../utils/project-config.js';

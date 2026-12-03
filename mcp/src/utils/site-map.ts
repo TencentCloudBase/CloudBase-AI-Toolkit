@@ -165,13 +165,7 @@ export function getConsoleDevUrl(
   return `https://${SITE_REGION_MAP[site].consoleHost}/dev${query}${fragment}`;
 }
 
-export interface ProjectConfig {
-  site?: string;
-  region?: string;
-  envId?: string;
-  /** 实例/输出语言（zh/en），P1 仅 auth 工具消费；随 site/region 同机制持久化于 .cloudbase/project.json */
-  lang?: string;
-}
+export type { ProjectConfig } from "./project-config-reader.js";
 
 /**
  * 统一 site/region 解析入口（收敛各调用点分散的 region fallback）。
