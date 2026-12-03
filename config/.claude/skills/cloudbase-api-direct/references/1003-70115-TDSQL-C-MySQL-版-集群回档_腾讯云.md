@@ -1,6 +1,6 @@
 ## 集群回档
 
-最近更新时间：2026-12-02 01:41:10
+最近更新时间：2026-12-03 01:41:58
 
 -   微信扫一扫 
 -   QQ
@@ -35,30 +35,74 @@ API Explorer 提供了在线调用、签名验证、SDK 代码生成和快速检
 | Action | 是 | String | [公共参数](/document/api/1003/48100) ，本接口取值：RollBackCluster。 |
 | Version | 是 | String | [公共参数](/document/api/1003/48100) ，本接口取值：2019-01-07。 |
 | Region | 是 | String | [公共参数](/document/api/1003/48100) ，详见产品支持的 [地域列表](/document/api/1003/48100#.E5.9C.B0.E5.9F.9F.E5.88.97.E8.A1.A8) ，本接口仅支持其中的: ap-bangkok, ap-beijing, ap-chengdu, ap-chongqing, ap-guangzhou, ap-hongkong, ap-jakarta, ap-nanjing, ap-seoul, ap-shanghai, ap-shenzhen-fsi, ap-singapore, ap-tokyo, eu-frankfurt, na-ashburn, na-siliconvalley, sa-saopaulo 。 |
-| ClusterId | 是 | String | 集群ID  
+| ClusterId | 是 | String | 
+集群ID
+
+  
 示例值：cynosdbpg-bzxxrmtq |
-| RollbackStrategy | 是 | String | 回档策略 timeRollback-按时间点回档 snapRollback-按备份文件回档  
+| RollbackStrategy | 是 | String | 
+
+回档策略 timeRollback-按时间点回档 snapRollback-按备份文件回档
+
+  
 示例值：snapRollback |
-| RollbackId | 否 | Integer | 备份文件ID。  
-回档策略为按备份文件回档时必填。  
+| RollbackId | 否 | Integer | 
+
+备份文件ID。  
+回档策略为按备份文件回档时必填。
+
+  
 示例值：1 |
-| ExpectTime | 否 | String | 期望回档时间。  
-回档策略为timeRollback按时间点回档时必填。  
+| ExpectTime | 否 | String | 
+
+期望回档时间。  
+回档策略为timeRollback按时间点回档时必填。
+
+  
 示例值：2022-01-20 00:00:00 |
-| ExpectTimeThresh | 否 | Integer | 期望阈值（已废弃）  
+| ExpectTimeThresh | 否 | Integer | 
+
+期望阈值（已废弃）
+
+  
 示例值：1 |
-| RollbackDatabases.N | 否 | Array of [RollbackDatabase](/document/api/1003/48097#RollbackDatabase) | 回档数据库列表 |
-| RollbackTables.N | 否 | Array of [RollbackTable](/document/api/1003/48097#RollbackTable) | 回档数据库表列表 |
-| RollbackMode | 否 | String | 按时间点回档模式，full: 普通; db: 快速; table: 极速 （默认是普通）  
+| RollbackDatabases.N | 否 | Array of [RollbackDatabase](/document/api/1003/48097#RollbackDatabase) | 
+
+回档数据库列表
+
+ |
+| RollbackTables.N | 否 | Array of [RollbackTable](/document/api/1003/48097#RollbackTable) | 
+
+回档数据库表列表
+
+ |
+| RollbackMode | 否 | String | 
+
+按时间点回档模式，full: 普通; db: 快速; table: 极速 （默认是普通）
+
+  
 示例值：full |
-| VaultId | 否 | String | 保险箱id  
+| VaultId | 否 | String | 
+
+保险箱id
+
+  
 示例值：vault-b5044c44-9e41-4c88-b75d-72a77ed8a759 |
 
 ## 3\. 输出参数
 
 | 参数名称 | 类型 | 描述 |
 | --- | --- | --- |
-| FlowId | Integer | 任务流ID  
+| TaskId | Integer | 
+任务ID
+
+  
+示例值：124221 |
+| FlowId | Integer | 
+
+异步任务流ID
+
+  
 示例值：147283 |
 | RequestId | String | 唯一请求 ID，由服务端生成，每次请求都会返回（若请求因其他原因未能抵达服务端，则该次请求不会获得 RequestId）。定位问题时需要提供该次请求的 RequestId。 |
 
