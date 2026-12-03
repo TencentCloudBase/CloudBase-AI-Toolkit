@@ -4,6 +4,11 @@ import { EnvBadge } from "../kit/components/EnvBadge.js";
 import { parseDeploy, type ToolBlock } from "../lib/parse-tool-result.js";
 import { recordDeployUrl } from "../lib/recent-deploys.js";
 import { ensureStyles } from "../styles.js";
+import {
+  DEPLOY_PREVIEW_REFERRER_POLICY,
+  DEPLOY_PREVIEW_SANDBOX,
+  isSafeHttpUrl,
+} from "../lib/safe-url.js";
 
 export interface DeployPreviewCardProps {
   callId?: string;
@@ -25,14 +30,15 @@ export function DeployPreviewCard(props: DeployPreviewCardProps): React.ReactEle
   const args = (props.block?.args ?? {}) as Record<string, unknown>;
   const action = typeof args.action === "string" ? args.action : "deploy";
   const isDeployAction = Boolean(deploy.url) || DEPLOY_ACTION.test(action);
+  const safePreviewUrl = isSafeHttpUrl(deploy.url) ? deploy.url : null;
 
   // 解析到 URL 后推到全局 recent-deploys 列表，PreviewTab 会自动加载；
   // 若为新 URL（首次出现），额外通知 DetailsPanel 激活右侧预览。
   React.useEffect(() => {
-    if (deploy.url && recordDeployUrl(deploy.url)) {
-      window.dispatchEvent(new CustomEvent("cloudbase-dsh:activate-preview", { detail: deploy.url }));
+    if (safePreviewUrl && recordDeployUrl(safePreviewUrl)) {
+      window.dispatchEvent(new CustomEvent("cloudbase-dsh:activate-preview", { detail: safePreviewUrl }));
     }
-  }, [deploy.url]);
+  }, [safePreviewUrl]);
 
   if (!isDeployAction) {
     return (
@@ -68,8 +74,14 @@ export function DeployPreviewCard(props: DeployPreviewCardProps): React.ReactEle
           <span className="cb-spacer" />
         </div>
         <div className="cb-preview">
-          {deploy.url ? (
-            <iframe className="cb-iframe" title="CloudBase preview" src={deploy.url} />
+          {safePreviewUrl ? (
+            <iframe
+              className="cb-iframe"
+              title="CloudBase preview"
+              src={safePreviewUrl}
+              sandbox={DEPLOY_PREVIEW_SANDBOX}
+              referrerPolicy={DEPLOY_PREVIEW_REFERRER_POLICY}
+            />
           ) : (
             <div
               className="cb-iframe"
@@ -82,8 +94,8 @@ export function DeployPreviewCard(props: DeployPreviewCardProps): React.ReactEle
             <div>
               <div className="k">访问地址</div>
               <div className="v">
-                {deploy.url ? (
-                  <a className="cb-link" href={deploy.url} target="_blank" rel="noreferrer">
+                {safePreviewUrl ? (
+                  <a className="cb-link" href={safePreviewUrl} target="_blank" rel="noreferrer">
                     {deploy.domain}
                   </a>
                 ) : (
@@ -104,9 +116,9 @@ export function DeployPreviewCard(props: DeployPreviewCardProps): React.ReactEle
                 </span>
               </div>
             </div>
-            {deploy.url ? (
+            {safePreviewUrl ? (
               <div>
-                <a className="cb-btn" href={deploy.url} target="_blank" rel="noreferrer">
+                <a className="cb-btn" href={safePreviewUrl} target="_blank" rel="noreferrer">
                   <IconExternal />
                   打开
                 </a>

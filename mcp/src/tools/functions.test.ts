@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { z } from "zod";
 import {
   analyzeFunctionAvailability,
   buildCreateLayerNameWarning,
@@ -7,6 +8,7 @@ import {
   detectFunctionBackend,
   extractFunctionBackend,
   formatRuntimeList,
+  functionUpdateMisuseWarnings,
   FUNCTION_V2_DEFAULT_MEMORY_SIZE,
   FUNCTION_V2_DEFAULT_RUNTIME,
   FUNCTION_V2_INSTANCE_SPECS,
@@ -18,9 +20,11 @@ import {
   pickManageFunctionName,
   registerFunctionTools,
   resolveEventFunctionRuntime,
+  resolveFunctionLogWindow,
   resolveFunctionMemorySize,
   shouldInstallDependencyForFunction,
   SUPPORTED_NODEJS_RUNTIMES,
+  validateTimerCron,
 } from "./functions.js";
 import { FUNCTION_IMAGE_CONFIG_COMMON_FIELDS } from "./function-deploy-schema.js";
 import {
@@ -2809,5 +2813,122 @@ describe("analyzeFunctionAvailability", () => {
     if (result.state === "unavailable") {
       expect(result.reasonKey).toBe("functions.availability.insufficientBalance");
     }
+  });
+});
+
+describe("SDK contract regressions", () => {
+  let tools: ReturnType<typeof createMockServer>["tools"];
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    functionUpdatingRuntime.sleep = async () => undefined;
+    delete process.env.TCB_TCR_USERNAME;
+    delete process.env.TCB_TCR_PASSWORD;
+    mockIsCloudMode.mockReturnValue(false);
+    mockGetEnvId.mockResolvedValue("env-test");
+    mockProbeCamCapabilityForLogin.mockResolvedValue("capable");
+    mockCreateFunction.mockResolvedValue({ RequestId: "req-create-function" });
+    mockUpdateFunctionCode.mockResolvedValue({ RequestId: "req-update-code" });
+    mockGetFunctionDetail.mockResolvedValue({
+      Status: "Active",
+      Timeout: 20,
+      Environment: { Variables: [] },
+      VpcConfig: {},
+    });
+    mockCheckDeployConfig.mockReturnValue({ ready: true, checks: [] });
+    mockGetCloudBaseManager.mockResolvedValue({
+      functions: {
+        createFunction: mockCreateFunction,
+        updateFunctionCode: mockUpdateFunctionCode,
+        getFunctionDetail: mockGetFunctionDetail,
+      },
+      functionDeployer: {
+        checkConfig: mockCheckDeployConfig,
+        deployFunction: mockDeployFunction,
+      },
+    });
+    ({ tools } = createMockServer());
+  });
+
+  it("accepts 7-field crons and rejects 5-field and 8-field expressions", () => {
+    expect(validateTimerCron("0 */5 * * * * *")).toBe("0 */5 * * * * *");
+    expect(validateTimerCron("  0 */5 * * * * *  ")).toBe("0 */5 * * * * *");
+    expect(() => validateTimerCron("*/5 * * * *")).toThrow(/5 段/);
+    expect(() => validateTimerCron("0 0 0 0 0 0 0 0")).toThrow(/8/);
+    expect(() => validateTimerCron("0 0 0 0 0 0")).toThrow(/6/);
+  });
+
+  it("parses single-sided CLS timestamps as UTC+8 so the window stays within 24h", () => {
+    const later = Date.UTC(2026, 9, 5);
+    expect(resolveFunctionLogWindow("2026-10-01 00:00:00", undefined, later)).toEqual({
+      StartTime: "2026-10-01 00:00:00",
+      EndTime: "2026-10-02 00:00:00",
+    });
+    expect(resolveFunctionLogWindow(undefined, "2026-10-02 00:00:00", later)).toEqual({
+      StartTime: "2026-10-01 00:00:00",
+      EndTime: "2026-10-02 00:00:00",
+    });
+    expect(resolveFunctionLogWindow("2026-10-01 00:00:00", "2026-10-01 01:00:00")).toEqual({
+      StartTime: "2026-10-01 00:00:00",
+      EndTime: "2026-10-01 01:00:00",
+    });
+  });
+
+  it("passes zipFile to the SDK as base64Code on create and update", async () => {
+    await tools.manageFunctions.handler({
+      action: "createFunction",
+      zipFile: "UEsDBAoAAAAA",
+      func: { name: "zipDemo", runtime: "Nodejs18.15" },
+    });
+    expect(mockCreateFunction).toHaveBeenCalledWith(expect.objectContaining({
+      base64Code: "UEsDBAoAAAAA",
+    }));
+    expect(mockCreateFunction.mock.calls[0][0].zipFile).toBeUndefined();
+
+    await tools.manageFunctions.handler({
+      action: "updateFunctionCode",
+      functionName: "zipDemo",
+      zipFile: "UEsDBAoAAAAA",
+    });
+    expect(mockUpdateFunctionCode).toHaveBeenCalledWith(expect.objectContaining({
+      base64Code: "UEsDBAoAAAAA",
+    }));
+    expect(mockUpdateFunctionCode.mock.calls.at(-1)?.[0].zipFile).toBeUndefined();
+  });
+
+  it("fills TCR credentials when imageType is omitted and no registryId is set", async () => {
+    process.env.TCB_TCR_USERNAME = "100012345678";
+    process.env.TCB_TCR_PASSWORD = "env-only-secret";
+    await tools.manageFunctions.handler({
+      action: "createFunction",
+      func: {
+        name: "http-inferred-personal",
+        type: "HTTP",
+        buildStrategy: "cloud",
+        imageConfig: {
+          build: { cwd: "/workspace/functions/http-inferred-personal" },
+        },
+      },
+    });
+    const config = mockCheckDeployConfig.mock.calls.at(-1)?.[0] as {
+      imageConfig: { build: { registryCredential?: { username: string; password: string } } };
+    };
+    expect(config.imageConfig.build.registryCredential).toEqual({
+      username: "100012345678",
+      password: "env-only-secret",
+    });
+  });
+
+  it("does not default wait in the schema or warn when the caller omits it", () => {
+    const parsed = z.object(tools.manageFunctions.meta.inputSchema).safeParse({
+      action: "updateFunctionConfig",
+      functionName: "fn",
+    });
+    expect(parsed.success).toBe(true);
+    if (parsed.success) {
+      expect(parsed.data.wait).toBeUndefined();
+    }
+    expect(functionUpdateMisuseWarnings({})).toEqual([]);
+    expect(functionUpdateMisuseWarnings({ wait: true }).join("\n")).toContain("wait");
   });
 });

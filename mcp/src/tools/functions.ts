@@ -39,6 +39,7 @@ import {
   FUNCTION_IMAGE_CONFIG_COMMON_FIELDS,
   FUNCTION_IMAGE_LOCAL_FALLBACKS,
   resolveEffectiveImageType,
+  type FunctionDeployConfigInput,
 } from "./function-deploy-schema.js";
 import {
   buildFunctionZipUpload,
@@ -317,6 +318,30 @@ export function formatClsTime(time: number): string {
   return new Date(time + CLS_TIME_OFFSET_MS).toISOString().slice(0, 19).replace("T", " ");
 }
 
+/**
+ * Parse a CLS timestamp into epoch ms.
+ *
+ * Naive `YYYY-MM-DD HH:mm:ss` values are Beijing time (UTC+8) with no offset
+ * suffix, matching `formatClsTime`. `new Date(str)` would interpret that wall
+ * clock in the host timezone and open a 32h window on UTC hosts, which CLS
+ * rejects (max span is 24h). Strings that already carry a zone are absolute.
+ */
+function parseClsTimestamp(value: string): number {
+  const trimmed = value.trim();
+  const naive = /^(\d{4})-(\d{2})-(\d{2})[ T](\d{2}):(\d{2}):(\d{2})(?:\.\d+)?$/.exec(trimmed);
+  if (naive) {
+    return Date.UTC(
+      Number(naive[1]),
+      Number(naive[2]) - 1,
+      Number(naive[3]),
+      Number(naive[4]),
+      Number(naive[5]),
+      Number(naive[6]),
+    ) - CLS_TIME_OFFSET_MS;
+  }
+  return new Date(trimmed).getTime();
+}
+
 export function buildFunctionLogClsQuery(input: {
   functionName?: string;
   requestId?: string;
@@ -345,15 +370,16 @@ export function resolveFunctionLogWindow(
     return { StartTime: startTime, EndTime: endTime };
   }
   if (startTime) {
-    const start = new Date(startTime).getTime();
-    // 单一 startTime 时至少给出一分钟窗口：起止相同（或 start 在未来）时 CLS 会直接判非法。
+    const start = parseClsTimestamp(startTime);
+    // A single startTime still needs at least a one-minute window: CLS rejects
+    // a range whose end is not strictly after its start.
     const end = Number.isFinite(start)
       ? Math.max(start + 60_000, Math.min(now, start + FUNCTION_LOG_WINDOW_MS))
       : now;
     return { StartTime: startTime, EndTime: formatClsTime(end) };
   }
   if (endTime) {
-    const end = new Date(endTime).getTime();
+    const end = parseClsTimestamp(endTime);
     const start = Number.isFinite(end) ? end - FUNCTION_LOG_WINDOW_MS : now - FUNCTION_LOG_WINDOW_MS;
     return { StartTime: formatClsTime(start), EndTime: endTime };
   }
@@ -684,15 +710,24 @@ const IMAGE_CONFIG_SCHEMA = z
 
 const SEVEN_FIELD_CRON_REGEX = /^\s*\S+\s+\S+\s+\S+\s+\S+\s+\S+\s+\S+\s+\S+\s*$/;
 
+function timerCronFieldCount(config: string): number {
+  return config.trim().split(/\s+/).filter((field) => field.length > 0).length;
+}
+
+/**
+ * CloudBase timer triggers use a 7-field cron (second minute hour day month
+ * weekday year). Exactly 5 fields keep the dedicated correction. Every other
+ * width, including 8 or more, is rejected. Valid 7-field expressions pass through.
+ */
 export function validateTimerCron(config: string): string {
   const trimmed = config.trim();
-  const fields = trimmed.split(/\s+/);
-  if (fields.length === 5) {
+  const fieldCount = timerCronFieldCount(trimmed);
+  if (fieldCount === 5) {
     throw new Error(t("functions.timerCron.5Fields", { cron: trimmed }));
   }
-  if (fields.length < 7) {
+  if (fieldCount !== 7) {
     throw new Error(
-      t("functions.timerCron.fewFields", { fieldCount: fields.length }),
+      t("functions.timerCron.fewFields", { fieldCount }),
     );
   }
   return trimmed;
@@ -2381,8 +2416,23 @@ export function registerFunctionTools(server: ExtendedMcpServer) {
       if (!build || typeof build !== "object") {
         return imageConfig;
       }
-      // imageType 缺省为 enterprise，与 schema 描述保持一致
-      if (config.imageType !== "personal") {
+      // Omitted imageType follows the SDK: registryId means enterprise, otherwise personal.
+      const declaredType = config.imageType === "personal" || config.imageType === "enterprise"
+        ? config.imageType
+        : undefined;
+      const registryId = typeof config.registryId === "string" && config.registryId.length > 0
+        ? config.registryId
+        : undefined;
+      const effectiveType = resolveEffectiveImageType({
+        name: "fn",
+        type: "HTTP",
+        buildStrategy: "cloud",
+        imageConfig: {
+          ...(declaredType ? { imageType: declaredType } : {}),
+          ...(registryId ? { registryId } : {}),
+        },
+      } as FunctionDeployConfigInput);
+      if (effectiveType !== "personal") {
         return imageConfig;
       }
 
@@ -2505,7 +2555,10 @@ export function registerFunctionTools(server: ExtendedMcpServer) {
       const cloudbase = await getManager();
       const deployEnvId =
         cloudBaseOptions?.envId ?? (await getEnvId(cloudBaseOptions));
-      if (input.dryRun === false && input.wait === false) {
+      // Schema no longer defaults wait to true. Omission still waits, but
+      // actions that do not support wait must not see an implicit true.
+      const shouldWait = input.wait ?? true;
+      if (input.dryRun === false && !shouldWait) {
         const task = startFunctionDeployTask(
           cloudbase as unknown as FunctionDeployManager,
           parsedDeployConfig.data,
@@ -2551,7 +2604,7 @@ export function registerFunctionTools(server: ExtendedMcpServer) {
       // wait 默认 true 是为兼容既有调用方保留的，但同步等待最长可达约 15 分钟，
       // 很容易先撞上 MCP Client 的请求超时——超时只断开这次请求，云端部署仍在继续，
       // 调用方却没有 taskId 可追踪。这里在返回里提示下次改用异步路径。
-      if (input.dryRun === false && input.wait !== false) {
+      if (input.dryRun === false && shouldWait) {
         return {
           ...syncResult,
           message:
@@ -2849,6 +2902,8 @@ export function registerFunctionTools(server: ExtendedMcpServer) {
           func,
           functionRootPath: processedRootPath,
           force: Boolean(input.force),
+          // SDK ICreateFunctionParam uses base64Code, not zipFile.
+          ...(input.zipFile ? { base64Code: input.zipFile } : {}),
         } as any);
       } catch (error) {
         throw wrapFunctionOperationError(
@@ -3178,7 +3233,10 @@ export function registerFunctionTools(server: ExtendedMcpServer) {
       };
 
       if (input.zipFile) {
-        updateParams.zipFile = input.zipFile;
+        // IUpdateFunctionCodeParam.base64Code is the base64 zip. A zipFile
+        // field is ignored by the SDK and the update falls through to a
+        // local directory read.
+        updateParams.base64Code = input.zipFile;
       }
 
       let result: unknown;
@@ -4208,7 +4266,6 @@ export function registerFunctionTools(server: ExtendedMcpServer) {
         wait: z
           .boolean()
           .optional()
-          .default(true)
           .describe("functions.schema.manage.wait"),
         autoGrant: z
           .boolean()
