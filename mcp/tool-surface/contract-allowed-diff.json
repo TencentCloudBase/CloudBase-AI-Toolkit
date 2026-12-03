@@ -3,5 +3,10 @@
     "tool": "manageFunctions",
     "path": "/properties/wait/default",
     "reason": "wait is no longer defaulted in the schema. Actions that support wait still treat omission as true, so unsupported actions no longer warn on every call."
+  },
+  {
+    "tool": "searchKnowledgeBase",
+    "path": "/properties/skillName/enum",
+    "reason": "Skill names are read from the repository skill sources so the enum does not disappear when the template download fails."
   }
 ]
