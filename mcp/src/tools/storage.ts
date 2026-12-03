@@ -8,6 +8,8 @@ import { buildJsonToolResult } from '../utils/tool-result.js';
 import { t } from "../i18n/index.js";
 
 const MAX_INLINE_TEXT_BYTES = 256 * 1024;
+/** Hard cap for the temp file written by queryStorage(read). Larger objects are refused. */
+const MAX_STORAGE_DOWNLOAD_BYTES = 4 * 1024 * 1024;
 const STORAGE_READ_TEMP_PREFIX = 'cloudbase-mcp-storage-read-';
 
 /**
@@ -82,7 +84,7 @@ function getStorageTempFileName(cloudPath: string) {
   return baseName;
 }
 
-function decodeInlineTextContent(buffer: Buffer) {
+function decodeInlineTextContent(buffer: Buffer, sizeBytes = buffer.length) {
   const inlineBuffer = buffer.subarray(0, MAX_INLINE_TEXT_BYTES);
   if (inlineBuffer.includes(0)) {
     throw new Error(t("storage.readBinaryUnsupported"));
@@ -90,10 +92,43 @@ function decodeInlineTextContent(buffer: Buffer) {
 
   return {
     content: inlineBuffer.toString('utf8'),
-    truncated: buffer.length > MAX_INLINE_TEXT_BYTES,
-    sizeBytes: buffer.length,
+    truncated: sizeBytes > MAX_INLINE_TEXT_BYTES,
+    sizeBytes,
     encoding: 'utf8' as const,
   };
+}
+
+function readObjectByteSize(info: unknown): number | undefined {
+  if (!info || typeof info !== "object") {
+    return undefined;
+  }
+  const record = info as Record<string, unknown>;
+  for (const key of ["Size", "size", "ContentLength", "contentLength", "FileSize", "fileSize"]) {
+    const value = record[key];
+    if (typeof value === "number" && Number.isFinite(value) && value >= 0) {
+      return value;
+    }
+    if (typeof value === "string" && /^\d+$/.test(value)) {
+      return Number(value);
+    }
+  }
+  return undefined;
+}
+
+async function readBoundedPrefix(localPath: string): Promise<{ buffer: Buffer; sizeBytes: number }> {
+  const handle = await fs.open(localPath, "r");
+  try {
+    const stat = await handle.stat();
+    const sizeBytes = stat.size;
+    const toRead = Math.min(sizeBytes, MAX_INLINE_TEXT_BYTES + 1);
+    const buffer = Buffer.alloc(toRead);
+    if (toRead > 0) {
+      await handle.read(buffer, 0, toRead, 0);
+    }
+    return { buffer, sizeBytes };
+  } finally {
+    await handle.close();
+  }
 }
 
 type ManageStorageInput = {
@@ -311,6 +346,21 @@ export function registerStorageTools(server: ExtendedMcpServer) {
         }
 
         case 'read': {
+          let declaredSize: number | undefined;
+          try {
+            const info = storageOverrides?.getFileInfo
+              ? await storageOverrides.getFileInfo({ cloudPath: input.cloudPath })
+              : typeof storageService?.getFileInfo === "function"
+                ? await storageService.getFileInfo(input.cloudPath)
+                : undefined;
+            declaredSize = readObjectByteSize(info);
+          } catch {
+            declaredSize = undefined;
+          }
+          if (declaredSize !== undefined && declaredSize > MAX_STORAGE_DOWNLOAD_BYTES) {
+            throw new Error(t("storage.readTooLarge", { bytes: MAX_STORAGE_DOWNLOAD_BYTES }));
+          }
+
           const tempDir = await fs.mkdtemp(path.join(os.tmpdir(), STORAGE_READ_TEMP_PREFIX));
           const localPath = path.join(tempDir, getStorageTempFileName(input.cloudPath));
 
@@ -324,8 +374,12 @@ export function registerStorageTools(server: ExtendedMcpServer) {
               });
             }
 
-            const buffer = await fs.readFile(localPath);
-            const decoded = decodeInlineTextContent(buffer);
+            const stat = await fs.stat(localPath);
+            if (stat.size > MAX_STORAGE_DOWNLOAD_BYTES) {
+              throw new Error(t("storage.readTooLarge", { bytes: MAX_STORAGE_DOWNLOAD_BYTES }));
+            }
+            const bounded = await readBoundedPrefix(localPath);
+            const decoded = decodeInlineTextContent(bounded.buffer, bounded.sizeBytes);
 
             return {
               content: [

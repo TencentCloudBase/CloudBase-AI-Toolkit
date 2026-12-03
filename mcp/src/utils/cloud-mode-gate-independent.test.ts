@@ -29,8 +29,9 @@ const GATED_TOP_LEVEL_TOOLS = CLOUD_INCOMPATIBLE_TOOLS.filter(
   (name) => !EXCEPTIONS.has(name),
 );
 
-// 这几个插件足以覆盖全部 7 个被裁工具，且避开 rag 的资源下载。
-const PLUGINS = ["env", "setup", "storage", "deploy", "cloudrun"];
+// These plugins cover every top-level cloud-incompatible tool, including manageAgents,
+// and skip the rag download.
+const PLUGINS = ["env", "setup", "storage", "deploy", "cloudrun", "agents"];
 
 async function listedTools(enableTelemetry: boolean): Promise<string[]> {
   const server = await createCloudBaseMcpServer({

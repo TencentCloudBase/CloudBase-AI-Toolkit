@@ -3,6 +3,7 @@ import { getCloudBaseManager, logCloudBaseResult } from "../cloudbase-manager.js
 import type { ExtendedMcpServer } from "../server.js";
 import { jsonContent } from "../utils/json-content.js";
 import { t } from "../i18n/index.js";
+import { getCloudModeDenial } from "../utils/runtime-capabilities.js";
 
 const QUERY_AGENT_ACTIONS = ["listAgents", "getAgent", "getAgentLogs"] as const;
 const MANAGE_AGENT_ACTIONS = ["createAgent", "updateAgent", "deleteAgent"] as const;
@@ -266,6 +267,14 @@ export function registerAgentTools(server: ExtendedMcpServer) {
       let _agentName: string | undefined;
       let _agentRuntime: string | undefined;
       try {
+        const cloudModeDenial = getCloudModeDenial("manageAgents", action);
+        if (cloudModeDenial) {
+          return jsonContent({
+            success: false,
+            data: { code: cloudModeDenial.code },
+            message: cloudModeDenial.message,
+          });
+        }
         const cloudbase = await getManager();
         const payload = normalizeAgentPayload({
           name,

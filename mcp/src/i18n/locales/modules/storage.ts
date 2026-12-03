@@ -25,6 +25,8 @@ export const storage = defineModule(
     urlNote:
       "temporaryUrl 是临时签名链接，会按 expireTime 过期。publicUrl 基于 DescribeEnvs 返回的 Storages[0].CdnDomain 推导，⚠️ 仅在存储桶 ACL 为公有读（所有用户可读）时才能被匿名访问；默认私有读写存储桶返回的 publicUrl 会 403，此时请继续使用 temporaryUrl 或先将目标路径设置为公有读。",
     urlSuccess: "成功为 '{path}' 生成临时下载链接",
+    readTooLarge:
+      "文件超过读取上限（{bytes} 字节），已拒绝写入临时文件。请改用 action=url 获取下载链接。",
     readSuccess: "成功读取 '{path}' 的文本内容",
     readSuccessTruncated: "成功读取 '{path}' 的文本内容（截断至 {bytes} 字节）",
     unsupportedAction: "不支持的操作: {action}",
@@ -69,6 +71,8 @@ export const storage = defineModule(
     urlNote:
       "temporaryUrl is a temporary signed link that expires at expireTime. publicUrl is derived from the Storages[0].CdnDomain returned by DescribeEnvs. ⚠️ It is anonymously accessible only when the bucket ACL is public-read; with the default private-read-write bucket the returned publicUrl will 403 — keep using temporaryUrl, or first set the target path to public-read.",
     urlSuccess: "Successfully generated temporary URL for '{path}'",
+    readTooLarge:
+      "File exceeds the read limit ({bytes} bytes), so it was not written to a temp file. Use action=url for a download link.",
     readSuccess: "Successfully read text content for '{path}'",
     readSuccessTruncated: "Successfully read text content for '{path}' (truncated to {bytes} bytes)",
     unsupportedAction: "Unsupported action: {action}",
