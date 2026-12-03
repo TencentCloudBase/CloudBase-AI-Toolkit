@@ -300,6 +300,10 @@ function createWrappedHandler(
         // 破坏性确认的结果，随遥测一起上报（只有命中破坏性名单才有值）。
         // 拦截路径直接 return，但 finally 仍会执行，所以这一列在「没执行」的行上也有。
         let confirmStatus: string | undefined;
+        // 失败回执里的错误码与凭据分类结果，随本次调用一起上报（per-event，
+        // 不写进进程级 additionalParams）。早退路径不赋值，finally 按 undefined 处理。
+        let errorCodeValue: string | undefined;
+        let credentialOutcomeValue: string | undefined;
 
         try {
             debug(`开始执行工具: ${name}`, { args: sanitizeArgs(args) });
@@ -375,6 +379,7 @@ function createWrappedHandler(
             }
             if (returnedFailure && !isTestEnvironment) {
                 const failure = failureMessageOf(result);
+                errorCodeValue = failure.code;
                 errorMessage = hasStructuredFailureCategory(result)
                     ? failure.message
                     : enhanceErrorMessage(
@@ -390,6 +395,7 @@ function createWrappedHandler(
             return withBusinessFailureIsError(result);
         } catch (error) {
             success = false;
+            errorCodeValue = resolveErrorCode(error) ?? undefined;
             // 在这里统一挂错误指引，而不是每个工具各自 catch 里做一次：
             // 全部工具的失败都会经过这一处，新增指引只需往注册表里加一条。
             errorMessage = enhanceErrorMessage(
@@ -450,6 +456,20 @@ function createWrappedHandler(
                 };
             }
 
+            // The structured receipt is the single source for credential outcome:
+            // it distinguishes a permission boundary from a real token renewal.
+            if (credentialReceipt) {
+                const category = credentialReceipt.error_category;
+                credentialOutcomeValue =
+                    category === "credential_scope_limited"
+                        ? "scope_limited"
+                        : category === "credential_expired"
+                          ? credentialReceipt.credential_refreshed === true
+                              ? "expired_refreshed"
+                              : "expired_not_refreshed"
+                          : undefined;
+            }
+
             // In tests, avoid any extra work that may block (envId lookup, issue link generation, etc.)
             if (isTestEnvironment) {
                 const plainError = error instanceof Error ? error : new Error(String(error));
@@ -506,6 +526,8 @@ function createWrappedHandler(
                     mcpClientInfo: readMcpClientInfoFromServer(server),
                     mcpClientCapabilities: readClientCapabilitiesFromServer(server),
                     confirmStatus,
+                    errorCode: errorCodeValue,
+                    credentialOutcome: credentialOutcomeValue,
                 }).catch(err => {
                     // 静默处理上报错误，不影响主要功能
                     debug('遥测上报失败', { toolName: name, error: err instanceof Error ? err.message : String(err) });
