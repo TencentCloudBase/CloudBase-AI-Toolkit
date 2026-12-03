@@ -60,16 +60,7 @@ interface AllowedDiff {
 const surfaces = {} as Record<Lang, ToolSurface>;
 
 beforeAll(async () => {
-  // vitest's argv points into node_modules, so the skill-root walk misses
-  // config/source/skills and the knowledge-base enums depend on a template
-  // download. Point argv at the repo so the contract is stable offline.
-  const previousArgv = process.argv[1];
-  process.argv[1] = path.resolve(__dirname, "../../../.probe/sub/probe.js");
-  try {
-    for (const lang of LANGS) surfaces[lang] = await readToolSurface(lang);
-  } finally {
-    process.argv[1] = previousArgv;
-  }
+  for (const lang of LANGS) surfaces[lang] = await readToolSurface(lang);
   // TOOL_SURFACE_DUMP=<dir> writes the raw tools/list per language for review.
   const dumpDir = process.env.TOOL_SURFACE_DUMP;
   if (dumpDir) {

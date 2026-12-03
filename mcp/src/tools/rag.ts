@@ -817,16 +817,13 @@ export async function registerRagTools(server: ExtendedMcpServer) {
     warn("[downloadResources] Failed to download resources", {
       error,
     });
-  }
-
-  // The apiName enum is part of the published tool contract. A failed template
-  // download must not collapse it to a free string.
-  if (openapis.length === 0) {
-    openapis = OPENAPI_SOURCES.map((source) => ({
-      name: source.name,
-      description: source.description,
-      url: source.url,
-    }));
+    if (cloudMode) {
+      openapis = OPENAPI_SOURCES.map((source) => ({
+        name: source.name,
+        description: source.description,
+        url: source.url,
+      }));
+    }
   }
 
   try {
