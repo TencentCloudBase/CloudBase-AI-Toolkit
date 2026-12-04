@@ -13,5 +13,15 @@
     "tool": "manageCloudRun",
     "path": "/properties/package",
     "reason": "Add the package receipt input for phase B of two-phase CloudRun deployment; it carries only the server-issued receipt and no URL-like fields."
+  },
+  {
+    "tool": "manageCloudRun",
+    "path": "/properties/action/enum",
+    "reason": "Remove the createAgent action; CloudRun no longer scaffolds AI agent projects."
+  },
+  {
+    "tool": "manageCloudRun",
+    "path": "/properties/agentConfig",
+    "reason": "Remove the agentConfig input that belonged only to the removed createAgent action."
   }
 ]
