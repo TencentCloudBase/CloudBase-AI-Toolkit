@@ -5,7 +5,7 @@ import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { ElicitRequestSchema } from "@modelcontextprotocol/sdk/types.js";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { wrapServerWithTelemetry } from "./tool-wrapper.js";
-import { buildJsonToolResult, buildTextErrorResult } from "./tool-result.js";
+import { buildJsonToolResult, buildTextErrorResult, ToolPayloadError } from "./tool-result.js";
 import { reportToolCall } from "./telemetry.js";
 
 vi.mock("./cloud-mode.js", async (importOriginal) => {
@@ -128,6 +128,91 @@ describe("返回的失败与抛错同等收尾", () => {
       expect(typeof returnedTelemetry?.error).toBe("string");
       // 失败回执必须带 isError（客户端唯一可靠的失败标记）
       expect((returned as any).isError).toBe(true);
+    });
+  });
+
+  it("结构化回执带凭据分类时，错误码与分类一起进失败遥测", async () => {
+    await withProductionLikeEnv(async () => {
+      vi.mocked(reportToolCall).mockClear();
+      const { captured } = createHost({
+        returnsScopeLimited: async () =>
+          buildJsonToolResult({
+            success: false,
+            code: "AuthFailure.UnauthorizedOperation",
+            error_category: "credential_scope_limited",
+            message: BOOM,
+          }),
+      });
+
+      await captured.get("returnsScopeLimited")!.handler({});
+      expect(lastCall()).toMatchObject({
+        toolName: "returnsScopeLimited",
+        success: false,
+        errorCode: "AuthFailure.UnauthorizedOperation",
+        credentialOutcome: "scope_limited",
+      });
+    });
+  });
+
+  it("返回态的凭据过期记为未续期：这一条路径不刷新密钥", async () => {
+    await withProductionLikeEnv(async () => {
+      vi.mocked(reportToolCall).mockClear();
+      const { captured } = createHost({
+        returnsExpired: async () =>
+          buildJsonToolResult({
+            success: false,
+            code: "AuthFailure.TokenFailure",
+            error_category: "credential_expired",
+            message: BOOM,
+          }),
+      });
+
+      await captured.get("returnsExpired")!.handler({});
+      expect(lastCall()).toMatchObject({
+        toolName: "returnsExpired",
+        success: false,
+        errorCode: "AuthFailure.TokenFailure",
+        credentialOutcome: "expired_not_refreshed",
+      });
+    });
+  });
+
+  it("纯文本失败回执只在 _meta 里带错误码，客户端看到的仍是原话", async () => {
+    await withProductionLikeEnv(async () => {
+      vi.mocked(reportToolCall).mockClear();
+      const { captured } = createHost({
+        returnsText: async () => buildTextErrorResult(BOOM, { code: "QUERY_ENV_FAILED" }),
+      });
+
+      const result = await captured.get("returnsText")!.handler({});
+      expect(textOf(result)).toContain(BOOM);
+      expect((result as any)._meta).toEqual({ code: "QUERY_ENV_FAILED" });
+      expect(lastCall()).toMatchObject({
+        toolName: "returnsText",
+        success: false,
+        errorCode: "QUERY_ENV_FAILED",
+      });
+      expect(lastCall()?.credentialOutcome).toBeUndefined();
+    });
+  });
+
+  it("ToolPayloadError 的 payload.code 也进失败遥测", async () => {
+    await withProductionLikeEnv(async () => {
+      vi.mocked(reportToolCall).mockClear();
+      const { captured } = createHost({
+        throwsPayload: async () => {
+          throw new ToolPayloadError({ code: "MIGRATION_TASK_FAILED", message: BOOM });
+        },
+      });
+
+      await expect(captured.get("throwsPayload")!.handler({})).rejects.toBeInstanceOf(
+        ToolPayloadError,
+      );
+      expect(lastCall()).toMatchObject({
+        toolName: "throwsPayload",
+        success: false,
+        errorCode: "MIGRATION_TASK_FAILED",
+      });
     });
   });
 

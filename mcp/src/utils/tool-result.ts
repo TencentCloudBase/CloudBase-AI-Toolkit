@@ -89,7 +89,7 @@ export function withBusinessFailureIsError<T>(result: T): T {
  * 实测（F7）：`queryEnv(action="usage")` 不带 envId 时抛出的引导文案就是这样返回的，
  * 只看 `isError` 的客户端会漏判。MCP 协议里 `isError` 是唯一可靠的失败标记，别省。
  */
-export function buildTextErrorResult(text: string) {
+export function buildTextErrorResult(text: string, options?: { code?: string }) {
   return {
     content: [
       {
@@ -98,6 +98,9 @@ export function buildTextErrorResult(text: string) {
       },
     ],
     isError: true as const,
+    // 失败遥测要读错误码，但文本回执本身不能变成 JSON；_meta 是 MCP 规范位，
+    // 模型看不到，包装层在返回给客户端前会读它。
+    ...(options?.code ? { _meta: { code: options.code } } : {}),
   };
 }
 

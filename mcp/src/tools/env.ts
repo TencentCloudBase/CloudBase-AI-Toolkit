@@ -22,7 +22,7 @@ import {
   type AuthOptions,
   type DeviceFlowAuthInfo,
 } from "../auth.js";
-import { isCredentialExpiredError, isCredentialScopeLimitedError } from "../utils/error-guidance.js";
+import { isCredentialExpiredError, isCredentialScopeLimitedError, resolveErrorCode } from "../utils/error-guidance.js";
 import {
   envManager,
   getCachedEnvId,
@@ -37,6 +37,7 @@ import {
 import { ExtendedMcpServer } from "../server.js";
 import { debug } from "../utils/logger.js";
 import {
+  getConsoleDevUrl,
   normalizeSite,
   resolveApiKeyExchangeRegion,
   resolveSiteAndRegion,
@@ -1811,6 +1812,7 @@ function buildEnvQueryErrorMessage(
   error: unknown,
   action: string,
   serviceInitialized?: boolean,
+  consoleUrl?: string,
 ): string {
   const baseMessage = error instanceof Error ? error.message : String(error);
 
@@ -1856,12 +1858,14 @@ function buildEnvQueryErrorMessage(
   if (hasUserNotExistError) {
     // Prefer the service state over the generic environment guidance: the tool
     // name itself contains "Env", which would otherwise match hasEnvNotFoundError.
+    // 控制台链接按当前站点解析：国际站不能把人指到国内站开通页。
+    const consoleDevUrl = consoleUrl ?? getConsoleDevUrl(undefined);
     suggestions.push(
       serviceInitialized === false
-        ? t("env.queryError.tcbServiceNotEnabled")
+        ? t("env.queryError.tcbServiceNotEnabled", { consoleDevUrl })
         : serviceInitialized === true
           ? t("env.queryError.tcbServiceEnabledScope")
-          : t("env.queryError.tcbServiceUnknown"),
+          : t("env.queryError.tcbServiceUnknown", { consoleDevUrl }),
     );
   } else if (hasEnvNotFoundError) {
     suggestions.push(t("env.queryError.envHeader"));
@@ -2342,9 +2346,12 @@ export function registerEnvTools(server: ExtendedMcpServer) {
    * Returns undefined when the probe cannot run, so the original error is
    * always returned instead of blocking on a second cloud API call.
    */
-  const probeTcbServiceInitialized = async (): Promise<boolean | undefined> => {
+  const probeTcbServiceInitialized = async (
+    region?: string,
+  ): Promise<boolean | undefined> => {
     try {
-      const manager = await getManagerForEnvQuery(undefined, false);
+      // 与主查询用同一个 region：跨地域查询时服务开通状态不能打回默认地域。
+      const manager = await getManagerForEnvQuery(undefined, false, region);
       const response = await manager.commonService("tcb", "2018-06-08").call({
         Action: "CheckTcbService",
         Param: {},
@@ -3492,14 +3499,17 @@ export function registerEnvTools(server: ExtendedMcpServer) {
                   const fallbackMessage =
                     fallbackError instanceof Error ? fallbackError.message : String(fallbackError);
                   const serviceInitialized = /user not exist/i.test(fallbackMessage)
-                    ? await probeTcbServiceInitialized()
+                    ? await probeTcbServiceInitialized(region)
                     : undefined;
                   const enhancedMessage = buildEnvQueryErrorMessage(
                     fallbackError,
                     "list",
                     serviceInitialized,
+                    getConsoleDevUrl(undefined, undefined, server.cloudBaseOptions?.site),
                   );
-                  return buildTextErrorResult(enhancedMessage);
+                  return buildTextErrorResult(enhancedMessage, {
+                    code: resolveErrorCode(fallbackError),
+                  });
                 }
               }
             }
@@ -3862,10 +3872,15 @@ export function registerEnvTools(server: ExtendedMcpServer) {
         }
         const errorMessage = error instanceof Error ? error.message : String(error);
         const serviceInitialized = /user not exist/i.test(errorMessage)
-          ? await probeTcbServiceInitialized()
+          ? await probeTcbServiceInitialized(region)
           : undefined;
-        const enhancedMessage = buildEnvQueryErrorMessage(error, action, serviceInitialized);
-        return buildTextErrorResult(enhancedMessage);
+        const enhancedMessage = buildEnvQueryErrorMessage(
+          error,
+          action,
+          serviceInitialized,
+          getConsoleDevUrl(undefined, undefined, server.cloudBaseOptions?.site),
+        );
+        return buildTextErrorResult(enhancedMessage, { code: resolveErrorCode(error) });
       }
     };
 
