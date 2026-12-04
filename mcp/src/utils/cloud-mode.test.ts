@@ -48,7 +48,6 @@ describe("cloud-mode", () => {
     expect(shouldRegisterTool("queryEnv")).toBe(true);
     expect(shouldRegisterTool("createFunction")).toBe(false);
     expect(shouldRegisterTool("downloadTemplate")).toBe(false);
-    expect(shouldRegisterTool("manageAgents")).toBe(false);
   });
 
   it("registers callCloudApi in both cloud and local modes", () => {
@@ -72,6 +71,5 @@ describe("cloud-mode", () => {
     clearCloudModeSignals();
     expect(shouldRegisterTool("deployApply")).toBe(true);
     expect(shouldRegisterTool("deployPlan")).toBe(true);
-    expect(shouldRegisterTool("manageAgents")).toBe(true);
   });
 });

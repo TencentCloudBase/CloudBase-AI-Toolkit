@@ -2,7 +2,7 @@ import ParameterTable from '../../api-reference/components/ApiContainer';
 
 # MCP 工具
 
-当前包含 44 个工具，按功能分组如下。
+当前包含 42 个工具，按功能分组如下。
 
 源数据: [tools.json](https://github.com/TencentCloudBase/CloudBase-AI-ToolKit/blob/main/scripts/tools.json)
 
@@ -102,11 +102,6 @@ import ParameterTable from '../../api-reference/components/ApiContainer';
 
 - [`queryLogs`](#querylogs)
 - [`manageLogs`](#managelogs)
-
-### AI Agent
-
-- [`queryAgents`](#queryagents)
-- [`manageAgents`](#manageagents)
 
 ### 云 API
 
@@ -4510,120 +4505,6 @@ CloudBase 日志域写入入口。用于开通 CLS 日志服务（对齐 Manager
       name: "confirm",
       type: "boolean",
       description: `开通日志服务前的显式确认。必须传 \`confirm=true\`；未传时返回 CONFIRM_REQUIRED。`,
-    },
-    {
-      name: "envId",
-      type: "string",
-      description: `本次调用指定环境，优先于已绑定的环境，只对本次调用生效`,
-    }
-  ]}
-/>
-
----
-
-### `queryAgents`
-CloudBase Agent 域统一只读入口。支持列表、详情与日志查询。
-
-#### 参数
-
-<ParameterTable
-  parameters={[
-    {
-      name: "action",
-      type: "string",
-      required: true,
-      description: ` 可填写的值: "listAgents", "getAgent", "getAgentLogs"`,
-    },
-    {
-      name: "agentId",
-      type: "string",
-    },
-    {
-      name: "pageNumber",
-      type: "number",
-    },
-    {
-      name: "pageSize",
-      type: "number",
-    },
-    {
-      name: "params",
-      type: "object",
-    },
-    {
-      name: "envId",
-      type: "string",
-      description: `本次调用指定环境，优先于已绑定的环境，只对本次调用生效`,
-    }
-  ]}
-/>
-
----
-
-### `manageAgents`
-CloudBase Agent 域统一写入口。支持创建、更新和删除远端 Agent。
-
-#### 参数
-
-<ParameterTable
-  parameters={[
-    {
-      name: "action",
-      type: "string",
-      required: true,
-      description: ` 可填写的值: "createAgent", "updateAgent", "deleteAgent"`,
-    },
-    {
-      name: "agentId",
-      type: "string",
-    },
-    {
-      name: "name",
-      type: "string",
-    },
-    {
-      name: "description",
-      type: "string",
-    },
-    {
-      name: "runtime",
-      type: "string",
-    },
-    {
-      name: "timeout",
-      type: "number",
-    },
-    {
-      name: "memorySize",
-      type: "number",
-    },
-    {
-      name: "installDependency",
-      type: "boolean",
-    },
-    {
-      name: "zipFile",
-      type: "string",
-    },
-    {
-      name: "cosBucketRegion",
-      type: "string",
-    },
-    {
-      name: "tempCosObjectName",
-      type: "string",
-    },
-    {
-      name: "sessionConfig",
-      type: "object",
-    },
-    {
-      name: "cwd",
-      type: "string",
-    },
-    {
-      name: "params",
-      type: "object",
     },
     {
       name: "envId",

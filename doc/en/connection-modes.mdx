@@ -488,7 +488,7 @@ Destructive actions request confirmation before they run (MCP elicitation). Whet
 | CloudRun | `manageCloudRun.delete` |
 | Migrations | `managePgDatabase.execute`, `applyMigration` — judged by the **SQL statement**, not the action name |
 | Domains and routing | `envDomainManagement.delete`, `manageEnv.removeSecurityDomain`, `manageGateway.deleteRoute`, `deleteCustomDomain` |
-| Accounts and releases | `manageAgents.deleteAgent`, `manageAppAuth.deleteProvider`, `deleteApiKey`, `manageApps.deleteApp`, `deleteAppVersion` |
+| Accounts and releases | `manageAppAuth.deleteProvider`, `deleteApiKey`, `manageApps.deleteApp`, `deleteAppVersion` |
 
 ### Boundaries
 
@@ -529,7 +529,6 @@ The current plugin names, default-enabled set, and compatible aliases are define
 | `app-auth` | Yes | Application-side authentication configuration |
 | `permissions` | Yes | Permissions, roles, and security rules |
 | `logs` | Yes | Log service status and log search |
-| `agents` | Yes | Agent queries and management |
 | `apps` | Yes | CloudApp application and version management |
 | `capi` | Yes | Generic Cloud API calls |
 | `feedback` | Yes | Registers `prepareFeedback` by default, which drafts a case study or retrospective and returns a submission link after confirmation; it never submits on your behalf |

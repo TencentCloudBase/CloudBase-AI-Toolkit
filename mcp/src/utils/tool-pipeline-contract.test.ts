@@ -17,7 +17,7 @@ const ORIGINAL_ARGV = [...process.argv];
 
 const EXCEPTIONS = new Set<string>(CLOUD_INCOMPATIBLE_ACTION_LEVEL_EXCEPTIONS);
 const GATED = CLOUD_INCOMPATIBLE_TOOLS.filter((name) => !EXCEPTIONS.has(name));
-const PLUGINS = ["env", "setup", "storage", "deploy", "cloudrun", "agents"];
+const PLUGINS = ["env", "setup", "storage", "deploy", "cloudrun"];
 
 // Reset process mode between cases so each case measures only its own configuration.
 function resetMode(): void {

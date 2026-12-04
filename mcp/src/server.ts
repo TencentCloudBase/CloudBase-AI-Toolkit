@@ -18,7 +18,6 @@ import { registerCloudRunTools } from "./tools/cloudrun.js";
 import { registerDeployTools } from "./tools/deploy.js";
 import { registerDataModelTools } from "./tools/dataModel.js";
 import { registerGatewayTools } from "./tools/gateway.js";
-import { registerAgentTools } from "./tools/agents.js";
 import { registerAppAuthTools } from "./tools/app-auth.js";
 import { registerAppTools } from "./tools/apps.js";
 import { registerLogTools } from "./tools/logs.js";
@@ -74,7 +73,6 @@ const DEFAULT_PLUGINS = [
   "apps",
   "permissions",
   "logs",
-  "agents",
   "capi",
   "feedback",
 ];
@@ -124,7 +122,6 @@ const AVAILABLE_PLUGINS: Record<string, PluginDefinition> = {
   "app-auth": { name: "app-auth", register: registerAppAuthTools },
   permissions: { name: "permissions", register: registerPermissionTools },
   logs: { name: "logs", register: registerLogTools },
-  agents: { name: "agents", register: registerAgentTools },
   apps: { name: "apps", register: registerAppTools },
   cloudrun: { name: "cloudrun", register: registerCloudRunTools },
   deploy: { name: "deploy", register: registerDeployTools },
