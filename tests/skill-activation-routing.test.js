@@ -104,7 +104,7 @@ describe('skill activation routing contract', async () => {
     expect(source).toContain('| Web login / registration / auth UI | `auth-tool-cloudbase` | auth-web, web-development | cloud-functions, http-api | Provider status and publishable key |');
     expect(source).toContain('| CloudBase PostgreSQL / PG | `postgresql-development-cloudbase` | auth-tool, auth-web-cloudbase, web-development, miniprogram-development, cloud-storage-web, http-api | relational-database-tool, no-sql-web-sdk | PG schema, usernamePassword login, backend/RLS permission model. New relational work uses PostgreSQL |');
     expect(source).toContain('| Existing MySQL (do not recommend) | `relational-database-mcp-cloudbase` | relational-database-web | postgresql-development, no-sql-web-sdk | Only when the environment already has MySQL. New relational work uses PostgreSQL |');
-    expect(source).toContain('| AI Agent (智能体开发) | `cloudbase-agent` | cloud-functions, cloudrun-development |');
+    expect(source).not.toContain('cloudbase-agent');
     expect(source).not.toContain('| web-auth | `auth-tool-cloudbase` |');
   });
 

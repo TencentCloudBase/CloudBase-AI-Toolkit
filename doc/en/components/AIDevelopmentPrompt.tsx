@@ -45,7 +45,6 @@ const ruleIdHints: Record<string, Record<string, string>> = {
     'ai-model-web': '使用 AI 在 Web 应用中调用大模型',
     'ai-model-nodejs': '使用 AI 在 Node.js 服务端调用大模型',
     'ai-model-wechat': '使用 AI 在小程序中调用大模型',
-    'cloudbase-agent': '使用 AI 构建和部署 Agent 服务',
   },
   'en': {
     'cloud-functions': 'Use AI to develop, integrate and manage cloud functions',
@@ -78,7 +77,6 @@ const ruleIdHints: Record<string, Record<string, string>> = {
     'ai-model-web': 'Use AI to call LLMs in web apps',
     'ai-model-nodejs': 'Use AI to call LLMs in Node.js services',
     'ai-model-wechat': 'Use AI to call LLMs in mini programs',
-    'cloudbase-agent': 'Use AI to build and deploy agent services',
   },
 };
 

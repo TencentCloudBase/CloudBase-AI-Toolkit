@@ -40,7 +40,6 @@ If a referenced sibling skill file is missing from this environment, ask the use
 ### Then also read
 
 - Cloud functions instead of CloudRun -> `../cloud-functions/SKILL.md`
-- Agent SDK and AG-UI specifics -> `../cloudbase-agent/SKILL.md`
 - Web authentication for browser callers -> `../auth-web-cloudbase/SKILL.md`
 - Existing app + TCP database networking -> `references/vpc-and-database.md`
 - Container image deploy failure / probe / `deploy_failed` -> `references/image-deploy-troubleshooting.md`

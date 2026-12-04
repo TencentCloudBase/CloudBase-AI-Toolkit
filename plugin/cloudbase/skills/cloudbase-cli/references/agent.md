@@ -15,7 +15,6 @@ deleted together with their underlying cloud resources.
 - Plain cloud functions → `functions.md`
 - CloudRun container services → `cloudrun.md`
 - Web app hosting → `app.md` / `hosting.md`
-- The `cloudbase-agent` SDK (writing agent code) → `../cloudbase-agent/SKILL.md`
 
 ---
 

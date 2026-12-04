@@ -36,7 +36,6 @@
     "./skills/cloud-api-operations/",
     "./skills/cloud-functions/",
     "./skills/cloud-storage-web/",
-    "./skills/cloudbase-agent/",
     "./skills/cloudbase-cli/",
     "./skills/cloudbase-code-review/",
     "./skills/cloudbase-declarative-deploy/",

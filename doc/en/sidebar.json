@@ -1,203 +1,202 @@
 [
- {
-  "type": "category",
-  "label": "AI-Native Development",
-  "collapsible": true,
-  "collapsed": true,
-  "items": [
-   {
-    "type": "doc",
-    "id": "ai/cloudbase-ai-toolkit/index",
-    "label": "Overview"
-   },
-   {
-    "type": "doc",
-    "id": "ai/cloudbase-ai-toolkit/ai-agent-plugins",
-    "label": "AI Plugin"
-   },
-   {
+  {
     "type": "category",
-    "label": "MCP",
-    "collapsible": true,
-    "collapsed": false,
-    "items": [
-     "ai/cloudbase-ai-toolkit/getting-started",
-     "ai/cloudbase-ai-toolkit/connection-modes",
-     {
-      "type": "doc",
-      "id": "ai/cloudbase-ai-toolkit/mcp-tools",
-      "className": "sh-sidebar-item"
-     },
-     {
-      "type": "category",
-      "label": "IDE Setup",
-      "collapsible": true,
-      "collapsed": true,
-      "items": [
-       "ai/cloudbase-ai-toolkit/ide-setup/wechat-devtools",
-       "ai/cloudbase-ai-toolkit/ide-setup/workbuddy",
-       "ai/cloudbase-ai-toolkit/ide-setup/zcode",
-       "ai/cloudbase-ai-toolkit/ide-setup/doubao",
-       "ai/cloudbase-ai-toolkit/ide-setup/minimax-code",
-       "ai/cloudbase-ai-toolkit/ide-setup/deepseek-harness",
-       "ai/cloudbase-ai-toolkit/ide-setup/codex",
-       "ai/cloudbase-ai-toolkit/ide-setup/openai-codex-cli",
-       "ai/cloudbase-ai-toolkit/ide-setup/cursor",
-       "ai/cloudbase-ai-toolkit/ide-setup/codebuddy",
-       "ai/cloudbase-ai-toolkit/ide-setup/claude-code",
-       "ai/cloudbase-ai-toolkit/ide-setup/openclaw",
-       "ai/cloudbase-ai-toolkit/ide-setup/windsurf",
-       "ai/cloudbase-ai-toolkit/ide-setup/trae",
-       "ai/cloudbase-ai-toolkit/ide-setup/github-copilot",
-       "ai/cloudbase-ai-toolkit/ide-setup/codebuddy-code",
-       "ai/cloudbase-ai-toolkit/ide-setup/tongyi-lingma",
-       "ai/cloudbase-ai-toolkit/ide-setup/qwen-code",
-       "ai/cloudbase-ai-toolkit/ide-setup/gemini-cli",
-       "ai/cloudbase-ai-toolkit/ide-setup/cline",
-       "ai/cloudbase-ai-toolkit/ide-setup/qoder",
-       "ai/cloudbase-ai-toolkit/ide-setup/antigravity",
-       "ai/cloudbase-ai-toolkit/ide-setup/baidu-comate",
-       "ai/cloudbase-ai-toolkit/ide-setup/roocode",
-       "ai/cloudbase-ai-toolkit/ide-setup/augment-code",
-       "ai/cloudbase-ai-toolkit/ide-setup/opencode",
-       "ai/cloudbase-ai-toolkit/ide-setup/kiro",
-       "ai/cloudbase-ai-toolkit/ide-setup/iflow-cli",
-       "ai/cloudbase-ai-toolkit/ide-setup/kimi-code"
-      ]
-     }
-    ]
-   },
-   {
-    "type": "category",
-    "label": "AI Skills",
+    "label": "AI-Native Development",
     "collapsible": true,
     "collapsed": true,
     "items": [
-     "ai/cloudbase-ai-toolkit/prompts/how-to-use",
-     {
-      "type": "category",
-      "label": "Authentication",
-      "collapsible": true,
-      "collapsed": true,
-      "items": [
-       "ai/cloudbase-ai-toolkit/prompts/auth-tool-cloudbase",
-       "ai/cloudbase-ai-toolkit/prompts/auth-web-cloudbase",
-       "ai/cloudbase-ai-toolkit/prompts/auth-wechat-miniprogram",
-       "ai/cloudbase-ai-toolkit/prompts/auth-http-api",
-       "ai/cloudbase-ai-toolkit/prompts/auth-nodejs-cloudbase"
-      ]
-     },
-     {
-      "type": "category",
-      "label": "Database",
-      "collapsible": true,
-      "collapsed": true,
-      "items": [
-       "ai/cloudbase-ai-toolkit/prompts/cloudbase-document-database-web-sdk",
-       "ai/cloudbase-ai-toolkit/prompts/cloudbase-document-database-in-wechat-miniprogram",
-       "ai/cloudbase-ai-toolkit/prompts/relational-database-mcp-cloudbase",
-       "ai/cloudbase-ai-toolkit/prompts/relational-database-web-cloudbase",
-       "ai/cloudbase-ai-toolkit/prompts/database-http-api",
-       "ai/cloudbase-ai-toolkit/prompts/postgresql-development-cloudbase",
-        "ai/cloudbase-ai-toolkit/prompts/postgresql-best-practices-cloudbase"
-      ]
-     },
-     {
-      "type": "category",
-      "label": "Backend Development",
-      "collapsible": true,
-      "collapsed": true,
-      "items": [
-       "ai/cloudbase-ai-toolkit/prompts/cloud-functions",
-       "ai/cloudbase-ai-toolkit/prompts/cloudrun-development",
-       "ai/cloudbase-ai-toolkit/prompts/cloudbase-declarative-deploy",
-       "ai/cloudbase-ai-toolkit/prompts/cloud-api-operations"
-      ]
-     },
-     {
-      "type": "category",
-      "label": "App Integration",
-      "collapsible": true,
-      "collapsed": true,
-      "items": [
-       "ai/cloudbase-ai-toolkit/prompts/web-development",
-       "ai/cloudbase-ai-toolkit/prompts/minimal-web-baas-demo",
-       "ai/cloudbase-ai-toolkit/prompts/miniprogram-development",
-       "ai/cloudbase-ai-toolkit/prompts/cloudbase-wechat-integration",
-       "ai/cloudbase-ai-toolkit/prompts/ui-design",
-       "ai/cloudbase-ai-toolkit/prompts/http-api-cloudbase",
-       "ai/cloudbase-ai-toolkit/prompts/cloud-storage-web"
-      ]
-     },
-     {
-      "type": "category",
-      "label": "AI",
-      "collapsible": true,
-      "collapsed": true,
-      "items": [
-       "ai/cloudbase-ai-toolkit/prompts/ai-model-web",
-       "ai/cloudbase-ai-toolkit/prompts/ai-model-nodejs",
-       "ai/cloudbase-ai-toolkit/prompts/ai-model-wechat",
-       "ai/cloudbase-ai-toolkit/prompts/cloudbase-agent"
-      ]
-     },
-     {
-      "type": "category",
-      "label": "Dev Tools",
-      "collapsible": true,
-      "collapsed": true,
-      "items": [
-       "ai/cloudbase-ai-toolkit/prompts/spec-workflow",
-       "ai/cloudbase-ai-toolkit/prompts/cloudbase-platform",
-       "ai/cloudbase-ai-toolkit/prompts/cloudbase-cli",
-        "ai/cloudbase-ai-toolkit/prompts/cloudbase-mcp",
-       "ai/cloudbase-ai-toolkit/prompts/cloudbase-code-review",
-       "ai/cloudbase-ai-toolkit/prompts/ops-inspector"
-      ]
-     }
+      {
+        "type": "doc",
+        "id": "ai/cloudbase-ai-toolkit/index",
+        "label": "Overview"
+      },
+      {
+        "type": "doc",
+        "id": "ai/cloudbase-ai-toolkit/ai-agent-plugins",
+        "label": "AI Plugin"
+      },
+      {
+        "type": "category",
+        "label": "MCP",
+        "collapsible": true,
+        "collapsed": false,
+        "items": [
+          "ai/cloudbase-ai-toolkit/getting-started",
+          "ai/cloudbase-ai-toolkit/connection-modes",
+          {
+            "type": "doc",
+            "id": "ai/cloudbase-ai-toolkit/mcp-tools",
+            "className": "sh-sidebar-item"
+          },
+          {
+            "type": "category",
+            "label": "IDE Setup",
+            "collapsible": true,
+            "collapsed": true,
+            "items": [
+              "ai/cloudbase-ai-toolkit/ide-setup/wechat-devtools",
+              "ai/cloudbase-ai-toolkit/ide-setup/workbuddy",
+              "ai/cloudbase-ai-toolkit/ide-setup/zcode",
+              "ai/cloudbase-ai-toolkit/ide-setup/doubao",
+              "ai/cloudbase-ai-toolkit/ide-setup/minimax-code",
+              "ai/cloudbase-ai-toolkit/ide-setup/deepseek-harness",
+              "ai/cloudbase-ai-toolkit/ide-setup/codex",
+              "ai/cloudbase-ai-toolkit/ide-setup/openai-codex-cli",
+              "ai/cloudbase-ai-toolkit/ide-setup/cursor",
+              "ai/cloudbase-ai-toolkit/ide-setup/codebuddy",
+              "ai/cloudbase-ai-toolkit/ide-setup/claude-code",
+              "ai/cloudbase-ai-toolkit/ide-setup/openclaw",
+              "ai/cloudbase-ai-toolkit/ide-setup/windsurf",
+              "ai/cloudbase-ai-toolkit/ide-setup/trae",
+              "ai/cloudbase-ai-toolkit/ide-setup/github-copilot",
+              "ai/cloudbase-ai-toolkit/ide-setup/codebuddy-code",
+              "ai/cloudbase-ai-toolkit/ide-setup/tongyi-lingma",
+              "ai/cloudbase-ai-toolkit/ide-setup/qwen-code",
+              "ai/cloudbase-ai-toolkit/ide-setup/gemini-cli",
+              "ai/cloudbase-ai-toolkit/ide-setup/cline",
+              "ai/cloudbase-ai-toolkit/ide-setup/qoder",
+              "ai/cloudbase-ai-toolkit/ide-setup/antigravity",
+              "ai/cloudbase-ai-toolkit/ide-setup/baidu-comate",
+              "ai/cloudbase-ai-toolkit/ide-setup/roocode",
+              "ai/cloudbase-ai-toolkit/ide-setup/augment-code",
+              "ai/cloudbase-ai-toolkit/ide-setup/opencode",
+              "ai/cloudbase-ai-toolkit/ide-setup/kiro",
+              "ai/cloudbase-ai-toolkit/ide-setup/iflow-cli",
+              "ai/cloudbase-ai-toolkit/ide-setup/kimi-code"
+            ]
+          }
+        ]
+      },
+      {
+        "type": "category",
+        "label": "AI Skills",
+        "collapsible": true,
+        "collapsed": true,
+        "items": [
+          "ai/cloudbase-ai-toolkit/prompts/how-to-use",
+          {
+            "type": "category",
+            "label": "Authentication",
+            "collapsible": true,
+            "collapsed": true,
+            "items": [
+              "ai/cloudbase-ai-toolkit/prompts/auth-tool-cloudbase",
+              "ai/cloudbase-ai-toolkit/prompts/auth-web-cloudbase",
+              "ai/cloudbase-ai-toolkit/prompts/auth-wechat-miniprogram",
+              "ai/cloudbase-ai-toolkit/prompts/auth-http-api",
+              "ai/cloudbase-ai-toolkit/prompts/auth-nodejs-cloudbase"
+            ]
+          },
+          {
+            "type": "category",
+            "label": "Database",
+            "collapsible": true,
+            "collapsed": true,
+            "items": [
+              "ai/cloudbase-ai-toolkit/prompts/cloudbase-document-database-web-sdk",
+              "ai/cloudbase-ai-toolkit/prompts/cloudbase-document-database-in-wechat-miniprogram",
+              "ai/cloudbase-ai-toolkit/prompts/relational-database-mcp-cloudbase",
+              "ai/cloudbase-ai-toolkit/prompts/relational-database-web-cloudbase",
+              "ai/cloudbase-ai-toolkit/prompts/database-http-api",
+              "ai/cloudbase-ai-toolkit/prompts/postgresql-development-cloudbase",
+              "ai/cloudbase-ai-toolkit/prompts/postgresql-best-practices-cloudbase"
+            ]
+          },
+          {
+            "type": "category",
+            "label": "Backend Development",
+            "collapsible": true,
+            "collapsed": true,
+            "items": [
+              "ai/cloudbase-ai-toolkit/prompts/cloud-functions",
+              "ai/cloudbase-ai-toolkit/prompts/cloudrun-development",
+              "ai/cloudbase-ai-toolkit/prompts/cloudbase-declarative-deploy",
+              "ai/cloudbase-ai-toolkit/prompts/cloud-api-operations"
+            ]
+          },
+          {
+            "type": "category",
+            "label": "App Integration",
+            "collapsible": true,
+            "collapsed": true,
+            "items": [
+              "ai/cloudbase-ai-toolkit/prompts/web-development",
+              "ai/cloudbase-ai-toolkit/prompts/minimal-web-baas-demo",
+              "ai/cloudbase-ai-toolkit/prompts/miniprogram-development",
+              "ai/cloudbase-ai-toolkit/prompts/cloudbase-wechat-integration",
+              "ai/cloudbase-ai-toolkit/prompts/ui-design",
+              "ai/cloudbase-ai-toolkit/prompts/http-api-cloudbase",
+              "ai/cloudbase-ai-toolkit/prompts/cloud-storage-web"
+            ]
+          },
+          {
+            "type": "category",
+            "label": "AI",
+            "collapsible": true,
+            "collapsed": true,
+            "items": [
+              "ai/cloudbase-ai-toolkit/prompts/ai-model-web",
+              "ai/cloudbase-ai-toolkit/prompts/ai-model-nodejs",
+              "ai/cloudbase-ai-toolkit/prompts/ai-model-wechat"
+            ]
+          },
+          {
+            "type": "category",
+            "label": "Dev Tools",
+            "collapsible": true,
+            "collapsed": true,
+            "items": [
+              "ai/cloudbase-ai-toolkit/prompts/spec-workflow",
+              "ai/cloudbase-ai-toolkit/prompts/cloudbase-platform",
+              "ai/cloudbase-ai-toolkit/prompts/cloudbase-cli",
+              "ai/cloudbase-ai-toolkit/prompts/cloudbase-mcp",
+              "ai/cloudbase-ai-toolkit/prompts/cloudbase-code-review",
+              "ai/cloudbase-ai-toolkit/prompts/ops-inspector"
+            ]
+          }
+        ]
+      },
+      {
+        "type": "doc",
+        "id": "ai/cloudbase-ai-toolkit/markdown-access",
+        "label": "Markdown Document Access"
+      },
+      {
+        "type": "doc",
+        "id": "ai/cloudbase-ai-toolkit/api-reference",
+        "label": "CloudAPI Reference"
+      },
+      {
+        "type": "category",
+        "label": "Getting Started Tutorials",
+        "collapsible": true,
+        "collapsed": true,
+        "items": [
+          "ai/cloudbase-ai-toolkit/tutorials",
+          {
+            "type": "doc",
+            "id": "ai/cloudbase-ai-toolkit/tutorials/ai-develop-miniprogram",
+            "label": "Write Mini Programs with AI"
+          },
+          "ai/cloudbase-ai-toolkit/tutorials/workbuddy-chess-app",
+          "ai/cloudbase-ai-toolkit/tutorials/workbuddy-quickstart",
+          "ai/cloudbase-ai-toolkit/tutorials/workbuddy-database",
+          "ai/cloudbase-ai-toolkit/tutorials/workbuddy-miniprogram",
+          "ai/cloudbase-ai-toolkit/templates",
+          "ai/cloudbase-ai-toolkit/examples"
+        ]
+      },
+      "ai/cloudbase-ai-toolkit/faq",
+      {
+        "type": "link",
+        "label": "Changelog",
+        "href": "https://github.com/TencentCloudBase/CloudBase-MCP/releases"
+      },
+      {
+        "type": "link",
+        "label": "GitHub Repository",
+        "href": "https://github.com/TencentCloudBase/CloudBase-MCP"
+      }
     ]
-   },
-   {
-    "type": "doc",
-    "id": "ai/cloudbase-ai-toolkit/markdown-access",
-    "label": "Markdown Document Access"
-   },
-   {
-    "type": "doc",
-    "id": "ai/cloudbase-ai-toolkit/api-reference",
-    "label": "CloudAPI Reference"
-   },
-   {
-    "type": "category",
-    "label": "Getting Started Tutorials",
-    "collapsible": true,
-    "collapsed": true,
-    "items": [
-     "ai/cloudbase-ai-toolkit/tutorials",
-     {
-      "type": "doc",
-      "id": "ai/cloudbase-ai-toolkit/tutorials/ai-develop-miniprogram",
-      "label": "Write Mini Programs with AI"
-     },
-     "ai/cloudbase-ai-toolkit/tutorials/workbuddy-chess-app",
-     "ai/cloudbase-ai-toolkit/tutorials/workbuddy-quickstart",
-     "ai/cloudbase-ai-toolkit/tutorials/workbuddy-database",
-     "ai/cloudbase-ai-toolkit/tutorials/workbuddy-miniprogram",
-     "ai/cloudbase-ai-toolkit/templates",
-     "ai/cloudbase-ai-toolkit/examples"
-    ]
-   },
-   "ai/cloudbase-ai-toolkit/faq",
-   {
-    "type": "link",
-    "label": "Changelog",
-    "href": "https://github.com/TencentCloudBase/CloudBase-MCP/releases"
-   },
-   {
-    "type": "link",
-    "label": "GitHub Repository",
-    "href": "https://github.com/TencentCloudBase/CloudBase-MCP"
-   }
-  ]
- }
+  }
 ]
