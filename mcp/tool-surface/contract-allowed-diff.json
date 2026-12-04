@@ -3,5 +3,15 @@
     "tool": "manageFunctions",
     "path": "/properties/wait/default",
     "reason": "wait is no longer defaulted in the schema. Actions that support wait still treat omission as true, so unsupported actions no longer warn on every call."
+  },
+  {
+    "tool": "queryCloudRun",
+    "path": "/properties/action/enum",
+    "reason": "Add getUploadUrl so callers can obtain a server-issued upload URL as phase A of two-phase CloudRun deployment."
+  },
+  {
+    "tool": "manageCloudRun",
+    "path": "/properties/package",
+    "reason": "Add the package receipt input for phase B of two-phase CloudRun deployment; it carries only the server-issued receipt and no URL-like fields."
   }
 ]
