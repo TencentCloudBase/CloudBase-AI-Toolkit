@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-const { authStoreData } = vi.hoisted(() => ({
+const { authStoreData, call } = vi.hoisted(() => ({
+  call: vi.fn(async () => { throw new Error("invalid token"); }),
   authStoreData: {} as Record<string, any>,
 }));
 
@@ -33,14 +34,15 @@ vi.mock("@cloudbase/toolbox", () => ({
 vi.mock("../cloudbase-manager.js", () => ({
   getCloudBaseManager: vi.fn(async () => ({
     commonService: () => ({
-      call: vi.fn(async () => {
-        throw new Error("invalid token");
-      }),
+      call,
     }),
   })),
+  extractRequestId: vi.fn(),
   logCloudBaseResult: vi.fn(),
 }));
 
+import { getCloudBaseManager } from "../cloudbase-manager.js";
+import { registerFunctionTools } from "./functions.js";
 import { peekLoginState } from "../auth.js";
 import { getCredentialScope } from "./env.js";
 import { buildCapiFailureResult, registerCapiTools } from "./capi.js";
@@ -57,6 +59,37 @@ describe("callCloudApi credential scope comes from the resolved credential", () 
     delete process.env.CLOUDBASE_ENV_ID;
     delete process.env.TENCENTCLOUD_SECRETID;
     delete process.env.TENCENTCLOUD_SECRETKEY;
+  });
+
+  it.each(["manageFunctions", "callCloudApi"])("blocks the first %s invocation with a stored API key", async (tool) => {
+    await peekLoginState();
+    expect(getCredentialScope({})).toBe("account");
+    authStoreData.credential = {
+      secretId: "sid", secretKey: "skey", authSource: "api_key", apiKey: "k", envId: "env-a",
+    };
+    const getEnvInfo = vi.fn();
+    call.mockClear();
+    vi.mocked(getCloudBaseManager).mockImplementationOnce(async () => {
+      await peekLoginState();
+      return { env: { getEnvInfo }, commonService: () => ({ call }) } as any;
+    });
+    const handlers: Record<string, any> = {};
+    const server = {
+      cloudBaseOptions: { envId: "env-a" },
+      logger: vi.fn(),
+      registerTool: (name: string, _meta: any, handler: any) => { handlers[name] = handler; },
+    };
+    if (tool === "manageFunctions") {
+      registerFunctionTools(server as any);
+      const result = await handlers.manageFunctions({ action: "invokeFunction", functionName: "hello" });
+      expect(JSON.parse(result.content[0].text).message).toMatch(/单环境凭据|single-env credential/);
+    } else {
+      registerCapiTools(server as any);
+      await expect(handlers.callCloudApi({ service: "scf", action: "invoke" }))
+        .rejects.toThrow(/单环境凭据|single-env credential/);
+    }
+    expect(getEnvInfo).not.toHaveBeenCalled();
+    expect(call).not.toHaveBeenCalled();
   });
 
   it("全局槽 api_key 凭据：invalid token 判为 credential_scope_limited", async () => {
@@ -129,6 +162,11 @@ describe("callCloudApi handler 自己取凭据范围", () => {
       },
     };
     registerCapiTools(server as any);
+
+    call.mockClear();
+    await expect(handlers.callCloudApi({ service: "scf", action: "Invoke" }))
+      .rejects.toThrow(/单环境凭据|single-env credential/);
+    expect(call).not.toHaveBeenCalled();
 
     const result = await handlers.callCloudApi({
       service: "tcb",

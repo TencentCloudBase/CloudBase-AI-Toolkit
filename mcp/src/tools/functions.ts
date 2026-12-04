@@ -82,6 +82,7 @@ import {
   type FunctionBackendManagerLike,
   type FunctionRuntimeInfo,
 } from "./function-runtimes.js";
+import { getCredentialScope } from "./env.js";
 import { t } from "../i18n/index.js";
 
 import { IEnvVariable } from "@cloudbase/manager-node/types/function/types.js";
@@ -3486,7 +3487,13 @@ export function registerFunctionTools(server: ExtendedMcpServer) {
       if (!input.functionName) {
         throw new Error(t("functions.paramRequired", { action: "invokeFunction", param: "functionName" }));
       }
+      if (cloudBaseOptions?.credentialScope === "env") {
+        throw new Error(t("functions.invokeSingleEnvUnsupported"));
+      }
       const cloudbase = await getManager();
+      if (getCredentialScope(cloudBaseOptions) === "single_env") {
+        throw new Error(t("functions.invokeSingleEnvUnsupported"));
+      }
       try {
         const auth = (
           cloudbase as {

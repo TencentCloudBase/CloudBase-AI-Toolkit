@@ -593,10 +593,18 @@ export function registerCapiTools(server: ExtendedMcpServer) {
             const resolvedVersion = resolveServiceVersion(service, version);
 
             assertTcbCloudRunActionAllowed(service, action);
+            const isScfInvoke = service === "scf" && action.toLowerCase() === "invoke";
+            if (isScfInvoke && cloudBaseOptions?.credentialScope === "env") {
+                throw new Error(t("functions.invokeSingleEnvUnsupported"));
+            }
+
 
             const { region: resolvedRegion, params: bodyParams } =
                 resolveCloudApiRegionAndParams({ region, params });
             const cloudbase = await getManager(resolvedRegion);
+            if (isScfInvoke && getCredentialScope(cloudBaseOptions) === "single_env") {
+                throw new Error(t("functions.invokeSingleEnvUnsupported"));
+            }
             if (['1', 'true'].includes(process.env.CLOUDBASE_EVALUATE_MODE ?? '')) {
                 if (service === 'tcb') {
                     const tcbCapiForbidList = [
