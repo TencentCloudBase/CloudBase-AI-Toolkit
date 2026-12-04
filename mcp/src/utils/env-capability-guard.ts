@@ -1,8 +1,9 @@
 import type { ExtendedMcpServer } from "../server.js";
-import { getCloudBaseManager } from "../cloudbase-manager.js";
+import { getCachedEnvId, getCloudBaseManager } from "../cloudbase-manager.js";
 import { t, type MessageKey } from "../i18n/index.js";
-import { buildJsonToolResult, type ToolNextStep } from "./tool-result.js";
-import { resolveEnvCapability, type EnvCapabilityKind } from "./env-profile.js";
+import { buildJsonToolResult, isToolPayloadError, type ToolNextStep } from "./tool-result.js";
+import { resolveEnvCapability, type EnvCapabilityKind } from "./env-capabilities.js";
+import { peekLocalEnvBinding } from "./env-binding.js";
 
 /**
  * Environment capability gate for every MCP tool.
@@ -11,9 +12,13 @@ import { resolveEnvCapability, type EnvCapabilityKind } from "./env-profile.js";
  * destructive-action guards: when the environment cannot execute the tool at
  * all, asking "do you want to delete?" first is noise.
  *
- * Unknown is a first-class state. A failed probe is never cached and is never
- * treated as "available": read tools pass with a warning, write tools are
- * rejected (same strictness as the CLI guard).
+ * Unknown is a first-class state. A readable EnvInfo that does not settle the
+ * generation lets read tools pass with a warning and rejects write tools. A
+ * probe that could not run at all (no credentials, network) is not a verdict:
+ * the gate stays out of the way so the handler can report the real error. The
+ * CLI splits unknown by capability direction instead (`RequirePgEnv`
+ * fail-closed, `RejectInPgEnv` fail-open); MCP has no such per-command
+ * metadata, so the axis here is the risk of a wrong write.
  */
 
 export type EnvRequirementCapability = "postgres" | "non-postgres";
@@ -168,7 +173,28 @@ function writeCachedCapability(envId: string, kind: EnvCapabilityKind): void {
 export type ResolvedEnvCapabilityForGuard = {
   kind: EnvCapabilityKind;
   cached: boolean;
+  /** The probe itself failed (no credentials / network): there is no verdict. */
+  probeFailed?: boolean;
 };
+
+/**
+ * Probe failures the tool handler will report better than the gate can: login,
+ * pending auth, missing env binding, unreachable local endpoint.
+ */
+const ACTIONABLE_PROBE_FAILURES = new Set([
+  "AUTH_REQUIRED",
+  "AUTH_PENDING",
+  "ENV_REQUIRED",
+  "LOCAL_ENDPOINT_UNAVAILABLE",
+]);
+
+function probeFailureIsActionable(error: unknown): boolean {
+  if (!isToolPayloadError(error)) {
+    return false;
+  }
+  const code = error.payload.code;
+  return typeof code === "string" && ACTIONABLE_PROBE_FAILURES.has(code);
+}
 
 async function resolveCapabilityForEnv(
   server: ExtendedMcpServer,
@@ -188,22 +214,38 @@ async function resolveCapabilityForEnv(
     const resolved = resolveEnvCapability(result?.EnvInfo);
     writeCachedCapability(envId, resolved.kind);
     return { kind: resolved.kind, cached: false };
-  } catch {
-    return { kind: "unknown", cached: false };
+  } catch (error) {
+    // No credentials / no env binding: the handler reports these with an
+    // actionable next step (AUTH_REQUIRED etc.), so the gate must not replace
+    // them with "environment type unknown".
+    return {
+      kind: "unknown",
+      cached: false,
+      probeFailed: probeFailureIsActionable(error),
+    };
   }
 }
 
-/** Shared probe for in-handler defences (storage.ts / permissions.ts). */
-export async function getEnvCapabilityKindForServer(
+/**
+ * Resolve the environment a capability probe should target.
+ *
+ * Mirrors the handler-side precedence (`args.envId ?? cloudBaseOptions.envId ??
+ * getEnvId(...)`): the environment the tool will actually hit must be the one we
+ * gate. `set_env` only writes `envManager` / `CLOUDBASE_ENV_ID`, so reading
+ * `cloudBaseOptions` alone would skip the gate in the default login flow.
+ */
+function resolveGuardEnvId(
   server: ExtendedMcpServer,
-  envId?: string,
-): Promise<EnvCapabilityKind> {
-  const targetEnvId = envId || server.cloudBaseOptions?.envId;
-  if (!targetEnvId) {
-    return "unknown";
-  }
-  const resolved = await resolveCapabilityForEnv(server, targetEnvId);
-  return resolved.kind;
+  args?: Record<string, unknown>,
+): string | undefined {
+  const argsEnvId =
+    typeof args?.envId === "string" && args.envId ? args.envId : undefined;
+  return (
+    argsEnvId ||
+    server.cloudBaseOptions?.envId ||
+    peekLocalEnvBinding({ cachedEnvId: getCachedEnvId() }).envId ||
+    undefined
+  );
 }
 
 function requirementSatisfied(
@@ -285,15 +327,20 @@ export async function guardEnvCapability(
     return { intercept: false };
   }
 
-  const envId =
-    server.cloudBaseOptions?.envId ||
-    (typeof options.args?.envId === "string" ? options.args.envId : undefined);
+  const envId = resolveGuardEnvId(server, options.args);
   if (!envId) {
     // No environment to evaluate. The handler owns the "env required" error.
     return { intercept: false };
   }
 
-  const { kind } = await resolveCapabilityForEnv(server, envId);
+  const { kind, probeFailed } = await resolveCapabilityForEnv(server, envId);
+
+  // A failed probe is not a verdict. The likely causes (not logged in, network)
+  // are reported far better by the handler itself; turning them into
+  // "environment type unknown" would mask the real error.
+  if (probeFailed) {
+    return { intercept: false };
+  }
 
   if (requirementSatisfied(requirement, kind)) {
     return { intercept: false };

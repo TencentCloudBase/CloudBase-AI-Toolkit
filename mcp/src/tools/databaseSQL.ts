@@ -11,72 +11,7 @@ import { buildJsonToolResult, ToolNextStep } from "../utils/tool-result.js";
 import { getConsoleDevUrl } from "../utils/site-map.js";
 
 const CATEGORY = "SQL database";
-const MYSQL_GATE_TTL_MS = 60_000;
-type MysqlGateCacheEntry = { blocked: boolean; checkedAt: number };
-const MYSQL_GATE_CACHE = new Map<string, MysqlGateCacheEntry>();
 
-function readMysqlGateCache(envId: string): boolean | undefined {
-  const entry = MYSQL_GATE_CACHE.get(envId);
-  if (!entry) return undefined;
-  if (Date.now() - entry.checkedAt > MYSQL_GATE_TTL_MS) {
-    MYSQL_GATE_CACHE.delete(envId);
-    return undefined;
-  }
-  return entry.blocked;
-}
-
-function buildMysqlGateError(envId: string, message: string) {
-  return buildJsonToolResult({
-    success: false,
-    errorCode: "MYSQL_NOT_AVAILABLE",
-    message,
-    nextActions: [
-      {
-        tool: "managePgDatabase",
-        params: { action: "execute" },
-        description: t("databaseSQL.gate.useManagePg"),
-      },
-    ],
-  });
-}
-
-/**
- * Check whether MySQL tools should be blocked because the env runs PostgreSQL.
- * Uses the same signal as the CLI / SDK (`EnvInfo.PostgreSQL` non-empty).
- * Returns an error result if blocked, or null if MySQL is available/can't be determined.
- */
-async function checkMysqlGate(server: ExtendedMcpServer): Promise<any> {
-  const { envId } = server.cloudBaseOptions ?? {};
-  if (!envId) return null;
-
-  const cached = readMysqlGateCache(envId);
-  if (cached === true) {
-    return buildMysqlGateError(
-      envId,
-      t("databaseSQL.gate.mysqlNotAvailable", { envId }),
-    );
-  }
-  if (cached === false) return null;
-
-  try {
-    const manager = await getCloudBaseManager({ cloudBaseOptions: { envId } });
-    const envInfo: any = await manager.env.getEnvInfo?.();
-    const postgresInstances = envInfo?.EnvInfo?.PostgreSQL;
-    const isPostgresEnv =
-      Array.isArray(postgresInstances) && postgresInstances.length > 0;
-
-    MYSQL_GATE_CACHE.set(envId, { blocked: isPostgresEnv, checkedAt: Date.now() });
-
-    if (isPostgresEnv) {
-      return buildMysqlGateError(envId, t("databaseSQL.gate.pgOnlyMode", { envId }));
-    }
-  } catch {
-    // Probe failure must not be cached: allow this call, retry on the next one.
-    return null;
-  }
-
-  return null;
-}
 const QUERY_MYSQL_DATABASE = "queryMysqlDatabase";
 const MANAGE_MYSQL_DATABASE = "manageMysqlDatabase";
 
@@ -1520,8 +1455,6 @@ export function registerSQLDatabaseTools(server: ExtendedMcpServer) {
       },
     },
     async (args: QuerySqlDatabaseArgs) => {
-      const gate = await checkMysqlGate(server);
-      if (gate) return gate;
       switch (args.action) {
         case "runQuery":
           return handleRunQuery(args, context);
@@ -1597,8 +1530,6 @@ export function registerSQLDatabaseTools(server: ExtendedMcpServer) {
       },
     },
     async (args: ManageSqlDatabaseArgs) => {
-      const gate = await checkMysqlGate(server);
-      if (gate) return gate;
       switch (args.action) {
         case "destroyMySQL":
           return handleDestroyMySQL(args, context);

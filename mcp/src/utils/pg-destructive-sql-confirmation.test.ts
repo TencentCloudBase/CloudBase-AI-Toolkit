@@ -11,8 +11,10 @@ import { t } from "../i18n/index.js";
 vi.mock("../cloudbase-manager.js", () => ({
   getCloudBaseManager: vi.fn(async () => ({
     env: {
+      // The capability gate reads the real PostgreSQL[] / Meta[] signals: this
+      // suite needs a PG environment so managePgDatabase reaches the handler.
       getEnvInfo: vi.fn(async () => ({
-        EnvInfo: { profile: { schemaVersion: 1, postgres: { enabled: true } } },
+        EnvInfo: { PostgreSQL: [{ InstanceName: "pg-1" }], Meta: [] },
       })),
     },
   })),

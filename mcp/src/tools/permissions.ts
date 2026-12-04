@@ -3,7 +3,7 @@ import { getCloudBaseManager, getEnvId, logCloudBaseResult } from "../cloudbase-
 import type { ExtendedMcpServer } from "../server.js";
 import { jsonContent } from "../utils/json-content.js";
 import { t } from "../i18n/index.js";
-import { resolveEnvCapability } from "../utils/env-profile.js";
+import { resolveEnvCapability } from "../utils/env-capabilities.js";
 
 const QUERY_PERMISSION_ACTIONS = [
   "getResourcePermission",

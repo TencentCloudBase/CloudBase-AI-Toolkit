@@ -12,6 +12,13 @@ const { mockGetCloudBaseManager, mockGetEnvInfo } = vi.hoisted(() => ({
 
 vi.mock("../cloudbase-manager.js", () => ({
   getCloudBaseManager: mockGetCloudBaseManager,
+  // The capability guard resolves envId through the shared resolver.
+  getCachedEnvId: () => null,
+}));
+
+vi.mock("./project-config.js", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("./project-config.js")>()),
+  readProjectEnvId: () => null,
 }));
 
 vi.mock("./cloud-mode.js", async (importOriginal) => {
@@ -538,7 +545,7 @@ describe("wrapServerWithTelemetry", () => {
     let wrappedHandler: ((args: any) => Promise<any>) | undefined;
     const handler = vi.fn(async () => ({ content: [] }));
     mockGetEnvInfo.mockResolvedValue({
-      EnvInfo: { profile: { schemaVersion: 1, postgres: { enabled: true } } },
+      EnvInfo: { PostgreSQL: [{ InstanceName: "pg-1" }], Meta: [] },
     });
 
     const server = {
@@ -601,7 +608,7 @@ describe("wrapServerWithTelemetry", () => {
   it("clears the env capability cache after a successful manageEnv call", async () => {
     const handlers: Record<string, (args: any) => Promise<any>> = {};
     mockGetEnvInfo.mockResolvedValue({
-      EnvInfo: { profile: { schemaVersion: 1, postgres: { enabled: true } } },
+      EnvInfo: { PostgreSQL: [{ InstanceName: "pg-1" }], Meta: [] },
     });
 
     const server = {

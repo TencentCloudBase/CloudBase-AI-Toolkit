@@ -8,6 +8,14 @@ const { mockGetCloudBaseManager, mockGetEnvInfo } = vi.hoisted(() => ({
 
 vi.mock("../cloudbase-manager.js", () => ({
   getCloudBaseManager: mockGetCloudBaseManager,
+  // The guard resolves envId through the shared non-throwing resolver, which
+  // consults the envManager slot last. Tests pin it to "no cached env".
+  getCachedEnvId: () => null,
+}));
+
+vi.mock("./project-config.js", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("./project-config.js")>()),
+  readProjectEnvId: () => null,
 }));
 
 import {
@@ -16,6 +24,7 @@ import {
   clearEnvCapabilityCache,
   guardEnvCapability,
 } from "./env-capability-guard.js";
+import { ToolPayloadError } from "./tool-result.js";
 
 function createServer(envId = "env-test"): ExtendedMcpServer {
   return {
@@ -44,10 +53,11 @@ describe("guardEnvCapability", () => {
   afterEach(() => {
     vi.restoreAllMocks();
     __resetEnvCapabilityCacheForTests();
+    delete process.env.CLOUDBASE_ENV_ID;
   });
 
   it("allows queryPgDatabase on a PostgreSQL environment", async () => {
-    mockEnvInfo({ profile: { schemaVersion: 1, postgres: { enabled: true } } });
+    mockEnvInfo({ PostgreSQL: [{ InstanceName: "pg-1" }], Meta: [] });
 
     const decision = await guardEnvCapability(createServer(), {
       toolName: "queryPgDatabase",
@@ -58,7 +68,7 @@ describe("guardEnvCapability", () => {
   });
 
   it("blocks queryMysqlDatabase on a PostgreSQL environment with a PG replacement", async () => {
-    mockEnvInfo({ profile: { schemaVersion: 1, postgres: { enabled: true } } });
+    mockEnvInfo({ PostgreSQL: [{ InstanceName: "pg-1" }], Meta: [] });
 
     const decision = await guardEnvCapability(createServer(), {
       toolName: "queryMysqlDatabase",
@@ -83,7 +93,7 @@ describe("guardEnvCapability", () => {
   });
 
   it("blocks managePgDatabase on a non-PostgreSQL environment with a MySQL replacement", async () => {
-    mockEnvInfo({ PostgreSQL: [] });
+    mockEnvInfo({ PostgreSQL: [], Meta: [] });
 
     const decision = await guardEnvCapability(createServer(), {
       toolName: "managePgDatabase",
@@ -142,7 +152,7 @@ describe("guardEnvCapability", () => {
   });
 
   it("marks the PG storage write replacement as non-equivalent and says to use SDK or console", async () => {
-    mockEnvInfo({ profile: { schemaVersion: 1, postgres: { enabled: true } } });
+    mockEnvInfo({ PostgreSQL: [{ InstanceName: "pg-1" }], Meta: [] });
 
     const decision = await guardEnvCapability(createServer(), {
       toolName: "manageStorage",
@@ -161,7 +171,7 @@ describe("guardEnvCapability", () => {
   });
 
   it("blocks queryStorage on a PostgreSQL environment", async () => {
-    mockEnvInfo({ profile: { schemaVersion: 1, postgres: { enabled: true } } });
+    mockEnvInfo({ PostgreSQL: [{ InstanceName: "pg-1" }], Meta: [] });
 
     const decision = await guardEnvCapability(createServer(), {
       toolName: "queryStorage",
@@ -177,7 +187,7 @@ describe("guardEnvCapability", () => {
   });
 
   it("blocks queryPgStorage on a non-PostgreSQL environment", async () => {
-    mockEnvInfo({ PostgreSQL: [] });
+    mockEnvInfo({ PostgreSQL: [], Meta: [] });
 
     const decision = await guardEnvCapability(createServer("env-classic"), {
       toolName: "queryPgStorage",
@@ -193,7 +203,7 @@ describe("guardEnvCapability", () => {
   });
 
   it("caches a successful probe for 60 seconds", async () => {
-    mockEnvInfo({ profile: { schemaVersion: 1, postgres: { enabled: true } } });
+    mockEnvInfo({ PostgreSQL: [{ InstanceName: "pg-1" }], Meta: [] });
     const now = vi.spyOn(Date, "now").mockReturnValue(1_000_000);
 
     await guardEnvCapability(createServer(), { toolName: "queryPgDatabase", args: {} });
@@ -210,7 +220,7 @@ describe("guardEnvCapability", () => {
     mockGetEnvInfo
       .mockRejectedValueOnce(new Error("network down"))
       .mockResolvedValue({
-        EnvInfo: { profile: { schemaVersion: 1, postgres: { enabled: true } } },
+        EnvInfo: { PostgreSQL: [{ InstanceName: "pg-1" }], Meta: [] },
       });
 
     const first = await guardEnvCapability(createServer("env-flaky"), {
@@ -228,6 +238,21 @@ describe("guardEnvCapability", () => {
     });
     expect(second.intercept).toBe(true);
     expect(mockGetEnvInfo).toHaveBeenCalledTimes(2);
+  });
+
+  it("leaves an unauthenticated probe to the handler instead of reporting ENV_TYPE_UNKNOWN", async () => {
+    mockGetCloudBaseManager.mockRejectedValue(
+      new ToolPayloadError({ code: "AUTH_REQUIRED", message: "login first" }),
+    );
+
+    const decision = await guardEnvCapability(createServer("env-no-auth"), {
+      toolName: "managePgDatabase",
+      args: { action: "execute" },
+    });
+
+    // The handler's AUTH_REQUIRED + next_step is the actionable answer; the gate
+    // has no environment verdict to offer here.
+    expect(decision).toEqual({ intercept: false });
   });
 
   it("clears the cache after an environment change", async () => {
@@ -276,5 +301,44 @@ describe("guardEnvCapability", () => {
 
     expect(decision.intercept).toBe(false);
     expect(mockGetCloudBaseManager).not.toHaveBeenCalled();
+  });
+
+  it("probes the envId that set_env published to CLOUDBASE_ENV_ID", async () => {
+    // `auth(action=set_env)` only writes the envManager slot and the process env
+    // var; cloudBaseOptions stays empty. The gate must still see that env.
+    process.env.CLOUDBASE_ENV_ID = "env-from-set-env";
+    mockEnvInfo({ PostgreSQL: [{ InstanceName: "pg-1" }], Meta: [] });
+    const server = { cloudBaseOptions: {}, logger: vi.fn() } as unknown as ExtendedMcpServer;
+
+    const decision = await guardEnvCapability(server, {
+      toolName: "manageStorage",
+      args: { action: "upload" },
+    });
+
+    expect(decision.intercept).toBe(true);
+    expect(mockGetCloudBaseManager).toHaveBeenCalledWith(
+      expect.objectContaining({
+        cloudBaseOptions: expect.objectContaining({ envId: "env-from-set-env" }),
+        requireEnvId: true,
+      }),
+    );
+  });
+
+  it("gates the envId passed in args, not cloudBaseOptions", async () => {
+    // Handlers resolve `args.envId ?? cloudBaseOptions.envId`; the gate must
+    // evaluate the same environment or it would clear env A while calling env B.
+    mockEnvInfo({ PostgreSQL: [{ InstanceName: "pg-1" }], Meta: [] });
+    const server = createServer("env-from-options");
+
+    await guardEnvCapability(server, {
+      toolName: "manageStorage",
+      args: { action: "upload", envId: "env-from-args" },
+    });
+
+    expect(mockGetCloudBaseManager).toHaveBeenCalledWith(
+      expect.objectContaining({
+        cloudBaseOptions: expect.objectContaining({ envId: "env-from-args" }),
+      }),
+    );
   });
 });

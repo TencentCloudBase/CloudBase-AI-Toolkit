@@ -197,8 +197,10 @@ describe("storage and hosting tool guidance", () => {
       data: {
         storageBackend: "postgres",
         recommendedTool: "queryPgStorage",
+        // A write surface must point at the upload plan, not the read-only summary.
+        replacementCanCompleteTask: false,
       },
-      nextActions: [{ tool: "queryPgStorage", action: "buckets" }],
+      nextActions: [{ tool: "queryPgStorage", action: "uploadPlan" }],
     });
     expect(payload.message).not.toContain("upgrade your SDK");
     expect(payload.message).toContain("queryPgStorage");

@@ -42,7 +42,7 @@ import {
   TCB_QUERY_REGIONS,
 } from "../utils/site-map.js";
 import { readProjectEnvId, writeProjectConfig } from "../utils/project-config.js";
-import { resolveEnvCapability } from "../utils/env-profile.js";
+import { resolveEnvCapability, versionOf } from "../utils/env-capabilities.js";
 import { buildDescribeEnvsFilter } from "../utils/describe-envs-query.js";
 import { normalizeLang, setPanelLang, t, type Lang } from "../i18n/index.js";
 import {
@@ -1365,20 +1365,18 @@ async function enrichEnvInfoWithBilling(params: {
 
 /**
  * C2: derive the legacy view (`RuntimeMode` / `RuntimeBackends` /
- * `RuntimeModeHints`) from `getEnvInfo().EnvInfo.profile`.
+ * `RuntimeModeHints`) from the environment capability conclusion.
  *
- * C2.1 field mapping (profile → existing output):
- * - `profile.postgres.enabled`      → `RuntimeMode` + `RuntimeBackends.postgresql`
- * - `profile.flexdb.enabled`        → `RuntimeBackends.nosql` (when present; otherwise
- *                                     the legacy `Databases[]` heuristic still runs)
- * - `profile.postgres.enabled=false`→ "legacy NoSQL backend" hint branch
- * - `profile.unknown[]`             → no `RuntimeMode`/`RuntimeBackends` (unknown is
- *                                     not `false`); callers must treat it as unresolved
- * - `profile` itself                → passed through untouched for new consumers
+ * C2.1 field mapping (capability conclusion → existing output):
+ * - `postgresProvisionState() === true`  → `RuntimeMode` + `RuntimeBackends.postgresql`
+ * - `Databases[].Version === "database"` → `RuntimeBackends.nosql`
+ * - `postgresProvisionState() === false` → "legacy NoSQL backend" hint branch
+ * - `postgresProvisionState() === "unknown"` → no `RuntimeMode`/`RuntimeBackends`
+ *                                     (unknown is not `false`); treat as unresolved
  *
- * The pre-profile SDK (5.9.4) has no `profile`; `resolveEnvCapability` keeps one
- * legacy branch that reads `PostgreSQL[]` / `Meta[]`. Delete that branch once the
- * SDK with `profile` is released.
+ * `resolveEnvCapability` defers the judgement to manager-node's
+ * `deriveEnvCapabilities` / `postgresProvisionState`; while the installed SDK
+ * lacks them it keeps one legacy branch over `PostgreSQL[]` / `Meta[]`.
  */
 /** Exported for unit tests / live-fixture checks against FlexDB InstanceId. */
 export function isUsableNoSqlDatabaseEntry(db: unknown): boolean {
@@ -1406,7 +1404,7 @@ async function enrichEnvInfoWithRuntimeMode(result: any, manager?: any) {
     return result;
   }
 
-  // C2: profile is authoritative. `unknown` must not be coerced to false.
+  // C2: the capability conclusion is authoritative. `unknown` must not be coerced to false.
   const capability = resolveEnvCapability(envInfo);
   const hasPostgresql = capability.kind === "postgres";
   const postgresUnknown = capability.kind === "unknown";
@@ -1434,17 +1432,21 @@ async function enrichEnvInfoWithRuntimeMode(result: any, manager?: any) {
         isUsableNoSqlDatabaseEntry(db) &&
         pgdocInstanceNames.includes(String(db.InstanceId)),
     );
-  const profileFlexdb = capability.profile?.flexdb?.enabled;
-  const profileFlexdbKnown =
-    typeof profileFlexdb === "boolean" &&
-    !capability.unknownPaths.includes("flexdb.enabled");
-  const hasNoSql = profileFlexdbKnown
-    ? profileFlexdb
-    : databasesList.some(
-        (db: any) =>
-          isUsableNoSqlDatabaseEntry(db) &&
-          !(pgdocTakenOver && pgdocInstanceNames.includes(String(db.InstanceId))),
-      );
+  // SDK conclusion first, but only `database` is conclusive: manager-node
+  // returns it when a RUNNING tenant that is not a pgdoc projection exists.
+  // `database_v2` means "this env has pgdoc", NOT "there is no flexdb tenant" —
+  // a PG env can still list one (the version is a single env-level value), so
+  // that case falls through to the per-entry check below.
+  const databaseVersion = versionOf(capability.derived, "Databases");
+  const hasNoSqlFromSdk = databaseVersion === "database" ? true : undefined;
+  const hasNoSql =
+    typeof hasNoSqlFromSdk === "boolean"
+      ? hasNoSqlFromSdk
+      : databasesList.some(
+          (db: any) =>
+            isUsableNoSqlDatabaseEntry(db) &&
+            !(pgdocTakenOver && pgdocInstanceNames.includes(String(db.InstanceId))),
+        );
 
   // MySQL field name has been seen as MysqlInstances / MySQLInstances /
   // MySQL across API versions; check any of them.
@@ -1489,7 +1491,7 @@ async function enrichEnvInfoWithRuntimeMode(result: any, manager?: any) {
 
   const unknownHints = {
     PrimaryBackend:
-      "The environment backend type could not be determined: DescribeEnvInfo did not return a usable profile and the legacy PostgreSQL signal is missing. Do not assume app.rdb() or app.database() — confirm the environment first.",
+      "The environment backend type could not be determined: DescribeEnvInfo did not return a usable capability conclusion and the PostgreSQL signal is missing. Do not assume app.rdb() or app.database() — confirm the environment first.",
     BusinessDataAPI:
       "Unknown backend. Query the environment again (queryEnv action=info) before choosing app.rdb() or app.database().",
     Permissions:

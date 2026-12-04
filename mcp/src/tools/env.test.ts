@@ -1943,6 +1943,7 @@ describe("env tools - queryEnv", () => {
         PackageId: "baas_personal",
         PackageName: "个人版",
         PostgreSQL: [],
+        Meta: [],
         Storages: [{ Bucket: "bucket-1" }],
       },
     });
@@ -2339,6 +2340,7 @@ describe("env tools - queryEnv", () => {
         envInfo: {
           EnvId: "env-test",
           PostgreSQL: [],
+          Meta: [],
           Databases: [{ InstanceId: "tnt-1", Status: "RUNNING" }],
         },
         expected: { postgresql: false, nosql: true, mysql: false },
@@ -2349,6 +2351,7 @@ describe("env tools - queryEnv", () => {
         envInfo: {
           EnvId: "env-test",
           PostgreSQL: [],
+          Meta: [],
           Storages: [{ Bucket: "bucket-only" }],
         },
         expected: { postgresql: false, nosql: false, mysql: false },
@@ -2359,6 +2362,7 @@ describe("env tools - queryEnv", () => {
         envInfo: {
           EnvId: "env-test",
           PostgreSQL: [],
+          Meta: [],
           Databases: [{ InstanceId: "", Status: "RUNNING" }],
           Storages: [{ Bucket: "bucket-1" }],
         },
@@ -2370,6 +2374,7 @@ describe("env tools - queryEnv", () => {
         envInfo: {
           EnvId: "env-test",
           PostgreSQL: [],
+          Meta: [],
           Databases: [{ InstanceId: "tnt-pending", Status: "CREATING" }],
         },
         expected: { postgresql: false, nosql: false, mysql: false },
@@ -2401,6 +2406,7 @@ describe("env tools - queryEnv", () => {
         envInfo: {
           EnvId: "env-test",
           PostgreSQL: [],
+          Meta: [],
           Databases: [],
         },
         expected: { postgresql: false, nosql: false, mysql: false },

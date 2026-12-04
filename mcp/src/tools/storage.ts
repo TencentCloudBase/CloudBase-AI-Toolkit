@@ -6,7 +6,6 @@ import { getCloudBaseManager, getEnvId } from '../cloudbase-manager.js';
 import { ExtendedMcpServer } from '../server.js';
 import { buildJsonToolResult } from '../utils/tool-result.js';
 import { t } from "../i18n/index.js";
-import { getEnvCapabilityKindForServer } from "../utils/env-capability-guard.js";
 
 const MAX_INLINE_TEXT_BYTES = 256 * 1024;
 const STORAGE_READ_TEMP_PREFIX = 'cloudbase-mcp-storage-read-';
@@ -56,29 +55,6 @@ function buildStorageNotSupportedResult(
       },
     ],
   });
-}
-
-/**
- * Pre-flight capability check for classic storage tools.
- *
- * The server still returns STORAGE_NOT_SUPPORTED on PG environments, but that
- * happens only after the request; this gate surfaces the same answer before
- * touching the classic storage service (and before the caller upgrades the SDK
- * on the misleading server message).
- */
-async function checkStorageCapability(
-  server: ExtendedMcpServer,
-  action: string,
-  write: boolean,
-) {
-  if (!server.cloudBaseOptions?.envId) {
-    return undefined;
-  }
-  const kind = await getEnvCapabilityKindForServer(server);
-  if (kind !== "postgres") {
-    return undefined;
-  }
-  return buildStorageNotSupportedResult(action, undefined, { write });
 }
 
 // Input schema for queryStorage tool
@@ -232,14 +208,6 @@ export function registerStorageTools(server: ExtendedMcpServer) {
     },
     async (args: QueryStorageInput) => {
       const input = args;
-      const capabilityBlock = await checkStorageCapability(
-        server,
-        input.action,
-        false,
-      );
-      if (capabilityBlock) {
-        return capabilityBlock;
-      }
       try {
         const manager = await getManager();
 
@@ -435,14 +403,6 @@ export function registerStorageTools(server: ExtendedMcpServer) {
     },
     async (args: ManageStorageInput) => {
       const input = args;
-      const capabilityBlock = await checkStorageCapability(
-        server,
-        input.action,
-        true,
-      );
-      if (capabilityBlock) {
-        return capabilityBlock;
-      }
       try {
         const manager = await getManager();
 
@@ -654,7 +614,11 @@ export function registerStorageTools(server: ExtendedMcpServer) {
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       if (STORAGE_NOT_SUPPORTED_PATTERN.test(message)) {
-        return buildStorageNotSupportedResult(input.action, input.cloudPath);
+        // manageStorage is a write surface: recommend the upload plan, not the
+        // read-only bucket summary.
+        return buildStorageNotSupportedResult(input.action, input.cloudPath, {
+          write: true,
+        });
       }
       return buildJsonToolResult({
         success: false,
