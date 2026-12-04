@@ -22,7 +22,6 @@ import { appAuth } from "./modules/appAuth.js";
 import { permissions } from "./modules/permissions.js";
 import { rag } from "./modules/rag.js";
 import { logs } from "./modules/logs.js";
-import { agents } from "./modules/agents.js";
 import { msgPush } from "./modules/msgPush.js";
 import { setup } from "./modules/setup.js";
 import { interactive } from "./modules/interactive.js";
@@ -57,7 +56,6 @@ export const zh = {
   permissions: permissions.zh,
   rag: rag.zh,
   logs: logs.zh,
-  agents: agents.zh,
   msgPush: msgPush.zh,
   setup: setup.zh,
   interactive: interactive.zh,

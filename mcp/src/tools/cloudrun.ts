@@ -132,7 +132,7 @@ const CLOUDRUN_SERVER_NAME_PATTERN = /^[a-zA-Z][a-zA-Z0-9_-]{2,44}$/;
 const CLOUDRUN_MANAGE_ACTIONS_WITHOUT_SERVER_NAME = new Set(['initEnv']);
 
 /** 云端模式下必须读写本地项目目录的动作；其余动作放行。 */
-const CLOUDRUN_LOCAL_ACTIONS = new Set(['init', 'download', 'run', 'createAgent']);
+const CLOUDRUN_LOCAL_ACTIONS = new Set(['init', 'download', 'run']);
 
 /** 地址回流：调用方把阶段 A 的地址/请求头当成阶段 B 入参回传。 */
 const ADDRESS_REFLOW_KEYS = new Set([
@@ -180,7 +180,7 @@ function ensureCloudRunActionAllowedInCloudMode(input: {
 // Input schema for manageCloudRun tool
 // 导出仅为契约测试使用（tests 断言嵌套字段名与 @cloudbase/manager-node 类型一致）
 export const ManageCloudRunInputSchema = {
-  action: z.enum(['init', 'download', 'run', 'deploy', 'delete', 'createAgent', 'updateConfig', 'initEnv', 'traffic']).describe('cloudrun.schema.manage.action'),
+  action: z.enum(['init', 'download', 'run', 'deploy', 'delete', 'updateConfig', 'initEnv', 'traffic']).describe('cloudrun.schema.manage.action'),
   // Optional so that `initEnv` can be called the way it is documented (envId only) instead of forcing
   // callers to invent a placeholder name. The pattern still applies whenever a value is present; the
   // handler fails closed on a missing value for every action that actually uses it.
@@ -288,14 +288,6 @@ export const ManageCloudRunInputSchema = {
     agentId: z.string().optional().describe('cloudrun.schema.manage.runOptions.agentId')
   }).optional().describe('cloudrun.schema.manage.runOptions'),
 
-  // Agent creation parameters
-  agentConfig: z.object({
-    agentName: z.string().describe('cloudrun.schema.manage.agentConfig.agentName'),
-    botTag: z.string().optional().describe('cloudrun.schema.manage.agentConfig.botTag'),
-    description: z.string().optional().describe('cloudrun.schema.manage.agentConfig.description'),
-    template: z.string().optional().default('blank').describe('cloudrun.schema.manage.agentConfig.template')
-  }).optional().describe('cloudrun.schema.manage.agentConfig'),
-
   // Common parameters
   force: z.boolean().optional().default(false).describe('cloudrun.schema.manage.force'),
   serverType: z.enum(CLOUDRUN_SERVICE_TYPES).optional().describe('cloudrun.schema.manage.serverType'),
@@ -318,7 +310,7 @@ type queryCloudRunInput = {
 };
 
 type ManageCloudRunInput = {
-  action: 'init' | 'download' | 'run' | 'deploy' | 'delete' | 'createAgent' | 'updateConfig' | 'initEnv' | 'traffic';
+  action: 'init' | 'download' | 'run' | 'deploy' | 'delete' | 'updateConfig' | 'initEnv' | 'traffic';
   /**
    * Required by every action except `initEnv`. The schema types it as optional (initEnv takes no
    * service name), so the handler enforces presence before any branch reads it — see the guard at the
@@ -345,12 +337,6 @@ type ManageCloudRunInput = {
     envParams?: Record<string, string>;
     runMode?: 'normal' | 'agent';
     agentId?: string;
-  };
-  agentConfig?: {
-    agentName: string;
-    botTag?: string;
-    description?: string;
-    template?: string;
   };
   waitRegistration?: boolean;
 };
@@ -598,7 +584,7 @@ export function validateAndNormalizePath(inputPath: string): string {
  * `CLOUDRUN_SERVER_NAME_PATTERN` already rejects separators and dots, so a well-formed name cannot
  * escape — this is the second line at the sink, where the name becomes a local directory: `init` and
  * `download` hand it to the Manager SDK (which resolves it against `targetPath` and extracts the
- * downloaded archive there), and `createAgent` writes a project skeleton into it. Widening the naming
+ * downloaded archive there),. Widening the naming
  * rule later must not be able to re-open traversal, and callers take the resolved path from here
  * instead of re-joining the name themselves.
  *
@@ -2500,185 +2486,6 @@ export function registerCloudRunTools(server: ExtendedMcpServer) {
                     message: t("cloudrun.traffic.rollback.message", {
                       serverName: input.serverName,
                     })
-                  }, null, 2)
-                }
-              ]
-            };
-          }
-
-          case 'createAgent': {
-            if (!targetPath) {
-              throw new Error(t("cloudrun.error.targetPathRequired", { action: "createAgent" }));
-            }
-
-            if (!input.agentConfig) {
-              throw new Error(t("cloudrun.error.agentConfigRequired"));
-            }
-
-            const { agentName, botTag, description, template = 'blank' } = input.agentConfig;
-
-            // Generate BotId
-            const botId = botTag ? `ibot-${agentName}-${botTag}` : `ibot-${agentName}-${Date.now()}`;
-
-            // Create Agent using CloudBase Manager
-            const agentResult = await manager.agent.createFunctionAgent(targetPath, {
-              Name: agentName,
-              BotId: botId,
-              Introduction: description || `Agent created by ${agentName}`,
-              Avatar: undefined
-            });
-
-            // Create project directory
-            const projectDir = resolveCloudRunProjectDir(targetPath, input.serverName);
-            if (!fs.existsSync(projectDir)) {
-              fs.mkdirSync(projectDir, { recursive: true });
-            }
-
-            // Generate package.json
-            const packageJson = {
-              name: input.serverName,
-              version: "1.0.0",
-              description: description || `Agent created by ${agentName}`,
-              main: "index.js",
-              scripts: {
-                "dev": "tcb cloudrun run --runMode=agent -w",
-                "deploy": "tcb cloudrun deploy",
-                "start": "node index.js"
-              },
-              dependencies: {
-                "@cloudbase/aiagent-framework": "^1.0.0-beta.10"
-              },
-              devDependencies: {
-                "@cloudbase/cli": "^2.6.16"
-              }
-            };
-
-            fs.writeFileSync(path.join(projectDir, 'package.json'), JSON.stringify(packageJson, null, 2));
-
-            // Generate index.js with Agent template
-            const indexJsContent = `const { IBot } = require("@cloudbase/aiagent-framework");
-const { BotRunner } = require("@cloudbase/aiagent-framework");
-
-const ANSWER = "你好，我是一个智能体，但我只会说这一句话。";
-
-/**
- * @typedef {import('@cloudbase/aiagent-framework').IAbstractBot} IAbstractBot
- * 
- * @class
- * @implements {IAbstractBot}
- */
-class MyBot extends IBot {
-  async sendMessage() {
-    return new Promise((res) => {
-      // 创建个字符数组
-      const charArr = ANSWER.split("");
-      const interval = setInterval(() => {
-        // 定时循环从数组中去一个字符
-        const char = charArr.shift();
-        if (typeof char === "string") {
-          // 有字符时，发送 SSE 消息给客户端
-          this.sseSender.send({ data: { content: char } });
-        } else {
-          // 字符用光后，结束定时循环
-          clearInterval(interval);
-          // 结束 SSE
-          this.sseSender.end();
-          res();
-        }
-      }, 50);
-    });
-  }
-}
-
-/**
- * 类型完整定义请参考：https://docs.cloudbase.net/cbrf/how-to-writing-functions-code#%E5%AE%8C%E6%95%B4%E7%A4%BA%E4%BE%8B
- * "{demo: string}"" 为 event 参数的示例类型声明，请根据实际情况进行修改
- * 需要 \`pnpm install\` 安装依赖后类型提示才会生效
- * 
- * @type {import('@cloudbase/functions-typings').TcbEventFunction<unknown>}
- */
-exports.main = function (event, context) {
-  return BotRunner.run(event, context, new MyBot(context));
-};
-`;
-
-            fs.writeFileSync(path.join(projectDir, 'index.js'), indexJsContent);
-
-            // Generate cloudbaserc.json
-            const currentEnvId = await getEnvId(cloudBaseOptions);
-            const cloudbasercContent = {
-              envId: currentEnvId,
-              cloudrun: {
-                name: input.serverName
-              }
-            };
-
-            fs.writeFileSync(path.join(projectDir, 'cloudbaserc.json'), JSON.stringify(cloudbasercContent, null, 2));
-
-            // Generate README.md
-            const readmeContent = `# ${agentName} Agent
-
-这是一个基于函数型云托管的 AI 智能体。
-
-## 开发
-
-\`\`\`bash
-# 安装依赖
-npm install
-
-# 本地开发
-npm run dev
-
-# 部署
-npm run deploy
-\`\`\`
-
-## 调用方式
-
-### 命令行测试
-\`\`\`bash
-curl 'http://127.0.0.1:3000/v1/aibot/bots/${botId}/send-message' \\
-  -H 'Accept: text/event-stream' \\
-  -H 'Content-Type: application/json' \\
-  --data-raw '{"msg":"hi"}'
-\`\`\`
-
-### Web 调用
-\`\`\`html
-<script src="https://static.cloudbase.net/cloudbase-js-sdk/latest/cloudbase.full.js"></script>
-<script>
-const app = cloudbase.init({ env: "your-env-id" });
-const auth = app.auth();
-await auth.signInAnonymously();
-const ai = app.ai();
-const res = await ai.bot.sendMessage({
-  botId: "${botId}",
-  msg: "hi",
-});
-for await (let x of res.textStream) {
-  console.log(x);
-}
-</script>
-\`\`\`
-`;
-
-            fs.writeFileSync(path.join(projectDir, 'README.md'), readmeContent);
-
-            return {
-              content: [
-                {
-                  type: "text",
-                  text: JSON.stringify({
-                    success: true,
-                    data: {
-                      agentName: agentName,
-                      botId: botId,
-                      projectDir: projectDir,
-                      serverName: input.serverName,
-                      template: template,
-                      filesCreated: ['package.json', 'index.js', 'cloudbaserc.json', 'README.md']
-                    },
-                    message: t("cloudrun.createAgent.message", { agentName, botId, projectDir })
                   }, null, 2)
                 }
               ]

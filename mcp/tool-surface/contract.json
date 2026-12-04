@@ -2453,7 +2453,8 @@
             "getProcessLog",
             "getDeployRecords",
             "envStatus",
-            "getManageTask"
+            "getManageTask",
+            "getUploadUrl"
           ]
         },
         "pageSize": {
@@ -2520,7 +2521,6 @@
             "run",
             "deploy",
             "delete",
-            "createAgent",
             "updateConfig",
             "initEnv",
             "traffic"
@@ -2576,6 +2576,42 @@
         },
         "imageUrl": {
           "type": "string"
+        },
+        "package": {
+          "type": "object",
+          "properties": {
+            "packageName": {
+              "type": "string"
+            },
+            "packageVersion": {
+              "type": "string"
+            },
+            "envId": {
+              "type": "string"
+            },
+            "serverName": {
+              "type": "string"
+            },
+            "issuedAt": {
+              "type": "integer",
+              "minimum": -9007199254740991,
+              "maximum": 9007199254740991
+            },
+            "expiresAt": {
+              "type": "integer",
+              "minimum": -9007199254740991,
+              "maximum": 9007199254740991
+            }
+          },
+          "required": [
+            "packageName",
+            "packageVersion",
+            "envId",
+            "serverName",
+            "issuedAt",
+            "expiresAt"
+          ],
+          "additionalProperties": false
         },
         "envParamsReplaceAll": {
           "default": false,
@@ -2880,27 +2916,6 @@
               "type": "string"
             }
           }
-        },
-        "agentConfig": {
-          "type": "object",
-          "properties": {
-            "agentName": {
-              "type": "string"
-            },
-            "botTag": {
-              "type": "string"
-            },
-            "description": {
-              "type": "string"
-            },
-            "template": {
-              "default": "blank",
-              "type": "string"
-            }
-          },
-          "required": [
-            "agentName"
-          ]
         },
         "force": {
           "default": false,
