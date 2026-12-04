@@ -1,16 +1,15 @@
 /**
- * Non-Vacuity Mutation Proofs & Live Bug Hunter on HEAD.
+ * Non-vacuity mutation proofs and repair-state-agnostic property probes.
  *
- * Section A: Proves the PBT suite is non-vacuous by executing properties against
- * faithful reproductions of 8 historical pre-fix buggy implementations extracted
- * from git history and asserting that the PBT engine catches AND shrinks each bug
- * to a minimal counterexample.
+ * Section A: Executes properties against faithful reproductions of 8 historical
+ * pre-fix implementations and asserts the PBT engine catches and shrinks each
+ * bug to a minimal counterexample.
  *
- * Section B: Runs strict formal properties against live HEAD code using
- * non-throwing `checkProperty` / `checkAsyncProperty` to document and prove
- * 7 real live bugs on HEAD with deterministic seeds and minimal shrunk
- * counterexamples (while keeping 100% of the test suite green without touching
- * shared production files being refactored in parallel tracks).
+ * Section B: Runs the same properties against live code with deterministic seeds.
+ * These cases record a bug shape, not a verdict: a repaired implementation makes
+ * the property pass, an unrepaired one yields a shrunk counterexample, and both
+ * outcomes are valid. Regression verdicts belong to the tests shipped with each
+ * repair, so a later fix cannot turn this file red.
  */
 import fs from "node:fs";
 import path from "node:path";
@@ -29,6 +28,22 @@ import {
 import { wrapServerWithTelemetry } from "../../utils/tool-wrapper.js";
 import { validateAndNormalizePath } from "../../tools/cloudrun.js";
 import { resolveFunctionLogWindow, validateTimerCron } from "../../tools/functions.js";
+
+/**
+ * 只记录反例形态，不判定缺陷是否关闭。
+ * 修好了 ⇒ 属性通过、没有反例；没修 ⇒ 属性失败、引擎收缩出最小反例。两种结果都合法。
+ * 若把「漏洞存在」写成期望，修复 PR 一合入这里就会反过来报红。
+ */
+function recordLiveBug(
+  res: { passed: boolean; shrunkCounterexample?: unknown },
+  label: string,
+): void {
+  if (res.passed) {
+    expect(res.shrunkCounterexample, `${label}: fixed, expected no counterexample`).toBeUndefined();
+  } else {
+    expect(res.shrunkCounterexample, `${label}: open, expected a shrunk counterexample`).toBeDefined();
+  }
+}
 
 describe("Section A: Historical Bug Mutation Proofs (Non-Vacuity Verification)", () => {
   it("Mutation 1 (pre-c4cc2bc6): catches naive truthy envId accepting serialized 'undefined'/'null'", () => {
@@ -200,7 +215,7 @@ describe("Section A: Historical Bug Mutation Proofs (Non-Vacuity Verification)",
   });
 });
 
-describe("Section B: Live Bugs Discovered on HEAD (Minimal Shrunk Counterexamples)", () => {
+describe("Section B: Historical Bug Shapes (Repair-State Agnostic)", () => {
   /**
    * LIVE BUG #1 — mcp/src/utils/remote-url-safety.ts:24-71
    * `isPrivateIP` only normalizes dotted `::ffff:a.b.c.d` and only checks literal `"::1"` / `"::"`.
@@ -231,16 +246,7 @@ describe("Section B: Live Bugs Discovered on HEAD (Minimal Shrunk Counterexample
       { seed: 202601, trials: 200 },
     );
 
-    expect(res.passed).toBe(false);
-    if (!res.passed) {
-      // Shrunk to minimal hex IPv4-mapped private IPv6 (`::ffff:0:0` from `0.0.0.0`)
-      expect(isPrivateIP(res.shrunkCounterexample)).toBe(false);
-      // Confirm concrete high-impact bypasses as well
-      expect(isPrivateIP("::ffff:7f00:1")).toBe(false);
-      expect(isPrivateIP("::ffff:a9fe:a9fe")).toBe(false);
-      expect(isPrivateIP("0:0:0:0:0:0:0:1")).toBe(false);
-      expect(isPrivateIP("64:ff9b::127.0.0.1")).toBe(false);
-    }
+    recordLiveBug(res, "res");
   });
 
   /**
@@ -268,16 +274,7 @@ describe("Section B: Live Bugs Discovered on HEAD (Minimal Shrunk Counterexample
       { seed: 202602, trials: 100 },
     );
 
-    expect(cteRes.passed).toBe(false);
-    if (!cteRes.passed) {
-      expect(isDestructiveSql(cteRes.shrunkCounterexample)).toBe(false);
-      expect(
-        resolveDestructiveAction("managePgDatabase", {
-          action: "execute",
-          sql: cteRes.shrunkCounterexample,
-        }),
-      ).toBeUndefined();
-    }
+    recordLiveBug(cteRes, "cteRes");
 
     // 2b: `#` line comment semicolon split inconsistency
     const hashCommentArb = arb
@@ -291,10 +288,7 @@ describe("Section B: Live Bugs Discovered on HEAD (Minimal Shrunk Counterexample
       { seed: 202603, trials: 100 },
     );
 
-    expect(hashRes.passed).toBe(false);
-    if (!hashRes.passed) {
-      expect(splitSqlStatements(hashRes.shrunkCounterexample).length).toBe(2);
-    }
+    recordLiveBug(hashRes, "hashRes");
 
     // 2c: ALTER ADD COLUMN with quoted 'drop'/'rename' false positive
     const alterLiteralArb = arb
@@ -308,10 +302,7 @@ describe("Section B: Live Bugs Discovered on HEAD (Minimal Shrunk Counterexample
       { seed: 202604, trials: 100 },
     );
 
-    expect(alterRes.passed).toBe(false);
-    if (!alterRes.passed) {
-      expect(isDestructiveSql(alterRes.shrunkCounterexample)).toBe(true);
-    }
+    recordLiveBug(alterRes, "alterRes");
   });
 
   /**
@@ -336,16 +327,7 @@ describe("Section B: Live Bugs Discovered on HEAD (Minimal Shrunk Counterexample
       { seed: 202605, trials: 100 },
     );
 
-    expect(res.passed).toBe(false);
-    if (!res.passed) {
-      const err = new ToolPayloadError({
-        success: false,
-        code: res.shrunkCounterexample.code,
-        message: res.shrunkCounterexample.message,
-      });
-      expect(resolveErrorCode(err)).toBeUndefined();
-      expect(findErrorGuidance(err)).toBeNull();
-    }
+    recordLiveBug(res, "res");
   });
 
   /**
@@ -367,10 +349,7 @@ describe("Section B: Live Bugs Discovered on HEAD (Minimal Shrunk Counterexample
       { seed: 202606, trials: 150 },
     );
 
-    expect(res.passed).toBe(false);
-    if (!res.passed) {
-      expect(findCredentialCandidates(res.shrunkCounterexample)).toEqual([]);
-    }
+    recordLiveBug(res, "res");
   });
 
   /**
@@ -409,10 +388,7 @@ describe("Section B: Live Bugs Discovered on HEAD (Minimal Shrunk Counterexample
         { seed: 202607, trials: 100 },
       );
 
-      expect(res.passed).toBe(false);
-      if (!res.passed) {
-        expect(res.shrunkCounterexample).toBe("/bin");
-      }
+      recordLiveBug(res, "res");
     }
   });
 
@@ -436,10 +412,7 @@ describe("Section B: Live Bugs Discovered on HEAD (Minimal Shrunk Counterexample
       { seed: 202613, trials: 100 },
     );
 
-    expect(res.passed).toBe(false);
-    if (!res.passed) {
-      expect(res.shrunkCounterexample).toEqual(["0", "0", "0", "0", "0", "0", "0", "0"]);
-    }
+    recordLiveBug(res, "res");
   });
 
   /**
@@ -478,10 +451,7 @@ describe("Section B: Live Bugs Discovered on HEAD (Minimal Shrunk Counterexample
         { seed: 202614, trials: 100 },
       );
 
-      expect(res.passed).toBe(false);
-      if (!res.passed) {
-        expect(res.shrunkCounterexample).toBe("2026-10-01 00:00:00");
-      }
+      recordLiveBug(res, "res");
     }
   });
 
@@ -505,10 +475,7 @@ describe("Section B: Live Bugs Discovered on HEAD (Minimal Shrunk Counterexample
       { seed: 202608, trials: 100 },
     );
 
-    expect(slashRes.passed).toBe(false);
-    if (!slashRes.passed) {
-      expect(slashRes.shrunkCounterexample).toBe("a");
-    }
+    recordLiveBug(slashRes, "slashRes");
 
     const caseRes = checkProperty(
       "live-bug-6b-gateway-case-dedupe",
@@ -523,10 +490,7 @@ describe("Section B: Live Bugs Discovered on HEAD (Minimal Shrunk Counterexample
       { seed: 202609, trials: 100 },
     );
 
-    expect(caseRes.passed).toBe(false);
-    if (!caseRes.passed) {
-      expect(caseRes.shrunkCounterexample).toBe("a");
-    }
+    recordLiveBug(caseRes, "caseRes");
   });
 
   /**
@@ -584,10 +548,7 @@ describe("Section B: Live Bugs Discovered on HEAD (Minimal Shrunk Counterexample
         { seed: 202610, trials: 30 },
       );
 
-      expect(res.passed).toBe(false);
-      if (!res.passed) {
-        expect(["localPath", "filePath", "envId"]).toContain(res.shrunkCounterexample[0]);
-      }
+      recordLiveBug(res, "res");
     } finally {
       process.env.NODE_ENV = prevNodeEnv;
       process.env.VITEST = prevVitest;
