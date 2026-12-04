@@ -9,6 +9,30 @@ export const cloudrun = defineModule(
     "manage.description":
       "管理云托管服务，按开发顺序支持：开通云托管环境（initEnv）、初始化项目（可从模板开始，模板列表可通过 queryCloudRun 查询）、下载服务代码、本地运行（仅函数型服务）、部署代码、仅更新配置（updateConfig，无需重新上传代码）、删除服务。deploy 支持两种方式：1) 源码构建（传入 targetPath，本地代码打包上传，默认路径）；2) 已有镜像部署（传入 imageUrl，如 ccr.ccs.tencentyun.com/ns/img:v1，走 DeployType=image 容器型部署，targetPath 可省略）。deploy 语义为「触发部署 + 轻量等待任务注册」（最多约 45s；不需要 buildId 时可传 waitRegistration=false 跳过等待）。源码构建返回 buildId，用 getDeployLog 轮询构建进度后再 getProcessLog；镜像部署（imageUrl）BuildId 常为 0，跳过 getDeployLog，返回 runId/next_step 引导 getProcessLog（或先 getDeployRecords 取 RunId）。若用户明确指定镜像或无需重新构建，必须传 imageUrl，不要仅因本地有源码目录就回退到源码构建。deploy 对已存在服务会先读取远程配置再合并（保留 VpcConf/EnvParams/OpenAccessTypes）。删除操作需要确认，建议设置force=true。新环境首次部署前若提示未开通云托管，先调用 initEnv 开通（异步、幂等）。部署前请确认镜像里没有静态内容：媒体文件（视频、大图、字体）、用户上传的文件、以及频繁更新的静态资源，都应放进云存储按 URL 引用，不要打进镜像——否则每次部署都要全量重推、每个扩容实例都要重拉，一个 demo 视频就能把 30 秒的部署拖成几分钟。",
 
+    "error.cloudModeLocalAction":
+      "{action} 在 cloud mode 下不可用：该动作需要读写本地项目目录。deploy 请改用 package 回执或 imageUrl，initEnv、traffic、delete、updateConfig 可直接使用。",
+    "error.uploadUrlRejected":
+      "上传地址未通过安全校验（{code}），请重新调用 queryCloudRun(action=\"getUploadUrl\") 取地址。",
+    "error.receiptRejected":
+      "部署回执未通过校验（{code}），请重新取地址并上传代码包后再部署。",
+    "error.deploySourceConflict":
+      "package 与 targetPath、imageUrl 不能同时传入，deploy 只接受一种代码来源。",
+    "getUploadUrl.success":
+      "已取得上传地址，{seconds} 秒内有效。PUT 代码包后，把返回的 package 作为 manageCloudRun(action=\"deploy\") 的入参。",
+    "getUploadUrl.usage":
+      "1) 对 uploadUrl 发起 PUT 并带上 uploadHeaders；2) 不要跟随重定向、不要改 host；3) 把 package 原样传给 manageCloudRun(action=\"deploy\")。",
+    "deploy.package.success":
+      "已用代码包触发部署，可用 queryCloudRun(action=\"getDeployRecords\") 查看进度。",
+    "schema.manage.package":
+      "两段式部署阶段 B 的回执，原样传入 queryCloudRun(action=\"getUploadUrl\") 返回的 package。不接受 uploadUrl 等地址字段。",
+    "schema.manage.package.packageName": "服务端签发的包名，直接使用返回值，不要自填",
+    "schema.manage.package.packageVersion": "服务端签发的包版本，直接使用返回值",
+    "schema.manage.package.envId": "签发该回执的环境 ID，直接使用返回值",
+    "schema.manage.package.serverName": "签发该回执的服务名，必须与 deploy 的 serverName 一致",
+    "schema.manage.package.issuedAt": "签发时间（Unix 秒），直接使用返回值",
+    "schema.manage.package.expiresAt": "过期时间（Unix 秒），直接使用返回值",
+    "error.addressReflow":
+      "{tool} 不接受 {key}：上传地址与请求头由服务端在阶段 A 签发，不能作为入参回传。",
     "error.managerInitFailed":
       "CloudBase Manager 初始化失败，请检查凭据与环境配置。",
     "error.unsupportedAction": "不支持的操作：{action}",
@@ -35,6 +59,10 @@ export const cloudrun = defineModule(
       "注意：`force=true` 仅跳过本工具的确认提示，不会取消或覆盖平台上的发布任务。请先用 queryCloudRun(action=\"getManageTask\", serverName=\"{serverName}\") 确认任务真实状态：若任务已结束却仍报此错，或任务长时间停在非终态，请携带该输出联系 CloudBase 平台排查该环境的发布任务。",
     "error.vpcRequired":
       "CreateCloudRunServer 需要有效 VPC：请传 serverConfig.VpcConf（VpcId+SubnetId），或在 initEnv 时传入 vpcId/subnetIds（环境开通后 deploy 会自动从 EnvBaseInfo 回填）。若平台拒绝系统创建网络，必须指定上海地域 VPC。",
+    "error.initEnvResourceAuth":
+      "云托管开通（InitializeCloudRunResource）是资源级 CAM 授权（作用范围到具体环境）。请确认当前账号/角色是否被授予该 Action，或改用控制台 环境 → 云托管 → 开通。",
+    "error.initEnvParamHint":
+      "请按官方入参表检查 initEnv 的参数：EnvType / EnvId 必填，VpcId / SubNetIds 可选；该接口不需要 Region，也没有 PackageType 参数。",
     "error.genericRetry": "请检查服务状态、部署参数和目标目录后重试。",
     "error.targetPathRequired": "{action} 操作需要提供 targetPath",
     "error.agentConfigRequired": "createAgent 操作需要提供 agentConfig",
@@ -112,6 +140,8 @@ export const cloudrun = defineModule(
       "环境 {envId} 云托管正在开通中（Status=creating），无需重复开通。请稍后用 queryCloudRun(action=\"envStatus\", envId=\"{envId}\") 查询，Status=normal 后即可 deploy。",
     "initEnv.started":
       "已发起云托管开通（异步，Status=creating）。请稍后用 queryCloudRun(action=\"envStatus\", envId=\"{envId}\") 查询状态，Status=normal 后即可 manageCloudRun(action=\"deploy\")。",
+    "initEnv.packageTypeIgnored":
+      "注意：packageType 为兼容占位入参，当前开通接口 InitializeCloudRunResource 没有该参数，本次未透传、也不影响开通。",
 
     "traffic.set.message":
       "已调整服务 '{serverName}' 的流量：稳定版 {stable}% / 灰度版 {canary}%",
@@ -244,11 +274,11 @@ export const cloudrun = defineModule(
     "schema.manage.envId":
       "环境 ID（action=initEnv 时使用；不传则使用当前配置的环境）。格式如 env-xxxxxx",
     "schema.manage.packageType":
-      "云托管环境套餐类型（action=initEnv 时使用）：Trial=试用，Standard=标准，Professional=专业，Enterprise=企业。默认 Trial",
+      "兼容占位入参（仅保留旧调用方兼容）：InitializeCloudRunResource 没有 PackageType 参数，本入参不透传、不影响开通；传入时 initEnv 会在结果中明确提示。取值：Trial=试用，Standard=标准，Professional=专业，Enterprise=企业。默认 Trial",
     "schema.manage.vpcId":
-      "VPC 网络 ID（action=initEnv 时可选）。当平台拒绝系统创建网络时必填，格式如 vpc-xxxxxxxx。与 subnetIds 一起透传给 CreateCloudRunEnv 的 VpcId/SubNetIds。多数场景可不传（由系统创建网络）",
+      "VPC 网络 ID（action=initEnv 时可选）。当平台拒绝系统创建网络时必填，格式如 vpc-xxxxxxxx。与 subnetIds 一起透传给 InitializeCloudRunResource 的 VpcId/SubNetIds。多数场景可不传（由系统创建网络）",
     "schema.manage.subnetIds":
-      "子网 ID 列表（action=initEnv 时可选）。当需指定自有 VPC 时必填，如 [\"subnet-xxxxxxxx\"]。与 vpcId 一起透传给 CreateCloudRunEnv 的 SubNetIds",
+      "子网 ID 列表（action=initEnv 时可选）。当需指定自有 VPC 时必填，如 [\"subnet-xxxxxxxx\"]。与 vpcId 一起透传给 InitializeCloudRunResource 的 SubNetIds",
     "schema.manage.targetPath":
       "本地代码路径，必须是绝对路径。deploy 时为要部署的代码目录，download 时为下载目标目录，init 时为云托管服务的上级目录。建议约定：项目根目录下的 cloudrun/ 目录。必须指向具体的项目目录：文件系统根、家目录本身、/Users 本身、系统目录（含 /bin、/etc），以及 .ssh / Library / .config/.cloudbase 这类凭据或主机数据目录都会被拒绝。updateConfig 与使用 imageUrl 部署已有镜像时可省略。本地有源码目录不等于必须走源码构建；用户指定镜像时优先传 imageUrl。",
     "schema.manage.imageUrl":
@@ -378,6 +408,30 @@ export const cloudrun = defineModule(
     "manage.description":
       "Manage CloudRun services, in development order: provision the CloudRun env (initEnv), initialize a project (optionally from a template; list templates via queryCloudRun), download service code, run locally (function services only), deploy code, update config only (updateConfig, no code upload needed), and delete the service. deploy supports two modes: 1) source build (pass targetPath; local code is packaged and uploaded, the default); 2) existing image deploy (pass imageUrl, e.g. ccr.ccs.tencentyun.com/ns/img:v1; DeployType=image container deploy, targetPath optional). deploy means \"trigger deploy + lightweight wait for task registration\" (up to ~45s; pass waitRegistration=false to skip the wait when you don't need the buildId). Source builds return buildId — poll getDeployLog for build progress, then getProcessLog; image deploys (imageUrl) usually have BuildId=0 — getDeployLog is skipped, and runId/next_step guide you to getProcessLog (or getDeployRecords first for RunId). If the user explicitly specifies an image or no rebuild is needed, you must pass imageUrl instead of falling back to a source build just because a local source directory exists. For existing services, deploy reads the remote config first and merges (preserving VpcConf/EnvParams/OpenAccessTypes). Deletion requires confirmation; set force=true. If a new env reports CloudRun not provisioned before the first deploy, call initEnv first (async, idempotent). Before deploying, make sure the image carries no static content: media files (video, large images, fonts), user uploads, and frequently-updated static resources belong in cloud storage referenced by URL, not in the image. Otherwise every deploy re-pushes the whole image and every scale-up instance re-pulls it — one demo video can turn a 30-second deploy into minutes.",
 
+    "error.cloudModeLocalAction":
+      "{action} is unavailable in cloud mode because it reads or writes the local project directory. For deploy, use the package receipt or imageUrl; initEnv, traffic, delete and updateConfig are available.",
+    "error.uploadUrlRejected":
+      "The upload URL failed the safety check ({code}). Call queryCloudRun(action=\"getUploadUrl\") again.",
+    "error.receiptRejected":
+      "The deploy receipt failed validation ({code}). Take a fresh upload URL, PUT the package, then deploy again.",
+    "error.deploySourceConflict":
+      "package cannot be combined with targetPath or imageUrl; deploy accepts exactly one code source.",
+    "getUploadUrl.success":
+      "Upload URL issued, valid for {seconds} seconds. After the PUT, pass the returned package to manageCloudRun(action=\"deploy\").",
+    "getUploadUrl.usage":
+      "1) PUT the zip to uploadUrl with uploadHeaders; 2) do not follow redirects or change the host; 3) pass package unchanged to manageCloudRun(action=\"deploy\").",
+    "deploy.package.success":
+      "Deployment triggered from the uploaded package. Check progress with queryCloudRun(action=\"getDeployRecords\").",
+    "schema.manage.package":
+      "Phase B receipt of two-phase deployment. Pass the package returned by queryCloudRun(action=\"getUploadUrl\") unchanged. URL-like fields are not accepted.",
+    "schema.manage.package.packageName": "Server-issued package name; use the returned value as-is",
+    "schema.manage.package.packageVersion": "Server-issued package version; use the returned value as-is",
+    "schema.manage.package.envId": "Environment ID that issued the receipt; use the returned value as-is",
+    "schema.manage.package.serverName": "Service name that issued the receipt; must match deploy serverName",
+    "schema.manage.package.issuedAt": "Issued-at Unix timestamp in seconds; use the returned value as-is",
+    "schema.manage.package.expiresAt": "Expiry Unix timestamp in seconds; use the returned value as-is",
+    "error.addressReflow":
+      "{tool} does not accept {key}: upload URLs and headers are issued by the server in phase A and cannot be passed back as input.",
     "error.managerInitFailed":
       "Failed to initialize CloudBase manager. Please check your credentials and environment configuration.",
     "error.unsupportedAction": "Unsupported action: {action}",
@@ -404,6 +458,10 @@ export const cloudrun = defineModule(
       "Note: `force=true` only skips this tool's confirmation prompt; it does not cancel or override the platform-side deploy task. First confirm the real task state with queryCloudRun(action=\"getManageTask\", serverName=\"{serverName}\"): if the task has already finished but this error persists, or it stays in a non-terminal state for a long time, contact the CloudBase platform with that output to investigate this environment's deploy task.",
     "error.vpcRequired":
       "CreateCloudRunServer requires a valid VPC: pass serverConfig.VpcConf (VpcId+SubnetId), or pass vpcId/subnetIds during initEnv (after provisioning, deploy auto-fills from EnvBaseInfo). If the platform rejects system-created networks, you must specify a Shanghai-region VPC.",
+    "error.initEnvResourceAuth":
+      "CloudRun provisioning (InitializeCloudRunResource) uses resource-level CAM authorization (scoped to a specific environment). Confirm the current account/role is granted this Action, or use the console: Environment → CloudRun → Provision.",
+    "error.initEnvParamHint":
+      "Check initEnv parameters against the official input table: EnvType / EnvId are required, VpcId / SubNetIds are optional; this interface does not need Region and has no PackageType parameter.",
     "error.genericRetry":
       "Check the service status, deploy parameters, and target directory, then retry.",
     "error.targetPathRequired": "targetPath is required for {action} operation",
@@ -488,6 +546,8 @@ export const cloudrun = defineModule(
       "CloudRun for environment {envId} is being provisioned (Status=creating); no need to provision again. Later, query via queryCloudRun(action=\"envStatus\", envId=\"{envId}\"); deploy is available once Status=normal.",
     "initEnv.started":
       "CloudRun provisioning started (async, Status=creating). Later, query status via queryCloudRun(action=\"envStatus\", envId=\"{envId}\"); once Status=normal, call manageCloudRun(action=\"deploy\").",
+    "initEnv.packageTypeIgnored":
+      "Note: packageType is a backward-compatible placeholder input; InitializeCloudRunResource has no such parameter, so it was not sent and does not affect provisioning.",
 
     "traffic.set.message":
       "Set traffic for service '{serverName}': stable {stable}% / canary {canary}%",
@@ -623,11 +683,11 @@ export const cloudrun = defineModule(
     "schema.manage.envId":
       "Environment ID (used with action=initEnv; the currently configured env is used when omitted). Format: env-xxxxxx",
     "schema.manage.packageType":
-      "CloudRun env package type (used with action=initEnv): Trial, Standard, Professional, Enterprise. Default Trial",
+      "Backward-compatible placeholder input (kept only for old callers): InitializeCloudRunResource has no PackageType parameter, so this input is not sent and does not affect provisioning; when passed, initEnv clearly notes it in the result. Values: Trial, Standard, Professional, Enterprise. Default Trial",
     "schema.manage.vpcId":
-      "VPC network ID (optional with action=initEnv). Required when the platform refuses to create the network for you; format: vpc-xxxxxxxx. Passed through to VpcId/SubNetIds of CreateCloudRunEnv together with subnetIds. It can be omitted in most cases (the system creates the network)",
+      "VPC network ID (optional with action=initEnv). Required when the platform refuses to create the network for you; format: vpc-xxxxxxxx. Passed through to VpcId/SubNetIds of InitializeCloudRunResource together with subnetIds. It can be omitted in most cases (the system creates the network)",
     "schema.manage.subnetIds":
-      "Subnet ID list (optional with action=initEnv). Required when you need to specify your own VPC, e.g. [\"subnet-xxxxxxxx\"]. Passed through to SubNetIds of CreateCloudRunEnv together with vpcId",
+      "Subnet ID list (optional with action=initEnv). Required when you need to specify your own VPC, e.g. [\"subnet-xxxxxxxx\"]. Passed through to SubNetIds of InitializeCloudRunResource together with vpcId",
     "schema.manage.targetPath":
       "Local code path; must be absolute. For deploy it is the code directory to deploy, for download the download target directory, and for init the parent directory of the CloudRun service. Recommended convention: the cloudrun/ directory under the project root. It must name a specific project directory: the filesystem root, the home directory itself, /Users itself, system directories (including /bin and /etc), and host-data directories such as .ssh, Library, or .config/.cloudbase are rejected. May be omitted for updateConfig and when deploying an existing image via imageUrl. Having a local source directory does not mean a source build is required; when the user specifies an image, prefer imageUrl.",
     "schema.manage.imageUrl":

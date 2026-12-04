@@ -24,7 +24,7 @@ export default defineConfig({
     // Root directory
     root: process.cwd(),
     // Included test files
-    include: ["../tests/**/*.test.js", "src/**/*.test.ts"],
+    include: ["../tests/**/*.test.js", "src/**/*.test.ts", "tests/**/*.test.ts"],
     // Verbose reporter output
     reporter: "verbose",
     // Setup hooks

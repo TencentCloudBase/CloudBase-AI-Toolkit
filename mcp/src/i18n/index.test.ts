@@ -8,7 +8,7 @@ const { mockReadProjectConfig } = vi.hoisted(() => ({
 // （readProjectConfig 默认从 process.cwd() 逐级向上找）。测试进程的 cwd 取决于 vitest 从哪里被调用，
 // 仓库里是否恰好存在该文件不受测试控制，会让「默认 zh」这条用例时好时坏。
 // 这里把文件系统读取隔离掉，只验证解析链本身。
-vi.mock("../utils/project-config.js", () => ({
+vi.mock("../utils/project-config-reader.js", () => ({
   readProjectConfig: mockReadProjectConfig,
 }));
 
@@ -168,8 +168,8 @@ describe("t() interpolation and fallback", () => {
     }
     // 对照一：同一模块里仍有值的句子照常给出（否则上面可能因为"整组都没翻"而虚假通过）
     expect(t("mcpUi.next.action.login", undefined, "zh")).toBe("登录 CloudBase");
-    expect(t("mcpUiCredits.hint.notCredits", undefined, "zh")).toContain("不按资源点");
-    expect(t("mcpUiCredits.hint.notCredits", undefined, "en")).toContain("not billed by credits");
+    expect(t("mcpUiCredits.state.unknown", undefined, "zh")).toBe("用量尚未确认");
+    expect(t("mcpUiCredits.state.unknown", undefined, "en")).toBe("Usage not confirmed");
     // 对照二：真的取不到仍然回退 key 名（诊断行为不能被这条改掉）
     expect(t(runtimeKey("storage.definitelyNotAKey"))).toBe("storage.definitelyNotAKey");
   });

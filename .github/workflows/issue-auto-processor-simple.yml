@@ -2,6 +2,7 @@ name: 🤖 Issue Auto Processor
 
 on:
   schedule:
+    # Cron only considers issues a maintainer has labeled ai-approved.
     - cron: '0 */4 * * *'
   workflow_dispatch:
     inputs:
@@ -16,6 +17,9 @@ concurrency:
   group: issue-auto-processor
   cancel-in-progress: false
 
+permissions:
+  contents: read
+
 env:
   DELAY_HOURS: '4'
   MAX_ISSUES_PER_RUN: '5'
@@ -23,6 +27,16 @@ env:
 
 jobs:
   process-issues:
+    # issue_comment runs in the base repository, so an external comment would
+    # otherwise receive this job's write token. Require a maintainer association.
+    # workflow_dispatch is already limited to users with write access.
+    if: |
+      github.event_name == 'schedule' ||
+      github.event_name == 'workflow_dispatch' ||
+      (
+        github.event_name == 'issue_comment' &&
+        contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.comment.author_association)
+      )
     runs-on: ubuntu-latest
     timeout-minutes: 60
     permissions:
@@ -42,7 +56,7 @@ jobs:
           node-version: '20'
 
       - name: Install CodeBuddy CLI
-        run: npm cache clean --force && npm install -g @tencent-ai/codebuddy-code@latest
+        run: npm cache clean --force && npm install -g --ignore-scripts @tencent-ai/codebuddy-code@2.187.0
 
       - name: Validate CodeBuddy credentials
         env:
@@ -70,7 +84,8 @@ jobs:
               { name: 'ai-processed', color: '0E8A16', description: 'AI automation already processed this issue' },
               { name: 'ai-failed', color: 'D93F0B', description: 'AI automation failed to process this issue' },
               { name: 'ai-fix', color: '0052CC', description: 'AI automation created a fix PR for this issue' },
-              { name: 'no-ai', color: '666666', description: 'Skip AI automation for this issue' }
+              { name: 'no-ai', color: '666666', description: 'Skip AI automation for this issue' },
+              { name: 'ai-approved', color: '1D76DB', description: 'Maintainer approved this issue for scheduled AI automation' }
             ];
 
             for (const label of labels) {
@@ -188,12 +203,18 @@ jobs:
                 per_page: 100,
               });
 
+              // Scheduled runs must not feed arbitrary public issues to a write-capable agent.
+              // A maintainer has to add ai-approved first. Comment commands stay association-gated.
               const scheduledIssues = allIssues
                 .filter((issue) => !issue.pull_request)
                 .filter((issue) => new Date(issue.created_at).getTime() <= cutoffMs)
                 .filter((issue) => {
                   const labels = (issue.labels || []).map((label) => typeof label === 'string' ? label : label.name);
-                  return !labels.includes('ai-processed') && !labels.includes('ai-processing') && !labels.includes('ai-failed') && !labels.includes('no-ai');
+                  return labels.includes('ai-approved')
+                    && !labels.includes('ai-processed')
+                    && !labels.includes('ai-processing')
+                    && !labels.includes('ai-failed')
+                    && !labels.includes('no-ai');
                 })
                 .slice(0, maxIssues);
 

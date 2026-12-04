@@ -23,7 +23,7 @@ webpack/
 ### 基础配置 (base.config.cjs)
 包含所有构建目标共享的配置：
 - TypeScript 编译配置
-- 插件配置 (ForkTsCheckerWebpackPlugin, IgnorePlugin, DefinePlugin)
+- 插件配置 (IgnorePlugin, DefinePlugin)。类型检查不在 webpack 内，由 `build:types` 的 `tsc` 单独跑一次。
 - 优化配置
 - 解析配置
 
@@ -112,5 +112,6 @@ node dist/cli.cjs
 
 ### 性能优化
 - 使用 `transpileOnly: true` 提高 TypeScript 编译速度
-- 使用 `ForkTsCheckerWebpackPlugin` 进行类型检查
-- 启用代码压缩减小文件体积 
+- 类型检查交给 `npm run build:types`（单次 `tsc`），避免每个 bundle 再起一个 ForkTsChecker
+- 启用代码压缩减小文件体积
+- `build:webpack` 按 `--config-name` 串行编译三个目标，避免同时堆出多份 bundler 内存 

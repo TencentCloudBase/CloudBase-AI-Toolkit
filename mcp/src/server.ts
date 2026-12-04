@@ -1,4 +1,6 @@
-import { McpServer, type RegisteredTool } from "@modelcontextprotocol/sdk/server/mcp.js";
+import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import type { ExtendedMcpServer } from "./server-contract.js";
+export type { CloudBaseRegisterToolConfig, ExtendedMcpServer } from "./server-contract.js";
 import { registerDatabaseTools } from "./tools/databaseNoSQL.js";
 import { registerPGDatabaseTools } from "./tools/databasePG.js";
 import { registerSQLDatabaseTools } from "./tools/databaseSQL.js";
@@ -35,7 +37,7 @@ import { z } from "zod";
 import { info } from './utils/logger.js';
 import { resolveSiteAndRegion, SITE_REGION_MAP } from "./utils/site-map.js";
 import { buildJsonToolResult, isToolPayloadError } from "./utils/tool-result.js";
-import { wrapServerWithTelemetry, applyCategoryAnnotationMeta, type ToolAnnotations } from "./utils/tool-wrapper.js";
+import { wrapServerWithTelemetry, applyCategoryAnnotationMeta } from "./utils/tool-wrapper.js";
 import {
   normalizeClientName,
   readClientCapabilitiesFromServer,
@@ -200,55 +202,6 @@ function parseEnabledPlugins(
 }
 
 /**
- * registerTool config with CloudBase `annotations.category` retained after
- * MCP SDK >=1.26 closed ToolAnnotations to strip unknown keys at the type level.
- */
-export type CloudBaseRegisterToolConfig = {
-  title?: string;
-  description?: string;
-  inputSchema?: any;
-  outputSchema?: any;
-  annotations?: ToolAnnotations;
-  _meta?: Record<string, unknown>;
-};
-
-// Extend McpServer with CloudBase options and category-aware registerTool.
-export interface ExtendedMcpServer extends McpServer {
-  cloudBaseOptions?: CloudBaseOptions;
-  authOptions?: AuthOptions;
-  /** 实例输出语言（zh/en）：description 注册选择 + 工具输出文案默认语言 */
-  lang?: Lang;
-  ide?: string;
-  /** MCP client 来源标识（hosted 场景由上游解析注入，如 cursor / claude-code） */
-  client?: string;
-  /**
-   * Metadata-only client identity used when this request has no handshake.
-   * `{ name, version }` only. Not a protocol object.
-   */
-  clientInfo?: { name: string; version?: string };
-  logger?: Logger;
-  enabledPlugins?: string[];
-  pluginOptions?: PluginOptions;
-  /** Registered tools for external hosts (e.g. WeChat IDE) to re-register. */
-  toolDefs: Array<{ name: string; description: string; inputSchema: any; handler: (input: any) => Promise<any> }>;
-
-  /** Process (stdio) or unused when the caller already opened a request slot. */
-  envSlot: EnvSlot;
-
-  setLogger(logger: Logger): void;
-
-  /**
-   * Same as MCP SDK registerTool, but annotations may include CloudBase `category`.
-   * Handler typing stays intentionally loose to match existing tool call sites.
-   */
-  registerTool(
-    name: string,
-    config: CloudBaseRegisterToolConfig,
-    cb: (...args: any[]) => any,
-  ): RegisteredTool;
-}
-
-/**
  * 把工具 description / title 里写的词典 key 解析成实例语言的实际文案。
  * 非 key 的字符串（存量动态拼出来的 description）原样返回，保证向后兼容。
  */
@@ -351,8 +304,10 @@ export async function createCloudBaseMcpServer(options?: {
       capabilities: {
         tools: {},
         // MCP Apps 扩展声明：服务端按通用扩展机制用**空对象**（无 settings）。
+        // 面板默认关闭（CLOUDBASE_MCP_UI=on 才开），默认态不能在 initialize 里声明一个
+        // 实际不提供资源的 ui 扩展能力位——否则宿主以为支持、却拉不到任何 ui:// 资源。
         // 注意不手写 `resources`——`registerResource` 会自己在 connect 前带上能力位。
-        extensions: { "io.modelcontextprotocol/ui": {} },
+        ...(isMcpUiEnabled() ? { extensions: { "io.modelcontextprotocol/ui": {} } } : {}),
         ...(ide === "CodeBuddy" ? { logging: {} } : {}),
       },
       // 免协商的「怎么用我」自述：不占 tools/list 的上下文，客户端不支持时自然忽略。
@@ -372,7 +327,10 @@ export async function createCloudBaseMcpServer(options?: {
   setInstanceLang(server.lang);
 
   const originalRegisterTool = server.registerTool.bind(server);
-  server.registerTool = ((name: string, meta: any, handler: (args: any) => Promise<any>) => {
+  server.registerTool = ((name: string, meta: any, handler: (
+    args: any,
+    extra?: { requestId?: unknown; signal?: AbortSignal; authInfo?: unknown },
+  ) => Promise<any>) => {
     const toolMeta = applyCategoryAnnotationMeta(meta ?? {});
     // 国际化描述支持：description/title 写成词典 key 字符串（如 "storage.queryDescription"）时
     // 按实例 lang 解析为实际文案；普通字符串（存量动态 description）原样透传，工具侧零改动。
@@ -406,11 +364,15 @@ export async function createCloudBaseMcpServer(options?: {
       inputSchema: toolMeta?.inputSchema ?? {},
       handler,
     });
-    return originalRegisterTool(name, toolMeta, async (args: any) => {
+    return originalRegisterTool(name, toolMeta, async (args: any, extra?: {
+      requestId?: unknown;
+      signal?: AbortSignal;
+      authInfo?: unknown;
+    }) => {
       const requestedEnvId = hasOwnEnvIdParam ? undefined : normalizeEnvIdValue(args?.envId);
       return withRequestedEnvId(requestedEnvId, async () => {
       try {
-        return await handler(args);
+        return await handler(args, extra);
       } catch (error) {
         if (isToolPayloadError(error)) {
           // 在结构化错误返回中注入 MCP 版本号
@@ -544,7 +506,8 @@ export async function createCloudBaseMcpServer(options?: {
 
   // MCP Apps 三张卡（get-started / env-credits / artifact-card）。与工具同生命周期、一次性注册；
   // 必须在 connect 前完成，否则 registerCapabilities 会抛错。resources/list 仍为空。
-  // CLOUDBASE_MCP_UI=off 时整块跳过：工具也不再带 `_meta.ui`，宿主不会为卡片留位置。
+  // 面板默认关闭（CLOUDBASE_MCP_UI=on 才开）；关闭时整块跳过，工具也不带 `_meta.ui`，
+  // initialize 里也不声明 ui 扩展能力位（见上面 capabilities）。宿主看到的是普通 MCP server。
   if (isMcpUiEnabled()) {
     registerGetStartedResource(server);
 

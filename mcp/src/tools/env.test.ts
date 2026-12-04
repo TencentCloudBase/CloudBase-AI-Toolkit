@@ -41,6 +41,7 @@ const {
   mockProbeApiKeyCamCapability,
   mockResolveAuthOptions,
   mockGetCredentialBinding,
+  mockGetCredentialSource,
   authStoreData,
 } = vi.hoisted(() => ({
   mockBuildAuthConfigSummary: vi.fn((options: any) => ({
@@ -99,6 +100,7 @@ const {
   mockResetCloudBaseManagerCache: vi.fn(),
   mockProbeApiKeyCamCapability: vi.fn().mockResolvedValue("capable"),
   mockGetCredentialBinding: vi.fn((): any => ({ scope: "account" })),
+  mockGetCredentialSource: vi.fn((): string | null => null),
   mockResolveAuthOptions: vi.fn((options: any = {}) => ({
     authMode: options.authMode ?? options.serverAuthOptions?.authMode ?? "device",
     clientId: options.clientId ?? options.serverAuthOptions?.clientId,
@@ -160,6 +162,7 @@ vi.mock("../auth.js", async (importOriginal) => {
     getCloudBaseApiKeyFromEnv: () =>
       process.env.CLOUDBASE_API_KEY || process.env.CLOUDBASE_APIKEY || undefined,
     getCredentialBinding: mockGetCredentialBinding,
+    getCredentialSource: mockGetCredentialSource,
     peekLoginState: mockPeekLoginState,
     getAuthProgressState: mockGetAuthProgressState,
     logout: mockLogout,
@@ -238,6 +241,7 @@ describe("env tools - auth", () => {
     vi.clearAllMocks();
     delete process.env.CLOUDBASE_ENV_ID;
     mockGetCredentialBinding.mockReturnValue({ scope: "account" });
+    mockGetCredentialSource.mockReturnValue(null);
     mockGetCachedEnvId.mockReturnValue(null);
     mockListAvailableEnvCandidates.mockResolvedValue([]);
     mockResolveEnvCandidateByEnvId.mockResolvedValue(undefined);
@@ -901,14 +905,15 @@ describe("env tools - auth", () => {
     expect(payload.message).toBe(t("env.auth.invalidSite", { site: "us-east" }));
   });
 
-  it("auth(action=start_auth, authMode=web) should hand off to console when the account has no env", async () => {
+  it("auth(action=start_auth, authMode=web) returns AUTH_PENDING without waiting for the browser", async () => {
     mockPeekLoginState.mockResolvedValue(null);
-    mockEnsureLogin.mockResolvedValue({
-      secretId: "sid",
-      secretKey: "skey",
-    });
-    mockListAvailableEnvCandidates.mockResolvedValue([]);
-    mockResolveEnvCandidateByEnvId.mockResolvedValue(undefined);
+    mockSupervisorLoginByWebAuth.mockImplementation(
+      async ({ onAwaitingCallback }: { onAwaitingCallback?: () => void }) => {
+        // toolbox 0.9.3 在浏览器拉起后调用该 hook
+        onAwaitingCallback?.();
+        return new Promise(() => {});
+      },
+    );
 
     const result = await tools.auth.handler({
       action: "start_auth",
@@ -916,15 +921,144 @@ describe("env tools - auth", () => {
     });
     const payload = JSON.parse(result.content[0].text);
 
-    expect(payload).toMatchObject({
-      code: "AUTH_READY",
-      current_env_id: null,
-      env_status: "NONE",
-      env_setup_status: "ACTION_REQUIRED",
-      env_setup_reason: "no_env",
-    });
-    // 登录成功后不替用户建环境，只给开通入口
+    expect(payload).toMatchObject({ code: "AUTH_PENDING" });
+    expect(payload.next_step).toMatchObject({ tool: "auth", action: "status" });
+    expect(payload.auth_challenge).toBeUndefined();
+    expect(mockEnsureLogin).not.toHaveBeenCalled();
     expect(mockEnvManagerSetEnvId).not.toHaveBeenCalled();
+  });
+
+  it("auth(action=start_auth, authMode=web) reuses an existing web PENDING", async () => {
+    mockPeekLoginState.mockResolvedValue(null);
+    mockGetAuthProgressState.mockResolvedValue({
+      status: "PENDING",
+      authMode: "web",
+      updatedAt: Date.now(),
+    });
+
+    const result = await tools.auth.handler({
+      action: "start_auth",
+      authMode: "web",
+    });
+    const payload = JSON.parse(result.content[0].text);
+
+    expect(payload.code).toBe("AUTH_PENDING");
+    expect(payload.message).toBe(t("env.auth.webPendingBrowser"));
+    expect(mockSupervisorLoginByWebAuth).not.toHaveBeenCalled();
+  });
+
+  it("auth(action=start_auth, authMode=web) reports a startup failure instead of hanging", async () => {
+    mockPeekLoginState.mockResolvedValue(null);
+    mockSupervisorLoginByWebAuth.mockRejectedValue(
+      new Error("local server unavailable"),
+    );
+
+    const result = await tools.auth.handler({
+      action: "start_auth",
+      authMode: "web",
+    });
+    const payload = JSON.parse(result.content[0].text);
+
+    expect(payload.code).toBe("AUTH_REQUIRED");
+    expect(payload.message).toContain("local server unavailable");
+    expect(payload.next_step.suggested_args).toMatchObject({
+      action: "start_auth",
+      authMode: "web",
+    });
+  });
+
+  it("auth(action=start_auth, authMode=web) keeps the authorization URL out of the tool result", async () => {
+    mockPeekLoginState.mockResolvedValue(null);
+    mockSupervisorLoginByWebAuth.mockImplementation(
+      async (opts: {
+        silent?: boolean;
+        getAuthUrl?: (url: string) => string;
+        onAwaitingCallback?: () => void;
+      }) => {
+        expect(opts.silent).toBe(true);
+        opts.getAuthUrl?.("https://tcb.cloud.tencent.com/login?cliAuth=1&mac=aa:bb");
+        opts.onAwaitingCallback?.();
+        return new Promise(() => {});
+      },
+    );
+
+    const result = await tools.auth.handler({
+      action: "start_auth",
+      authMode: "web",
+    });
+    const payload = JSON.parse(result.content[0].text);
+
+    expect(payload.code).toBe("AUTH_PENDING");
+    expect(result.content[0].text).not.toContain("mac=");
+    expect(payload.authorization_url).toBeUndefined();
+  });
+
+  it("auth(action=start_auth, authMode=web) fails fast when no browser signal arrives", async () => {
+    vi.useFakeTimers();
+    try {
+      mockPeekLoginState.mockResolvedValue(null);
+      mockSupervisorLoginByWebAuth.mockImplementation(
+        async () => new Promise(() => {}),
+      );
+
+      const pending = tools.auth.handler({
+        action: "start_auth",
+        authMode: "web",
+      });
+      await vi.advanceTimersByTimeAsync(15_000);
+      const result = await pending;
+      const payload = JSON.parse(result.content[0].text);
+
+      expect(payload.code).toBe("AUTH_REQUIRED");
+      expect(payload.message).toContain(t("env.auth.webStartTimeout"));
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("auth(action=start_auth, authMode=web) is not blocked by a device PENDING", async () => {
+    mockPeekLoginState.mockResolvedValue(null);
+    mockGetAuthProgressState.mockResolvedValue({
+      status: "PENDING",
+      authMode: "device",
+      authChallenge: {
+        user_code: "ABCD-EFGH",
+        device_code: "dc",
+        expires_in: 600,
+      },
+      updatedAt: Date.now(),
+    });
+    mockSupervisorLoginByWebAuth.mockImplementation(
+      async ({ onAwaitingCallback }: { onAwaitingCallback?: () => void }) => {
+        onAwaitingCallback?.();
+        return new Promise(() => {});
+      },
+    );
+
+    const result = await tools.auth.handler({
+      action: "start_auth",
+      authMode: "web",
+    });
+
+    expect(JSON.parse(result.content[0].text).code).toBe("AUTH_PENDING");
+    expect(mockSupervisorLoginByWebAuth).toHaveBeenCalled();
+  });
+
+  it("auth(action=status) reports web PENDING without a device challenge", async () => {
+    mockPeekLoginState.mockResolvedValue(null);
+    mockGetAuthProgressState.mockResolvedValue({
+      status: "PENDING",
+      authMode: "web",
+      updatedAt: Date.now(),
+    });
+
+    const result = await tools.auth.handler({ action: "status" });
+    const payload = JSON.parse(result.content[0].text);
+
+    expect(payload.auth_status).toBe("PENDING");
+    expect(payload.message).toBe(t("env.auth.webPending"));
+    expect(payload.auth_challenge).toBeUndefined();
+    expect(payload.next_step).toMatchObject({ tool: "auth", action: "status" });
   });
 
   it("auth(action=set_env, envId) should accept direct env binding", async () => {
@@ -992,6 +1126,11 @@ describe("env tools - auth", () => {
   it("auth(action=set_env) should reject other envIds in API Key mode", async () => {
     process.env.CLOUDBASE_API_KEY = "test-api-key";
     process.env.CLOUDBASE_ENV_ID = "env-pinned";
+    mockGetCredentialBinding.mockReturnValue({
+      scope: "env",
+      envId: "env-pinned",
+      authSource: "api_key",
+    });
     mockPeekLoginState.mockResolvedValue({
       secretId: "sid",
       secretKey: "skey",
@@ -1080,42 +1219,7 @@ describe("env tools - auth", () => {
     expect(mockProbeApiKeyCamCapability).not.toHaveBeenCalled();
   });
 
-  it("C3: 凭据带 apiKey 且目标环境被 CAM 拒绝时，绑定前就阻断", async () => {
-    mockGetCredentialBinding.mockReturnValue({ scope: "account" });
-    mockPeekLoginState.mockResolvedValue({
-      secretId: "sid",
-      secretKey: "skey",
-      apiKey: "key-of-old-env",
-      envId: "env-key-owned",
-    });
-    mockProbeApiKeyCamCapability.mockResolvedValueOnce("limited");
-    mockListAvailableEnvCandidates.mockResolvedValue([]);
-    mockResolveEnvCandidateByEnvId.mockResolvedValue({
-      envId: "env-switched",
-      region: "ap-shanghai",
-    });
-
-    const result = await tools.auth.handler({
-      action: "set_env",
-      envId: "env-switched",
-    });
-    const payload = JSON.parse(result.content[0].text);
-
-    expect(payload).toMatchObject({
-      ok: false,
-      code: "CREDENTIAL_SCOPE_LIMITED",
-      current_env_id: "env-switched",
-      next_step: { action: "login_by_api_key" },
-    });
-    expect(payload.message).toContain("API Key");
-    expect(payload.credential_warning).toBeUndefined();
-    expect(mockProbeApiKeyCamCapability).toHaveBeenCalledWith(
-      expect.objectContaining({ envId: "env-switched" }),
-    );
-    expect(mockEnvManagerSetEnvId).not.toHaveBeenCalled();
-  });
-
-  it("C4: 账号级凭据手设 CLOUDBASE_ENV_ID 时 credential_env_id 仍是 null", async () => {
+  it("C3: 账号级凭据手设 CLOUDBASE_ENV_ID 时 credential_env_id 仍是 null", async () => {
     delete process.env.CLOUDBASE_API_KEY;
     process.env.CLOUDBASE_ENV_ID = "env-manual";
     mockGetCredentialBinding.mockReturnValue({ scope: "account" });
@@ -1139,6 +1243,40 @@ describe("env tools - auth", () => {
     expect(payload.credential_scope).toBe("account");
     expect(payload.credential_env_id).toBeNull();
     expect(mockEnvManagerSetEnvId).toHaveBeenCalledWith("env-switched");
+  });
+
+  it("C4: 用户自设 API Key 换取失败时，回执不说成已有环境级凭据", async () => {
+    process.env.CLOUDBASE_API_KEY = "stale-key";
+    process.env.CLOUDBASE_ENV_ID = "env-E";
+    mockGetCredentialBinding.mockReturnValue({ scope: "account" });
+    // 显式钉住换取失败后的来源状态，避免只测到模块级变量的初始值。
+    mockGetCredentialSource.mockReturnValue(null);
+    mockPeekLoginState.mockResolvedValue(null);
+
+    const result = await tools.auth.handler({ action: "status" });
+    const payload = JSON.parse(result.content[0].text);
+
+    expect(mockPeekLoginState).toHaveBeenCalled();
+    expect(payload.credential_source).toBeNull();
+    expect(payload.credential_scope).toBe("account");
+    expect(payload.credential_env_id).toBeNull();
+    delete process.env.CLOUDBASE_API_KEY;
+  });
+
+  it("C5: 凭据确实解析成功时，兼容分支才认进程里的 API Key", async () => {
+    process.env.CLOUDBASE_API_KEY = "live-key";
+    process.env.CLOUDBASE_ENV_ID = "env-E";
+    mockGetCredentialBinding.mockReturnValue({ scope: "account" });
+    mockGetCredentialSource.mockReturnValue("env");
+    mockPeekLoginState.mockResolvedValue({ secretId: "sid", secretKey: "skey" });
+
+    const result = await tools.auth.handler({ action: "status" });
+    const payload = JSON.parse(result.content[0].text);
+
+    expect(payload.credential_source).toBe("env");
+    expect(payload.credential_scope).toBe("single_env");
+    expect(payload.credential_env_id).toBe("env-E");
+    delete process.env.CLOUDBASE_API_KEY;
   });
 
   it("auth(action=logout) should clear session state", async () => {
@@ -1239,7 +1377,7 @@ describe("env tools - auth", () => {
     }
   });
 
-  it("面板默认开启：不设环境变量时 status 带 _meta，工具照常工作", async () => {
+  it("面板默认关闭：不设环境变量时 status 不带 _meta，工具照常工作", async () => {
     mockPeekLoginState.mockResolvedValue({ secretId: "sid", secretKey: "skey" });
     mockListAvailableEnvCandidates.mockResolvedValue(
       Array.from({ length: 3 }, (_, index) => ({ envId: `env-${index + 1}`, alias: `alias-${index + 1}` })),
@@ -1251,7 +1389,8 @@ describe("env tools - auth", () => {
       const result = await tools.auth.handler({ action: "status" });
       expect(result.content[0].type).toBe("text");
       expect(JSON.parse(result.content[0].text).code).toBe("STATUS");
-      expect(result._meta?.["cloudbase/ui"]?.env_candidates).toHaveLength(3);
+      // 默认关闭：环境候选列表不该塞进 _meta（宿主没声明 UI 扩展时只会进模型上下文）。
+      expect(result._meta?.["cloudbase/ui"]).toBeUndefined();
     } finally {
       if (previous === undefined) {
         delete process.env.CLOUDBASE_MCP_UI;
@@ -1376,6 +1515,10 @@ describe("env tools - auth", () => {
 
     expect(payload).toHaveProperty("ok", false);
     expect(payload).toHaveProperty("code", "API_KEY_AUTH_FAILED");
+    // 失败诊断不得把 API Key 的明文片段送回模型上下文
+    expect(result.content[0].text).not.toContain("invalid-api-key");
+    expect(result.content[0].text).not.toContain("invalid-api");
+    expect(payload.message).toContain("env-test");
     // 三个 next_step 出口都要给出实现真正读取的字段名，只锁一处会漏掉回归
     expect(payload.next_step.suggested_args).toHaveProperty("apiKeyEnvId");
 
@@ -1403,6 +1546,41 @@ describe("env tools - auth", () => {
     // env vars should be cleaned up on exception
     expect(process.env.CLOUDBASE_API_KEY).toBeUndefined();
     expect(process.env.CLOUDBASE_ENV_ID).toBeUndefined();
+  });
+
+  it("auth(action=login_by_api_key) failure diagnostics never echo the key", async () => {
+    mockPeekLoginState.mockResolvedValue(null);
+    const secret = "cb_secret_0123456789abcdef";
+
+    const result = await tools.auth.handler({
+      action: "login_by_api_key",
+      apiKey: secret,
+      apiKeyEnvId: "env-test",
+    });
+    const text = result.content[0].text;
+
+    expect(text).not.toContain(secret);
+    expect(text).not.toContain(secret.slice(0, 12));
+    expect(text).toContain("env-test");
+    expect(text).toContain("CLOUDBASE_API_KEY");
+  });
+
+  it("auth(action=start_auth) failure diagnostics never echo an env API key", async () => {
+    const secret = "cb_secret_fedcba9876543210";
+    process.env.CLOUDBASE_API_KEY = secret;
+    process.env.CLOUDBASE_ENV_ID = "env-test";
+    mockPeekLoginState.mockResolvedValue(null);
+    mockIsEnvCredentialRemovableByLogout.mockReturnValue(false);
+
+    const result = await tools.auth.handler({ action: "start_auth" });
+    const text = result.content[0].text;
+
+    expect(text).not.toContain(secret);
+    expect(text).not.toContain(secret.slice(0, 12));
+    expect(text).toContain("CLOUDBASE_API_KEY");
+
+    delete process.env.CLOUDBASE_API_KEY;
+    delete process.env.CLOUDBASE_ENV_ID;
   });
 
   it("auth(action=status) should detect api_key mode from CLOUDBASE_APIKEY fallback", async () => {
@@ -1594,6 +1772,7 @@ describe("env tools - queryEnv", () => {
     vi.clearAllMocks();
     delete process.env.CLOUDBASE_ENV_ID;
     mockGetCredentialBinding.mockReturnValue({ scope: "account" });
+    mockGetCredentialSource.mockReturnValue(null);
     mockGetCachedEnvId.mockReturnValue(null);
     mockListAvailableEnvCandidates.mockResolvedValue([]);
     mockResolveEnvCandidateByEnvId.mockResolvedValue(undefined);
@@ -1914,6 +2093,124 @@ describe("env tools - queryEnv", () => {
       expect(describeEnvInfo).not.toHaveBeenCalled();
       expect(listEnvs).toHaveBeenCalled();
       expect(payload.EnvList).toEqual([{ EnvId: "env-fallback" }]);
+    });
+
+    it("guides the caller to enable CloudBase when the account is not initialized", async () => {
+      mockGetCachedEnvId.mockReturnValue(null);
+      const userNotExist = () => new Error("[DescribeEnvs] user not exist");
+      const commonServiceCall = vi.fn((options: { Action: string }) =>
+        options.Action === "CheckTcbService"
+          ? Promise.resolve({ Initialized: false })
+          : Promise.reject(userNotExist()),
+      );
+      const listEnvs = vi.fn().mockRejectedValue(userNotExist());
+      const describeEnvInfo = vi.fn();
+      mockGetCloudBaseManager.mockResolvedValue({
+        commonService: vi.fn(() => ({ call: commonServiceCall })),
+        env: { listEnvs, describeEnvInfo },
+      });
+
+      const { tools } = createMockServer("TestIDE", undefined, {});
+      const result = await tools.queryEnv.handler({ action: "list" });
+      const text = result.content[0].text;
+
+      expect(text).toContain("还没有开通云开发");
+      expect(text).toContain("https://tcb.cloud.tencent.com/dev");
+      expect(text).not.toContain("指定的环境不存在或无法访问");
+    });
+
+    it("guides the caller to an env-scoped credential when CloudBase is enabled", async () => {
+      mockGetCachedEnvId.mockReturnValue(null);
+      const userNotExist = () => new Error("[DescribeEnvs] user not exist");
+      const commonServiceCall = vi.fn((options: { Action: string }) =>
+        options.Action === "CheckTcbService"
+          ? Promise.resolve({ Initialized: true })
+          : Promise.reject(userNotExist()),
+      );
+      const listEnvs = vi.fn().mockRejectedValue(userNotExist());
+      mockGetCloudBaseManager.mockResolvedValue({
+        commonService: vi.fn(() => ({ call: commonServiceCall })),
+        env: { listEnvs, describeEnvInfo: vi.fn() },
+      });
+
+      const { tools } = createMockServer("TestIDE", undefined, {});
+      const result = await tools.queryEnv.handler({ action: "list" });
+      const text = result.content[0].text;
+
+      expect(text).toContain("云开发已开通");
+      expect(text).toContain("带上 envId");
+      expect(text).not.toContain("还没有开通云开发");
+    });
+
+    it("keeps both troubleshooting paths when the service probe fails", async () => {
+      mockGetCachedEnvId.mockReturnValue(null);
+      const userNotExist = () => new Error("[DescribeEnvs] user not exist");
+      const commonServiceCall = vi.fn((options: { Action: string }) =>
+        options.Action === "CheckTcbService"
+          ? Promise.reject(new Error("CheckTcbService denied"))
+          : Promise.reject(userNotExist()),
+      );
+      const listEnvs = vi.fn().mockRejectedValue(userNotExist());
+      mockGetCloudBaseManager.mockResolvedValue({
+        commonService: vi.fn(() => ({ call: commonServiceCall })),
+        env: { listEnvs, describeEnvInfo: vi.fn() },
+      });
+
+      const { tools } = createMockServer("TestIDE", undefined, {});
+      const result = await tools.queryEnv.handler({ action: "list" });
+      const text = result.content[0].text;
+
+      expect(text).toContain("暂时无法确认");
+      expect(text).toContain("https://tcb.cloud.tencent.com/dev");
+    });
+
+    it("probes service state in the region used by the environment query", async () => {
+      mockGetCachedEnvId.mockReturnValue(null);
+      const userNotExist = () => new Error("[DescribeEnvs] user not exist");
+      const commonServiceCall = vi.fn((options: { Action: string }) =>
+        options.Action === "CheckTcbService"
+          ? Promise.resolve({ Initialized: false })
+          : Promise.reject(userNotExist()),
+      );
+      const listEnvs = vi.fn().mockRejectedValue(userNotExist());
+      mockGetCloudBaseManager.mockResolvedValue({
+        commonService: vi.fn(() => ({ call: commonServiceCall })),
+        env: { listEnvs, describeEnvInfo: vi.fn() },
+      });
+
+      const { tools } = createMockServer("TestIDE", undefined, {});
+      await tools.queryEnv.handler({ action: "list", region: "ap-singapore" });
+
+      const queriedRegions = mockGetCloudBaseManager.mock.calls.map(
+        (call) => (call[0] as any)?.cloudBaseOptions?.region,
+      );
+      expect(queriedRegions).toContain("ap-singapore");
+      expect(queriedRegions.filter((region) => region === "ap-singapore").length).toBeGreaterThanOrEqual(2);
+      expect(commonServiceCall).toHaveBeenCalledWith(
+        expect.objectContaining({ Action: "CheckTcbService" }),
+      );
+    });
+
+    it("points intl accounts at the intl console when CloudBase is not enabled", async () => {
+      mockGetCachedEnvId.mockReturnValue(null);
+      const userNotExist = () => new Error("[DescribeEnvs] user not exist");
+      const commonServiceCall = vi.fn((options: { Action: string }) =>
+        options.Action === "CheckTcbService"
+          ? Promise.resolve({ Initialized: false })
+          : Promise.reject(userNotExist()),
+      );
+      const listEnvs = vi.fn().mockRejectedValue(userNotExist());
+      mockGetCloudBaseManager.mockResolvedValue({
+        commonService: vi.fn(() => ({ call: commonServiceCall })),
+        env: { listEnvs, describeEnvInfo: vi.fn() },
+      });
+
+      const { tools } = createMockServer("TestIDE", undefined, { site: "intl" });
+      const result = await tools.queryEnv.handler({ action: "list" });
+      const text = result.content[0].text;
+
+      expect(text).toContain("https://tcb.tencentcloud.com/dev");
+      expect(text).not.toContain("https://tcb.cloud.tencent.com/dev");
     });
 
     it("keeps the original error when the degraded DescribeEnvInfo also fails", async () => {
@@ -3327,7 +3624,7 @@ describe("env tools - queryEnv", () => {
       })
     ).content[0].text;
 
-    expect(text).toContain("认证错误");
+    expect(text).toContain("临时密钥已过期");
     expect(text).toContain("重新授权");
     // Hosted remote mode does not register auth; the message must not point at it.
     expect(text).not.toContain("auth(action=");

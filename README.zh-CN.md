@@ -24,19 +24,19 @@
 
 ## 最近更新
 
+**v2.38.x**（2026-12）
+
+- 云函数 V2：支持新版 `function_v2` 底座 —— Node.js 24 运行时、CPU/内存实例规格档、网关调用；工具会返回函数的可用状态
+- 认证与环境：API Key 支持本机网页授权（无需把密钥粘进对话）、绑定到所属环境，所有工具新增单次调用级 `envId`
+- 凭证与错误：统一错误码登记、凭证失败分类一致化、结构化的下一步回执；环境级凭证的权限拒绝不再被误判成临时凭证过期
+- 云托管与部署：环境开通改用 `InitializeCloudRunResource`；静态托管未填路径时默认落到以服务名命名的目录
+
 **v2.37.x**（2026-11）
 
 - 诊断：底层报错改写成可执行的下一步；函数 CLS 错误带 RequestId 与两条并行自查路径；代码更新会说明 Status 仍在跑
 - 安全 / 云托管：客户端无法确认时，整块删除不再静默放行；云托管目标路径必须落在项目内，不能指向主机凭据目录
 - PostgreSQL：migrationVersion 须是真实日历时间；migrationDetail 只要 version；若干会误伤正常调用的路径与 SQL 校验已放宽
 - 生态：新增 Codex 插件变体（Agent Plugins 格式）；通义千问技能市场上架包；国内站 WorkBuddy 连接器包
-
-**v2.36.x**（2026-10）
-
-- MCP Apps：三张面板（环境、环境用量、部署产物）默认开启，设 `CLOUDBASE_MCP_UI=off` 可以关掉
-- 安全：删除类操作、破坏性 SQL 与对应的 `callCloudApi` 删除动作会先停下来确认并点名目标；参数里出现疑似密钥时只核对长度与 sha256 指纹，不回显明文
-- 环境：用量面板新增指标视图（QPS、调用数、错误、超时、MySQL 与云托管负载），指标名一律用人话；工具面移除 MySQL 开通能力
-- 上手引导：`initialize` 响应带 `instructions`，第一步就是只读调用；远程接入文档改为 OAuth 优先
 
 [Releases][changelog] · [Star][github-stars-link] · Watch → Releases
 

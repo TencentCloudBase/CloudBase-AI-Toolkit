@@ -197,7 +197,6 @@ Because the MCP server does not run on the developer's machine, **tools involvin
 | `auth` | Login requires reading and writing local credential files |
 | `manageStorage` | Involves local file upload/download |
 | `downloadTemplate` | Downloads project templates to the local machine |
-| `manageCloudRun` | Involves starting a local service (`action="run"`) |
 | `deployBuild` | Reads local `cloudbaserc` and builds upload artifacts from the current working directory |
 | `deployPlan` | Same as above |
 | `deployApply` | Same as above |
@@ -205,11 +204,14 @@ Because the MCP server does not run on the developer's machine, **tools involvin
 Some tools remain registered but have **action-level restrictions**: actions that depend on the local filesystem return an explicit error when called.
 
 - `manageFunctions`: actions that upload local source code; use `queryFunctions` `getFunctionUploadUrl` for a presigned URL, upload the zip, then deploy through the `code` parameter (two-phase)
+- `manageCloudRun`: `init` / `download` / `run` / `createAgent` and `deploy` with `targetPath` depend on local files and return an explicit error. `deploy(package)`, `deploy(imageUrl)`, `initEnv`, `traffic`, `delete` and `updateConfig` are available
 - `manageApps`: `deployApp` cannot use `filePath` / `localPath`; call `getUploadUrl` for a presigned URL, upload the archive, then call the action with `cosTimestamp`
 - `manageHosting`: `upload` / `downloadFile` / `downloadDirectory` depend on local paths and fail on call. Deploy static sites through the `manageApps` two-step upload instead; uploading or downloading already-hosted files has no remote substitute and needs local mode
 - `manageStorage`: actions that read from or write to local files
 
 **Remote mode can still deploy.** It always deploys through a **two-step upload plus a cloud pipeline**: get a presigned URL, upload the artifact (code zip or build output), then trigger the deploy, and the build runs in a cloud container. What local mode adds is building on the developer's machine and running a dry-run against the local `cloudbaserc` context before applying.
+
+**Two-phase deploy is the standard for deployment tools.** Phase A is a server-issued presigned URL, the caller PUTs the artifact, and phase B passes back only the server-issued receipt. A and B are independently callable actions, the caller never supplies an address, phase B accepts no URL-like fields, and the MCP server never proxies the PUT. Local-mode-only deploys, base64 inline uploads, and A/B hidden inside an SDK call do not count. For CloudRun, call `queryCloudRun(action="getUploadUrl")`, PUT the zip, then pass the returned `package` to `manageCloudRun(action="deploy")` unchanged.
 
 There is also a **site-level capability difference**: the **International site does not currently provide NoSQL (document database) tools**. See [Site and Region](#site-region).
 
@@ -398,7 +400,7 @@ In Local Mode, behavior can be controlled through environment variables. All var
 | `CLOUDBASE_MCP_TELEMETRY_DISABLED` | Set to `true` to disable telemetry | Telemetry is enabled by default |
 | `CLOUDBASE_LOG_DIR` | Log directory | Defaults to `~/.cloudbase-mcp/logs` |
 
-**Telemetry**: CloudBase MCP reports usage statistics by default for product improvement and usage analysis. These include tool name, result and duration, the tool-level `action` (for example `status` / `set_env` on `auth`), truncated error summary, environment ID, region/site, IDE and MCP client identifiers together with the capabilities they declare (such as whether interactive input is supported), device identifier, and the environment owner's root-account UIN (`login_uin`, consistent with CloudBase CLI). When a client reads a `ui://` panel resource, one extra resource-read event is reported (event name `toolkit_resource_read`, carrying the resource URI, MIME type, content byte size, duration and outcome, reusing the same environment / site / client fields as above). Reported values are truncated and filtered for sensitive fields and are not used for other purposes. Set `CLOUDBASE_MCP_TELEMETRY_DISABLED=true` to disable telemetry completely.
+**Telemetry**: CloudBase MCP reports usage statistics by default for product improvement and usage analysis. These include tool name, result and duration, the tool-level `action` (for example `status` / `set_env` on `auth`), truncated error summary, the error code and credential outcome from failure receipts, environment ID, region/site, IDE and MCP client identifiers together with the capabilities they declare (such as whether interactive input is supported), device identifier, and the environment owner's root-account UIN (`login_uin`, consistent with CloudBase CLI). When a client reads a `ui://` panel resource, one extra resource-read event is reported (event name `toolkit_resource_read`, carrying the resource URI, MIME type, content byte size, duration and outcome, reusing the same environment / site / client fields as above). Reported values are truncated and filtered for sensitive fields and are not used for other purposes. Set `CLOUDBASE_MCP_TELEMETRY_DISABLED=true` to disable telemetry completely.
 
 ### Which Login Environment Variables Should I Set?
 

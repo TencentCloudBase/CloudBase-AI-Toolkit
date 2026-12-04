@@ -166,7 +166,7 @@ CloudBase（腾讯云开发）开发阶段登录与环境绑定。不确定该�
     {
       name: "authMode",
       type: "string",
-      description: `认证模式：device=设备码授权，web=浏览器回调授权 可填写的值: "device", "web"`,
+      description: `认证模式：device=设备码授权（默认，浏览器可在另一台机器完成）；web=本机浏览器回调授权，授权页可直接填 API Key，要求 agent 与浏览器在同一台机器。若当前已有账号级登录，start_auth 会直接返回 AUTH_READY 而不拉起浏览器；要用 API Key 登录，先 auth(logout, confirm="yes") 再 start_auth(authMode="web")。API Key 登录优先顺序：本机 web 授权页填 key（同机）> MCP 配置环境变量（无人值守）> login_by_api_key（key 会进对话，仅兜底） 可填写的值: "device", "web"`,
     },
     {
       name: "oauthEndpoint",
@@ -206,7 +206,7 @@ CloudBase（腾讯云开发）开发阶段登录与环境绑定。不确定该�
     {
       name: "apiKey",
       type: "string",
-      description: `CloudBase API Key，action=login_by_api_key 时必填`,
+      description: `CloudBase API Key，login_by_api_key 登录时必填。生产密钥不要粘进对话：同机优先在本机 web 授权页填写（完整步骤见 authMode），无人值守走 MCP 环境变量。已有账号级登录时先 logout，否则授权页不会拉起。环境级 key 登录后只能看到绑定环境，管理面云 API 不可用`,
     },
     {
       name: "apiKeyEnvId",
@@ -1494,20 +1494,20 @@ CloudBase 云函数统一写入口。支持创建函数、更新代码、更新�
               name: "vpcId",
               type: "string",
               required: true,
-              description: `VPC ID from the real database/network console (e.g. vpc-xxxxxxxx). Required for non-native TCP DB access. Do NOT invent or use placeholders.`,
+              description: `真实数据库/网络控制台里的 VPC ID（例如 vpc-xxxxxxxx）。非原生 TCP 数据库访问时必填。不要编造或使用占位值。`,
             },
             {
               name: "subnetId",
               type: "string",
               required: true,
-              description: `Subnet ID in the same VPC as the private DB endpoint (e.g. subnet-xxxxxxxx). Do NOT invent or use placeholders.`,
+              description: `与私有数据库端点同 VPC 的子网 ID（例如 subnet-xxxxxxxx）。不要编造或使用占位值。`,
             }
           ],
         },
         {
           name: "runtime",
           type: "string",
-          description: `运行时环境。不同函数底座支持的运行时不同，创建前可先调用 queryFunctions(action="getFunctionRuntimes") 或 queryEnv(action="info") 确认当前环境底座（function_v2 / scf）： - function_v2 底座：当前仅支持 Nodejs24.11（默认 Nodejs24.11），不支持旧版 Node.js 或其他语言运行时 - SCF 底座支持多种运行时:   Nodejs: Nodejs24.11, Nodejs22.21, Nodejs20.19, Nodejs18.15, Nodejs16.13, Nodejs14.18, Nodejs12.16, Nodejs10.15, Nodejs8.9   Python: Python3.10, Python3.9, Python3.7, Python3.6, Python2.7   Php: Php8.0, Php7.4, Php7.2   Java: Java8, Java11   Golang: Golang1 推荐运行时:   function_v2 环境 Node.js: Nodejs24.11   SCF 环境 Node.js: Nodejs18.15   Python: Python3.9   PHP: Php7.4   Java: Java11   Go: Golang1 镜像部署（基于 TCR 镜像创建函数）时填 "CustomImage"，并提供 imageConfig；此时无需 functionRootPath/zipFile。`,
+          description: `运行时环境。不同函数底座支持的运行时不同，创建前可先调用 queryFunctions(action="getFunctionRuntimes") 或 queryEnv(action="info") 确认当前环境底座（function_v2 / scf）： - function_v2 底座：当前仅支持 Nodejs24.11（默认 Nodejs24.11），不支持旧版 Node.js 或其他语言运行时 - SCF 底座支持多种运行时:   Nodejs: Nodejs24.11, Nodejs22.21, Nodejs20.19, Nodejs18.15, Nodejs16.13, Nodejs14.18, Nodejs12.16, Nodejs10.15, Nodejs8.9   Python: Python3.10, Python3.9, Python3.7, Python3.6, Python2.7   Php: Php8.0, Php7.4, Php7.2   Java: Java8, Java11   Golang: Golang1 推荐运行时:   function_v2 环境 Node.js: Nodejs24.11   SCF 环境 Node.js: Nodejs20.19   Python: Python3.9   PHP: Php7.4   Java: Java11   Go: Golang1 镜像部署（基于 TCR 镜像创建函数）时填 "CustomImage"，并提供 imageConfig；此时无需 functionRootPath/zipFile。`,
         },
         {
           name: "buildStrategy",
@@ -1783,13 +1783,13 @@ CloudBase 云函数统一写入口。支持创建函数、更新代码、更新�
           name: "vpcId",
           type: "string",
           required: true,
-          description: `VPC ID from the real database/network console (e.g. vpc-xxxxxxxx). Required for non-native TCP DB access. Do NOT invent or use placeholders.`,
+          description: `真实数据库/网络控制台里的 VPC ID（例如 vpc-xxxxxxxx）。非原生 TCP 数据库访问时必填。不要编造或使用占位值。`,
         },
         {
           name: "subnetId",
           type: "string",
           required: true,
-          description: `Subnet ID in the same VPC as the private DB endpoint (e.g. subnet-xxxxxxxx). Do NOT invent or use placeholders.`,
+          description: `与私有数据库端点同 VPC 的子网 ID（例如 subnet-xxxxxxxx）。不要编造或使用占位值。`,
         }
       ],
     },
@@ -2510,7 +2510,7 @@ skill 返回 SKILL.md 全文，以及它在远端聚合仓（CNB raw）中全部
       name: "action",
       type: "string",
       required: true,
-      description: `查询操作类型：list=获取云托管服务列表（支持分页和筛选），detail=查询指定服务的详细信息（包含服务配置和最新部署状态），templates=获取可用的项目模板列表（用于初始化新项目），getDeployLog=获取构建日志（仅云端源码构建有意义，走 CODING/DescribeCloudRunBuildLog；已有镜像部署无构建过程；未登录 CODING 的账号会报错），getProcessLog=获取运行日志（部署阶段步骤+容器启动/运行日志，走 tcbr/DescribeCloudRunProcessLog；镜像部署与源码构建均可用，不依赖 CODING；RunId 来自 detail/getDeployRecords 的 latestDeploy.RunId），getDeployRecords=获取指定服务的部署记录列表（按部署时间倒序，含 BuildId/RunId/FlowRatio/Status 等字段，用于查看历史发布与回滚上下文），envStatus=查询当前环境云托管是否已开通及开通状态（Status=creating开通中/normal已开通），用于initEnv之后轮询进度或deploy之前确认环境是否就绪，getManageTask=查询指定服务的发布任务状态（走 tcbr/DescribeServerManageTask），返回任务 Id/Status 与最新部署记录状态，用于判断部署是在推进还是已经卡住（例如版本长时间停在 creating）；遇到「已有部署发布任务运行中」时先用它确认任务真实状态，不要盲目重试 可填写的值: "list", "detail", "templates", "getDeployLog", "getProcessLog", "getDeployRecords", "envStatus", "getManageTask"`,
+      description: `查询操作类型：list=获取云托管服务列表（支持分页和筛选），detail=查询指定服务的详细信息（包含服务配置和最新部署状态），templates=获取可用的项目模板列表（用于初始化新项目），getDeployLog=获取构建日志（仅云端源码构建有意义，走 CODING/DescribeCloudRunBuildLog；已有镜像部署无构建过程；未登录 CODING 的账号会报错），getProcessLog=获取运行日志（部署阶段步骤+容器启动/运行日志，走 tcbr/DescribeCloudRunProcessLog；镜像部署与源码构建均可用，不依赖 CODING；RunId 来自 detail/getDeployRecords 的 latestDeploy.RunId），getDeployRecords=获取指定服务的部署记录列表（按部署时间倒序，含 BuildId/RunId/FlowRatio/Status 等字段，用于查看历史发布与回滚上下文），envStatus=查询当前环境云托管是否已开通及开通状态（Status=creating开通中/normal已开通），用于initEnv之后轮询进度或deploy之前确认环境是否就绪，getManageTask=查询指定服务的发布任务状态（走 tcbr/DescribeServerManageTask），返回任务 Id/Status 与最新部署记录状态，用于判断部署是在推进还是已经卡住（例如版本长时间停在 creating）；遇到「已有部署发布任务运行中」时先用它确认任务真实状态，不要盲目重试 可填写的值: "list", "detail", "templates", "getDeployLog", "getProcessLog", "getDeployRecords", "envStatus", "getManageTask", "getUploadUrl"`,
     },
     {
       name: "pageSize",
@@ -2603,17 +2603,17 @@ skill 返回 SKILL.md 全文，以及它在远端聚合仓（CNB raw）中全部
     {
       name: "packageType",
       type: "string",
-      description: `云托管环境套餐类型（action=initEnv 时使用）：Trial=试用，Standard=标准，Professional=专业，Enterprise=企业。默认 Trial 可填写的值: "Trial", "Standard", "Professional", "Enterprise"`,
+      description: `兼容占位入参（仅保留旧调用方兼容）：InitializeCloudRunResource 没有 PackageType 参数，本入参不透传、不影响开通；传入时 initEnv 会在结果中明确提示。取值：Trial=试用，Standard=标准，Professional=专业，Enterprise=企业。默认 Trial 可填写的值: "Trial", "Standard", "Professional", "Enterprise"`,
     },
     {
       name: "vpcId",
       type: "string",
-      description: `VPC 网络 ID（action=initEnv 时可选）。当平台拒绝系统创建网络时必填，格式如 vpc-xxxxxxxx。与 subnetIds 一起透传给 CreateCloudRunEnv 的 VpcId/SubNetIds。多数场景可不传（由系统创建网络）`,
+      description: `VPC 网络 ID（action=initEnv 时可选）。当平台拒绝系统创建网络时必填，格式如 vpc-xxxxxxxx。与 subnetIds 一起透传给 InitializeCloudRunResource 的 VpcId/SubNetIds。多数场景可不传（由系统创建网络）`,
     },
     {
       name: "subnetIds",
       type: "array of string",
-      description: `子网 ID 列表（action=initEnv 时可选）。当需指定自有 VPC 时必填，如 ["subnet-xxxxxxxx"]。与 vpcId 一起透传给 CreateCloudRunEnv 的 SubNetIds`,
+      description: `子网 ID 列表（action=initEnv 时可选）。当需指定自有 VPC 时必填，如 ["subnet-xxxxxxxx"]。与 vpcId 一起透传给 InitializeCloudRunResource 的 SubNetIds`,
     },
     {
       name: "targetPath",
@@ -2624,6 +2624,49 @@ skill 返回 SKILL.md 全文，以及它在远端聚合仓（CNB raw）中全部
       name: "imageUrl",
       type: "string",
       description: `已有镜像部署（action=deploy 时使用）：直接指定容器镜像地址，如 ccr.ccs.tencentyun.com/ns/img:v1 或公网 registry 地址，传入后无需本地源码目录。公网匿名可拉取的镜像直填地址；私有/需登录的镜像（如 ghcr.io）需先在本地 docker pull → docker tag/push 到腾讯云 CCR → 填入 CCR 地址。不传则走源码构建。若用户明确提到使用某个镜像、或无需重新构建代码，必须传 imageUrl 走镜像部署，不要回退到源码构建。`,
+    },
+    {
+      name: "package",
+      type: "object",
+      description: `两段式部署阶段 B 的回执，原样传入 queryCloudRun(action="getUploadUrl") 返回的 package。不接受 uploadUrl 等地址字段。`,
+      children: [
+        {
+          name: "packageName",
+          type: "string",
+          required: true,
+          description: `服务端签发的包名，直接使用返回值，不要自填`,
+        },
+        {
+          name: "packageVersion",
+          type: "string",
+          required: true,
+          description: `服务端签发的包版本，直接使用返回值`,
+        },
+        {
+          name: "envId",
+          type: "string",
+          required: true,
+          description: `签发该回执的环境 ID，直接使用返回值`,
+        },
+        {
+          name: "serverName",
+          type: "string",
+          required: true,
+          description: `签发该回执的服务名，必须与 deploy 的 serverName 一致`,
+        },
+        {
+          name: "issuedAt",
+          type: "integer",
+          required: true,
+          description: `签发时间（Unix 秒），直接使用返回值`,
+        },
+        {
+          name: "expiresAt",
+          type: "integer",
+          required: true,
+          description: `过期时间（Unix 秒），直接使用返回值`,
+        }
+      ],
     },
     {
       name: "envParamsReplaceAll",
@@ -4601,7 +4644,7 @@ CloudBase Agent 域统一写入口。支持创建、更新和删除远端 Agent�
 **云函数**: `DescribeFunctions`、`CreateFunction`、`UpdateFunctionCode`、`DeleteFunction`
 **数据库**: `CreateMySQLInstance`、`DescribeMySQLInstances`、`DestroyMySQLInstance`
 
-⚠️ 云托管（CloudBase Run）统一走 tcbr service（CreateCloudRunEnv / CreateCloudRunServer / DescribeEnvBaseInfo / DescribeCloudRunEnvs，version="2022-02-17"），tcb 旧小租户接口 CreateCloudBaseRunResource 等已被禁用；部署请用 manageCloudRun。查询单个环境基础信息/是否已开通云托管用 DescribeEnvBaseInfo（EnvId 必填），查询环境列表及资源信息用 DescribeCloudRunEnvs（EnvId 可选过滤）。
+⚠️ 云托管（CloudBase Run）统一走 tcbr service（InitializeCloudRunResource / CreateCloudRunServer / DescribeEnvBaseInfo / DescribeCloudRunEnvs，version="2022-02-17"），tcb 旧小租户接口 CreateCloudBaseRunResource 等已被禁用；部署请用 manageCloudRun。查询单个环境基础信息/是否已开通云托管用 DescribeEnvBaseInfo（EnvId 必填），查询环境列表及资源信息用 DescribeCloudRunEnvs（EnvId 可选过滤）。
 
 ⚠️ Region 必须作为本工具顶层参数 `region` 传入（对应 X-TC-Region / 地域 endpoint），不要放进 params。params 里的 Region 会被剥离并当作顶层 region 使用。
 

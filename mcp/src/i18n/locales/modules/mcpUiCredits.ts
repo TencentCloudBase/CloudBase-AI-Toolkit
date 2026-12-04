@@ -53,7 +53,9 @@ export const mcpUiCredits = defineModule(
     // 只描述事实、不下判断：这一栏在别的分支里是结论（"用量正常""已用尽"），
     // 筛选视图给不出结论，就不假装给结论。范围由标题下的 chip 承担。
     "state.filtered": "部分数据",
-    "state.notCredits": "非资源点环境",
+    // 不再从「读不出用量」推断「非资源点环境」：计费类型应由服务端明确字段判定，
+    // 前端读不出数据时只显示「用量尚未确认」。此 key 保留（双语对称）但不再使用，置空。
+    "state.notCredits": "",
     "state.normal": "用量正常",
     "state.nearLimit": "用量接近上限",
     "state.trialExhausted": "体验版已用尽",
@@ -67,9 +69,10 @@ export const mcpUiCredits = defineModule(
     "value.currency": "¥",
 
     // 说明句（四分支 + 未确认）
-    // Empty hint.unknown: status word alone. notCredits keeps a short switch hint.
+    // 空串 = 这一条此刻不该出现，由 CSS :empty 收起。notCredits/switchEnv 一组随
+    // 「不再猜测计费类型」一并停用，只保留 key 维持中英对称。
     "hint.unknown": "",
-    "hint.notCredits": "当前环境不按资源点计费。",
+    "hint.notCredits": "",
     "hint.unknownWithUsage": "这份合计不完整，未与套餐比较。",
     "hint.filtered": "",
     "hint.normal": "",
@@ -91,9 +94,9 @@ export const mcpUiCredits = defineModule(
     "action.nearLimit": "查看优化建议",
     // 标签行末尾的清除入口：它替换掉的就是同一行那几个模块标签，位置本身就是说明。
     "action.allModules": "全部模块",
-    "action.switchEnv": "如何切换",
+    "action.switchEnv": "",
     "message.nearLimit": "当前环境资源点已使用 {pct}%，请分析可优化项并比较套餐。",
-    "message.switchEnv": "当前环境不是资源点计费。请帮我切换到资源点环境，或说明如何查看/更换套餐。",
+    "message.switchEnv": "",
     // chip 点下去交给会话的那句话：动作由会话执行，面板只负责说出"要全量"。
     "message.queryAllModules": "请重新查询这个环境的用量，这次不要按模块筛选，查全部模块。",
     "copy.copied": "已复制",
@@ -230,7 +233,7 @@ export const mcpUiCredits = defineModule(
 
     "state.unknown": "Usage not confirmed",
     "state.filtered": "Partial data",
-    "state.notCredits": "Non-credit environment",
+    "state.notCredits": "",
     "state.normal": "Usage is within plan",
     "state.nearLimit": "Usage near the limit",
     "state.trialExhausted": "Trial exhausted",
@@ -243,7 +246,7 @@ export const mcpUiCredits = defineModule(
     "value.currency": "CNY ",
 
     "hint.unknown": "",
-    "hint.notCredits": "This environment is not billed by credits.",
+    "hint.notCredits": "",
     "hint.unknownWithUsage": "This total is incomplete, so it is not compared with the plan.",
     "hint.filtered": "",
     "hint.normal": "",
@@ -262,10 +265,9 @@ export const mcpUiCredits = defineModule(
     "action.openConsole": "Open console",
     "action.nearLimit": "Review savings",
     "action.allModules": "All modules",
-    "action.switchEnv": "How to switch",
+    "action.switchEnv": "",
     "message.nearLimit": "Credits for this environment are {pct}% used. Analyze savings and plan options.",
-    "message.switchEnv":
-      "This environment is not billed by credits. Help me switch to a credit environment, or explain how to view or change the plan.",
+    "message.switchEnv": "",
     "message.queryAllModules":
       "Re-query this environment's usage, this time without a module filter (all modules).",
     "copy.copied": "Copied",

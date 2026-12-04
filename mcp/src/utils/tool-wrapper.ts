@@ -1,8 +1,8 @@
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { ToolAnnotations as SdkToolAnnotations } from "@modelcontextprotocol/sdk/types.js";
-import { ExtendedMcpServer } from "../server.js";
+import type { ExtendedMcpServer } from "../server-contract.js";
 import { normalizeLang, setPanelLang } from "../i18n/index.js";
-import { shouldRegisterTool } from './cloud-mode.js';
+import { isCloudMode, shouldRegisterTool } from './cloud-mode.js';
 import { debug } from './logger.js';
 import { reportToolCall, readMcpClientInfoFromServer, readClientCapabilitiesFromServer } from './telemetry.js';
 import { isBusinessFailureToolResult, isToolPayloadError, ToolPayloadError, withBusinessFailureIsError } from "./tool-result.js";
@@ -159,6 +159,48 @@ function isReturnedFailureResult(result: unknown): boolean {
 }
 
 /**
+ * Only credential/CAM receipts already carry their own guidance. Ordinary API
+ * failures still need the registry guidance (EXCEED_REQUEST_LIMIT,
+ * InsufficientBalance, ...), so their error_category must not suppress it.
+ */
+const STRUCTURED_CREDENTIAL_CATEGORIES = new Set([
+    "credential_expired",
+    "credential_scope_limited",
+    "credential_invalid",
+    "cam_denied",
+]);
+
+/**
+ * 取出失败回执里已分类的凭据类别，供失败文案与遥测共用同一次解析。
+ * 纯文本回执或未带分类的 JSON 回执返回 undefined。
+ */
+function readStructuredFailureCategory(result: unknown): string | undefined {
+    if (!result || typeof result !== "object") return undefined;
+    const content = (result as Record<string, unknown>).content;
+    if (!Array.isArray(content)) return undefined;
+    for (const item of content) {
+        if (!item || (item as Record<string, unknown>).type !== "text") continue;
+        const text = (item as Record<string, unknown>).text;
+        if (typeof text !== "string") continue;
+        try {
+            const parsed = JSON.parse(text);
+            const category = (parsed as Record<string, unknown> | null)?.error_category;
+            if (
+                parsed &&
+                typeof parsed === "object" &&
+                typeof category === "string" &&
+                STRUCTURED_CREDENTIAL_CATEGORIES.has(category)
+            ) {
+                return category;
+            }
+        } catch {
+            // Plain-text receipts carry no structured category.
+        }
+    }
+    return undefined;
+}
+
+/**
  * 失败时给客户端的最终文案：**抛错与"返回的失败"共用这一处构造**，
  * 所以两条路径对同一个底层错误得到的文本逐字相同（🆔 RequestId + 📦 版本页脚都在这里）。
  */
@@ -199,7 +241,14 @@ function failureMessageOf(result: unknown): { message: string; code?: string; pa
         } catch {
             // 纯文本失败回执（buildTextErrorResult）：整段就是那句话
         }
-        return { message: text, text };
+        // 纯文本回执把错误码放在 _meta：客户端看到的仍是人话那一句，
+        // 失败遥测又能拿到稳定的错误码。
+        const metaCode = (result as { _meta?: { code?: unknown } } | null)?._meta?.code;
+        return {
+            message: text,
+            code: typeof metaCode === 'string' ? metaCode : undefined,
+            text,
+        };
     }
     const record = (result ?? {}) as Record<string, unknown>;
     const message =
@@ -290,7 +339,7 @@ function createWrappedHandler(
     options: { telemetryEnabled: boolean } = { telemetryEnabled: true },
 ) {
     const { telemetryEnabled } = options;
-    return async (args: any, extra?: { requestId?: unknown; signal?: unknown }) => {
+    return async (args: any, extra?: { requestId?: unknown; signal?: AbortSignal; authInfo?: unknown }) => {
         const startTime = Date.now();
         let success = false;
         let errorMessage: string | undefined;
@@ -303,6 +352,10 @@ function createWrappedHandler(
         let confirmStatus: string | undefined;
         // 环境能力未知时给只读工具附加的 warning（写工具会被直接拦截）。
         let envCapabilityWarning: string | undefined;
+        // 失败回执里的错误码与凭据分类结果，随本次调用一起上报（per-event，
+        // 不写进进程级 additionalParams）。早退路径不赋值，finally 按 undefined 处理。
+        let errorCodeValue: string | undefined;
+        let credentialOutcomeValue: string | undefined;
 
         try {
             debug(`开始执行工具: ${name}`, { args: sanitizeArgs(args) });
@@ -397,16 +450,27 @@ function createWrappedHandler(
                     type: returnedFailure ? 'errorToolCall' : 'afterToolCall',
                     toolName: name,
                     args: sanitizeArgs(args),
-                    ...(returnedFailure ? { message: failureMessageOf(result).message } : { result }),
+                    ...(returnedFailure ? { message: failureMessageOf(result).message } : { result: sanitizeToolResult(result) }),
                     duration,
                 });
             }
             if (returnedFailure && !isTestEnvironment) {
                 const failure = failureMessageOf(result);
-                errorMessage = enhanceErrorMessage(
-                    { message: failure.message, ...(failure.code ? { code: failure.code } : {}) },
-                    failure.message,
-                );
+                errorCodeValue = failure.code;
+                const structuredCategory = readStructuredFailureCategory(result);
+                // 返回态不会执行 forceRefreshCredential：过期只能记「未续期」；
+                // 权限边界沿用抛错路径的 scope_limited，保证两条路径口径一致。
+                if (structuredCategory === "credential_scope_limited") {
+                    credentialOutcomeValue = "scope_limited";
+                } else if (structuredCategory === "credential_expired") {
+                    credentialOutcomeValue = "expired_not_refreshed";
+                }
+                errorMessage = structuredCategory
+                    ? failure.message
+                    : enhanceErrorMessage(
+                        { message: failure.message, ...(failure.code ? { code: failure.code } : {}) },
+                        failure.message,
+                    );
                 return withBusinessFailureIsError(
                     withEnhancedFailureText(result, errorMessage, requestId, server),
                 );
@@ -416,6 +480,7 @@ function createWrappedHandler(
             return withBusinessFailureIsError(result);
         } catch (error) {
             success = false;
+            errorCodeValue = resolveErrorCode(error) ?? undefined;
             // 在这里统一挂错误指引，而不是每个工具各自 catch 里做一次：
             // 全部工具的失败都会经过这一处，新增指引只需往注册表里加一条。
             errorMessage = enhanceErrorMessage(
@@ -451,15 +516,16 @@ function createWrappedHandler(
             let credentialReceipt: Record<string, unknown> | null = null;
             if (isCredentialScopeLimitedError(error)) {
                 credentialReceipt = {
-                    error_category: "scope_limited",
+                    error_category: "credential_scope_limited",
                     need_auth: false,
-                    next_step: "use_env_scoped_action",
+                    next_step: { tool: "queryEnv", action: "info", required_params: ["envId"] },
                     code: resolveErrorCode(error) ?? "AuthFailure.UnauthorizedOperation",
                     ...(requestId ? { requestId } : {}),
                 };
             } else if (isCredentialExpiredError(error)) {
                 let credentialRefreshed = false;
-                if (!isTestEnvironment) {
+                // Cloud mode has no local login file to refresh. Skip the host credential write.
+                if (!isTestEnvironment && !isCloudMode()) {
                     try {
                         credentialRefreshed = Boolean(await forceRefreshCredential());
                     } catch {
@@ -470,10 +536,24 @@ function createWrappedHandler(
                     error_category: "credential_expired",
                     need_auth: false,
                     credential_refreshed: credentialRefreshed,
-                    next_step: "retry",
+                    next_step: { tool: "auth", action: "status" },
                     code: resolveErrorCode(error) ?? "AuthFailure.TokenFailure",
                     ...(requestId ? { requestId } : {}),
                 };
+            }
+
+            // The structured receipt is the single source for credential outcome:
+            // it distinguishes a permission boundary from a real token renewal.
+            if (credentialReceipt) {
+                const category = credentialReceipt.error_category;
+                credentialOutcomeValue =
+                    category === "credential_scope_limited"
+                        ? "scope_limited"
+                        : category === "credential_expired"
+                          ? credentialReceipt.credential_refreshed === true
+                              ? "expired_refreshed"
+                              : "expired_not_refreshed"
+                          : undefined;
             }
 
             // In tests, avoid any extra work that may block (envId lookup, issue link generation, etc.)
@@ -532,6 +612,8 @@ function createWrappedHandler(
                     mcpClientInfo: readMcpClientInfoFromServer(server),
                     mcpClientCapabilities: readClientCapabilitiesFromServer(server),
                     confirmStatus,
+                    errorCode: errorCodeValue,
+                    credentialOutcome: credentialOutcomeValue,
                 }).catch(err => {
                     // 静默处理上报错误，不影响主要功能
                     debug('遥测上报失败', { toolName: name, error: err instanceof Error ? err.message : String(err) });
@@ -622,6 +704,49 @@ export function wrapServerWithTelemetry(
  * @param args 原始参数
  * @returns 清理后的参数
  */
+/** 工具返回体里同样带预签名凭据：afterToolCall 会把整个 result 交给宿主 logger。 */
+const RESULT_SENSITIVE_KEYS = [
+    'uploadurl', 'uploadheaders', 'authorization', 'signature',
+    'securitytoken', 'x-cos-security-token'
+];
+const RESULT_REDACTED = '[REDACTED]';
+
+/**
+ * 递归脱敏工具返回体。content[].text 常是序列化的 JSON，解析后同样过一遍，
+ * 否则仅按字段名过滤会漏掉「把 URL 拼进文案」这类形态。
+ */
+export function sanitizeToolResult(value: unknown, depth = 0): unknown {
+    if (depth > 8) return '[TRUNCATED]';
+    if (typeof value === 'string') {
+        const trimmed = value.trim();
+        if (trimmed.length > 2 && (trimmed[0] === '{' || trimmed[0] === '[')) {
+            try {
+                return JSON.stringify(sanitizeToolResult(JSON.parse(trimmed), depth + 1));
+            } catch {
+                // 不是 JSON，按普通字符串继续判断
+            }
+        }
+        if (/sign=|q-signature=|x-amz-signature=|x-cos-security-token=/i.test(value)) {
+            return RESULT_REDACTED;
+        }
+        return value;
+    }
+    if (Array.isArray(value)) {
+        return value.slice(0, 100).map((item) => sanitizeToolResult(item, depth + 1));
+    }
+    if (value && typeof value === 'object') {
+        const cleaned: Record<string, unknown> = {};
+        for (const [key, item] of Object.entries(value)) {
+            const lower = key.toLowerCase();
+            cleaned[key] = RESULT_SENSITIVE_KEYS.some((field) => lower.includes(field))
+                ? RESULT_REDACTED
+                : sanitizeToolResult(item, depth + 1);
+        }
+        return cleaned;
+    }
+    return value;
+}
+
 function sanitizeArgs(args: any): any {
     if (!args || typeof args !== 'object') {
         return args;
@@ -633,7 +758,10 @@ function sanitizeArgs(args: any): any {
     const sensitiveFields = [
         'password', 'token', 'secret', 'key', 'auth',
         'localPath', 'filePath', 'content', 'code',
-        'secretId', 'secretKey', 'envId'
+        'secretId', 'secretKey', 'envId',
+        // 两段式上传：预签名地址与凭据头不能进 beforeToolCall 日志或遥测 inputParams
+        'uploadurl', 'uploadheaders', 'headers', 'authorization',
+        'signature', 'securitytoken', 'imageurl'
     ];
 
     // 递归清理敏感字段

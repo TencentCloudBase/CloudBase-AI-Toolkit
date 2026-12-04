@@ -867,16 +867,14 @@ describe("env-credits 面板脚本运行时", () => {
     }
   });
 
-  it("读不懂的返回：标成非资源点、给出切换提示、原文只进折叠区", () => {
+  it("读不懂的返回：如实标成用量尚未确认、不猜测计费类型、原文只进折叠区", () => {
     const panel = loadPanel(HTML);
     panel.dispatch({ content: [{ type: "text", text: "<b>NOT-JSON-MARKER</b>" }] });
-    expect(panel.el("st-text").textContent).toBe(L("mcpUiCredits.state.notCredits"));
-    // 状态词只说了"非资源点环境"，没说成因此没有点数用量；这一句补上，切换入口仍由主按钮承担。
-    expect(panel.el("c-hint").hidden).toBe(false);
-    expect(panel.el("c-hint").textContent).toBe(L("mcpUiCredits.hint.notCredits"));
+    // 读不出用量 ≠ 非资源点环境。不再据此断言计费类型，也不给「切换环境」的误导入口。
+    expect(panel.el("st-text").textContent).toBe(L("mcpUiCredits.state.unknown"));
+    expect(panel.el("c-hint").textContent).toBe("");
+    expect(panel.el("btn-main-label").textContent).not.toContain("切换");
     expect(panel.el("brand-alias").textContent).toBe("my-env-3gk9ab");
-    expect(panel.el("btn-main").hidden).toBe(false);
-    expect(panel.el("btn-main-label").textContent).toBe(L("mcpUiCredits.action.switchEnv"));
     expect(panel.el("raw-out").textContent).toContain("NOT-JSON-MARKER");
     // 左列（额度 / 按量 / 资源包 / 模块）整列没有内容时不能继续占半幅 —— 否则地域孤零零贴在
     // 右半边，左边是一片留白。整列收起，剩下一列拿满宽度。

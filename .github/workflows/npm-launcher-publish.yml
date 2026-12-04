@@ -167,7 +167,15 @@ jobs:
 
       - name: Set verify flag
         id: flags
-        run: echo "verify=${{ inputs.dry_run != true }}" >> "$GITHUB_OUTPUT"
+        env:
+          DRY_RUN: ${{ inputs.dry_run }}
+        run: |
+          set -euo pipefail
+          if [ "$DRY_RUN" = "true" ]; then
+            echo "verify=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "verify=true" >> "$GITHUB_OUTPUT"
+          fi
 
       - name: Summary
         env:

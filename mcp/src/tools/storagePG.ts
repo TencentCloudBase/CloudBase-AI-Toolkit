@@ -1,5 +1,5 @@
 import { z } from "zod";
-import type { ExtendedMcpServer } from "../server.js";
+import type { ExtendedMcpServer } from "../server-contract.js";
 import { t } from "../i18n/index.js";
 import { isCloudMode } from "../utils/cloud-mode.js";
 import { buildJsonToolResult, ToolNextStep } from "../utils/tool-result.js";

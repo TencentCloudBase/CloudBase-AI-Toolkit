@@ -23,6 +23,33 @@ jobs:
         run: corepack enable
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
+      # searchKnowledgeBase builds its apiName enum from the on-disk openapi cache
+      # (~/.cloudbase-mcp/openapi). On a fresh runner HOME the SDK downloads the
+      # eight specs concurrently and silently skips any that time out, so the
+      # tool-surface contract check can see a partial enum (e.g. missing
+      # storage / nosql) and fail for reasons unrelated to the diff. Prewarm the
+      # cache deterministically and fail loudly if any spec is unreachable, so
+      # the contract baseline is compared against a fixed surface.
+      - name: Prewarm openapi cache for deterministic tool surface
+        run: |
+          set -euo pipefail
+          cache_dir="$HOME/.cloudbase-mcp/openapi"
+          mkdir -p "$cache_dir"
+          for name in mysqldb pgdb functions auth cloudrun storage nosql ai_model; do
+            url="https://docs.cloudbase.net/openapi/${name}.v1.openapi.yaml"
+            out="$cache_dir/${name}.openapi.yaml"
+            for attempt in 1 2 3; do
+              if curl -fsSL --max-time 30 "$url" -o "$out"; then
+                break
+              fi
+              if [ "$attempt" -eq 3 ]; then
+                echo "::error::failed to fetch $url"
+                exit 1
+              fi
+              sleep 3
+            done
+          done
+          echo "prewarmed $(ls -1 "$cache_dir" | wc -l) openapi specs"
       - name: Check tool pipeline invariants
         run: node mcp/scripts/check-tool-pipeline-invariants.mjs
       - name: Check tool surface (contract, schema lint, payload budget, constraint sentences)

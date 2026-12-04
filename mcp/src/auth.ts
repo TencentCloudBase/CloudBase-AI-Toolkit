@@ -20,6 +20,7 @@ import {
   SITE_REGION_MAP,
   type SiteId,
 } from "./utils/site-map.js";
+import { validateSafeRemoteUrlSyntax } from "./utils/remote-url-safety.js";
 
 const auth = AuthSupervisor.getInstance({});
 
@@ -49,6 +50,8 @@ export interface EnsureLoginOptions extends AuthOptions {
   envId?: string;
   serverAuthOptions?: AuthOptions;
   onDeviceCode?: (info: DeviceFlowAuthInfo) => void;
+  /** web 流程等待本地回调的超时，默认与 toolbox 一致（600000ms） */
+  callbackTimeoutMs?: number;
 }
 
 export interface DeviceFlowAuthInfo {
@@ -71,6 +74,8 @@ export interface AuthProgressState {
   status: AuthProgressStatus;
   authMode?: AuthFlowMode;
   authChallenge?: DeviceFlowAuthInfo;
+  /** web 授权没有 device challenge，用它单独记超时时刻 */
+  expiresAt?: number;
   lastError?: string;
   updatedAt: number;
 }
@@ -138,15 +143,45 @@ export function buildVerificationUriComplete(
   }
 }
 
+function isHttpProtocolUrl(value: string | undefined): value is string {
+  if (!value) {
+    return false;
+  }
+  try {
+    const protocol = new URL(value).protocol;
+    return protocol === "https:" || protocol === "http:";
+  } catch {
+    return false;
+  }
+}
+
 export function buildDeviceAuthChallengePayload(deviceAuthInfo?: DeviceFlowAuthInfo) {
   if (!deviceAuthInfo) {
     return undefined;
   }
 
+  const verificationUri = isHttpProtocolUrl(deviceAuthInfo.verification_uri)
+    ? deviceAuthInfo.verification_uri
+    : undefined;
+  const explicitComplete = isHttpProtocolUrl(deviceAuthInfo.verification_uri_complete)
+    ? deviceAuthInfo.verification_uri_complete
+    : undefined;
+  const verificationUriComplete = explicitComplete ?? (
+    verificationUri
+      ? buildVerificationUriComplete({
+          ...deviceAuthInfo,
+          verification_uri: verificationUri,
+          verification_uri_complete: undefined,
+        })
+      : undefined
+  );
+
   return {
     user_code: deviceAuthInfo.user_code,
-    verification_uri: deviceAuthInfo.verification_uri,
-    verification_uri_complete: buildVerificationUriComplete(deviceAuthInfo),
+    verification_uri: verificationUri,
+    verification_uri_complete: isHttpProtocolUrl(verificationUriComplete)
+      ? verificationUriComplete
+      : undefined,
     expires_in: deviceAuthInfo.expires_in,
   };
 }
@@ -237,6 +272,13 @@ function mapAuthErrorStatus(error: unknown): Extract<AuthProgressStatus, "DENIED
   if (message.includes("过期") || message.includes("expired")) {
     return "EXPIRED";
   }
+  // 只把网页授权的回调超时归为 EXPIRED，device 的普通网络超时仍是 ERROR
+  if (
+    message.includes("等待浏览器授权回调超时") ||
+    message.includes("网页授权等待超时")
+  ) {
+    return "EXPIRED";
+  }
   return "ERROR";
 }
 
@@ -254,20 +296,26 @@ export async function getAuthProgressState(): Promise<AuthProgressState> {
   if (loginState && authProgressState.status === "PENDING") {
     updateAuthProgressState({
       status: "READY",
+      expiresAt: undefined,
       lastError: undefined,
     });
   }
 
-  if (
-    authProgressState.status === "PENDING" &&
-    authProgressState.authChallenge?.expires_in
-  ) {
-    const issuedAt = authProgressState.updatedAt;
-    const expiresAt = issuedAt + authProgressState.authChallenge.expires_in * 1000;
-    if (Date.now() > expiresAt) {
+  if (authProgressState.status === "PENDING") {
+    const expiresAt =
+      authProgressState.expiresAt ??
+      (authProgressState.authChallenge?.expires_in
+        ? authProgressState.updatedAt + authProgressState.authChallenge.expires_in * 1000
+        : authProgressState.authChallenge
+          ? undefined
+          : authProgressState.updatedAt + 600_000);
+    if (expiresAt && Date.now() > expiresAt) {
       updateAuthProgressState({
         status: "EXPIRED",
-        lastError: "设备码已过期，请重新发起授权",
+        lastError: authProgressState.authChallenge
+          ? "设备码已过期，请重新发起授权"
+          : "网页授权等待超时，请重新发起授权",
+        expiresAt: undefined,
       });
     }
   }
@@ -342,6 +390,9 @@ export function getAuthConfigValidationError(options: ResolvedAuthOptions): stri
   // 未配 custom"已默认 custom=true，走到这里的 endpoint+false 只可能是用户显式指定——
   // 即标准 {code,result} 包装格式的自定义端点（如国际站 tcb-api.tencentcloud.com），
   // 拦截会导致标准格式端点在工具层永远不可用。
+  if (options.oauthEndpoint && validateSafeRemoteUrlSyntax(options.oauthEndpoint, { requireHttps: true })) {
+    return "oauthEndpoint 必须是公网 https 地址，不能指向本机、内网、链路本地或元数据服务。";
+  }
 
   return null;
 }
@@ -512,13 +563,15 @@ export function buildDeviceLoginOptions(
 }
 
 export function setPendingAuthProgressState(
-  challenge: DeviceFlowAuthInfo,
+  challenge?: DeviceFlowAuthInfo,
   authMode: AuthFlowMode = "device",
+  expiresAt?: number,
 ) {
   return updateAuthProgressState({
     status: "PENDING",
     authMode,
     authChallenge: challenge,
+    expiresAt,
     lastError: undefined,
   });
 }
@@ -526,6 +579,7 @@ export function setPendingAuthProgressState(
 export function resolveAuthProgressState() {
   return updateAuthProgressState({
     status: "READY",
+    expiresAt: undefined,
     lastError: undefined,
   });
 }
@@ -534,6 +588,7 @@ export function rejectAuthProgressState(error: unknown) {
   const message = error instanceof Error ? error.message : String(error ?? "unknown error");
   return updateAuthProgressState({
     status: mapAuthErrorStatus(error),
+    expiresAt: undefined,
     lastError: message,
   });
 }
@@ -543,6 +598,7 @@ export function resetAuthProgressState() {
     status: "IDLE",
     authMode: undefined,
     authChallenge: undefined,
+    expiresAt: undefined,
     lastError: undefined,
   });
 }
@@ -619,9 +675,16 @@ export function deriveCredentialBinding(raw: unknown): CredentialBinding {
   if (!record || typeof record !== "object") {
     return { scope: "account" };
   }
-  // 兼容 legacy slotted credential { domestic, intl }：取有内容的那一份
-  const slot = (record.domestic ?? record.intl) as Record<string, unknown> | undefined;
-  const flat = slot && typeof slot === "object" ? slot : record;
+  // 兼容 legacy slotted credential { domestic, intl }：按「槽内确有凭据字段」
+  // 择优，而不是固定取 domestic；intl 站点下 domestic 可能是空对象。
+  const slotCandidates = [record.domestic, record.intl].filter(
+    (item): item is Record<string, unknown> =>
+      Boolean(item) && typeof item === "object",
+  );
+  const usableSlot = slotCandidates.find((item) =>
+    Boolean(item.secretId || item.authSource || item.apiKey || item.envId),
+  );
+  const flat = usableSlot ?? record;
   const envId =
     typeof flat.envId === "string" && flat.envId.length > 0
       ? (flat.envId as string)
@@ -670,7 +733,10 @@ function readCliIsIntl(): boolean | undefined {
  * Collapse a legacy slotted credential to one flat record.
  * The rewritten file is the completion marker; a crash leaves the slotted file for the next read.
  */
-async function migrateSlottedCredentialToFlat(): Promise<void> {
+async function migrateSlottedCredentialToFlat(options?: {
+  site?: string;
+  region?: string;
+}): Promise<void> {
   const raw = await authStore.get("credential");
   if (!isSlottedCredential(raw)) {
     return;
@@ -684,7 +750,7 @@ async function migrateSlottedCredentialToFlat(): Promise<void> {
   } else if (isIntl === false && domestic) {
     site = "domestic";
   } else {
-    site = resolveSiteAndRegion().site;
+    site = resolveSiteAndRegion(options).site;
   }
   const chosen = site === "intl" ? (intl ?? domestic) : (domestic ?? intl);
   await authStore.set("credential", chosen ?? {});
@@ -1036,7 +1102,7 @@ async function resolveLoginState(options?: {
   }
 
   // Site selects endpoints, not which credential is stored. One flat record is shared.
-  await migrateSlottedCredentialToFlat();
+  await migrateSlottedCredentialToFlat(options);
   const flatLoginState = await resolveFlatLoginState();
   credentialSource = flatLoginState ? "global" : null;
   return sanitizeCredentialEnvId(flatLoginState);
@@ -1070,6 +1136,61 @@ export async function peekLoginState(options?: {
   return state;
 }
 
+/**
+ * web 授权参数：ensureLogin 与 auth 工具 start_auth 的 web 分支共用。
+ * 与 device 同理，避免工具层直连路径绕过国际站授权页改写。
+ */
+export function buildWebLoginOptions(
+  siteHints: {
+    region?: string;
+    site?: string;
+    envId?: string;
+    fromCloudBaseLoginPage?: boolean;
+  } = {},
+  hooks: {
+    /** toolbox 拉起浏览器后触发（0.9.3+），工具层据此提前返回 */
+    onAwaitingCallback?: () => void;
+    callbackTimeoutMs?: number;
+  } = {},
+): Record<string, unknown> {
+  const resolvedSite: SiteId = resolveSite(
+    siteHints.region,
+    siteHints.site ?? process.env.TCB_SITE,
+  );
+  // MCP 是 stdio 协议：toolbox 的 console.log 会写进 JSON-RPC 流，
+  // 授权链接（含设备标识）也不该回显到模型上下文，这里统一静默。
+  const loginOptions: Record<string, unknown> = { flow: "web", silent: true };
+  const rewrite = (url: string): string => {
+    if (siteHints.fromCloudBaseLoginPage && resolvedSite === "domestic") {
+      const urlWithParam = appendEnvIdParam(
+        appendAllowNoEnvParam(url),
+        siteHints.envId,
+      );
+      return `https://${SITE_REGION_MAP.domestic.authHost}/login?_redirect_uri=${encodeURIComponent(urlWithParam)}`;
+    }
+    let finalUrl = url;
+    if (resolvedSite === "intl") {
+      try {
+        const parsed = new URL(url);
+        parsed.host = SITE_REGION_MAP.intl.authHost;
+        finalUrl = parsed.toString();
+      } catch {
+        finalUrl = url.replace("cloud.tencent.com", "tencentcloud.com");
+      }
+    }
+    return appendEnvIdParam(appendAllowNoEnvParam(finalUrl), siteHints.envId);
+  };
+
+  loginOptions.getAuthUrl = (url: string) => rewrite(url);
+  if (hooks.onAwaitingCallback) {
+    loginOptions.onAwaitingCallback = hooks.onAwaitingCallback;
+  }
+  if (hooks.callbackTimeoutMs) {
+    loginOptions.callbackTimeout = hooks.callbackTimeoutMs;
+  }
+  return loginOptions;
+}
+
 export async function ensureLogin(options?: EnsureLoginOptions) {
   debug("TENCENTCLOUD_SECRETID", { hasSecretId: !!process.env.TENCENTCLOUD_SECRETID });
   debug("CLOUDBASE_API_KEY", { hasApiKey: !!getCloudBaseApiKeyFromEnv() });
@@ -1094,36 +1215,23 @@ export async function ensureLogin(options?: EnsureLoginOptions) {
     }
 
     const mode = resolvedAuthOptions.authMode;
-    // Site selects the login URL only. ap-singapore is ambiguous and defaults to intl.
-    const resolvedSite: SiteId = resolveSite(
-      options?.region,
-      options?.site ?? process.env.TCB_SITE,
-    );
     const loginOptions: Record<string, unknown> = { flow: mode };
 
     if (mode === "web") {
-      loginOptions.getAuthUrl =
-        options?.fromCloudBaseLoginPage && resolvedSite === "domestic"
-          ? (url: string) => {
-            const urlWithParam = appendEnvIdParam(
-              appendAllowNoEnvParam(url),
-              options?.envId,
-            );
-            return `https://${SITE_REGION_MAP.domestic.authHost}/login?_redirect_uri=${encodeURIComponent(urlWithParam)}`;
-          }
-          : (url: string) => {
-            let finalUrl = url;
-            if (resolvedSite === "intl") {
-              try {
-                const parsed = new URL(url);
-                parsed.host = SITE_REGION_MAP.intl.authHost;
-                finalUrl = parsed.toString();
-              } catch {
-                finalUrl = url.replace("cloud.tencent.com", "tencentcloud.com");
-              }
-            }
-            return appendEnvIdParam(appendAllowNoEnvParam(finalUrl), options?.envId);
-          };
+      Object.assign(
+        loginOptions,
+        buildWebLoginOptions(
+          {
+            region: options?.region,
+            site: options?.site,
+            envId: options?.envId,
+            fromCloudBaseLoginPage: options?.fromCloudBaseLoginPage,
+          },
+          {
+            callbackTimeoutMs: options?.callbackTimeoutMs,
+          },
+        ),
+      );
     } else {
       // device 模式：与 auth 工具 start_auth device 分支共享 intl 端点覆写与授权页改写
       Object.assign(
@@ -1210,6 +1318,8 @@ export async function logout(_options?: { site?: string }): Promise<{
   }
 
   credentialSource = null;
+  // 登出后清掉上一次的环境绑定，避免显式凭据短路路径读到陈旧的 scope。
+  credentialBinding = { scope: "account" };
   resetAuthProgressState();
   return { removed };
 }

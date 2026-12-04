@@ -1,7 +1,7 @@
 ---
 name: cloudbase-mcp
 description: CloudBase MCP reference. Use when connecting local or remote MCP, calling tools from the shell with mcporter, reading tool schemas, choosing the domestic or international endpoint, setting site, region, cloud mode, or plugin flags, or contributing a fix to the open-source MCP server, skills, or CLI.
-version: 2.37.9
+version: 2.38.0
 license: MIT
 alwaysApply: false
 ---
@@ -52,6 +52,18 @@ The hostname decides the site. Remote URLs do not take a `site` query parameter.
 - CI: add `env_id` and headers `X-TencentCloud-SecretId` / `X-TencentCloud-SecretKey`.
 - Local stdio for the international site: `TCB_SITE=intl` and `TCB_REGION=ap-singapore`.
 
+## API Key login
+
+Two different pages: the WorkBuddy built-in connector page offers QR-code sign-in; the CloudBase `auth(start_auth, authMode="web")` page accepts an environment-level API Key directly. Do not confuse them.
+
+When the user has only an environment-level API Key:
+
+1. `auth(action="status")`. If an account-level login already exists, `start_auth` short-circuits to `AUTH_READY` without opening a browser. Call `auth(action="logout", confirm="yes")` first.
+2. `auth(action="start_auth", authMode="web")`. Fill `envId` + API Key in the local browser page — never paste the key into the conversation.
+3. `auth(action="status")`: expect `credential_scope=single_env` and `env_status=READY`. Only the bound `envId` is visible; management-plane cloud APIs are unavailable, data-plane tools work.
+4. Unattended/CI: put `CLOUDBASE_API_KEY` + `CLOUDBASE_ENV_ID` in the MCP env instead. `login_by_api_key` is the last resort (it pastes the key into the chat).
+5. CLI `tcb login --flow web` is the fallback when the built-in connector page is the only entry, not the first choice for MCP tools.
+
 Pick the mode by these rules:
 
 - **Remote** — the default. Interactive sign-in (browser OAuth) plus anything that runs entirely in the cloud.
@@ -85,6 +97,8 @@ Run this before concluding MCP is unavailable, and before reaching for any worka
 | `SIGN_PARAM_INVALID`, `INVALID_ACCESS_TOKEN`, 403, 5xx | nothing on the connector side | report the code verbatim, stop |
 
 Credentials live in `~/.config/.cloudbase/auth.json` (mode 600); `authSource` records how they were obtained, and a connector reads the same file through `login_by_api_key`. Do not write a key into `mcp.json`: that copy drifts from the CLI and the two disagree about which environment is current.
+
+When the user holds only an API Key and does not want it pasted into the conversation, use `auth(action="start_auth", authMode="web")` on the same machine: the local authorization page accepts the key directly, so it never enters the model context. Device code stays the default; remote agents keep using device flow or environment variables.
 
 Fallback is not a workaround. If MCP tools are missing, configure them for the next session and use the `tcb` CLI now (`../cloudbase-cli/SKILL.md`). Do not use an application's data-plane SDK or API key to perform a control-plane operation (create tables, deploy, bind domains) — it fails with errors that point at the wrong cause, and the detour costs more than the fallback.
 

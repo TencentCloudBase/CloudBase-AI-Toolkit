@@ -8,7 +8,7 @@ import * as path from "path";
 import { URL } from "url";
 import { z } from "zod";
 import { t, type MessageKey } from "../i18n/index.js";
-import { ExtendedMcpServer } from "../server.js";
+import type { ExtendedMcpServer } from "../server-contract.js";
 import { prepareSafeRemoteRequest } from "../utils/remote-url-safety.js";
 import { ProjectRootError, resolveProjectRoot } from "../utils/project-config.js";
 

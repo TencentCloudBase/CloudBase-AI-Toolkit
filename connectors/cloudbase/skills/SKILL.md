@@ -3,7 +3,7 @@ name: cloudbase
 description: "Use this skill when you develop, design, build, deploy, debug, migrate, or troubleshoot CloudBase (腾讯云开发, 云开发, TCB, 微信云开发) projects — Web, 微信小程序, 小程序, uni-app, mobile (iOS, Android, Flutter, React Native). Covers UI (页面, 界面, 表单, dashboard, prototype, 原型); auth (登录, 注册, OAuth, publishable key); databases (NoSQL 文档数据库, PostgreSQL/CloudBase PG, 已有 MySQL, app.rdb(), queryPgDatabase/managePgDatabase, CRUD, security rules); 云函数/cloud functions (serverless, scf_bootstrap); CloudRun (云托管, Dockerfile); 云存储; built-in AI (内置大模型, AI 对话, streaming, 流式输出, 图片生成, generateText, streamText, createModel, generateImage, TokenHub, Hunyuan, DeepSeek, GLM, Kimi, Token Credits 资源包, 小程序成长计划); third-party/custom model onboarding (第三方大模型接入, 大模型调用, LLM API); AI agent (智能体, AG-UI, LangGraph); ops troubleshooting (巡检, 诊断, 日志); spec workflow (需求文档, 技术方案, requirements, tasks.md). Do NOT use for non-CloudBase projects, pure frontend without CloudBase, or self-hosted backends without CloudBase."
 description_zh: 为你的小程序和 Web/H5 提供一体化运行与部署环境，包括数据库、云函数、云存储、身份权限和静态托管
 description_en: An all-in-one runtime and deployment environment for WeChat Mini Programs and Web/H5 apps, including database, cloud functions, cloud storage, identity and access control, and static hosting.
-version: 2.37.9
+version: 2.38.0
 license: MIT
 ---
 
@@ -52,6 +52,16 @@ Infer it when you can (console domain, envId, an existing error); otherwise **as
 - On a first run, **settle the site once and persist it** — the CLI switch is machine-global, the MCP switch is per-client, and only `.cloudbase/project.json` is project-scoped and readable by MCP after a restart. Follow `references/site-onboarding.md`; do not re-ask on later sessions.
 
 Details and copy-paste configs: `references/mcp-setup.md`. CLI specifics: `references/tooling-fallback.md`. First-run orchestration (trigger/skip, conflict arbitration, MCP-down fallback): `references/site-onboarding.md`.
+
+## Step 0.2 — API Key login (no scannable account)
+
+When the user has only an environment-level API Key and no account to scan a QR code:
+
+1. `auth(action="status")`. If an account-level login already exists, `start_auth` returns `AUTH_READY` without opening a browser — call `auth(action="logout", confirm="yes")` first.
+2. `auth(action="start_auth", authMode="web")`, then fill `envId` + API Key in the local browser page. Never paste the key into the conversation.
+3. `auth(action="status")` should show `credential_scope=single_env`. Only the bound `envId` is visible; management-plane cloud APIs are unavailable, data-plane tools work.
+4. Unattended/CI: set `CLOUDBASE_API_KEY` + `CLOUDBASE_ENV_ID` in the MCP env. `login_by_api_key` is the last resort.
+5. CLI `tcb login --flow web` is only the fallback when the built-in connector page (QR scan only) is the only entry.
 
 ## Step 0.1 — Decide the project type before installing anything
 
@@ -176,7 +186,7 @@ Prefer CloudBase MCP for management/deploy when tools are loaded in the current 
 
 - **Preferred install:** `npx plugins add TencentCloudBase/cloudbase-plugin -y --scope user`. Supported `--target` IDs: `claude-code`, `cursor`, `codex`, `grok`, `kimi`, `github-copilot`, `vscode`. See `references/mcp-setup.md`. When `plugins add` fails with `program not found`, use the no-git tarball path in that file.
 - Verify with `npx mcporter list | grep cloudbase` or the IDE MCP panel. If `npm`/`npx` are missing, see `references/tooling-fallback.md` (install Node LTS or use IDE marketplace MCP). If MCP is missing or not yet visible after config, **still proceed**: finish install/config, tell the user a restart unlocks MCP next time, and use `tcb` CLI now via `cloudbase-cli` domain skills — **do not** recommend `tcb deploy`.
-- Prefer device-code login via MCP `auth` when available; otherwise `tcb login`. Do not hard-code secrets.
+- Prefer device-code login via MCP `auth` when available; otherwise `tcb login`. Do not hard-code secrets. Exception: on the same machine, when the user holds only an API Key and does not want it pasted into the conversation, use `auth(action="start_auth", authMode="web")` (the local authorization page accepts the key) or `tcb login --flow web`.
 
 ## On-demand references
 

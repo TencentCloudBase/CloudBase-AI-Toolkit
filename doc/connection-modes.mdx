@@ -197,7 +197,6 @@ MCP 服务不在开发者本机，因此**涉及本机文件系统与本地进�
 | `auth` | 登录依赖本地凭证文件的读写 |
 | `manageStorage` | 涉及本地文件上传/下载 |
 | `downloadTemplate` | 下载项目模板到本机 |
-| `manageCloudRun` | 涉及本地服务启动（`action="run"`） |
 | `deployBuild` | 读取本地 `cloudbaserc`，并从当前工作目录构建上传产物 |
 | `deployPlan` | 同上 |
 | `deployApply` | 同上 |
@@ -205,11 +204,14 @@ MCP 服务不在开发者本机，因此**涉及本机文件系统与本地进�
 另有一组**动作级限制**——工具本身仍在，但依赖本地文件系统的动作会在调用时返回明确错误：
 
 - `manageFunctions`：涉及本地代码上传的动作；改用 `queryFunctions` 的 `getFunctionUploadUrl` 取预签名地址，上传 zip 后走 `code` 入参部署（两段式）
+- `manageCloudRun`：`init` / `download` / `run` / `createAgent` 以及带 `targetPath` 的 `deploy` 依赖本地目录，调用时直接报错；`deploy(package)`、`deploy(imageUrl)`、`initEnv`、`traffic`、`delete`、`updateConfig` 可直接使用
 - `manageApps`：`deployApp` 传入 `filePath` / `localPath` 时不可用，改用 `getUploadUrl` 取预签名 URL、上传后带 `cosTimestamp` 调用
 - `manageHosting`：`upload` / `downloadFile` / `downloadDirectory` 依赖本地路径，调用时直接报错。部署静态站点改用 `manageApps` 的两步式上传；单纯上传或下载已有托管文件在远端没有替代路径，需改本地模式
 - `manageStorage` 中读写本地文件的动作
 
 **远端不是不能部署**，而是部署统一走「两步式上传 + 云端流水线」：先取预签名地址把产物（代码 zip / 构建产物）传上去，再触发部署，构建在云端容器里执行。本地模式多的那一层是「在开发者本机构建，并用本地 `cloudbaserc` 上下文做 apply 前的 dry-run」。
+
+**部署类工具统一走两段式**：阶段 A 由服务端签发预签名上传地址，调用方 PUT 产物，阶段 B 只回传服务端给的回执触发部署。A/B 是两个可独立调用的 action，地址不由调用方指定，阶段 B 不接受任何 URL 类字段，MCP 不代发 PUT。只在本地模式能部署、靠 base64 内联绕过上传、或把 A/B 封在 SDK 内部不暴露，都不算两段式。云托管用 `queryCloudRun(action="getUploadUrl")` 取地址，PUT zip 后把返回的 `package` 原样传给 `manageCloudRun(action="deploy")`。
 
 此外还有一项**站点级能力差异**：**国际站暂未提供 NoSQL（文档数据库）相关工具**，见 [站点与地域](#site-region)。
 
@@ -397,7 +399,7 @@ CloudBase MCP 针对不同部署场景提供分层安全保护：
 | `CLOUDBASE_MCP_TELEMETRY_DISABLED` | 设为 `true` 关闭遥测上报（可选） | 默认上报 |
 | `CLOUDBASE_LOG_DIR` | 日志目录（可选） | 默认 `~/.cloudbase-mcp/logs` |
 
-**遥测说明**：CloudBase MCP 默认上报使用统计，用于产品改进与用量统计，包含工具名、调用结果与耗时、工具级 `action`（如 `auth` 的 `status` / `set_env`）、错误摘要（截断）、环境 ID、地域 / 站点、IDE 与 MCP 客户端标识及其声明的能力（例如是否支持交互式输入）、设备标识，以及环境所属主账号 uin（字段名 `login_uin`，与 CloudBase CLI 保持一致）。当客户端读取 `ui://` 面板资源时会额外上报一条资源读取事件（事件名 `toolkit_resource_read`，含资源 URI、MIME、内容字节数、耗时与成败，并复用上面同一套环境 / 站点 / 客户端字段）。上报内容会做截断与敏感字段过滤，不用于其他用途。如需关闭，设 `CLOUDBASE_MCP_TELEMETRY_DISABLED=true` 即可完全关闭。
+**遥测说明**：CloudBase MCP 默认上报使用统计，用于产品改进与用量统计，包含工具名、调用结果与耗时、工具级 `action`（如 `auth` 的 `status` / `set_env`）、错误摘要（截断）、失败回执的错误码与凭据分类结果、环境 ID、地域 / 站点、IDE 与 MCP 客户端标识及其声明的能力（例如是否支持交互式输入）、设备标识，以及环境所属主账号 uin（字段名 `login_uin`，与 CloudBase CLI 保持一致）。当客户端读取 `ui://` 面板资源时会额外上报一条资源读取事件（事件名 `toolkit_resource_read`，含资源 URI、MIME、内容字节数、耗时与成败，并复用上面同一套环境 / 站点 / 客户端字段）。上报内容会做截断与敏感字段过滤，不用于其他用途。如需关闭，设 `CLOUDBASE_MCP_TELEMETRY_DISABLED=true` 即可完全关闭。
 
 ### 登录相关环境变量怎么选
 

@@ -5,6 +5,7 @@ import {
   buildDeviceAuthChallengePayload,
   buildDeviceLoginOptions,
   buildVerificationUriComplete,
+  buildWebLoginOptions,
   ensureLogin,
   getAuthConfigValidationError,
   getAuthProgressState,
@@ -21,7 +22,7 @@ import {
   type AuthOptions,
   type DeviceFlowAuthInfo,
 } from "../auth.js";
-import { isCredentialExpiredError, isCredentialScopeLimitedError } from "../utils/error-guidance.js";
+import { isCredentialExpiredError, isCredentialScopeLimitedError, resolveErrorCode } from "../utils/error-guidance.js";
 import {
   envManager,
   getCachedEnvId,
@@ -33,9 +34,10 @@ import {
   resolveEnvCandidateByEnvId,
   type EnvCandidate,
 } from "../cloudbase-manager.js";
-import { ExtendedMcpServer } from "../server.js";
+import type { ExtendedMcpServer } from "../server-contract.js";
 import { debug } from "../utils/logger.js";
 import {
+  getConsoleDevUrl,
   normalizeSite,
   resolveApiKeyExchangeRegion,
   resolveSiteAndRegion,
@@ -801,10 +803,20 @@ export type CredentialScope = "single_env" | "account";
  * `loginState.envId` 不参与判定——账号级登录态也带这个字段，它只是
  * 「上次绑定的环境」，不是权限边界。
  */
-function isApiKeyCredentialMode(): boolean {
+function isApiKeyCredentialMode(cloudBaseOptions?: {
+  credentialScope?: string;
+}): boolean {
   const binding = getCredentialBinding();
   if (binding.scope === "env") return true;
-  return Boolean(getCloudBaseApiKeyFromEnv() && process.env.CLOUDBASE_ENV_ID);
+  // 宿主显式声明的环境级凭据（hosted OAuth / requestFn STS）也要进护栏。
+  if (cloudBaseOptions?.credentialScope === "env") return true;
+  // 进程变量只是「用户想用哪个环境」的声明，不是凭据。换证失败时
+  // credentialSource 为 null，此时不能把回执说成已有环境级凭据。
+  return Boolean(
+    getCredentialSource() !== null &&
+      getCloudBaseApiKeyFromEnv() &&
+      process.env.CLOUDBASE_ENV_ID,
+  );
 }
 
 export function getCredentialScope(cloudBaseOptions?: {
@@ -814,7 +826,7 @@ export function getCredentialScope(cloudBaseOptions?: {
   // 环境级 federated STS）。账号级 DescribeEnvs（不带 EnvId）会被后端拒绝（invalid token）。
   // 注意：不能用 token 字段的有无推断范围——sessionToken 本身不携带权限范围语义。
   if (cloudBaseOptions?.credentialScope === "env") return "single_env";
-  return isApiKeyCredentialMode() ? "single_env" : "account";
+  return isApiKeyCredentialMode(cloudBaseOptions) ? "single_env" : "account";
 }
 
 function buildCredentialBoundaryPayload(
@@ -828,18 +840,23 @@ function buildCredentialBoundaryPayload(
   const binding = getCredentialBinding();
   const credentialScope = getCredentialScope(cloudBaseOptions);
   const currentRegion = resolveSiteAndRegion(cloudBaseOptions ?? {}).region;
-  // 凭据实际绑定的环境：回执里要能自证「Key 和 envId 是否配套」。
-  // 账号级登录态没有这个概念，恒为 null；手设 CLOUDBASE_ENV_ID 只说明
-  // 想查哪个环境，不代表凭据属于它。
+  // 凭据边界只认 binding.envId（或宿主显式声明的环境级 envId）：
+  // 手设 CLOUDBASE_ENV_ID 只说明想查哪个环境，不能盖过凭据真正绑定的环境。
+  // 账号级登录态没有这个概念，恒为 null。
+  const hostedEnvId =
+    cloudBaseOptions?.credentialScope === "env" &&
+    typeof cloudBaseOptions.envId === "string" &&
+    cloudBaseOptions.envId.length > 0
+      ? cloudBaseOptions.envId
+      : undefined;
+  // 兼容路径（进程变量里确有 API Key 且凭据已解析成功）没有 binding.envId，
+  // 用声明的环境号兜底；优先级仍在 binding 与宿主声明之后。
+  const compatEnvId =
+    getCredentialSource() !== null ? process.env.CLOUDBASE_ENV_ID : undefined;
+  const boundEnvId = binding.envId ?? hostedEnvId ?? compatEnvId ?? null;
   const credentialEnvId =
-    credentialScope === "single_env"
-      ? process.env.CLOUDBASE_ENV_ID || binding.envId || null
-      : null;
-  const pinnedEnvId =
-    process.env.CLOUDBASE_ENV_ID ||
-    cloudBaseOptions?.envId ||
-    binding.envId ||
-    null;
+    credentialScope === "single_env" ? boundEnvId : null;
+  const pinnedEnvId = boundEnvId;
   const scopeNote =
     credentialScope === "single_env"
       ? t(
@@ -1036,47 +1053,11 @@ async function appendApiKeyCamWarningIfNeeded(
 }
 
 /**
- * 目标环境是否被 CAM 明确拒绝。只在「凭据看起来是 API Key 换出来的」时探测：
- * 账号级 device 登录态带 refreshToken、不带 apiKey，即使也带 loginState.envId
- * 也不该为每次 set_env 多发一次 DescribeEnvInfo。
- * binding.scope === "env" 的路径已在护栏处拦下，这里兜的是凭据文件没写
- * authSource、范围判定保守回落 account 的场景。
+ * 这里曾有一段「绑定前探 CAM」的兜底。它的触发前提（凭据带 apiKey 且记着旧环境）
+ * 与 binding 判环境级的前提完全重合：环境级已在护栏处提前 return，账号级不带
+ * apiKey，实测 0/72 组合可达。护栏本身已能确定拦截跨环境切换，云端探测没有增量
+ * 信息，故删除，避免为每次 set_env 多发一次 DescribeEnvInfo。
  */
-async function probeTargetEnvCamDenial(
-  loginState: any,
-  targetEnvId: string,
-): Promise<boolean> {
-  const record = loginState as
-    | (Record<string, unknown> & {
-        authSource?: string;
-        apiKey?: string;
-        envId?: string;
-      })
-    | null;
-  const previousEnvId = record?.envId;
-  const looksLikeApiKey =
-    Boolean(record?.apiKey) || record?.authSource === "api_key";
-  if (
-    !looksLikeApiKey ||
-    typeof previousEnvId !== "string" ||
-    previousEnvId.length === 0 ||
-    previousEnvId === targetEnvId
-  ) {
-    return false;
-  }
-  try {
-    const probe = await probeApiKeyCamCapability({
-      ...loginState,
-      envId: targetEnvId,
-    });
-    return probe === "limited";
-  } catch (e) {
-    debug("probeTargetEnvCamDenial: probe threw", {
-      error: e instanceof Error ? e.message : String(e),
-    });
-    return false;
-  }
-}
 
 async function prepareAuthEnvironment(params: {
   server: ExtendedMcpServer;
@@ -1755,7 +1736,12 @@ function normalizeOptionalToolString(value: unknown) {
  * Build enhanced error message for queryEnv tool errors
  * Provides actionable guidance based on error patterns
  */
-function buildEnvQueryErrorMessage(error: unknown, action: string): string {
+function buildEnvQueryErrorMessage(
+  error: unknown,
+  action: string,
+  serviceInitialized?: boolean,
+  consoleUrl?: string,
+): string {
   const baseMessage = error instanceof Error ? error.message : String(error);
 
   // Check for common error patterns and provide specific guidance
@@ -1764,6 +1750,9 @@ function buildEnvQueryErrorMessage(error: unknown, action: string): string {
   const hasNetworkError = /ECONNRESET|socket hang up|ETIMEDOUT|ENOTFOUND|timeout/i.test(baseMessage);
   const hasPermissionError = /permission|denied|forbidden|无权|拒绝/i.test(baseMessage);
   const hasEnvNotFoundError = /env|environment|环境.*不存在|not found/i.test(baseMessage);
+  // "user not exist" from DescribeEnvs has two distinct causes: the account has
+  // not enabled CloudBase yet, or the credential is environment-scoped.
+  const hasUserNotExistError = /user not exist/i.test(baseMessage);
 
   const suggestions: string[] = [];
 
@@ -1794,7 +1783,19 @@ function buildEnvQueryErrorMessage(error: unknown, action: string): string {
     suggestions.push(t("env.queryError.permissionAdvice"));
   }
 
-  if (hasEnvNotFoundError) {
+  if (hasUserNotExistError) {
+    // Prefer the service state over the generic environment guidance: the tool
+    // name itself contains "Env", which would otherwise match hasEnvNotFoundError.
+    // 控制台链接按当前站点解析：国际站不能把人指到国内站开通页。
+    const consoleDevUrl = consoleUrl ?? getConsoleDevUrl(undefined);
+    suggestions.push(
+      serviceInitialized === false
+        ? t("env.queryError.tcbServiceNotEnabled", { consoleDevUrl })
+        : serviceInitialized === true
+          ? t("env.queryError.tcbServiceEnabledScope")
+          : t("env.queryError.tcbServiceUnknown", { consoleDevUrl }),
+    );
+  } else if (hasEnvNotFoundError) {
     suggestions.push(t("env.queryError.envHeader"));
     suggestions.push(t("env.queryError.envAdvice"));
   }
@@ -2268,6 +2269,31 @@ export function registerEnvTools(server: ExtendedMcpServer) {
       mcpServer: server,
     });
 
+  /**
+   * Best-effort service state probe for "user not exist" from DescribeEnvs.
+   * Returns undefined when the probe cannot run, so the original error is
+   * always returned instead of blocking on a second cloud API call.
+   */
+  const probeTcbServiceInitialized = async (
+    region?: string,
+  ): Promise<boolean | undefined> => {
+    try {
+      // 与主查询用同一个 region：跨地域查询时服务开通状态不能打回默认地域。
+      const manager = await getManagerForEnvQuery(undefined, false, region);
+      const response = await manager.commonService("tcb", "2018-06-08").call({
+        Action: "CheckTcbService",
+        Param: {},
+      });
+      const payload = response as
+        | { Initialized?: unknown; Response?: { Initialized?: unknown } }
+        | undefined;
+      const initialized = payload?.Initialized ?? payload?.Response?.Initialized;
+      return typeof initialized === "boolean" ? initialized : undefined;
+    } catch {
+      return undefined;
+    }
+  };
+
   const hasEnvId = typeof cloudBaseOptions?.envId === 'string' && cloudBaseOptions?.envId.length > 0;
   const supportedAuthActions = getSupportedAuthActions(server);
   const authActionEnum = [...supportedAuthActions] as [AuthAction, ...AuthAction[]];
@@ -2496,7 +2522,13 @@ export function registerEnvTools(server: ExtendedMcpServer) {
                 ? `${envPreparation.message} ${credentialBoundary.scope_note}`
                 : credentialBoundary.scope_note
               : authStatus === "PENDING"
-                ? t("env.auth.devicePending", undefined, outLang)
+                ? t(
+                    authFlowState.authMode === "web"
+                      ? "env.auth.webPending"
+                      : "env.auth.devicePending",
+                    undefined,
+                    outLang,
+                  )
                 : authFlowFailed
                   ? t(
                       "env.auth.deviceFailed",
@@ -2604,7 +2636,6 @@ export function registerEnvTools(server: ExtendedMcpServer) {
                   "env.auth.apiKeyDiagEnv",
                   {
                     envId: String(apiKeyEnvId),
-                    apiKeyPrefix: apiKeyFromEnv.slice(0, 20),
                     site: process.env.TCB_SITE || t("env.auth.siteUnset", undefined, outLang),
                     gatewayRegion:
                       exchangeRegion ?? t("env.auth.gatewayRegionDefault", undefined, outLang),
@@ -2630,14 +2661,28 @@ export function registerEnvTools(server: ExtendedMcpServer) {
           const auth = AuthSupervisor.getInstance({});
           const authFlowState = await getAuthProgressState();
 
-          if (authFlowState.status === "PENDING" && authFlowState.authChallenge) {
+          if (
+            authFlowState.status === "PENDING" &&
+            authFlowState.authMode === resolvedAuthOptions.authMode
+          ) {
+            const webPending = authFlowState.authMode === "web";
             return buildJsonToolResult({
               ok: true,
               code: "AUTH_PENDING",
-              message: t("env.auth.devicePendingBrowser", undefined, outLang),
-              auth_challenge: buildDeviceAuthChallengePayload(
-                authFlowState.authChallenge,
+              message: t(
+                webPending
+                  ? "env.auth.webPendingBrowser"
+                  : "env.auth.devicePendingBrowser",
+                undefined,
+                outLang,
               ),
+              ...(authFlowState.authChallenge
+                ? {
+                    auth_challenge: buildDeviceAuthChallengePayload(
+                      authFlowState.authChallenge,
+                    ),
+                  }
+                : {}),
               next_step: buildAuthNextStep("status", {
                 suggestedArgs: { action: "status" },
               }),
@@ -2779,40 +2824,94 @@ export function registerEnvTools(server: ExtendedMcpServer) {
             }, buildEnvCandidateUiMeta(server, envCandidates));
           }
 
-          // 3. 非 Device Flow（显式 web 模式）仍然使用 getLoginState 阻塞等待
-          const loginState = await ensureLogin({
-            region: toolRegion ?? region,
-            site: toolSite ?? server.cloudBaseOptions?.site,
-            envId: targetEnvId,
-            authMode: effectiveMode,
-            clientId: resolvedAuthOptions.clientId,
-            oauthEndpoint: resolvedAuthOptions.oauthEndpoint,
-            oauthCustom: resolvedAuthOptions.oauthCustom,
+          // 3. web 模式：与 device 同样提前返回，后台等待本机回调写凭据。
+          // 不再 await ensureLogin —— 工具调用挂在浏览器回调上会先撞客户端请求超时。
+          const WEB_AUTH_TIMEOUT_MS = 600_000;
+          let webAwaitingStarted = false;
+          let resolveAwaiting: (() => void) | undefined;
+          let rejectAwaiting: ((reason?: unknown) => void) | undefined;
+          const awaitingReady = new Promise<void>((resolve, reject) => {
+            resolveAwaiting = resolve;
+            rejectAwaiting = reject;
           });
 
-          if (!loginState) {
+          const webLoginOptions = buildWebLoginOptions(
+            {
+              region: toolRegion ?? region,
+              site: toolSite ?? server.cloudBaseOptions?.site,
+              envId: targetEnvId,
+            },
+            {
+              callbackTimeoutMs: WEB_AUTH_TIMEOUT_MS,
+              onAwaitingCallback: () => {
+                webAwaitingStarted = true;
+                setPendingAuthProgressState(
+                  undefined,
+                  "web",
+                  Date.now() + WEB_AUTH_TIMEOUT_MS,
+                );
+                resolveAwaiting?.();
+              },
+            },
+          );
+
+          try {
+            // toolbox 负责起本地 server、拉起浏览器、接收回调并写入 auth.json；
+            // 这里只挂后台任务，不等待它完成
+            auth
+              .loginByWebAuth(
+                webLoginOptions as Parameters<typeof auth.loginByWebAuth>[0],
+              )
+              .then(() => {
+                resolveAuthProgressState();
+                if (!webAwaitingStarted) {
+                  rejectAwaiting?.(
+                    new Error(t("env.auth.webStartTimeout", undefined, outLang)),
+                  );
+                }
+              })
+              .catch((err: unknown) => {
+                rejectAuthProgressState(err);
+                if (!webAwaitingStarted) {
+                  rejectAwaiting?.(err);
+                }
+              });
+          } catch (err) {
+            rejectAwaiting?.(err);
+          }
+
+          // 信号始终不触发时也要在客户端超时前返回，不能把工具调用挂死
+          const startTimeout = setTimeout(() => {
+            if (!webAwaitingStarted) {
+              rejectAwaiting?.(
+                new Error(t("env.auth.webStartTimeout", undefined, outLang)),
+              );
+            }
+          }, 15_000);
+          try {
+            await awaitingReady;
+          } catch (err) {
+            const message =
+              err instanceof Error ? err.message : String(err ?? "unknown error");
             return buildJsonToolResult({
               ok: false,
               code: "AUTH_REQUIRED",
-              message: t("env.auth.loginStateMissing", undefined, outLang),
+              message: t("env.auth.webInitFailed", { message }, outLang),
               next_step: buildAuthNextStep("start_auth", {
-                suggestedArgs: { action: "start_auth", authMode: effectiveMode },
+                suggestedArgs: { action: "start_auth", authMode: "web" },
               }),
             });
+          } finally {
+            clearTimeout(startTimeout);
           }
 
-          const envPreparation = await prepareAuthEnvironment({
-            server,
-            cloudBaseOptions,
-            loginState,
-          });
           return buildJsonToolResult({
             ok: true,
-            code: "AUTH_READY",
-            message: envPreparation.message,
-            auth_challenge: authChallenge(),
-            ...buildAuthEnvSetupPayload(envPreparation),
-            next_step: envPreparation.nextStep,
+            code: "AUTH_PENDING",
+            message: t("env.auth.webStarted", undefined, outLang),
+            next_step: buildAuthNextStep("status", {
+              suggestedArgs: { action: "status" },
+            }),
           });
         }
 
@@ -2871,7 +2970,6 @@ export function registerEnvTools(server: ExtendedMcpServer) {
                 "env.auth.apiKeyDiagLogin",
                 {
                   envId: toolApiKeyEnvId,
-                  apiKeyPrefix: toolApiKey.slice(0, 20),
                   site: process.env.TCB_SITE || t("env.auth.siteUnset", undefined, outLang),
                 },
                 outLang,
@@ -2922,7 +3020,7 @@ export function registerEnvTools(server: ExtendedMcpServer) {
             cloudBaseOptions,
             outLang,
           );
-          const envCandidates = isApiKeyCredentialMode()
+          const envCandidates = isApiKeyCredentialMode(cloudBaseOptions)
             ? await fetchAvailableEnvCandidates(cloudBaseOptions, server)
             : await fetchAccountEnvCandidates(cloudBaseOptions);
           if (!envId) {
@@ -2936,11 +3034,14 @@ export function registerEnvTools(server: ExtendedMcpServer) {
             });
           }
 
-          if (isApiKeyCredentialMode()) {
-            // 全局槽 / 项目级 API Key 凭据没有进程环境变量，钉住的环境只能从
-            // 凭据文件里读；两者都在时以显式注入的进程变量为准。
+          if (isApiKeyCredentialMode(cloudBaseOptions)) {
+            // 优先凭据事实；兼容路径没有 binding.envId 时，用「凭据确实已解析」
+            // 前提下声明的环境号兜底，避免护栏变成完全不拦。
             const pinnedEnvId =
-              process.env.CLOUDBASE_ENV_ID || getCredentialBinding().envId;
+              getCredentialBinding().envId ||
+              (getCredentialSource() !== null
+                ? process.env.CLOUDBASE_ENV_ID
+                : undefined);
             if (pinnedEnvId && envId !== pinnedEnvId) {
               return buildJsonToolResult({
                 ok: false,
@@ -2976,27 +3077,6 @@ export function registerEnvTools(server: ExtendedMcpServer) {
               envId,
               cloudBaseOptions,
               loginState,
-            });
-          }
-
-          // 绑定之前先探：CAM 明确拒绝就别把用户绑到一个用不了的环境上。
-          // 只有「凭据看起来是 API Key」且确实记着旧环境时才会发这次请求。
-          if (await probeTargetEnvCamDenial(loginState, envId)) {
-            return buildJsonToolResult({
-              ok: false,
-              code: "CREDENTIAL_SCOPE_LIMITED",
-              message: t("env.auth.credentialCamRejected", { envId }, outLang),
-              ...credentialBoundary,
-              current_env_id: envId,
-              next_step: {
-                tool: "auth",
-                action: "login_by_api_key",
-                reason: t(
-                  "env.auth.credentialCamRejectedAction",
-                  undefined,
-                  outLang,
-                ),
-              },
             });
           }
 
@@ -3241,7 +3321,7 @@ export function registerEnvTools(server: ExtendedMcpServer) {
                   (isEnvScopedCredential ? cloudBaseOptions.envId : undefined));
               const shouldPinToEnvVar = Boolean(
                 envIdFromEnv &&
-                (isApiKeyCredentialMode() ||
+                (isApiKeyCredentialMode(cloudBaseOptions) ||
                   isEnvScopedCredential ||
                   (!region && !alias && !envId)),
               );
@@ -3344,8 +3424,20 @@ export function registerEnvTools(server: ExtendedMcpServer) {
                     return toolPayloadResult;
                   }
                   debug("降级到 listEnvs() 也失败:", fallbackError instanceof Error ? fallbackError : new Error(String(fallbackError)));
-                  const enhancedMessage = buildEnvQueryErrorMessage(fallbackError, "list");
-                  return buildTextErrorResult(enhancedMessage);
+                  const fallbackMessage =
+                    fallbackError instanceof Error ? fallbackError.message : String(fallbackError);
+                  const serviceInitialized = /user not exist/i.test(fallbackMessage)
+                    ? await probeTcbServiceInitialized(region)
+                    : undefined;
+                  const enhancedMessage = buildEnvQueryErrorMessage(
+                    fallbackError,
+                    "list",
+                    serviceInitialized,
+                    getConsoleDevUrl(undefined, undefined, server.cloudBaseOptions?.site),
+                  );
+                  return buildTextErrorResult(enhancedMessage, {
+                    code: resolveErrorCode(fallbackError),
+                  });
                 }
               }
             }
@@ -3701,8 +3793,17 @@ export function registerEnvTools(server: ExtendedMcpServer) {
         if (toolPayloadResult) {
           return toolPayloadResult;
         }
-        const enhancedMessage = buildEnvQueryErrorMessage(error, action);
-        return buildTextErrorResult(enhancedMessage);
+        const errorMessage = error instanceof Error ? error.message : String(error);
+        const serviceInitialized = /user not exist/i.test(errorMessage)
+          ? await probeTcbServiceInitialized(region)
+          : undefined;
+        const enhancedMessage = buildEnvQueryErrorMessage(
+          error,
+          action,
+          serviceInitialized,
+          getConsoleDevUrl(undefined, undefined, server.cloudBaseOptions?.site),
+        );
+        return buildTextErrorResult(enhancedMessage, { code: resolveErrorCode(error) });
       }
     };
 

@@ -130,13 +130,13 @@ Set `TCB_SITE` (`domestic` / `intl`) to select the login/credential site, and `T
 
 In **remote mode** the site is determined by the endpoint host itself—`tcb-api.cloud.tencent.com` is the China site, `tcb-api.tencentcloud.com` is the international site—and there is no `site` query parameter to set. This holds for a China-site environment in `ap-singapore` too: keep using the China-site endpoint. Self-hosted Cloud Mode deployments can still use the `TCB_SITE` environment variable.
 
-### MCP Apps panels (on by default)
+### MCP Apps panels (off by default)
 
-`auth`, `queryEnv` and the deploy tools can render MCP Apps panels (`ui://cloudbase/*`) in hosts that support them. **Panels are on by default**: the `ui://` resources are registered and those tools carry `_meta.ui`.
+`auth`, `queryEnv` and the deploy tools can render MCP Apps panels (`ui://cloudbase/*`) in hosts that support them. **Panels are off by default (experimental)**: set `CLOUDBASE_MCP_UI=on` to register the `ui://` resources and let those tools carry `_meta.ui`; without the flag no `ui://` resource is registered and the server declares no `io.modelcontextprotocol/ui` extension.
 
 Hosts that cannot render them are unaffected in practice — `resources/list` stays empty (the panels are `ResourceTemplate`s without a list), so nothing new appears in a resource browser, and every tool keeps returning the same JSON text it did before. The flag only decides whether panels are offered.
 
-Turn it off with `CLOUDBASE_MCP_UI=off` (also accepts `0` / `false` / `no` / `disabled`). Leaving it unset means on; a typo such as `of` also leaves it off, so a misspelled value never silently enables something you meant to disable. Tools behave identically either way.
+Turn it on with `CLOUDBASE_MCP_UI=on` (also accepts `1` / `true` / `yes` / `enabled`). Leaving it unset — or any other value, including a typo such as `of` — means off, so a misspelled value never silently enables panels you meant to keep disabled. Tools behave identically either way.
 
 ## Capabilities
 
@@ -203,7 +203,7 @@ guard declines, the result says "not executed" **without** being marked as an er
 
 ## Environment panel (MCP Apps)
 
-The panel is on by default. Set `CLOUDBASE_MCP_UI=off` to hide it. Where the client declares the `io.modelcontextprotocol/ui` extension, `auth` also opens a panel
+The panel is off by default (experimental). Set `CLOUDBASE_MCP_UI=on` to enable it. Where the client declares the `io.modelcontextprotocol/ui` extension, `auth` also opens a panel
 (`ui://cloudbase/get-started`). It consumes the structured result that this `auth` call already returned and shows
 the connection status: region, scope, and the environment ID. Signed-out users get a sign-in action. When no environment is bound, clicking a row binds it.
 

@@ -1,9 +1,15 @@
 import crypto from "crypto";
-import { execFileSync } from "child_process";
+import { execFile, execFileSync } from "child_process";
 import fs from "fs";
 import os from "os";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { computeDeviceId, physicalMacAddresses, readSystemAnchor } from "./device-id.js";
+import {
+  clearResolvedDeviceIdCache,
+  computeDeviceId,
+  physicalMacAddresses,
+  readSystemAnchor,
+  resolveDeviceId,
+} from "./device-id.js";
 
 /**
  * 设备指纹的判据只有两条，都必须可测：
@@ -12,7 +18,7 @@ import { computeDeviceId, physicalMacAddresses, readSystemAnchor } from "./devic
  *    （旧实现的 `crypto.randomBytes(16)` 正是「一台 Mac 一天变 39 个设备」的放大器）。
  */
 
-vi.mock("child_process", () => ({ execFileSync: vi.fn() }));
+vi.mock("child_process", () => ({ execFileSync: vi.fn(), execFile: vi.fn() }));
 vi.mock("fs", () => ({ default: { readFileSync: vi.fn() } }));
 vi.mock("os", () => ({
   default: {
@@ -23,6 +29,7 @@ vi.mock("os", () => ({
 }));
 
 const execFileSyncMock = vi.mocked(execFileSync);
+const execFileMock = vi.mocked(execFile);
 const readFileSyncMock = vi.mocked(fs.readFileSync);
 const hostnameMock = vi.mocked(os.hostname);
 const cpusMock = vi.mocked(os.cpus);
@@ -48,6 +55,8 @@ function macInterfaces() {
 
 beforeEach(() => {
   execFileSyncMock.mockReset();
+  execFileMock.mockReset();
+  clearResolvedDeviceIdCache();
   readFileSyncMock.mockReset();
   hostnameMock.mockReset().mockReturnValue("bookers-macbook");
   cpusMock.mockReset().mockReturnValue([{ model: "Apple M3 Pro" }] as ReturnType<typeof os.cpus>);
@@ -230,5 +239,32 @@ describe("readSystemAnchor 的边界", () => {
   it("ioreg 有输出但没有 IOPlatformUUID 字段 → undefined", () => {
     execFileSyncMock.mockReturnValue("+-o J316sAP  <class IOPlatformExpertDevice>\n" as never);
     expect(readSystemAnchor("darwin")).toBeUndefined();
+  });
+});
+
+describe("resolveDeviceId", () => {
+  it("uses async execFile, not execFileSync, and caches the fingerprint", async () => {
+    execFileMock.mockImplementation(((...args: unknown[]) => {
+      const callback = args[args.length - 1] as (error: Error | null, stdout: string) => void;
+      callback(null, '"IOPlatformUUID" = "ASYNC-UUID-1"\n');
+    }) as never);
+
+    const first = await resolveDeviceId({ platform: "darwin", allowSubprocess: true });
+    const second = await resolveDeviceId({ platform: "darwin", allowSubprocess: true });
+
+    expect(execFileSyncMock).not.toHaveBeenCalled();
+    expect(execFileMock).toHaveBeenCalledTimes(1);
+    expect(first.source).toBe("platform-uuid");
+    expect(first.deviceId).toBe(sha256Short("ASYNC-UUID-1"));
+    expect(second.deviceId).toBe(first.deviceId);
+  });
+
+  it("skips subprocesses when allowSubprocess is false", async () => {
+    const resolved = await resolveDeviceId({ platform: "darwin", allowSubprocess: false });
+
+    expect(execFileMock).not.toHaveBeenCalled();
+    expect(execFileSyncMock).not.toHaveBeenCalled();
+    expect(resolved.source).toBe("host-fallback");
+    expect(resolved.deviceId).toHaveLength(32);
   });
 });

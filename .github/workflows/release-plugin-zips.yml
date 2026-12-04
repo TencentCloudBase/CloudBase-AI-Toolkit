@@ -20,12 +20,21 @@ jobs:
     steps:
       - name: Resolve release tag
         id: tag
+        env:
+          RELEASE_TAG: ${{ github.event.release.tag_name }}
+          INPUT_TAG: ${{ github.event.inputs.tag }}
         run: |
-          if [[ -n "${{ github.event.release.tag_name }}" ]]; then
-            echo "tag=${{ github.event.release.tag_name }}" >> "$GITHUB_OUTPUT"
+          set -euo pipefail
+          if [[ -n "${RELEASE_TAG}" ]]; then
+            TAG="$RELEASE_TAG"
           else
-            echo "tag=${{ github.event.inputs.tag }}" >> "$GITHUB_OUTPUT"
+            TAG="${INPUT_TAG}"
           fi
+          if [[ ! "$TAG" =~ ^[A-Za-z0-9._/-]+$ ]] || [[ "$TAG" == *".."* ]] || [[ "$TAG" == -* ]]; then
+            echo "::error::Invalid release tag: $TAG"
+            exit 1
+          fi
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
 
       - name: Checkout code
         uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.2.2
@@ -78,13 +87,16 @@ jobs:
       - name: Verify release exists
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_TAG: ${{ steps.tag.outputs.tag }}
         run: |
-          gh release view "${{ steps.tag.outputs.tag }}" --json tagName >/dev/null
+          set -euo pipefail
+          gh release view "$RELEASE_TAG" --json tagName >/dev/null
 
       - name: Upload plugin zips to release assets
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: gh release upload "${{ steps.tag.outputs.tag }}" dist/*.zip --clobber
+          RELEASE_TAG: ${{ steps.tag.outputs.tag }}
+        run: gh release upload "$RELEASE_TAG" dist/*.zip --clobber
 
   # pack-connector builds both WorkBuddy connector zips — dist/cloudbase-connector.zip
   # (China site) and dist/cloudbase-intl-connector.zip (international site) — and attaches
@@ -99,12 +111,21 @@ jobs:
     steps:
       - name: Resolve release tag
         id: tag
+        env:
+          RELEASE_TAG: ${{ github.event.release.tag_name }}
+          INPUT_TAG: ${{ github.event.inputs.tag }}
         run: |
-          if [[ -n "${{ github.event.release.tag_name }}" ]]; then
-            echo "tag=${{ github.event.release.tag_name }}" >> "$GITHUB_OUTPUT"
+          set -euo pipefail
+          if [[ -n "${RELEASE_TAG}" ]]; then
+            TAG="$RELEASE_TAG"
           else
-            echo "tag=${{ github.event.inputs.tag }}" >> "$GITHUB_OUTPUT"
+            TAG="${INPUT_TAG}"
           fi
+          if [[ ! "$TAG" =~ ^[A-Za-z0-9._/-]+$ ]] || [[ "$TAG" == *".."* ]] || [[ "$TAG" == -* ]]; then
+            echo "::error::Invalid release tag: $TAG"
+            exit 1
+          fi
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
 
       - name: Checkout code
         uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.2.2
@@ -135,14 +156,18 @@ jobs:
       - name: Verify release exists
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_TAG: ${{ steps.tag.outputs.tag }}
         run: |
-          gh release view "${{ steps.tag.outputs.tag }}" --json tagName >/dev/null
+          set -euo pipefail
+          gh release view "$RELEASE_TAG" --json tagName >/dev/null
 
       - name: Upload connector zips to release assets
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_TAG: ${{ steps.tag.outputs.tag }}
         run: |
-          gh release upload "${{ steps.tag.outputs.tag }}" \
+          set -euo pipefail
+          gh release upload "$RELEASE_TAG" \
             dist/cloudbase-connector.zip \
             dist/cloudbase-intl-connector.zip \
             --clobber
