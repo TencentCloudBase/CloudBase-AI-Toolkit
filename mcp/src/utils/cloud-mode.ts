@@ -96,8 +96,11 @@ export const CLOUD_INCOMPATIBLE_TOOLS = [
   // action-level exception (env binding is handled via `auth`/setup flows).
   'setupEnvironmentId',
 
-  // CloudRun tools - local file operations
-  'manageCloudRun',
+  // manageCloudRun is intentionally NOT listed: cloud-mode gating is action-level now
+  // (cloudrun.ts#ensureCloudRunActionAllowedInCloudMode). Only actions that read or write
+  // the local project directory are rejected, so initEnv / traffic / delete / updateConfig
+  // and two-phase deploy stay available in cloud mode.
+
 
   // Agent management reads a local project (cwd) and may upload a local zip.
   'manageAgents',

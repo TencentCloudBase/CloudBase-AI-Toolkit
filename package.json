@@ -69,6 +69,6 @@
     "vitest": "4.1.12"
   },
   "dependencies": {
-    "@cloudbase/manager-node": "5.10.7"
+    "@cloudbase/manager-node": "5.10.8"
   }
 }

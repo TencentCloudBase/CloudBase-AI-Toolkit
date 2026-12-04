@@ -1,0 +1,290 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { z } from "zod";
+
+const { mockGetCloudBaseManager, mockGetEnvId } = vi.hoisted(() => ({
+  mockGetCloudBaseManager: vi.fn(),
+  mockGetEnvId: vi.fn(),
+}));
+
+vi.mock("../cloudbase-manager.js", () => ({
+  getCloudBaseManager: mockGetCloudBaseManager,
+  getEnvId: mockGetEnvId,
+}));
+
+type RegisteredTool = { meta: any; handler: (args: any) => Promise<any> };
+
+async function createCloudRunTools() {
+  const tools: Record<string, RegisteredTool> = {};
+  const server: any = {
+    cloudBaseOptions: {},
+    ide: "CodeBuddy",
+    server: { sendLoggingMessage: vi.fn() },
+    registerTool: vi.fn((name: string, meta: any, handler: (args: any) => Promise<any>) => {
+      tools[name] = { meta, handler };
+    }),
+  };
+  const { registerCloudRunTools } = await import("./cloudrun.js");
+  registerCloudRunTools(server);
+  return { tools, server };
+}
+
+function parseToolResult(res: any) {
+  return JSON.parse(res.content[0].text);
+}
+
+const VALID_UPLOAD_URL =
+  "https://build-1250000000.cos.ap-shanghai.myqcloud.com/pkg/code.zip?sign=placeholder";
+
+function makeManager(options: {
+  uploadUrl?: string;
+  detailExists?: boolean;
+  onCall?: (action: string, param: any) => void;
+} = {}) {
+  const calls: Array<{ service: string; version: string; action: string; param: any }> = [];
+  const call = vi.fn(async ({ Action, Param }: { Action: string; Param: any }) => {
+    calls.push({ service: "", version: "", action: Action, param: Param });
+    options.onCall?.(Action, Param);
+    if (Action === "DescribeEnvBaseInfo") {
+      return { IsExist: true, EnvBaseInfo: { Status: "normal" } };
+    }
+    if (Action === "DescribeCloudBaseBuildService") {
+      return {
+        Response: {
+          UploadUrl: options.uploadUrl ?? VALID_UPLOAD_URL,
+          UploadHeaders: [{ Key: "x-cos-security-token", Value: "placeholder" }],
+          PackageName: "pkg-2f8c1a.zip",
+          PackageVersion: "v1",
+          RequestId: "req-a",
+        },
+      };
+    }
+    return { Response: { TaskId: 42, RequestId: "req-b" } };
+  });
+  const commonService = vi.fn(() => ({ call }));
+  const manager = {
+    commonService,
+    cloudrun: {
+      detail: vi.fn(async () => {
+        if (!options.detailExists) throw Object.assign(new Error("ResourceNotFound.ServerNotFound"), { code: "ResourceNotFound.ServerNotFound" });
+        return { ServerConfig: {} };
+      }),
+      deploy: vi.fn(async () => ({})),
+      getDeployRecords: vi.fn(async () => ({})),
+    },
+  };
+  return { manager, commonService, call, calls };
+}
+
+async function issueReceipt(tools: Record<string, RegisteredTool>) {
+  const res = await tools.queryCloudRun.handler({
+    action: "getUploadUrl",
+    serverName: "my-service",
+  });
+  return parseToolResult(res).data.package;
+}
+
+describe("cloudrun two-phase deploy", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mockGetEnvId.mockResolvedValue("env-abc");
+  });
+
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+
+  it("phase A returns a server-issued URL, headers and a bound receipt", async () => {
+    const { manager } = makeManager();
+    mockGetCloudBaseManager.mockReturnValue(manager);
+    const { tools } = await createCloudRunTools();
+
+    const res = parseToolResult(
+      await tools.queryCloudRun.handler({ action: "getUploadUrl", serverName: "my-service" }),
+    );
+
+    expect(res.success).toBe(true);
+    expect(res.data.uploadUrl).toBe(VALID_UPLOAD_URL);
+    expect(res.data.uploadHeaders).toHaveLength(1);
+    expect(res.data.package).toMatchObject({
+      envId: "env-abc",
+      serverName: "my-service",
+      packageName: "pkg-2f8c1a.zip",
+      packageVersion: "v1",
+    });
+    expect(res.data.usage).toMatchObject({
+      method: "PUT",
+      followRedirects: false,
+      allowedHost: "build-1250000000.cos.ap-shanghai.myqcloud.com",
+    });
+  });
+
+  it("phase A refuses a server-issued URL that points at cloud metadata", async () => {
+    const { manager } = makeManager({
+      uploadUrl: "https://169.254.169.254/latest/meta-data/iam/security-credentials/",
+    });
+    mockGetCloudBaseManager.mockReturnValue(manager);
+    const { tools } = await createCloudRunTools();
+
+    await expect(
+      tools.queryCloudRun.handler({ action: "getUploadUrl", serverName: "my-service" }),
+    ).rejects.toThrow(/upload_url/);
+  });
+
+  it("phase B schema rejects address-return fields (no uploadUrl / endpoint / service)", async () => {
+    const { manager } = makeManager();
+    mockGetCloudBaseManager.mockReturnValue(manager);
+    const { tools } = await createCloudRunTools();
+    const schema = z.object(tools.manageCloudRun.meta.inputSchema);
+
+    const base = {
+      action: "deploy",
+      serverName: "my-service",
+      package: await issueReceipt(tools),
+    };
+    expect(schema.safeParse(base).success).toBe(true);
+    // package 是 strict：地址回流字段在 schema 校验阶段就被拒绝，不会进入 handler。
+    for (const extra of [
+      { uploadUrl: VALID_UPLOAD_URL },
+      { uploadHeaders: [] },
+      { endpoint: "https://evil.example.com" },
+      { service: "tcbr" },
+      { action: "CreateCloudRunServer" },
+      { bucket: "other-bucket" },
+      { region: "ap-shanghai" },
+    ]) {
+      expect(schema.safeParse({ ...base, package: { ...base.package, ...extra } }).success).toBe(
+        false,
+      );
+    }
+  });
+
+  it("phase B triggers CreateCloudRunServer with a package DeployInfo and no URL", async () => {
+    let seenAction = "";
+    let seenParam: any;
+    const { manager, commonService } = makeManager({
+      onCall: (action, param) => {
+        if (action !== "DescribeCloudBaseBuildService") {
+          seenAction = action;
+          seenParam = param;
+        }
+      },
+    });
+    mockGetCloudBaseManager.mockReturnValue(manager);
+    const { tools } = await createCloudRunTools();
+    const receipt = await issueReceipt(tools);
+
+    const res = parseToolResult(
+      await tools.manageCloudRun.handler({
+        action: "deploy",
+        serverName: "my-service",
+        package: receipt,
+      }),
+    );
+
+    expect(res.success).toBe(true);
+    expect(res.data.deployMode).toBe("package");
+    expect(seenAction).toBe("CreateCloudRunServer");
+    expect(seenParam).toMatchObject({
+      EnvId: "env-abc",
+      ServerName: "my-service",
+      DeployInfo: {
+        DeployType: "package",
+        PackageName: "pkg-2f8c1a.zip",
+        PackageVersion: "v1",
+      },
+    });
+    expect(JSON.stringify(seenParam)).not.toContain("http");
+    expect(commonService).toHaveBeenCalledWith("tcbr", "2022-02-17");
+  });
+
+  it("phase B uses UpdateCloudRunServer when the service already exists", async () => {
+    let seenAction = "";
+    const { manager } = makeManager({
+      detailExists: true,
+      onCall: (action) => {
+        if (action !== "DescribeCloudBaseBuildService") seenAction = action;
+      },
+    });
+    mockGetCloudBaseManager.mockReturnValue(manager);
+    const { tools } = await createCloudRunTools();
+    const receipt = await issueReceipt(tools);
+
+    await tools.manageCloudRun.handler({
+      action: "deploy",
+      serverName: "my-service",
+      package: receipt,
+    });
+    expect(seenAction).toBe("UpdateCloudRunServer");
+  });
+
+  it("phase B refuses a receipt issued for another environment", async () => {
+    const { manager, commonService } = makeManager();
+    mockGetCloudBaseManager.mockReturnValue(manager);
+    const { tools } = await createCloudRunTools();
+    const receipt = await issueReceipt(tools);
+    commonService.mockClear();
+
+    await expect(
+      tools.manageCloudRun.handler({
+        action: "deploy",
+        serverName: "my-service",
+        package: { ...receipt, envId: "env-other" },
+      }),
+    ).rejects.toThrow(/receipt_env_mismatch/);
+    expect(commonService).not.toHaveBeenCalled();
+  });
+
+  it("phase B refuses a receipt mixed with a local code source", async () => {
+    const { manager } = makeManager();
+    mockGetCloudBaseManager.mockReturnValue(manager);
+    const { tools } = await createCloudRunTools();
+    const receipt = await issueReceipt(tools);
+
+    await expect(
+      tools.manageCloudRun.handler({
+        action: "deploy",
+        serverName: "my-service",
+        targetPath: "/tmp/project",
+        package: receipt,
+      }),
+    ).rejects.toThrow(/只接受一种代码来源/);
+  });
+
+  it("cloud mode keeps the tool registered and rejects only local actions", async () => {
+    const { manager } = makeManager();
+    mockGetCloudBaseManager.mockReturnValue(manager);
+    vi.stubEnv("CLOUDBASE_MCP_CLOUD_MODE", "true");
+    const { shouldRegisterTool } = await import("../utils/cloud-mode.js");
+    expect(shouldRegisterTool("manageCloudRun")).toBe(true);
+
+    const { tools } = await createCloudRunTools();
+    await expect(
+      tools.manageCloudRun.handler({ action: "run", serverName: "my-service" }),
+    ).rejects.toThrow(/cloud mode/);
+    await expect(
+      tools.manageCloudRun.handler({
+        action: "deploy",
+        serverName: "my-service",
+        targetPath: "/tmp/project",
+      }),
+    ).rejects.toThrow(/cloud mode/);
+  });
+
+  it("cloud mode still allows a pure-cloud package deploy", async () => {
+    const { manager } = makeManager();
+    mockGetCloudBaseManager.mockReturnValue(manager);
+    vi.stubEnv("CLOUDBASE_MCP_CLOUD_MODE", "true");
+    const { tools } = await createCloudRunTools();
+    const receipt = await issueReceipt(tools);
+
+    const res = parseToolResult(
+      await tools.manageCloudRun.handler({
+        action: "deploy",
+        serverName: "my-service",
+        package: receipt,
+      }),
+    );
+    expect(res.success).toBe(true);
+    expect(res.data.deployMode).toBe("package");
+  });
+});
