@@ -101,7 +101,7 @@ jobs:
         # (all-in-one gets more attempts; openclaw/clawhub#3394 / #3397).
         # SkillHub: publish-to-skillhub.mjs treats version-already-exists as success and
         # only bump-retries on monotonicity ("must be higher") conflicts.
-        run: npm install -g clawhub@0.23.3
+        run: npm install -g --ignore-scripts clawhub@0.23.3
 
       - name: Login to ClawHub
         if: ${{ !inputs.dry_run }}

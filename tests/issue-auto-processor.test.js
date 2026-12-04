@@ -177,6 +177,15 @@ test('workflow scheduled collection does not retry ai-failed issues automaticall
   expect(raw).toContain("!labels.includes('ai-failed')");
 });
 
+test('workflow does not run the write-capable agent for untrusted issues', () => {
+  const raw = fs.readFileSync(WORKFLOW_FILE, 'utf8');
+
+  expect(raw).toContain('["OWNER","MEMBER","COLLABORATOR"]');
+  expect(raw).toContain('github.event.comment.author_association');
+  expect(raw).toContain("labels.includes('ai-approved')");
+  expect(raw).toContain('npm install -g --ignore-scripts @tencent-ai/codebuddy-code@2.187.0');
+});
+
 test('workflow isolates batch iteration from CLI stdin consumption', () => {
   const raw = fs.readFileSync(WORKFLOW_FILE, 'utf8');
 
