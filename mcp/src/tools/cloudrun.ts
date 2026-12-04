@@ -2582,9 +2582,9 @@ export function registerCloudRunTools(server: ExtendedMcpServer) {
                 PackageVersion: packageReceipt.packageVersion,
               };
               deployParams.deployInfo = { ReleaseType: 'FULL' };
-              // 与平台容器型默认端口保持一致，避免 SDK 新建时的默认值改掉探针端口；
-              // 函数型端口由 SDK 固定为 3000，这里不动。
-              if (serverType === 'container') {
+              // 新建容器型服务时补平台默认端口（SDK 新建默认值是 80，会让探针失败）；
+              // 更新已有服务时不带 Port，保留远端已配置的端口；函数型端口由 SDK 固定为 3000。
+              if (serverType === 'container' && !existingService) {
                 deployParams.serverConfig = {
                   ...(deployParams.serverConfig ?? {}),
                   Port: (deployParams.serverConfig as { Port?: number } | undefined)?.Port ?? 8080,
