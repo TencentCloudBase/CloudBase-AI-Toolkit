@@ -1,9 +1,21 @@
-import type { ExtendedMcpServer } from "../server.js";
 import { getCachedEnvId, getCloudBaseManager } from "../cloudbase-manager.js";
 import { t, type MessageKey } from "../i18n/index.js";
 import { buildJsonToolResult, isToolPayloadError, type ToolNextStep } from "./tool-result.js";
 import { resolveEnvCapability, type EnvCapabilityKind } from "./env-capabilities.js";
 import { peekLocalEnvBinding } from "./env-binding.js";
+
+/**
+ * Structural view of the server the guard needs.
+ *
+ * Derived from `getCloudBaseManager` instead of importing `ExtendedMcpServer`:
+ * importing the type from `server.ts` closes a type-only cycle
+ * (`server.ts → env-capability-guard.ts → tool-wrapper.ts → server.ts`).
+ */
+type CapabilityGuardServer = {
+  cloudBaseOptions?: NonNullable<
+    Parameters<typeof getCloudBaseManager>[0]
+  >["cloudBaseOptions"];
+};
 
 /**
  * Environment capability gate for every MCP tool.
@@ -197,7 +209,7 @@ function probeFailureIsActionable(error: unknown): boolean {
 }
 
 async function resolveCapabilityForEnv(
-  server: ExtendedMcpServer,
+  server: CapabilityGuardServer,
   envId: string,
 ): Promise<ResolvedEnvCapabilityForGuard> {
   const cached = readCachedCapability(envId);
@@ -235,7 +247,7 @@ async function resolveCapabilityForEnv(
  * `cloudBaseOptions` alone would skip the gate in the default login flow.
  */
 function resolveGuardEnvId(
-  server: ExtendedMcpServer,
+  server: CapabilityGuardServer,
   args?: Record<string, unknown>,
 ): string | undefined {
   const argsEnvId =
@@ -319,7 +331,7 @@ export type GuardEnvCapabilityOptions = {
  * early return would otherwise look successful to the client.
  */
 export async function guardEnvCapability(
-  server: ExtendedMcpServer,
+  server: CapabilityGuardServer,
   options: GuardEnvCapabilityOptions,
 ): Promise<EnvCapabilityDecision> {
   const requirement = TOOL_ENV_REQUIREMENTS[options.toolName];
