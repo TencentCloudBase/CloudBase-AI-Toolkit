@@ -829,6 +829,26 @@ export function getCredentialScope(cloudBaseOptions?: {
   return isApiKeyCredentialMode(cloudBaseOptions) ? "single_env" : "account";
 }
 
+/**
+ * Scope of the credential the manager actually signs this call with.
+ * getCloudBaseManager prefers host-supplied secretId/secretKey or requestFn
+ * over the local login state, so in that case only the host's own
+ * credentialScope declaration applies and the local binding is ignored.
+ */
+export function getActiveCredentialScope(cloudBaseOptions?: {
+  credentialScope?: string;
+  secretId?: string;
+  secretKey?: string;
+  requestFn?: unknown;
+}): CredentialScope {
+  if (cloudBaseOptions?.credentialScope === "env") return "single_env";
+  const hostSupplied = Boolean(
+    (cloudBaseOptions?.secretId && cloudBaseOptions?.secretKey) ||
+      cloudBaseOptions?.requestFn,
+  );
+  return hostSupplied ? "account" : getCredentialScope(cloudBaseOptions);
+}
+
 function buildCredentialBoundaryPayload(
   cloudBaseOptions?: {
     region?: string;

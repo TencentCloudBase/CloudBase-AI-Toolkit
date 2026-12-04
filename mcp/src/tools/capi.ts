@@ -10,7 +10,7 @@ import {
   resolveRequestId,
 } from "../utils/error-guidance.js";
 import { buildAuthNextStep, buildJsonToolResult } from "../utils/tool-result.js";
-import { getCredentialScope, type CredentialScope } from "./env.js";
+import { getActiveCredentialScope, getCredentialScope, type CredentialScope } from "./env.js";
 
 const CATEGORY = "cloud-api";
 const CLOUDBASE_CONTROL_PLANE_DOC_URL = "https://cloud.tencent.com/document/product/876/34809";
@@ -598,11 +598,10 @@ export function registerCapiTools(server: ExtendedMcpServer) {
                 throw new Error(t("functions.invokeSingleEnvUnsupported"));
             }
 
-
             const { region: resolvedRegion, params: bodyParams } =
                 resolveCloudApiRegionAndParams({ region, params });
             const cloudbase = await getManager(resolvedRegion);
-            if (isScfInvoke && getCredentialScope(cloudBaseOptions) === "single_env") {
+            if (isScfInvoke && getActiveCredentialScope(cloudBaseOptions) === "single_env") {
                 throw new Error(t("functions.invokeSingleEnvUnsupported"));
             }
             if (['1', 'true'].includes(process.env.CLOUDBASE_EVALUATE_MODE ?? '')) {
