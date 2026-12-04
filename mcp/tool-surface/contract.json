@@ -2366,7 +2366,6 @@
             "cloud-api-operations",
             "cloud-functions",
             "cloud-storage-web",
-            "cloudbase-agent",
             "cloudbase-cli",
             "cloudbase-code-review",
             "cloudbase-declarative-deploy",

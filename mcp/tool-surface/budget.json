@@ -1,7 +1,7 @@
 {
   "zh": {
     "tools": 40,
-    "wireBytes": 201327,
+    "wireBytes": 201309,
     "toolDescriptionChars": 28880,
     "paramDescriptionChars": 45396,
     "perTool": {
@@ -116,7 +116,7 @@
         "paramDescriptionChars": 71
       },
       "searchKnowledgeBase": {
-        "bytes": 4477,
+        "bytes": 4459,
         "toolDescriptionChars": 1149,
         "paramDescriptionChars": 513
       },
@@ -209,7 +209,7 @@
   },
   "en": {
     "tools": 40,
-    "wireBytes": 214231,
+    "wireBytes": 214213,
     "toolDescriptionChars": 54804,
     "paramDescriptionChars": 91272,
     "perTool": {
@@ -324,7 +324,7 @@
         "paramDescriptionChars": 215
       },
       "searchKnowledgeBase": {
-        "bytes": 4594,
+        "bytes": 4576,
         "toolDescriptionChars": 2045,
         "paramDescriptionChars": 931
       },

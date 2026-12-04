@@ -378,7 +378,6 @@
     "skillName=cloud-api-operations": true,
     "skillName=cloud-functions": true,
     "skillName=cloud-storage-web": true,
-    "skillName=cloudbase-agent": true,
     "skillName=cloudbase-cli": true,
     "skillName=cloudbase-code-review": true,
     "skillName=cloudbase-declarative-deploy": true,

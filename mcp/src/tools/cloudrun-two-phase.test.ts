@@ -32,7 +32,10 @@ function parseToolResult(res: any) {
   return JSON.parse(res.content[0].text);
 }
 
+/** 线上签发地址：host 来自 DescribeCloudBaseBuildService 的真实返回体，路径与签名是占位值。 */
 const VALID_UPLOAD_URL =
+  "https://cloudbaserun-code-cos.cloudbase.net/pkg/placeholder/pkg.zip?q-signature=placeholder";
+const LEGACY_COS_UPLOAD_URL =
   "https://build-1250000000.cos.ap-shanghai.myqcloud.com/pkg/code.zip?sign=placeholder";
 
 function makeManager(options: {
@@ -114,8 +117,20 @@ describe("cloudrun two-phase deploy", () => {
     expect(res.data.usage).toMatchObject({
       method: "PUT",
       followRedirects: false,
-      allowedHost: "build-1250000000.cos.ap-shanghai.myqcloud.com",
+      allowedHost: "cloudbaserun-code-cos.cloudbase.net",
     });
+  });
+
+  it("phase A still accepts a server-issued COS domain URL", async () => {
+    const { manager } = makeManager({ uploadUrl: LEGACY_COS_UPLOAD_URL });
+    mockGetCloudBaseManager.mockReturnValue(manager);
+    const { tools } = await createCloudRunTools();
+
+    const res = parseToolResult(
+      await tools.queryCloudRun.handler({ action: "getUploadUrl", serverName: "my-service" }),
+    );
+    expect(res.success).toBe(true);
+    expect(res.data.usage.allowedHost).toBe("build-1250000000.cos.ap-shanghai.myqcloud.com");
   });
 
   it("phase A refuses a server-issued URL that points at cloud metadata", async () => {
