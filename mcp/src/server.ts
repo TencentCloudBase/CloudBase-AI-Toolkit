@@ -374,7 +374,10 @@ export async function createCloudBaseMcpServer(options?: {
   setInstanceLang(server.lang);
 
   const originalRegisterTool = server.registerTool.bind(server);
-  server.registerTool = ((name: string, meta: any, handler: (args: any) => Promise<any>) => {
+  server.registerTool = ((name: string, meta: any, handler: (
+    args: any,
+    extra?: { requestId?: unknown; signal?: AbortSignal; authInfo?: unknown },
+  ) => Promise<any>) => {
     const toolMeta = applyCategoryAnnotationMeta(meta ?? {});
     // 国际化描述支持：description/title 写成词典 key 字符串（如 "storage.queryDescription"）时
     // 按实例 lang 解析为实际文案；普通字符串（存量动态 description）原样透传，工具侧零改动。
@@ -408,11 +411,15 @@ export async function createCloudBaseMcpServer(options?: {
       inputSchema: toolMeta?.inputSchema ?? {},
       handler,
     });
-    return originalRegisterTool(name, toolMeta, async (args: any) => {
+    return originalRegisterTool(name, toolMeta, async (args: any, extra?: {
+      requestId?: unknown;
+      signal?: AbortSignal;
+      authInfo?: unknown;
+    }) => {
       const requestedEnvId = hasOwnEnvIdParam ? undefined : normalizeEnvIdValue(args?.envId);
       return withRequestedEnvId(requestedEnvId, async () => {
       try {
-        return await handler(args);
+        return await handler(args, extra);
       } catch (error) {
         if (isToolPayloadError(error)) {
           // 在结构化错误返回中注入 MCP 版本号

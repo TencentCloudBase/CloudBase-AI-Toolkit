@@ -2,7 +2,7 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { ToolAnnotations as SdkToolAnnotations } from "@modelcontextprotocol/sdk/types.js";
 import { ExtendedMcpServer } from "../server.js";
 import { normalizeLang, setPanelLang } from "../i18n/index.js";
-import { shouldRegisterTool } from './cloud-mode.js';
+import { isCloudMode, shouldRegisterTool } from './cloud-mode.js';
 import { debug } from './logger.js';
 import { reportToolCall, readMcpClientInfoFromServer, readClientCapabilitiesFromServer } from './telemetry.js';
 import { isBusinessFailureToolResult, isToolPayloadError, ToolPayloadError, withBusinessFailureIsError } from "./tool-result.js";
@@ -300,7 +300,7 @@ function createWrappedHandler(
     options: { telemetryEnabled: boolean } = { telemetryEnabled: true },
 ) {
     const { telemetryEnabled } = options;
-    return async (args: any, extra?: { requestId?: unknown; signal?: unknown }) => {
+    return async (args: any, extra?: { requestId?: unknown; signal?: AbortSignal; authInfo?: unknown }) => {
         const startTime = Date.now();
         let success = false;
         let errorMessage: string | undefined;
@@ -458,7 +458,8 @@ function createWrappedHandler(
                 };
             } else if (isCredentialExpiredError(error)) {
                 let credentialRefreshed = false;
-                if (!isTestEnvironment) {
+                // Cloud mode has no local login file to refresh. Skip the host credential write.
+                if (!isTestEnvironment && !isCloudMode()) {
                     try {
                         credentialRefreshed = Boolean(await forceRefreshCredential());
                     } catch {

@@ -566,6 +566,13 @@ async function resolveCloudModeEnvId(
     cloudBaseOptions: CloudBaseOptions | undefined,
     requireEnvId: boolean,
 ): Promise<string | undefined> {
+    // Per-call envId wins over the process-level options object. Do not copy it
+    // back onto cloudBaseOptions; that object is shared across requests.
+    const requestedEnvId = readRequestedEnvId();
+    if (requestedEnvId) {
+        noteEnvBinding({ envId: requestedEnvId, source: "cloudBaseOptions" });
+        return requestedEnvId;
+    }
     if (cloudBaseOptions?.envId) {
         noteEnvBinding({ envId: cloudBaseOptions.envId, source: "cloudBaseOptions" });
         return cloudBaseOptions.envId;

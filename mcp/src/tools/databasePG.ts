@@ -9,6 +9,7 @@ import {
 } from "./env.js";
 import { t } from "../i18n/index.js";
 import { requireProjectRoot } from "../utils/project-config.js";
+import { getCloudModeDenial } from "../utils/runtime-capabilities.js";
 import { buildJsonToolResult, ToolNextStep } from "../utils/tool-result.js";
 import { isCredentialExpiredError, isCredentialScopeLimitedError } from "../utils/error-guidance.js";
 import {
@@ -3779,6 +3780,14 @@ export function registerPGDatabaseTools(
       },
     },
     async (args: ManagePgDatabaseArgs) => {
+      const cloudModeDenial = getCloudModeDenial(MANAGE_PG_DATABASE, args.action);
+      if (cloudModeDenial) {
+        return buildPgToolResult({
+          success: false,
+          errorCode: cloudModeDenial.code,
+          message: cloudModeDenial.message,
+        });
+      }
       const context = await resolvePgDbContext(server.cloudBaseOptions, args);
       const cbOpts = server.cloudBaseOptions;
 
