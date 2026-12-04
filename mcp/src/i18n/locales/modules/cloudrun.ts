@@ -153,6 +153,7 @@ export const cloudrun = defineModule(
       "已触发 {serverType} 服务 '{serverName}' 的部署（{source}）。部署任务注册中/{phase}（status=deploying）；本次调用不会等待完整部署完成。",
     "deploy.fromImage": "镜像 {imageUrl}",
     "deploy.fromPath": "来自 {targetPath}",
+    "deploy.fromPackage": "已上传代码包 {packageName}",
     "deploy.phaseBuilding": "构建中",
     "deploy.phaseStarting": "启动中",
     "deploy.warningSuffix":
@@ -545,6 +546,7 @@ export const cloudrun = defineModule(
       "Triggered deployment for {serverType} service '{serverName}' ({source}). Deployment is registering/{phase} (status=deploying); this call does not wait for full completion.",
     "deploy.fromImage": "from image {imageUrl}",
     "deploy.fromPath": "from {targetPath}",
+    "deploy.fromPackage": "uploaded package {packageName}",
     "deploy.phaseBuilding": "building",
     "deploy.phaseStarting": "starting",
     "deploy.warningSuffix":

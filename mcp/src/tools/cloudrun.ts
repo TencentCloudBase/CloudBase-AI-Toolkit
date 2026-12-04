@@ -155,8 +155,6 @@ function assertNoAddressReflow(args: unknown, toolName: string): void {
 /** 云 API 通道常量：阶段 A 走 tcb，阶段 B 走 tcbr，不允许调用方指定 service/version。 */
 const CLOUDRUN_TCB_SERVICE = 'tcb';
 const CLOUDRUN_TCB_VERSION = '2018-06-08';
-const CLOUDRUN_TCBR_SERVICE = 'tcbr';
-const CLOUDRUN_TCBR_VERSION = '2022-02-17';
 const UPLOAD_RECEIPT_TTL_SECONDS = 15 * 60;
 
 /**
@@ -2455,17 +2453,17 @@ export function registerCloudRunTools(server: ExtendedMcpServer) {
 
           case 'deploy': {
             /**
-             * ZIP 两段式部署·阶段 B：只认阶段 A 的回执，不接收任何地址类字段。
-             * 包名的最终归属由 tcbr 在 Create/UpdateCloudRunServer 时校验。
+             * 两段式部署阶段 B：先校验阶段 A 回执，之后与源码部署共用同一条 SDK 路径。
+             * 包名的最终归属由平台在 Create/UpdateCloudRunServer 时校验。
              */
+            let packageReceipt: DeployReceipt | undefined;
             if (input.package) {
               if (targetPath || input.imageUrl) {
                 throw new Error(t("cloudrun.error.deploySourceConflict"));
               }
               const envId = await getEnvId(cloudBaseOptions);
-              let receipt: DeployReceipt;
               try {
-                receipt = assertDeployReceipt(input.package, {
+                packageReceipt = assertDeployReceipt(input.package, {
                   envId,
                   serverName: input.serverName,
                 });
@@ -2473,105 +2471,8 @@ export function registerCloudRunTools(server: ExtendedMcpServer) {
                 const code = error instanceof UploadTargetError ? error.code : 'receipt_invalid';
                 throw new Error(t("cloudrun.error.receiptRejected", { code }));
               }
-              // 新建服务前必须确认云托管已开通：否则 CreateCloudRunServer 会落入
-              // 错误的小租户路径。与源码部署走同一道门禁。
-              await ensureCloudRunEnvInitialized({
-                cloudBaseOptions,
-                envId,
-                serverName: input.serverName,
-              });
-              // 只把 ResourceNotFound 类错误当作「服务不存在」；鉴权失败、限流、
-              // 网络抖动一律上抛，避免误走 CreateCloudRunServer。
-              let exists = false;
-              try {
-                await cloudrunService.detail({ serverName: input.serverName });
-                exists = true;
-              } catch (error) {
-                const code = (error as { code?: string })?.code ?? '';
-                if (!code.includes('ResourceNotFound')) {
-                  throw new Error(buildManageCloudRunErrorMessage('deploy', input.serverName, error));
-                }
-                exists = false;
-              }
-              const backendAction = exists ? 'UpdateCloudRunServer' : 'CreateCloudRunServer';
-              // 两段式部署：代码包已在云端，只提交包名回执与服务配置；
-              // 服务类型由远端决定，网络信息按当前环境状态解析。
-              const effectiveConfig = (input.serverConfig ?? {}) as CloudRunServerConfigLike;
-              const items = parseServerConfigToDiffItems(effectiveConfig);
-              let resolvedVpcInfo: ReturnType<typeof resolveCloudRunDeployVpcInfo>;
-              try {
-                const envStatus = await describeCloudRunEnvStatus(manager, envId);
-                resolvedVpcInfo = resolveCloudRunDeployVpcInfo({
-                  vpcConf: effectiveConfig.VpcConf as
-                    | { VpcId?: string; SubnetId?: string }
-                    | undefined,
-                  envBaseInfo: envStatus.isExist ? envStatus.baseInfo : null,
-                });
-              } catch {
-                // 环境信息读取失败不阻塞部署，交给平台按默认网络创建。
-                resolvedVpcInfo = undefined;
-              }
-              const param: Record<string, unknown> = {
-                EnvId: envId,
-                ServerName: input.serverName,
-                DeployInfo: {
-                  DeployType: 'package',
-                  PackageName: receipt.packageName,
-                  PackageVersion: receipt.packageVersion,
-                },
-                Items: items,
-              };
-              if (!exists && resolvedVpcInfo) {
-                param.VpcInfo = resolvedVpcInfo;
-              }
-              if (!manager.commonService) {
-                throw new Error(t("cloudrun.error.commonServiceInitEnv"));
-              }
-              let result: unknown;
-              try {
-                result = await manager
-                  .commonService(CLOUDRUN_TCBR_SERVICE, CLOUDRUN_TCBR_VERSION)
-                  .call({ Action: backendAction, Param: param });
-              } catch (error) {
-                throw new Error(buildManageCloudRunErrorMessage('deploy', input.serverName, error));
-              }
-              const outer = (result ?? {}) as Record<string, unknown>;
-              const inner = (outer.Response ?? outer) as Record<string, unknown>;
-              const consoleUrl = getConsoleDevUrl(
-                envId,
-                `/platform-run/service/detail?serverName=${input.serverName}&tabId=overview&envId=${envId}`,
-              );
-              return {
-                content: [
-                  {
-                    type: "text",
-                    text: JSON.stringify({
-                      success: true,
-                      data: {
-                        action: input.action,
-                        envId,
-                        serverName: input.serverName,
-                        deployMode: "package",
-                        backendAction,
-                        taskId: inner.TaskId ?? null,
-                        requestId: inner.RequestId ?? null,
-                        consoleUrl,
-                        configItemCount: items.length,
-                      },
-                      message: t("cloudrun.deploy.package.success"),
-                      nextActions: [
-                        {
-                          tool: "queryCloudRun",
-                          action: "getDeployRecords",
-                          serverName: input.serverName,
-                        },
-                      ],
-                    }, null, 2)
-                  }
-                ]
-              };
             }
-            if (!targetPath && !input.imageUrl) {
+            if (!targetPath && !input.imageUrl && !packageReceipt) {
               throw new Error(t("cloudrun.error.deployTargetRequired"));
             }
 
@@ -2579,7 +2480,10 @@ export function registerCloudRunTools(server: ExtendedMcpServer) {
             let serverType: 'function' | 'container';
             let remoteServerConfig: CloudRunServerConfigLike | null = null;
             let existingService = false;
-            if (input.imageUrl) {
+            if (packageReceipt) {
+              // 两段式没有本地目录，不能靠 Dockerfile 探测；默认容器型，调用方可显式指定。
+              serverType = input.serverType ?? 'container';
+            } else if (input.imageUrl) {
               // Image deploy is always container type (SDK: DeployInfo={DeployType:"image", ImageUrl}).
               serverType = 'container';
             } else if (input.serverType) {
@@ -2668,6 +2572,24 @@ export function registerCloudRunTools(server: ExtendedMcpServer) {
 
             if (effectiveServerConfig && Object.keys(effectiveServerConfig).length > 0) {
               deployParams.serverConfig = effectiveServerConfig;
+            }
+
+            if (packageReceipt) {
+              // 交给 Manager SDK 单路径：代码包已在云端，SDK 跳过取地址与本地打包，
+              // 并统一补齐更新路径所需的 ReleaseType、服务配置与 VpcInfo。
+              deployParams.packageInfo = {
+                PackageName: packageReceipt.packageName,
+                PackageVersion: packageReceipt.packageVersion,
+              };
+              deployParams.deployInfo = { ReleaseType: 'FULL' };
+              // 与平台容器型默认端口保持一致，避免 SDK 新建时的默认值改掉探针端口；
+              // 函数型端口由 SDK 固定为 3000，这里不动。
+              if (serverType === 'container') {
+                deployParams.serverConfig = {
+                  ...(deployParams.serverConfig ?? {}),
+                  Port: (deployParams.serverConfig as { Port?: number } | undefined)?.Port ?? 8080,
+                };
+              }
             }
 
             // Manager SDK create path prefers top-level vpcInfo (CreateCloudRunServer.VpcInfo).
@@ -2851,6 +2773,7 @@ export function registerCloudRunTools(server: ExtendedMcpServer) {
                       serviceName: input.serverName,
                       status: 'deploying',
                       deployType,
+                      ...(packageReceipt ? { deployMode: 'package' } : {}),
                       ...(targetPath ? { deployPath: targetPath } : {}),
                       ...(input.imageUrl ? { imageUrl: input.imageUrl } : {}),
                       serverType: serverType,
@@ -2901,9 +2824,11 @@ export function registerCloudRunTools(server: ExtendedMcpServer) {
                       t("cloudrun.deploy.message", {
                         serverType,
                         serverName: input.serverName,
-                        source: input.imageUrl
-                          ? t("cloudrun.deploy.fromImage", { imageUrl: input.imageUrl })
-                          : t("cloudrun.deploy.fromPath", { targetPath: targetPath ?? process.cwd() }),
+                        source: packageReceipt
+                          ? t("cloudrun.deploy.fromPackage", { packageName: packageReceipt.packageName })
+                          : input.imageUrl
+                            ? t("cloudrun.deploy.fromImage", { imageUrl: input.imageUrl })
+                            : t("cloudrun.deploy.fromPath", { targetPath: targetPath ?? process.cwd() }),
                         phase: deployType === "image"
                           ? t("cloudrun.deploy.phaseStarting")
                           : t("cloudrun.deploy.phaseBuilding"),
