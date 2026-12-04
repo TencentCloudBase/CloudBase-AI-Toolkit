@@ -169,30 +169,34 @@ const STRUCTURED_CREDENTIAL_CATEGORIES = new Set([
     "cam_denied",
 ]);
 
-function hasStructuredFailureCategory(result: unknown): boolean {
-    if (!result || typeof result !== "object") return false;
+/**
+ * 取出失败回执里已分类的凭据类别，供失败文案与遥测共用同一次解析。
+ * 纯文本回执或未带分类的 JSON 回执返回 undefined。
+ */
+function readStructuredFailureCategory(result: unknown): string | undefined {
+    if (!result || typeof result !== "object") return undefined;
     const content = (result as Record<string, unknown>).content;
-    if (!Array.isArray(content)) return false;
+    if (!Array.isArray(content)) return undefined;
     for (const item of content) {
         if (!item || (item as Record<string, unknown>).type !== "text") continue;
         const text = (item as Record<string, unknown>).text;
         if (typeof text !== "string") continue;
         try {
             const parsed = JSON.parse(text);
+            const category = (parsed as Record<string, unknown> | null)?.error_category;
             if (
                 parsed &&
                 typeof parsed === "object" &&
-                STRUCTURED_CREDENTIAL_CATEGORIES.has(
-                    (parsed as Record<string, unknown>).error_category as string,
-                )
+                typeof category === "string" &&
+                STRUCTURED_CREDENTIAL_CATEGORIES.has(category)
             ) {
-                return true;
+                return category;
             }
         } catch {
             // Plain-text receipts carry no structured category.
         }
     }
-    return false;
+    return undefined;
 }
 
 /**
@@ -236,7 +240,14 @@ function failureMessageOf(result: unknown): { message: string; code?: string; pa
         } catch {
             // 纯文本失败回执（buildTextErrorResult）：整段就是那句话
         }
-        return { message: text, text };
+        // 纯文本回执把错误码放在 _meta：客户端看到的仍是人话那一句，
+        // 失败遥测又能拿到稳定的错误码。
+        const metaCode = (result as { _meta?: { code?: unknown } } | null)?._meta?.code;
+        return {
+            message: text,
+            code: typeof metaCode === 'string' ? metaCode : undefined,
+            text,
+        };
     }
     const record = (result ?? {}) as Record<string, unknown>;
     const message =
@@ -380,7 +391,15 @@ function createWrappedHandler(
             if (returnedFailure && !isTestEnvironment) {
                 const failure = failureMessageOf(result);
                 errorCodeValue = failure.code;
-                errorMessage = hasStructuredFailureCategory(result)
+                const structuredCategory = readStructuredFailureCategory(result);
+                // 返回态不会执行 forceRefreshCredential：过期只能记「未续期」；
+                // 权限边界沿用抛错路径的 scope_limited，保证两条路径口径一致。
+                if (structuredCategory === "credential_scope_limited") {
+                    credentialOutcomeValue = "scope_limited";
+                } else if (structuredCategory === "credential_expired") {
+                    credentialOutcomeValue = "expired_not_refreshed";
+                }
+                errorMessage = structuredCategory
                     ? failure.message
                     : enhanceErrorMessage(
                         { message: failure.message, ...(failure.code ? { code: failure.code } : {}) },

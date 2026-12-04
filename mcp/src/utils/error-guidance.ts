@@ -179,6 +179,9 @@ export function resolveErrorCode(error: unknown): string | undefined {
     record.code,
     record.Code,
     record.errorCode,
+    // ToolPayloadError 把结构化错误码挂在 payload 上，抛错路径也要能取到。
+    (record.payload as Record<string, unknown> | undefined)?.code,
+    (record.payload as Record<string, unknown> | undefined)?.errorCode,
     (record.Response as Record<string, unknown> | undefined)?.Error,
     (record.original as Record<string, unknown> | undefined)?.Code,
     (record.meta as Record<string, unknown> | undefined)?.upstreamCode,
