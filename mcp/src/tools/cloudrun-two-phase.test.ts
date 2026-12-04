@@ -41,6 +41,7 @@ const LEGACY_COS_UPLOAD_URL =
 function makeManager(options: {
   uploadUrl?: string;
   detailExists?: boolean;
+  detailServerConfig?: Record<string, unknown>;
   onCall?: (action: string, param: any) => void;
 } = {}) {
   const calls: Array<{ service: string; version: string; action: string; param: any }> = [];
@@ -69,7 +70,7 @@ function makeManager(options: {
     cloudrun: {
       detail: vi.fn(async () => {
         if (!options.detailExists) throw Object.assign(new Error("ResourceNotFound.ServerNotFound"), { code: "ResourceNotFound.ServerNotFound" });
-        return { ServerConfig: {} };
+        return { ServerConfig: options.detailServerConfig ?? {} };
       }),
       deploy: vi.fn(async () => ({})),
       getDeployRecords: vi.fn(async () => ({})),
@@ -233,6 +234,69 @@ describe("cloudrun two-phase deploy", () => {
     expect(params[0].serverType).toBe("function");
     expect(params[0].serverConfig?.Port).toBeUndefined();
     expect(params[0].deployInfo).toEqual({ ReleaseType: "FULL" });
+  });
+
+  it("phase B does not overwrite the port of an existing container service", async () => {
+    const { manager, deploy } = makeManager({
+      detailExists: true,
+      detailServerConfig: { Port: 9090 },
+    });
+    mockGetCloudBaseManager.mockReturnValue(manager);
+    const { tools } = await createCloudRunTools();
+    const receipt = await issueReceipt(tools);
+
+    const res = parseToolResult(
+      await tools.manageCloudRun.handler({
+        action: "deploy",
+        serverName: "my-service",
+        package: receipt,
+        waitRegistration: false,
+      }),
+    );
+
+    expect(res.success).toBe(true);
+    const params = deployParamsOf(deploy);
+    expect(params).toHaveLength(1);
+    // Updating sends no Port at all, so the SDK cannot push 8080 onto a service using 9090.
+    expect(params[0].serverConfig?.Port).toBeUndefined();
+    expect(params[0].deployInfo).toEqual({ ReleaseType: "FULL" });
+  });
+
+  it("phase B keeps an explicitly requested port when updating an existing service", async () => {
+    const { manager, deploy } = makeManager({
+      detailExists: true,
+      detailServerConfig: { Port: 9090 },
+    });
+    mockGetCloudBaseManager.mockReturnValue(manager);
+    const { tools } = await createCloudRunTools();
+    const receipt = await issueReceipt(tools);
+
+    await tools.manageCloudRun.handler({
+      action: "deploy",
+      serverName: "my-service",
+      serverConfig: { Port: 9091 },
+      package: receipt,
+      waitRegistration: false,
+    });
+
+    expect(deployParamsOf(deploy)[0].serverConfig?.Port).toBe(9091);
+  });
+
+  it("phase B keeps an explicitly requested port when creating a service", async () => {
+    const { manager, deploy } = makeManager();
+    mockGetCloudBaseManager.mockReturnValue(manager);
+    const { tools } = await createCloudRunTools();
+    const receipt = await issueReceipt(tools);
+
+    await tools.manageCloudRun.handler({
+      action: "deploy",
+      serverName: "my-service",
+      serverConfig: { Port: 7070 },
+      package: receipt,
+      waitRegistration: false,
+    });
+
+    expect(deployParamsOf(deploy)[0].serverConfig?.Port).toBe(7070);
   });
 
   it("phase B refuses a receipt issued for another environment", async () => {
