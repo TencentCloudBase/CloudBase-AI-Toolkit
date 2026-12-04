@@ -17,11 +17,11 @@
   {
     "tool": "manageCloudRun",
     "path": "/properties/action/enum",
-    "reason": "Remove the createAgent action; CloudRun no longer scaffolds AI agent projects."
+    "reason": "Remove the AI agent scaffolding action from the CloudRun management action list."
   },
   {
     "tool": "manageCloudRun",
     "path": "/properties/agentConfig",
-    "reason": "Remove the agentConfig input that belonged only to the removed createAgent action."
+    "reason": "Remove the input that belonged only to the retired AI agent scaffolding action."
   }
 ]
