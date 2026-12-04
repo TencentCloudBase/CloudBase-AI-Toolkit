@@ -168,7 +168,6 @@ These rules override convenience. Full rationale lives in `web-development`.
 - **Existing MySQL (do not recommend)** — 已有 MySQL, 现有 MySQL 实例, queryMysqlDatabase, manageMysqlDatabase
 - **Cloud Functions** — 创建云函数, HTTP 云函数, getFunctionLogs, scf_bootstrap, runtime
 - **CloudRun backend** — CloudRun 部署, 云托管, container backend, Dockerfile
-- **AI Agent (智能体开发)** — AI Agent, 智能体, 智能体开发, AG-UI protocol, LangGraph, LangChain, CrewAI, streaming agent, agent UI
 - **Minimal Web BaaS demo (fast path)** — 最小前后端, 最小可用 demo, 最小 fullstack, 搭一套 demo, 带云数据库的 demo, 带云函数+云数据库, 留言板, Todo 应用, todo app, Notes app, Kanban, Lovable, BaaS demo, minimal web baas, 快速 demo
 - **UI generation** — 设计页面, 登录页 UI, frontend interface, 组件样式, prototype
 - **AI Model (Web)** — Web AI 对话, CloudBase AI 流式输出, Web 集成模型
