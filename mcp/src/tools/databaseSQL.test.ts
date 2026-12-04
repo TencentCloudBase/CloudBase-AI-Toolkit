@@ -22,7 +22,7 @@ vi.mock("../cloudbase-manager.js", () => ({
   logCloudBaseResult: mockLogCloudBaseResult,
 }));
 
-function createMockServer() {
+function createMockServer(cloudBaseOptions?: Record<string, unknown>) {
   const tools: Record<
     string,
     {
@@ -32,10 +32,10 @@ function createMockServer() {
   > = {};
 
   const server: ExtendedMcpServer = {
-    cloudBaseOptions: {
+    cloudBaseOptions: (cloudBaseOptions ?? {
       envId: "env-test",
       region: "ap-guangzhou",
-    },
+    }) as ExtendedMcpServer["cloudBaseOptions"],
     logger: vi.fn(),
     registerTool: vi.fn(
       (name: string, meta: any, handler: (args: any) => Promise<any>) => {
@@ -792,5 +792,69 @@ describe("SQL database tools", () => {
         totalCount: 2,
       },
     });
+  });
+});
+
+describe("checkMysqlGate contract", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mockCommonServiceCall.mockResolvedValue({ RequestId: "req-gate", Status: "RUNNING" });
+    mockGetCloudBaseManager.mockResolvedValue({
+      env: { getEnvInfo: mockGetEnvInfo },
+      commonService: vi.fn(() => ({ call: mockCommonServiceCall })),
+    });
+  });
+
+  it("forwards credentials and resolves a missing env id without reading only the option", async () => {
+    mockGetEnvId.mockResolvedValue("env-from-login");
+    mockGetEnvInfo.mockResolvedValue({ EnvInfo: { RuntimeBackends: { mysql: true } } });
+    const { tools } = createMockServer({
+      secretId: "sid",
+      secretKey: "skey",
+      token: "tok",
+      region: "ap-singapore",
+    });
+    const result = await tools.queryMysqlDatabase.handler({ action: "describeCreateResult" });
+    expect(JSON.parse(result.content[0].text).success).toBe(true);
+    expect(mockGetCloudBaseManager).toHaveBeenCalledWith({
+      cloudBaseOptions: expect.objectContaining({
+        envId: "env-from-login",
+        secretId: "sid",
+        secretKey: "skey",
+        token: "tok",
+        region: "ap-singapore",
+      }),
+    });
+  });
+
+  it("blocks PG-only environments and does not cache a failed probe as available", async () => {
+    mockGetEnvInfo.mockResolvedValue({
+      EnvInfo: { RuntimeBackends: { postgresql: true, mysql: false } },
+    });
+    const { tools } = createMockServer({
+      envId: "env-pg-only",
+      secretId: "sid",
+      region: "ap-guangzhou",
+    });
+    const blocked = JSON.parse(
+      (await tools.queryMysqlDatabase.handler({ action: "describeCreateResult" })).content[0].text,
+    );
+    expect(blocked.success).toBe(false);
+    expect(blocked.errorCode).toBe("MYSQL_NOT_AVAILABLE");
+
+    let probes = 0;
+    mockGetEnvInfo.mockImplementation(async () => {
+      probes += 1;
+      if (probes === 1) throw new Error("probe down");
+      return { EnvInfo: { RuntimeBackends: { mysql: true } } };
+    });
+    const { tools: flaky } = createMockServer({
+      envId: "env-probe-flaky",
+      secretId: "sid",
+      region: "ap-guangzhou",
+    });
+    await flaky.queryMysqlDatabase.handler({ action: "describeCreateResult" });
+    await flaky.queryMysqlDatabase.handler({ action: "describeCreateResult" });
+    expect(probes).toBe(2);
   });
 });

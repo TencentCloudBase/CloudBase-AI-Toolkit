@@ -640,8 +640,19 @@ ${CREDENTIAL_GUARD_JS}
    * browser and may refuse. When it refuses (or does not implement the method), the click still
    * has to end somewhere, so the address is copied and the note under it says so.
    */
+  function isHttpUrl(url) {
+    if (typeof url !== "string" || !url) return false;
+    try {
+      var parsed = new URL(url);
+      return parsed.protocol === "https:" || parsed.protocol === "http:";
+    } catch (error) {
+      return false;
+    }
+  }
+
   function openUrl(node) {
     if (!current.url || busy) { return; }
+    if (!isHttpUrl(current.url)) { copyText(current.url); noteUnderActions(T.actionOpenFailed); return; }
     if (linkBlocked) { copyText(current.url); noteUnderActions(T.actionOpenFailed); return; }
     var release = lockRow(node);
     setTimeout(release, ACTION_TIMEOUT_MS);
@@ -684,7 +695,7 @@ ${CREDENTIAL_GUARD_JS}
     request("tools/call", { name: "prepareFeedback", arguments: { channel: "case" } })
       .then(function (result) {
         var payload = parseToolJson(result);
-        if (!payload || !payload.url) { throw new Error("no case-wall url"); }
+        if (!payload || !payload.url || !isHttpUrl(payload.url)) { throw new Error("no case-wall url"); }
         noteUnderActions(T.shareOpening);
         return request("ui/open-link", { url: payload.url });
       })

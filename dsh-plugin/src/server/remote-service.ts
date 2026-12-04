@@ -87,8 +87,8 @@ export function buildCloudBaseTypertContribution(): {
       invoke("listSecrets"),
       invoke("readRows", ["table", "limit", "offset"]),
       invoke("runReadSql", ["sql"]),
-      invoke("listStorage", ["path"]),
-      invoke("storageUrl", ["cloudPath"]),
+      invoke("listStorage", ["path", "bucket"]),
+      invoke("storageUrl", ["cloudPath", "bucket"]),
       invoke("authStatus"),
       invoke("startAuth"),
       invoke("startLogin", ["method", "params"]),
@@ -126,8 +126,8 @@ export function buildCloudBaseTypertContribution(): {
       invoke("listTypes", ["schema"]),
       invoke("listColumnPrivileges", ["schemaTable"]),
       invoke("listSafetyDomains"),
-      invoke("getStorageSecurityRules"),
-      invoke("setStorageSecurityRules", ["rules"]),
+      invoke("getStorageSecurityRules", ["bucket"]),
+      invoke("setStorageSecurityRules", ["aclTag", "rule", "bucket"]),
       invoke("listCdnCacheConfig"),
       invoke("getStorageCustomDomains"),
       invoke("getAuthLoginConfig"),
@@ -225,13 +225,16 @@ export class CloudBaseRemoteService extends TypertRemoteService {
   }
 
   @Remote("listStorage")
-  async listStorage(path?: string): Promise<StorageObject[]> {
-    return toJsonSafe(await this.data.listStorage(path === undefined ? "" : path));
+  async listStorage(path?: string, bucket?: string): Promise<StorageObject[]> {
+    return toJsonSafe(await this.data.listStorage(
+      path === undefined ? "" : path,
+      bucket ? { bucket } : undefined,
+    ));
   }
 
   @Remote("storageUrl")
-  async storageUrl(cloudPath: string): Promise<{ url: string; expiresInSec: number }> {
-    return toJsonSafe(await this.data.storageUrl(cloudPath));
+  async storageUrl(cloudPath: string, bucket?: string): Promise<{ url: string; expiresInSec: number }> {
+    return toJsonSafe(await this.data.storageUrl(cloudPath, bucket ? { bucket } : undefined));
   }
 
   @Remote("authStatus")
@@ -444,13 +447,17 @@ export class CloudBaseRemoteService extends TypertRemoteService {
   }
 
   @Remote("getStorageSecurityRules")
-  async getStorageSecurityRules() {
-    return toJsonSafe(await this.data.getStorageSecurityRules?.());
+  async getStorageSecurityRules(bucket?: string) {
+    return toJsonSafe(await this.data.getStorageSecurityRules?.(bucket));
   }
 
   @Remote("setStorageSecurityRules")
-  async setStorageSecurityRules(rules: { aclTag: string; rule?: string }): Promise<void> {
-    return toJsonSafe(await this.data.setStorageSecurityRules?.(rules));
+  async setStorageSecurityRules(aclTag?: string, rule?: string, bucket?: string): Promise<void> {
+    return toJsonSafe(await this.data.setStorageSecurityRules?.({
+      aclTag: aclTag ?? "",
+      rule,
+      bucket,
+    }));
   }
 
   @Remote("listCdnCacheConfig")

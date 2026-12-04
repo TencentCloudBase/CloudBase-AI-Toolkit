@@ -13,6 +13,7 @@ import {
   applyDominantTopicSuppression,
   globToRegex,
   compileSkillPatterns,
+  hasPromptTerm,
   DOMINANT_TOPIC_SCORE_THRESHOLD,
   DOMINANT_TOPIC_MIN_SCORE,
 } from "../../plugin/cloudbase/hooks/prompt-patterns.mjs";
@@ -206,6 +207,14 @@ describe("applyDominantTopicSuppression", () => {
   });
 });
 
+describe("hasPromptTerm", () => {
+  it("does not match a 5+ character ASCII term inside a larger token", () => {
+    expect(hasPromptTerm("amysqla", "mysql")).toBe(false);
+    expect(hasPromptTerm("use mysql now", "mysql")).toBe(true);
+    expect(hasPromptTerm("查询mysql数据库", "mysql")).toBe(true);
+  });
+});
+
 describe("globToRegex", () => {
   it("matches simple files", () => {
     const re = globToRegex("package.json");
@@ -250,6 +259,13 @@ describe("globToRegex", () => {
     const re = globToRegex("file.[!j]s");
     expect(re.test("file.js")).toBe(false);
     expect(re.test("file.ts")).toBe(true);
+  });
+
+  it("does not throw on an unclosed character class", () => {
+    expect(() => globToRegex("[abc")).not.toThrow();
+    const re = globToRegex("[abc");
+    expect(re.test("[abc")).toBe(true);
+    expect(re.test("abc")).toBe(false);
   });
 });
 
