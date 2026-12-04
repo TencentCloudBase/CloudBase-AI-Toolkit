@@ -694,21 +694,6 @@
     "action=<outside allowed>": false,
     "confirm=<string>": false
   },
-  "queryAgents": {
-    "required": true,
-    "action=listAgents": true,
-    "action=getAgent": true,
-    "action=getAgentLogs": true,
-    "action=<outside allowed>": false
-  },
-  "manageAgents": {
-    "required": true,
-    "action=createAgent": true,
-    "action=updateAgent": true,
-    "action=deleteAgent": true,
-    "action=<outside allowed>": false,
-    "installDependency=<string>": false
-  },
   "callCloudApi": {
     "required": true,
     "service=tcb": true,

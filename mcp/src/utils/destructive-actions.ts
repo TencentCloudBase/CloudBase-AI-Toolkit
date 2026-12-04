@@ -436,7 +436,6 @@ export const DESTRUCTIVE_EXEMPT_ACTIONS: Readonly<Record<string, string>> = {
     "manageHosting.delete": "静态托管可重新部署恢复（源码在本地/仓库里）。",
     "manageGateway.deleteRoute": "路由可重新绑定，不影响数据。",
     "manageGateway.deleteCustomDomain": "自定义域名可重新绑定（证书与解析另有来源）。",
-    "manageAgents.deleteAgent": "Agent 配置可重建；第二批候选（待第一批的真实读数）。",
     "manageAppAuth.deleteProvider": "登录渠道配置可重建；第二批候选。",
     "manageAppAuth.deleteApiKey":
         "密钥可重新签发；第二批候选 —— 删掉会让已上线的集成立刻中断，需要单独评估。",

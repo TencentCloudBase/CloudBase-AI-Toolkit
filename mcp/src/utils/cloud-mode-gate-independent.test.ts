@@ -29,9 +29,9 @@ const GATED_TOP_LEVEL_TOOLS = CLOUD_INCOMPATIBLE_TOOLS.filter(
   (name) => !EXCEPTIONS.has(name),
 );
 
-// These plugins cover every top-level cloud-incompatible tool, including manageAgents,
+// These plugins cover every top-level cloud-incompatible tool,
 // and skip the rag download.
-const PLUGINS = ["env", "setup", "storage", "deploy", "cloudrun", "agents"];
+const PLUGINS = ["env", "setup", "storage", "deploy", "cloudrun"];
 
 async function listedTools(enableTelemetry: boolean): Promise<string[]> {
   const server = await createCloudBaseMcpServer({

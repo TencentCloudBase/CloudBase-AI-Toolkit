@@ -1,17 +1,17 @@
 {
   "zh": {
-    "tools": 42,
-    "wireBytes": 202332,
-    "toolDescriptionChars": 28986,
-    "paramDescriptionChars": 45199,
+    "tools": 40,
+    "wireBytes": 201195,
+    "toolDescriptionChars": 28916,
+    "paramDescriptionChars": 45421,
     "perTool": {
       "auth": {
-        "bytes": 3841,
+        "bytes": 4566,
         "toolDescriptionChars": 425,
-        "paramDescriptionChars": 1034
+        "paramDescriptionChars": 1409
       },
       "queryEnv": {
-        "bytes": 9335,
+        "bytes": 9285,
         "toolDescriptionChars": 2015,
         "paramDescriptionChars": 1930
       },
@@ -86,9 +86,9 @@
         "paramDescriptionChars": 1528
       },
       "manageFunctions": {
-        "bytes": 23499,
+        "bytes": 23490,
         "toolDescriptionChars": 1721,
-        "paramDescriptionChars": 7376
+        "paramDescriptionChars": 7110
       },
       "queryHosting": {
         "bytes": 2084,
@@ -96,7 +96,7 @@
         "paramDescriptionChars": 405
       },
       "manageHosting": {
-        "bytes": 7644,
+        "bytes": 7592,
         "toolDescriptionChars": 836,
         "paramDescriptionChars": 1591
       },
@@ -126,9 +126,9 @@
         "paramDescriptionChars": 1503
       },
       "manageCloudRun": {
-        "bytes": 20022,
+        "bytes": 20133,
         "toolDescriptionChars": 825,
-        "paramDescriptionChars": 5791
+        "paramDescriptionChars": 5880
       },
       "deployBuild": {
         "bytes": 1781,
@@ -171,9 +171,9 @@
         "paramDescriptionChars": 392
       },
       "manageApps": {
-        "bytes": 6015,
+        "bytes": 6155,
         "toolDescriptionChars": 1184,
-        "paramDescriptionChars": 1433
+        "paramDescriptionChars": 1511
       },
       "queryPermissions": {
         "bytes": 3317,
@@ -195,19 +195,9 @@
         "toolDescriptionChars": 246,
         "paramDescriptionChars": 139
       },
-      "queryAgents": {
-        "bytes": 818,
-        "toolDescriptionChars": 37,
-        "paramDescriptionChars": 27
-      },
-      "manageAgents": {
-        "bytes": 1191,
-        "toolDescriptionChars": 42,
-        "paramDescriptionChars": 27
-      },
       "callCloudApi": {
-        "bytes": 5076,
-        "toolDescriptionChars": 1434,
+        "bytes": 5085,
+        "toolDescriptionChars": 1443,
         "paramDescriptionChars": 959
       },
       "prepareFeedback": {
@@ -218,18 +208,18 @@
     }
   },
   "en": {
-    "tools": 42,
-    "wireBytes": 215039,
-    "toolDescriptionChars": 55049,
-    "paramDescriptionChars": 90026,
+    "tools": 40,
+    "wireBytes": 214090,
+    "toolDescriptionChars": 54853,
+    "paramDescriptionChars": 91229,
     "perTool": {
       "auth": {
-        "bytes": 4326,
+        "bytes": 5130,
         "toolDescriptionChars": 930,
-        "paramDescriptionChars": 2204
+        "paramDescriptionChars": 3054
       },
       "queryEnv": {
-        "bytes": 10516,
+        "bytes": 10466,
         "toolDescriptionChars": 3937,
         "paramDescriptionChars": 4354
       },
@@ -304,7 +294,7 @@
         "paramDescriptionChars": 2986
       },
       "manageFunctions": {
-        "bytes": 25126,
+        "bytes": 25111,
         "toolDescriptionChars": 3704,
         "paramDescriptionChars": 13857
       },
@@ -314,7 +304,7 @@
         "paramDescriptionChars": 866
       },
       "manageHosting": {
-        "bytes": 7921,
+        "bytes": 7869,
         "toolDescriptionChars": 1576,
         "paramDescriptionChars": 3104
       },
@@ -344,9 +334,9 @@
         "paramDescriptionChars": 3351
       },
       "manageCloudRun": {
-        "bytes": 21548,
+        "bytes": 21705,
         "toolDescriptionChars": 1814,
-        "paramDescriptionChars": 13866
+        "paramDescriptionChars": 14075
       },
       "deployBuild": {
         "bytes": 1940,
@@ -389,9 +379,9 @@
         "paramDescriptionChars": 808
       },
       "manageApps": {
-        "bytes": 6428,
+        "bytes": 6630,
         "toolDescriptionChars": 2001,
-        "paramDescriptionChars": 3076
+        "paramDescriptionChars": 3330
       },
       "queryPermissions": {
         "bytes": 3520,
@@ -413,19 +403,9 @@
         "toolDescriptionChars": 393,
         "paramDescriptionChars": 263
       },
-      "queryAgents": {
-        "bytes": 809,
-        "toolDescriptionChars": 96,
-        "paramDescriptionChars": 55
-      },
-      "manageAgents": {
-        "bytes": 1193,
-        "toolDescriptionChars": 109,
-        "paramDescriptionChars": 55
-      },
       "callCloudApi": {
-        "bytes": 5436,
-        "toolDescriptionChars": 2171,
+        "bytes": 5445,
+        "toolDescriptionChars": 2180,
         "paramDescriptionChars": 2016
       },
       "prepareFeedback": {

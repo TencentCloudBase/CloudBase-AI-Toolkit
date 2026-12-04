@@ -1818,7 +1818,6 @@
           "type": "boolean"
         },
         "wait": {
-          "default": true,
           "type": "boolean"
         },
         "autoGrant": {
@@ -4584,128 +4583,6 @@
         },
         "confirm": {
           "type": "boolean"
-        },
-        "envId": {
-          "type": "string"
-        }
-      },
-      "required": [
-        "action"
-      ]
-    }
-  },
-  {
-    "name": "queryAgents",
-    "annotations": {
-      "readOnlyHint": true,
-      "destructiveHint": false,
-      "openWorldHint": false,
-      "category": "agents"
-    },
-    "inputSchema": {
-      "$schema": "http://json-schema.org/draft-07/schema#",
-      "type": "object",
-      "properties": {
-        "action": {
-          "type": "string",
-          "enum": [
-            "listAgents",
-            "getAgent",
-            "getAgentLogs"
-          ]
-        },
-        "agentId": {
-          "type": "string"
-        },
-        "pageNumber": {
-          "type": "number"
-        },
-        "pageSize": {
-          "type": "number"
-        },
-        "params": {
-          "type": "object",
-          "propertyNames": {
-            "type": "string"
-          },
-          "additionalProperties": {}
-        },
-        "envId": {
-          "type": "string"
-        }
-      },
-      "required": [
-        "action"
-      ]
-    }
-  },
-  {
-    "name": "manageAgents",
-    "annotations": {
-      "readOnlyHint": false,
-      "destructiveHint": true,
-      "idempotentHint": false,
-      "openWorldHint": false,
-      "category": "agents"
-    },
-    "inputSchema": {
-      "$schema": "http://json-schema.org/draft-07/schema#",
-      "type": "object",
-      "properties": {
-        "action": {
-          "type": "string",
-          "enum": [
-            "createAgent",
-            "updateAgent",
-            "deleteAgent"
-          ]
-        },
-        "agentId": {
-          "type": "string"
-        },
-        "name": {
-          "type": "string"
-        },
-        "description": {
-          "type": "string"
-        },
-        "runtime": {
-          "type": "string"
-        },
-        "timeout": {
-          "type": "number"
-        },
-        "memorySize": {
-          "type": "number"
-        },
-        "installDependency": {
-          "type": "boolean"
-        },
-        "zipFile": {
-          "type": "string"
-        },
-        "cosBucketRegion": {
-          "type": "string"
-        },
-        "tempCosObjectName": {
-          "type": "string"
-        },
-        "sessionConfig": {
-          "type": "object",
-          "propertyNames": {
-            "type": "string"
-          },
-          "additionalProperties": {}
-        },
-        "cwd": {
-          "type": "string"
-        },
-        "params": {
-          "type": "object",
-          "propertyNames": {
-            "type": "string"
-          },
-          "additionalProperties": {}
         },
         "envId": {
           "type": "string"

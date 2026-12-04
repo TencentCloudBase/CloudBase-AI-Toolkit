@@ -103,11 +103,6 @@ Source data: [tools.json](https://github.com/TencentCloudBase/CloudBase-AI-ToolK
 - [`queryLogs`](#querylogs)
 - [`manageLogs`](#managelogs)
 
-### AI Agent
-
-- [`queryAgents`](#queryagents)
-- [`manageAgents`](#manageagents)
-
 ### Cloud API
 
 - [`callCloudApi`](#callcloudapi)
@@ -1323,41 +1318,6 @@ Enabling is asynchronous: a successful API call does not mean the service is imm
 <tbody>
 <tr><td><code>action</code></td><td>string</td><td>Yes</td><td>Operation type. createLogService=enable the CLS log service (requires confirm=true). Allowed values: "createLogService"</td></tr>
 <tr><td><code>confirm</code></td><td>boolean</td><td></td><td>Explicit confirmation before enabling the log service. `confirm=true` is required; when omitted the tool returns CONFIRM_REQUIRED.</td></tr>
-</tbody>
-</table>
-
----
-
-
-### `queryAgents`
-Unified read-only entry for the Agent domain. Supports listing, details, and log queries.
-
-#### Parameters
-
-<table>
-<thead><tr><th>Parameter</th><th>Type</th><th>Required</th><th>Description</th></tr></thead>
-<tbody>
-<tr><td><code>action</code></td><td>string</td><td>Yes</td><td>Allowed values: "listAgents", "getAgent", "getAgentLogs"</td></tr>
-<tr><td><code>agentId</code></td><td>string</td><td></td><td></td></tr>
-<tr><td><code>pageNumber</code></td><td>number</td><td></td><td></td></tr>
-<tr><td><code>pageSize</code></td><td>number</td><td></td><td></td></tr>
-<tr><td><code>params</code></td><td>object</td><td></td><td></td></tr>
-</tbody>
-</table>
-
----
-
-### `manageAgents`
-Unified write entry for the Agent domain. Supports creating, updating, and deleting remote Agents.
-
-#### Parameters
-
-<table>
-<thead><tr><th>Parameter</th><th>Type</th><th>Required</th><th>Description</th></tr></thead>
-<tbody>
-<tr><td><code>action</code></td><td>string</td><td>Yes</td><td>Allowed values: "createAgent", "updateAgent", "deleteAgent"</td></tr>
-<tr><td><code>agentId</code></td><td>string</td><td></td><td></td></tr>
-<tr><td><code>params</code></td><td>object</td><td></td><td></td></tr>
 </tbody>
 </table>
 

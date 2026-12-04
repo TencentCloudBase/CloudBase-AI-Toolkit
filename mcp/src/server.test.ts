@@ -18,7 +18,6 @@ const {
   mockRegisterAppAuthTools,
   mockRegisterPermissionTools,
   mockRegisterLogTools,
-  mockRegisterAgentTools,
   mockRegisterAppTools,
   mockRegisterMsgPushTools,
   mockRegisterFeedbackTools,
@@ -41,7 +40,6 @@ const {
   mockRegisterAppAuthTools: vi.fn(),
   mockRegisterPermissionTools: vi.fn(),
   mockRegisterLogTools: vi.fn(),
-  mockRegisterAgentTools: vi.fn(),
   mockRegisterAppTools: vi.fn(),
   mockRegisterMsgPushTools: vi.fn(),
   mockRegisterFeedbackTools: vi.fn(),
@@ -65,7 +63,6 @@ vi.mock("./tools/gateway.js", () => ({ registerGatewayTools: mockRegisterGateway
 vi.mock("./tools/app-auth.js", () => ({ registerAppAuthTools: mockRegisterAppAuthTools }));
 vi.mock("./tools/permissions.js", () => ({ registerPermissionTools: mockRegisterPermissionTools }));
 vi.mock("./tools/logs.js", () => ({ registerLogTools: mockRegisterLogTools }));
-vi.mock("./tools/agents.js", () => ({ registerAgentTools: mockRegisterAgentTools }));
 vi.mock("./tools/apps.js", () => ({ registerAppTools: mockRegisterAppTools }));
 vi.mock("./tools/msg-push.js", () => ({ registerMsgPushTools: mockRegisterMsgPushTools }));
 vi.mock("./tools/feedback.js", () => ({ registerFeedbackTools: mockRegisterFeedbackTools }));
@@ -106,20 +103,11 @@ describe("server plugin registration", () => {
     expect(mockRegisterAppAuthTools).toHaveBeenCalledTimes(1);
     expect(mockRegisterPermissionTools).toHaveBeenCalledTimes(1);
     expect(mockRegisterLogTools).toHaveBeenCalledTimes(1);
-    expect(mockRegisterAgentTools).toHaveBeenCalledTimes(0);
     expect(mockRegisterAppTools).toHaveBeenCalledTimes(1);
     expect(mockRegisterPgDatabaseTools).toHaveBeenCalledTimes(1);
     expect(mockRegisterPgStorageTools).toHaveBeenCalledTimes(1);
     expect(mockRegisterSqlDatabaseTools).toHaveBeenCalledTimes(1);
     expect(mockRegisterFeedbackTools).toHaveBeenCalledTimes(1);
-  });
-
-  it("should register agents only when explicitly enabled", async () => {
-    const { createCloudBaseMcpServer } = await import("./server.js");
-
-    await createCloudBaseMcpServer({ enableTelemetry: false, pluginsEnabled: ["agents"] });
-
-    expect(mockRegisterAgentTools).toHaveBeenCalledTimes(1);
   });
 
   it("should allow MySQL tools to be explicitly enabled with PG plugins", async () => {

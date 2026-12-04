@@ -487,7 +487,7 @@ TCB_AUTH_OAUTH_ENDPOINT=https://auth.your-domain.com/oauth
 | 云托管 | `manageCloudRun.delete` |
 | 数据库迁移 | `managePgDatabase.execute`、`applyMigration` —— 按 **SQL 语句**判定，不看 action 名 |
 | 域名与路由 | `envDomainManagement.delete`、`manageEnv.removeSecurityDomain`、`manageGateway.deleteRoute`、`deleteCustomDomain` |
-| 账号与发布 | `manageAgents.deleteAgent`、`manageAppAuth.deleteProvider`、`deleteApiKey`、`manageApps.deleteApp`、`deleteAppVersion` |
+| 账号与发布 | `manageAppAuth.deleteProvider`、`deleteApiKey`、`manageApps.deleteApp`、`deleteAppVersion` |
 
 ### 安全边界
 
@@ -528,7 +528,6 @@ TCB_AUTH_OAUTH_ENDPOINT=https://auth.your-domain.com/oauth
 | `app-auth` | 是 | 应用侧认证配置 |
 | `permissions` | 是 | 权限、角色与安全规则 |
 | `logs` | 是 | 日志服务状态与日志检索 |
-| `agents` | 否 | Agent 查询与管理（需显式启用） |
 | `apps` | 是 | CloudApp 应用与版本管理 |
 | `capi` | 是 | 通用云 API 调用 |
 | `feedback` | 是 | 默认注册 `prepareFeedback`，生成案例或开发复盘草稿，确认后给出提交链接，不代为提交 |

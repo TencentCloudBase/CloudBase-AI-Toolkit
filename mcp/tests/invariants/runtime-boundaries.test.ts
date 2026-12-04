@@ -7,7 +7,6 @@ import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { z } from "zod";
 import { getEnvId } from "../../src/cloudbase-manager.js";
 import { createCloudBaseMcpServer } from "../../src/server.js";
-import { registerAgentTools } from "../../src/tools/agents.js";
 import { buildSafeChildEnv, validateAndNormalizePath } from "../../src/tools/cloudrun.js";
 import { registerDeployTools } from "../../src/tools/deploy.js";
 import { registerPGDatabaseTools } from "../../src/tools/databasePG.js";
@@ -40,29 +39,6 @@ describe("cloud-mode isolation", () => {
     expect(resolved).toBe("env-req-override");
     expect(options.envId).toBe("env-server-default");
     expect(process.env.CLOUDBASE_ENV_ID).toBe("env-server-default");
-  });
-
-  it("does not register manageAgents in cloud mode and blocks the handler", async () => {
-    expect(isLocalOnlyCapability("manageAgents", "createAgent", "local")).toBe(false);
-    expect(isLocalOnlyCapability("manageAgents", "createAgent", "cloud")).toBe(true);
-    expect(shouldRegisterTool("manageAgents")).toBe(true);
-
-    enableCloudMode();
-    expect(shouldRegisterTool("manageAgents")).toBe(false);
-
-    const tools: Record<string, (args: any) => Promise<any>> = {};
-    registerAgentTools({
-      cloudBaseOptions: {},
-      registerTool: (_name: string, _meta: unknown, handler: (args: any) => Promise<any>) => {
-        tools[_name] = handler;
-      },
-    } as any);
-
-    const result = await tools.manageAgents({ action: "createAgent", name: "demo" });
-    const payload = JSON.parse(result.content[0].text);
-    expect(payload.success).toBe(false);
-    expect(payload.message).toContain("manageAgents");
-    expect(payload.data.code).toBe("CLOUD_MODE_UNSUPPORTED_ACTION");
   });
 
   it("blocks only the local filesystem actions of managePgDatabase", async () => {
