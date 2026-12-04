@@ -15,6 +15,8 @@ All notable changes to this project will be documented in this file. Follow the 
 
 ### Features
 
+* **mcp**: agent tools are no longer enabled by default. Enable the `agents` plugin explicitly with `CLOUDBASE_MCP_PLUGINS_ENABLED=agents` or the `enable_plugins=agents` URL parameter when you need them.
+
 * **auth**: the `auth` tool now says when to use local web authorization instead of pasting an API Key into the conversation. Device code stays the default and still works when the browser is on another machine; `auth(start_auth, authMode=web)` and `tcb login --flow web` open a local authorization page that accepts the key directly (same machine only). Failed API Key exchanges no longer echo any part of the key: diagnostics state that a key is set without showing its value, alongside the environment ID and the site. `auth(start_auth, authMode=web)` returns `AUTH_PENDING` once the local browser has been launched: the browser callback finishes in the background, and `auth(action="status")` reports READY once credentials are written. A pending web authorization expires after 10 minutes, and a second `start_auth` reuses the existing wait.
 
 * **deps**: the local web authorization callback now decodes its query with the platform URI decoder, working on every supported Node version.

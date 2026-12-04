@@ -74,7 +74,6 @@ const DEFAULT_PLUGINS = [
   "apps",
   "permissions",
   "logs",
-  "agents",
   "capi",
   "feedback",
 ];
