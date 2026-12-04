@@ -512,7 +512,12 @@ export function registerCapiTools(server: ExtendedMcpServer) {
     // EnvId 由 params 携带，不依赖 MCP 绑定的环境。强制绑定会在「已登录但未绑环境」
     // 场景把 DescribeEnvs/CreateEnv/CAM 等无 env 依赖的 Action 全部挡在 ENV_REQUIRED，
     // 并诱发无头客户端原样重试风暴（2026-08-20 单日 15 万次报错），故豁免环境绑定。
-    const getManager = () => getCloudBaseManager({ cloudBaseOptions, requireEnvId: false });
+    const getManager = (regionOverride?: string) => getCloudBaseManager({
+        cloudBaseOptions: regionOverride
+            ? { ...cloudBaseOptions, region: regionOverride }
+            : cloudBaseOptions,
+        requireEnvId: false,
+    });
 
     server.registerTool?.(
         "callCloudApi",
@@ -591,11 +596,7 @@ export function registerCapiTools(server: ExtendedMcpServer) {
 
             const { region: resolvedRegion, params: bodyParams } =
                 resolveCloudApiRegionAndParams({ region, params });
-            const cloudbase = await getCloudBaseManager({
-                cloudBaseOptions: resolvedRegion
-                    ? { ...cloudBaseOptions, region: resolvedRegion }
-                    : cloudBaseOptions,
-            });
+            const cloudbase = await getManager(resolvedRegion);
             if (['1', 'true'].includes(process.env.CLOUDBASE_EVALUATE_MODE ?? '')) {
                 if (service === 'tcb') {
                     const tcbCapiForbidList = [

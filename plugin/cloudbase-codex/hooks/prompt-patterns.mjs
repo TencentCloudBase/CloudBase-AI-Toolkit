@@ -52,8 +52,10 @@ export function normalizePromptText(text) {
 // Apply this to lexical synonyms as well as exact prompt signals.
 export function hasPromptTerm(text, term) {
   if (!term) return false;
-  // Keep phrase/synonym matching for longer names and Chinese compounds.
-  if (!/^[a-z0-9_]{1,4}$/i.test(term)) return text.includes(term);
+  // Phrases, punctuation, and CJK compounds stay substring matches.
+  // Every pure ASCII token, including terms longer than 4 characters, needs
+  // a word boundary so "mysql" does not match inside "amysqla".
+  if (!/^[a-z0-9_]+$/i.test(term)) return text.includes(term);
   const escaped = term.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
   const start = /^[a-z0-9_]/i.test(term) ? "(?<![a-z0-9_])" : "";
   const end = /[a-z0-9_]$/i.test(term) ? "(?![a-z0-9_])" : "";
@@ -192,22 +194,26 @@ function globToRegex(glob) {
       result += ".";
       i++;
     } else if (c === "[") {
-      // Character class — pass through to regex
+      // Character class. An unclosed "[" is a literal, not a regex class,
+      // otherwise `new RegExp` throws on patterns like "[abc".
       let cls = "[";
-      i++;
-      if (glob[i] === "!") {
+      let j = i + 1;
+      if (glob[j] === "!") {
         cls += "^";
-        i++;
+        j++;
       }
-      while (i < glob.length && glob[i] !== "]") {
-        cls += glob[i];
-        i++;
+      while (j < glob.length && glob[j] !== "]") {
+        cls += glob[j];
+        j++;
       }
-      if (glob[i] === "]") {
-        cls += "]";
+      if (glob[j] !== "]") {
+        result += "\\[";
         i++;
+        continue;
       }
+      cls += "]";
       result += cls;
+      i = j + 1;
     } else if ("+^${}()|.\\".includes(c)) {
       result += "\\" + c;
       i++;

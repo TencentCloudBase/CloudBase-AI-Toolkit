@@ -2068,7 +2068,9 @@ export function registerGatewayTools(server: ExtendedMcpServer) {
             Action: "ModifyCloudBaseGWPrivilege",
             Param: {
               ServiceId: await resolveEnvId(),
-              EnableService: input.enable,
+              // authswitch only toggles request authentication. EnableService
+              // is the HTTP gateway itself; sending it here would shut the
+              // whole service down when the caller disables auth.
               Options: [
                 {
                   Key: "authswitch",

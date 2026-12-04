@@ -99,6 +99,9 @@ export const CLOUD_INCOMPATIBLE_TOOLS = [
   // CloudRun tools - local file operations
   'manageCloudRun',
 
+  // Agent management reads a local project (cwd) and may upload a local zip.
+  'manageAgents',
+
   // manageApps is intentionally NOT listed: deployApp with localPath/filePath is
   // blocked per-action in apps.ts (CLOUD_MODE_UNSUPPORTED_ACTION) so cloud mode
   // can still use getUploadUrl + cosTimestamp, deleteApp, and deleteAppVersion.

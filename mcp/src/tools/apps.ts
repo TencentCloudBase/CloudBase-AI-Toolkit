@@ -287,17 +287,26 @@ export function registerAppTools(server: ExtendedMcpServer) {
           if (!Number.isInteger(numericBuildId) || numericBuildId <= 0) {
             throw new Error(t("apps.buildIdMustBeNumeric", { buildId: String(buildId) }));
           }
+          const envId = await getEnvId(cloudBaseOptions);
           const result = await cloudbase.commonService("tcb", "2018-06-08").call({
             Action: "DescribeCloudBaseRunBuildLog",
             Param: {
-              EnvId: cloudBaseOptions?.envId || process.env.CLOUDBASE_ENV_ID,
+              EnvId: envId,
               ServiceName: serviceName,
               BuildId: numericBuildId,
               Start: start ?? 0,
             },
           });
           logCloudBaseResult(server.logger, result);
-          const logs = result.Response?.LogList || [];
+          // commonService().call() may already unwrap Response. Read both shapes.
+          const envelope = result && typeof result === "object"
+            ? result as Record<string, unknown>
+            : {};
+          const body = envelope.Response && typeof envelope.Response === "object"
+            ? envelope.Response as Record<string, unknown>
+            : envelope;
+          const logs = Array.isArray(body.LogList) ? body.LogList : [];
+          const total = typeof body.Total === "number" ? body.Total : logs.length;
           return jsonContent(
             buildEnvelope(
               {
@@ -305,8 +314,8 @@ export function registerAppTools(server: ExtendedMcpServer) {
                 serviceName,
                 buildId: String(numericBuildId),
                 logs,
-                total: result.Response?.Total || logs.length,
-                nextStart: result.Response?.NextStart,
+                total,
+                nextStart: body.NextStart,
                 raw: result,
               },
               logs.length > 0

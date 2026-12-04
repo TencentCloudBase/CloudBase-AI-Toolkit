@@ -39,11 +39,19 @@ jobs:
 
       - name: Resolve smoke version
         id: version
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          INPUT_VERSION: ${{ inputs.version }}
         run: |
-          if [ "${{ github.event_name }}" = "workflow_dispatch" ] && [ -n "${{ inputs.version }}" ]; then
-            VERSION="${{ inputs.version }}"
+          set -euo pipefail
+          if [ "$EVENT_NAME" = "workflow_dispatch" ] && [ -n "${INPUT_VERSION}" ]; then
+            VERSION="$INPUT_VERSION"
           else
             VERSION="latest"
+          fi
+          if [[ ! "$VERSION" =~ ^[A-Za-z0-9._+-]+$ ]] || [[ "$VERSION" == *".."* ]] || [[ "$VERSION" == -* ]]; then
+            echo "::error::Invalid npm version or dist-tag"
+            exit 1
           fi
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
           echo "Smoking npm package version/tag: $VERSION"

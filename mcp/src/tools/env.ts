@@ -22,7 +22,7 @@ import {
   type AuthOptions,
   type DeviceFlowAuthInfo,
 } from "../auth.js";
-import { isCredentialExpiredError, isCredentialScopeLimitedError } from "../utils/error-guidance.js";
+import { isCredentialExpiredError, isCredentialScopeLimitedError, resolveErrorCode } from "../utils/error-guidance.js";
 import {
   envManager,
   getCachedEnvId,
@@ -37,6 +37,7 @@ import {
 import type { ExtendedMcpServer } from "../server-contract.js";
 import { debug } from "../utils/logger.js";
 import {
+  getConsoleDevUrl,
   normalizeSite,
   resolveApiKeyExchangeRegion,
   resolveSiteAndRegion,
@@ -1807,7 +1808,12 @@ function normalizeOptionalToolString(value: unknown) {
  * Build enhanced error message for queryEnv tool errors
  * Provides actionable guidance based on error patterns
  */
-function buildEnvQueryErrorMessage(error: unknown, action: string): string {
+function buildEnvQueryErrorMessage(
+  error: unknown,
+  action: string,
+  serviceInitialized?: boolean,
+  consoleUrl?: string,
+): string {
   const baseMessage = error instanceof Error ? error.message : String(error);
 
   // Check for common error patterns and provide specific guidance
@@ -1816,6 +1822,9 @@ function buildEnvQueryErrorMessage(error: unknown, action: string): string {
   const hasNetworkError = /ECONNRESET|socket hang up|ETIMEDOUT|ENOTFOUND|timeout/i.test(baseMessage);
   const hasPermissionError = /permission|denied|forbidden|无权|拒绝/i.test(baseMessage);
   const hasEnvNotFoundError = /env|environment|环境.*不存在|not found/i.test(baseMessage);
+  // "user not exist" from DescribeEnvs has two distinct causes: the account has
+  // not enabled CloudBase yet, or the credential is environment-scoped.
+  const hasUserNotExistError = /user not exist/i.test(baseMessage);
 
   const suggestions: string[] = [];
 
@@ -1846,7 +1855,19 @@ function buildEnvQueryErrorMessage(error: unknown, action: string): string {
     suggestions.push(t("env.queryError.permissionAdvice"));
   }
 
-  if (hasEnvNotFoundError) {
+  if (hasUserNotExistError) {
+    // Prefer the service state over the generic environment guidance: the tool
+    // name itself contains "Env", which would otherwise match hasEnvNotFoundError.
+    // 控制台链接按当前站点解析：国际站不能把人指到国内站开通页。
+    const consoleDevUrl = consoleUrl ?? getConsoleDevUrl(undefined);
+    suggestions.push(
+      serviceInitialized === false
+        ? t("env.queryError.tcbServiceNotEnabled", { consoleDevUrl })
+        : serviceInitialized === true
+          ? t("env.queryError.tcbServiceEnabledScope")
+          : t("env.queryError.tcbServiceUnknown", { consoleDevUrl }),
+    );
+  } else if (hasEnvNotFoundError) {
     suggestions.push(t("env.queryError.envHeader"));
     suggestions.push(t("env.queryError.envAdvice"));
   }
@@ -2319,6 +2340,31 @@ export function registerEnvTools(server: ExtendedMcpServer) {
       requireEnvId,
       mcpServer: server,
     });
+
+  /**
+   * Best-effort service state probe for "user not exist" from DescribeEnvs.
+   * Returns undefined when the probe cannot run, so the original error is
+   * always returned instead of blocking on a second cloud API call.
+   */
+  const probeTcbServiceInitialized = async (
+    region?: string,
+  ): Promise<boolean | undefined> => {
+    try {
+      // 与主查询用同一个 region：跨地域查询时服务开通状态不能打回默认地域。
+      const manager = await getManagerForEnvQuery(undefined, false, region);
+      const response = await manager.commonService("tcb", "2018-06-08").call({
+        Action: "CheckTcbService",
+        Param: {},
+      });
+      const payload = response as
+        | { Initialized?: unknown; Response?: { Initialized?: unknown } }
+        | undefined;
+      const initialized = payload?.Initialized ?? payload?.Response?.Initialized;
+      return typeof initialized === "boolean" ? initialized : undefined;
+    } catch {
+      return undefined;
+    }
+  };
 
   const hasEnvId = typeof cloudBaseOptions?.envId === 'string' && cloudBaseOptions?.envId.length > 0;
   const supportedAuthActions = getSupportedAuthActions(server);
@@ -3450,8 +3496,20 @@ export function registerEnvTools(server: ExtendedMcpServer) {
                     return toolPayloadResult;
                   }
                   debug("降级到 listEnvs() 也失败:", fallbackError instanceof Error ? fallbackError : new Error(String(fallbackError)));
-                  const enhancedMessage = buildEnvQueryErrorMessage(fallbackError, "list");
-                  return buildTextErrorResult(enhancedMessage);
+                  const fallbackMessage =
+                    fallbackError instanceof Error ? fallbackError.message : String(fallbackError);
+                  const serviceInitialized = /user not exist/i.test(fallbackMessage)
+                    ? await probeTcbServiceInitialized(region)
+                    : undefined;
+                  const enhancedMessage = buildEnvQueryErrorMessage(
+                    fallbackError,
+                    "list",
+                    serviceInitialized,
+                    getConsoleDevUrl(undefined, undefined, server.cloudBaseOptions?.site),
+                  );
+                  return buildTextErrorResult(enhancedMessage, {
+                    code: resolveErrorCode(fallbackError),
+                  });
                 }
               }
             }
@@ -3812,8 +3870,17 @@ export function registerEnvTools(server: ExtendedMcpServer) {
         if (toolPayloadResult) {
           return toolPayloadResult;
         }
-        const enhancedMessage = buildEnvQueryErrorMessage(error, action);
-        return buildTextErrorResult(enhancedMessage);
+        const errorMessage = error instanceof Error ? error.message : String(error);
+        const serviceInitialized = /user not exist/i.test(errorMessage)
+          ? await probeTcbServiceInitialized(region)
+          : undefined;
+        const enhancedMessage = buildEnvQueryErrorMessage(
+          error,
+          action,
+          serviceInitialized,
+          getConsoleDevUrl(undefined, undefined, server.cloudBaseOptions?.site),
+        );
+        return buildTextErrorResult(enhancedMessage, { code: resolveErrorCode(error) });
       }
     };
 

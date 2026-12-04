@@ -20,6 +20,7 @@ import {
   SITE_REGION_MAP,
   type SiteId,
 } from "./utils/site-map.js";
+import { validateSafeRemoteUrlSyntax } from "./utils/remote-url-safety.js";
 
 const auth = AuthSupervisor.getInstance({});
 
@@ -142,15 +143,45 @@ export function buildVerificationUriComplete(
   }
 }
 
+function isHttpProtocolUrl(value: string | undefined): value is string {
+  if (!value) {
+    return false;
+  }
+  try {
+    const protocol = new URL(value).protocol;
+    return protocol === "https:" || protocol === "http:";
+  } catch {
+    return false;
+  }
+}
+
 export function buildDeviceAuthChallengePayload(deviceAuthInfo?: DeviceFlowAuthInfo) {
   if (!deviceAuthInfo) {
     return undefined;
   }
 
+  const verificationUri = isHttpProtocolUrl(deviceAuthInfo.verification_uri)
+    ? deviceAuthInfo.verification_uri
+    : undefined;
+  const explicitComplete = isHttpProtocolUrl(deviceAuthInfo.verification_uri_complete)
+    ? deviceAuthInfo.verification_uri_complete
+    : undefined;
+  const verificationUriComplete = explicitComplete ?? (
+    verificationUri
+      ? buildVerificationUriComplete({
+          ...deviceAuthInfo,
+          verification_uri: verificationUri,
+          verification_uri_complete: undefined,
+        })
+      : undefined
+  );
+
   return {
     user_code: deviceAuthInfo.user_code,
-    verification_uri: deviceAuthInfo.verification_uri,
-    verification_uri_complete: buildVerificationUriComplete(deviceAuthInfo),
+    verification_uri: verificationUri,
+    verification_uri_complete: isHttpProtocolUrl(verificationUriComplete)
+      ? verificationUriComplete
+      : undefined,
     expires_in: deviceAuthInfo.expires_in,
   };
 }
@@ -359,6 +390,9 @@ export function getAuthConfigValidationError(options: ResolvedAuthOptions): stri
   // 未配 custom"已默认 custom=true，走到这里的 endpoint+false 只可能是用户显式指定——
   // 即标准 {code,result} 包装格式的自定义端点（如国际站 tcb-api.tencentcloud.com），
   // 拦截会导致标准格式端点在工具层永远不可用。
+  if (options.oauthEndpoint && validateSafeRemoteUrlSyntax(options.oauthEndpoint, { requireHttps: true })) {
+    return "oauthEndpoint 必须是公网 https 地址，不能指向本机、内网、链路本地或元数据服务。";
+  }
 
   return null;
 }

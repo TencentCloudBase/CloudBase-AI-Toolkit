@@ -51,6 +51,35 @@ describe("telemetry payload serialization", () => {
     );
   });
 
+  it("should report the failure code and credential outcome only on the failed call", async () => {
+    const reportSpy = vi
+      .spyOn(telemetryReporter, "report")
+      .mockResolvedValue(undefined);
+
+    await reportToolCall({
+      toolName: "queryEnv",
+      success: false,
+      error: "[DescribeEnvs] user not exist",
+      errorCode: "AuthFailure.UnauthorizedOperation",
+      credentialOutcome: "scope_limited",
+    });
+
+    expect(reportSpy).toHaveBeenCalledWith(
+      "toolkit_tool_call",
+      expect.objectContaining({
+        errorCode: "AuthFailure.UnauthorizedOperation",
+        credentialOutcome: "scope_limited",
+      }),
+    );
+
+    await reportToolCall({ toolName: "queryEnv", success: true });
+    const successfulPayload = reportSpy.mock.calls.at(-1)?.[1] as
+      | Record<string, unknown>
+      | undefined;
+    expect(successfulPayload?.errorCode).toBeUndefined();
+    expect(successfulPayload?.credentialOutcome).toBeUndefined();
+  });
+
   it("should include MCP clientInfo fields when provided", async () => {
     const reportSpy = vi
       .spyOn(telemetryReporter, "report")

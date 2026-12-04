@@ -155,6 +155,12 @@ export const env = defineModule(
     "queryError.permissionAdvice": "请确认：1) 已选择正确的环境 2) 账号有对应权限",
     "queryError.envHeader": "环境错误：指定的环境不存在或无法访问。",
     "queryError.envAdvice": "请确认绑定的环境 ID 正确、凭据有权访问该环境；环境级凭据只能访问绑定环境。",
+    "queryError.tcbServiceNotEnabled":
+      "当前腾讯云账号还没有开通云开发。请到云开发控制台完成开通与服务授权：{consoleDevUrl}，开通后再调用本工具；重复重试不会自动开通。",
+    "queryError.tcbServiceEnabledScope":
+      "云开发已开通，当前凭据只能访问绑定的环境。请改用 queryEnv 的 info 动作并带上 envId，或换用账号级凭据；不要反复重试环境列表。",
+    "queryError.tcbServiceUnknown":
+      "暂时无法确认当前账号的开通状态。请先到云开发控制台确认：{consoleDevUrl}；已开通则改用带 envId 的接口或账号级凭据，未开通则先完成开通。",
     "queryError.network": "网络错误：请检查网络连接，稍后重试。",
     "queryError.usageHeader": "查询环境资源用量失败，建议：",
     "queryError.stepAuthStatus":
@@ -525,6 +531,12 @@ export const env = defineModule(
       "Environment error: the specified environment does not exist or is not accessible.",
     "queryError.envAdvice":
       "Confirm the bound environment ID is correct and the credential can access it; an environment-scoped credential can only reach its bound environment.",
+    "queryError.tcbServiceNotEnabled":
+      "CloudBase is not enabled for this Tencent Cloud account yet. Open {consoleDevUrl} to enable the service and complete the authorization, then call this tool again. Retrying the same call will not enable the service.",
+    "queryError.tcbServiceEnabledScope":
+      "CloudBase is enabled, but this credential can only access its bound environment. Use the queryEnv info action with an envId, or switch to an account-level credential. Do not keep retrying the environment list.",
+    "queryError.tcbServiceUnknown":
+      "The service state could not be confirmed. Check {consoleDevUrl} first: if CloudBase is enabled, use an envId-scoped API or an account-level credential; otherwise enable the service first.",
     "queryError.network": "Network error: check the network connection and retry later.",
     "queryError.usageHeader": "Failed to query environment resource usage. Suggestions:",
     "queryError.stepAuthStatus":

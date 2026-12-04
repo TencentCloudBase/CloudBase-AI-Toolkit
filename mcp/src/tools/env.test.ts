@@ -2095,6 +2095,124 @@ describe("env tools - queryEnv", () => {
       expect(payload.EnvList).toEqual([{ EnvId: "env-fallback" }]);
     });
 
+    it("guides the caller to enable CloudBase when the account is not initialized", async () => {
+      mockGetCachedEnvId.mockReturnValue(null);
+      const userNotExist = () => new Error("[DescribeEnvs] user not exist");
+      const commonServiceCall = vi.fn((options: { Action: string }) =>
+        options.Action === "CheckTcbService"
+          ? Promise.resolve({ Initialized: false })
+          : Promise.reject(userNotExist()),
+      );
+      const listEnvs = vi.fn().mockRejectedValue(userNotExist());
+      const describeEnvInfo = vi.fn();
+      mockGetCloudBaseManager.mockResolvedValue({
+        commonService: vi.fn(() => ({ call: commonServiceCall })),
+        env: { listEnvs, describeEnvInfo },
+      });
+
+      const { tools } = createMockServer("TestIDE", undefined, {});
+      const result = await tools.queryEnv.handler({ action: "list" });
+      const text = result.content[0].text;
+
+      expect(text).toContain("还没有开通云开发");
+      expect(text).toContain("https://tcb.cloud.tencent.com/dev");
+      expect(text).not.toContain("指定的环境不存在或无法访问");
+    });
+
+    it("guides the caller to an env-scoped credential when CloudBase is enabled", async () => {
+      mockGetCachedEnvId.mockReturnValue(null);
+      const userNotExist = () => new Error("[DescribeEnvs] user not exist");
+      const commonServiceCall = vi.fn((options: { Action: string }) =>
+        options.Action === "CheckTcbService"
+          ? Promise.resolve({ Initialized: true })
+          : Promise.reject(userNotExist()),
+      );
+      const listEnvs = vi.fn().mockRejectedValue(userNotExist());
+      mockGetCloudBaseManager.mockResolvedValue({
+        commonService: vi.fn(() => ({ call: commonServiceCall })),
+        env: { listEnvs, describeEnvInfo: vi.fn() },
+      });
+
+      const { tools } = createMockServer("TestIDE", undefined, {});
+      const result = await tools.queryEnv.handler({ action: "list" });
+      const text = result.content[0].text;
+
+      expect(text).toContain("云开发已开通");
+      expect(text).toContain("带上 envId");
+      expect(text).not.toContain("还没有开通云开发");
+    });
+
+    it("keeps both troubleshooting paths when the service probe fails", async () => {
+      mockGetCachedEnvId.mockReturnValue(null);
+      const userNotExist = () => new Error("[DescribeEnvs] user not exist");
+      const commonServiceCall = vi.fn((options: { Action: string }) =>
+        options.Action === "CheckTcbService"
+          ? Promise.reject(new Error("CheckTcbService denied"))
+          : Promise.reject(userNotExist()),
+      );
+      const listEnvs = vi.fn().mockRejectedValue(userNotExist());
+      mockGetCloudBaseManager.mockResolvedValue({
+        commonService: vi.fn(() => ({ call: commonServiceCall })),
+        env: { listEnvs, describeEnvInfo: vi.fn() },
+      });
+
+      const { tools } = createMockServer("TestIDE", undefined, {});
+      const result = await tools.queryEnv.handler({ action: "list" });
+      const text = result.content[0].text;
+
+      expect(text).toContain("暂时无法确认");
+      expect(text).toContain("https://tcb.cloud.tencent.com/dev");
+    });
+
+    it("probes service state in the region used by the environment query", async () => {
+      mockGetCachedEnvId.mockReturnValue(null);
+      const userNotExist = () => new Error("[DescribeEnvs] user not exist");
+      const commonServiceCall = vi.fn((options: { Action: string }) =>
+        options.Action === "CheckTcbService"
+          ? Promise.resolve({ Initialized: false })
+          : Promise.reject(userNotExist()),
+      );
+      const listEnvs = vi.fn().mockRejectedValue(userNotExist());
+      mockGetCloudBaseManager.mockResolvedValue({
+        commonService: vi.fn(() => ({ call: commonServiceCall })),
+        env: { listEnvs, describeEnvInfo: vi.fn() },
+      });
+
+      const { tools } = createMockServer("TestIDE", undefined, {});
+      await tools.queryEnv.handler({ action: "list", region: "ap-singapore" });
+
+      const queriedRegions = mockGetCloudBaseManager.mock.calls.map(
+        (call) => (call[0] as any)?.cloudBaseOptions?.region,
+      );
+      expect(queriedRegions).toContain("ap-singapore");
+      expect(queriedRegions.filter((region) => region === "ap-singapore").length).toBeGreaterThanOrEqual(2);
+      expect(commonServiceCall).toHaveBeenCalledWith(
+        expect.objectContaining({ Action: "CheckTcbService" }),
+      );
+    });
+
+    it("points intl accounts at the intl console when CloudBase is not enabled", async () => {
+      mockGetCachedEnvId.mockReturnValue(null);
+      const userNotExist = () => new Error("[DescribeEnvs] user not exist");
+      const commonServiceCall = vi.fn((options: { Action: string }) =>
+        options.Action === "CheckTcbService"
+          ? Promise.resolve({ Initialized: false })
+          : Promise.reject(userNotExist()),
+      );
+      const listEnvs = vi.fn().mockRejectedValue(userNotExist());
+      mockGetCloudBaseManager.mockResolvedValue({
+        commonService: vi.fn(() => ({ call: commonServiceCall })),
+        env: { listEnvs, describeEnvInfo: vi.fn() },
+      });
+
+      const { tools } = createMockServer("TestIDE", undefined, { site: "intl" });
+      const result = await tools.queryEnv.handler({ action: "list" });
+      const text = result.content[0].text;
+
+      expect(text).toContain("https://tcb.tencentcloud.com/dev");
+      expect(text).not.toContain("https://tcb.cloud.tencent.com/dev");
+    });
+
     it("keeps the original error when the degraded DescribeEnvInfo also fails", async () => {
       mockGetCachedEnvId.mockReturnValue("env-bound");
       const describeEnvInfo = vi.fn().mockRejectedValue(new Error("DescribeEnvInfo denied"));

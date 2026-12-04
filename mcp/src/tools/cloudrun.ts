@@ -337,7 +337,62 @@ const FORBIDDEN_TARGET_TREES = [
   '/bin',
   '/sbin',
   '/boot',
+  // usrmerge Linux resolves /bin -> /usr/bin and /sbin -> /usr/sbin. The merged
+  // directories have to be trees themselves, or realpath skips the /bin entry.
+  '/usr/bin',
+  '/usr/sbin',
+  '/usr/lib',
+  '/usr/lib64',
+  '/usr/libexec',
+  '/lib',
+  '/lib64',
 ];
+
+const SAFE_BASE_ENV_KEYS = [
+  "PATH",
+  "HOME",
+  "USERPROFILE",
+  "TMPDIR",
+  "TEMP",
+  "TMP",
+  "LANG",
+  "LC_ALL",
+  "TZ",
+  "NODE_ENV",
+  "SYSTEMROOT",
+  "COMSPEC",
+] as const;
+
+const BLOCKED_CHILD_ENV_PATTERN =
+  /^(NODE_OPTIONS|NODE_PATH|NODE_EXTRA_CA_CERTS|LD_.*|DYLD_.*|BASH_ENV|ENV|IFS|PATH|SHELLOPTS|PS4|TENCENTCLOUD_.*|CLOUDBASE_.*|TCB_.*|AWS_.*|GITHUB_TOKEN)$/i;
+
+/**
+ * Environment passed to a local CloudRun child. Host secrets stay on the parent.
+ * Caller-supplied envParams may add project variables, but not loader or shell injectors.
+ */
+export function buildSafeChildEnv(
+  hostEnv: NodeJS.ProcessEnv,
+  userEnvParams: Record<string, string>,
+  overrides: Record<string, string>,
+): Record<string, string> {
+  const result: Record<string, string> = {};
+  for (const key of SAFE_BASE_ENV_KEYS) {
+    const value = hostEnv[key];
+    if (typeof value === "string") {
+      result[key] = value;
+    }
+  }
+  for (const [key, value] of Object.entries(userEnvParams)) {
+    if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(key) || BLOCKED_CHILD_ENV_PATTERN.test(key)) {
+      throw new Error(`Disallowed environment variable in envParams: ${key}`);
+    }
+    result[key] = String(value);
+  }
+  for (const [key, value] of Object.entries(overrides)) {
+    result[key] = value;
+  }
+  return result;
+}
 
 /**
  * Directories that are never a project themselves, while a specific child may be.
@@ -426,16 +481,21 @@ function assertTargetPathIsProject(resolved: string): void {
   };
 
   const canonical = canonicalForCheck(resolved);
+  // Check the path before and after symlink resolution. On usrmerge, `/bin`
+  // canonicalizes to `/usr/bin` and would otherwise miss FORBIDDEN_TARGET_TREES.
+  const candidates = canonical === resolved ? [resolved] : [resolved, canonical];
+  const trees = [...FORBIDDEN_TARGET_TREES, ...windowsForbiddenTrees()];
+  const roots = [...FORBIDDEN_TARGET_ROOTS, ...windowsForbiddenRoots()];
 
   // A drive root (`/`, `C:\`) is never a project directory.
-  if (samePath(canonical, path.parse(canonical).root)) reject();
+  if (candidates.some((candidate) => samePath(candidate, path.parse(candidate).root))) reject();
 
   const home = canonicalForCheck(path.resolve(homedir()));
-  if (samePath(canonical, home)) reject();
-  if (FORBIDDEN_HOME_DIRS.some((dir) => isSameOrInside(canonical, path.join(home, dir)))) reject();
-  if (process.platform === 'win32' && isSameOrInside(canonical, path.join(home, 'AppData'))) reject();
-  if ([...FORBIDDEN_TARGET_TREES, ...windowsForbiddenTrees()].some((dir) => isSameOrInside(canonical, dir))) reject();
-  if ([...FORBIDDEN_TARGET_ROOTS, ...windowsForbiddenRoots()].some((dir) => samePath(canonical, dir))) reject();
+  if (candidates.some((candidate) => samePath(candidate, home))) reject();
+  if (candidates.some((candidate) => FORBIDDEN_HOME_DIRS.some((dir) => isSameOrInside(candidate, path.join(home, dir))))) reject();
+  if (process.platform === 'win32' && candidates.some((candidate) => isSameOrInside(candidate, path.join(home, 'AppData')))) reject();
+  if (candidates.some((candidate) => trees.some((dir) => isSameOrInside(candidate, dir)))) reject();
+  if (candidates.some((candidate) => roots.some((dir) => samePath(candidate, dir)))) reject();
 }
 
 /**
@@ -3038,51 +3098,23 @@ for await (let x of res.textStream) {
 
             const runPort = input.runOptions?.port ?? 3000;
             const extraEnv = input.runOptions?.envParams ?? {};
-
-            // Set environment variables for functions-framework
-            const env = {
-              ...process.env,
+            const childEnv = buildSafeChildEnv(process.env, extraEnv, {
               PORT: String(runPort),
-              ...extraEnv,
-              // Add functions-framework specific environment variables
               ENABLE_CORS: 'true',
-              ALLOWED_ORIGINS: '*'
-            };
+              ALLOWED_ORIGINS: '*',
+              ...(runMode === 'agent' ? { RUN_MODE: 'agent' } : {}),
+            });
 
             // Choose execution method based on run mode
             let child;
             const script = `const { runCLI } = require('@cloudbase/functions-framework'); runCLI();`;
 
-            if (runMode === 'agent') {
-              const childEnv = {
-                ...env,
-                PORT: String(runPort),
-                ENABLE_CORS: 'true',
-                ALLOWED_ORIGINS: '*',
-                RUN_MODE: 'agent',
-                ...extraEnv,
-              };
-              child = spawn(process.execPath, ['-e', script], {
-                cwd: targetPath,
-                env: childEnv,
-                stdio: ['ignore', 'pipe', 'pipe'],
-                detached: true
-              });
-            } else {
-              const childEnv = {
-                ...env,
-                PORT: String(runPort),
-                ENABLE_CORS: 'true',
-                ALLOWED_ORIGINS: '*',
-                ...extraEnv,
-              };
-              child = spawn(process.execPath, ['-e', script], {
-                cwd: targetPath,
-                env: childEnv,
-                stdio: ['ignore', 'pipe', 'pipe'],
-                detached: true
-              });
-            }
+            child = spawn(process.execPath, ['-e', script], {
+              cwd: targetPath,
+              env: childEnv,
+              stdio: ['ignore', 'pipe', 'pipe'],
+              detached: true
+            });
 
             // Handle process exit to clean up tracking
             child.on('exit', (code, signal) => {
