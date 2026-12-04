@@ -11,6 +11,10 @@ import {
 const VALID_UPLOAD_URL =
   "https://build-1250000000.cos.ap-shanghai.myqcloud.com/pkg/code.zip?sign=placeholder";
 
+/** DescribeCloudBaseBuildService 在国内站与国际站实际签发的 host（路径与签名用占位值）。 */
+const REAL_PLATFORM_UPLOAD_URL =
+  "https://cloudbaserun-code-cos.cloudbase.net/pkg/placeholder/pkg.zip?q-signature=placeholder";
+
 /** 与 rag-doc-url-guard.test.ts 同款绕过集，加两段式特有的端口 / fragment / 尾点形式。 */
 const REFUSED_URLS: Array<[string, string]> = [
   ["loopback", "http://127.0.0.1:8080/secret.zip"],
@@ -24,6 +28,9 @@ const REFUSED_URLS: Array<[string, string]> = [
   ["protocol-relative", "//evil.example.com/code.zip"],
   ["non-http scheme", "file:///etc/passwd"],
   ["host suffix trick", "https://build.cos.ap-shanghai.myqcloud.com.evil.example.com/code.zip"],
+  ["platform host suffix trick", "https://cloudbaserun-code-cos.cloudbase.net.evil.example.com/code.zip"],
+  ["sibling host under the same registered domain", "https://evil.cloudbaserun-code-cos.cloudbase.net/code.zip"],
+  ["platform host with an extra label", "https://evilcloudbaserun-code-cos.cloudbase.net/code.zip"],
   ["userinfo trick", "https://build.cos.ap-shanghai.myqcloud.com@evil.example.com/code.zip"],
   ["userinfo on allowed host", "https://u:p@build.cos.ap-shanghai.myqcloud.com/code.zip"],
   ["registrable TLD swap", "https://build.cos.ap-shanghai.myqcloud.com.md/code.zip"],
@@ -48,6 +55,12 @@ describe("assertSafeUploadUrl", () => {
     const result = assertSafeUploadUrl(VALID_UPLOAD_URL);
     expect(result.host).toBe("build-1250000000.cos.ap-shanghai.myqcloud.com");
     expect(result.url).toContain("sign=placeholder");
+  });
+
+  it("accepts the host actually issued by the build service and keeps its signature", () => {
+    const result = assertSafeUploadUrl(REAL_PLATFORM_UPLOAD_URL);
+    expect(result.host).toBe("cloudbaserun-code-cos.cloudbase.net");
+    expect(result.url).toContain("q-signature=placeholder");
   });
 
   it("accepts an explicit default port and returns the original string", () => {
@@ -86,13 +99,19 @@ describe("assertSafeUploadUrl", () => {
     expect(() => assertSafeUploadHeaders("not-an-array")).toThrow(UploadTargetError);
   });
 
-  it("supports an explicit suffix list without ever falling back to DNS", () => {
+  it("supports explicit suffix and exact-host rules without ever falling back to DNS", () => {
     expect(() => assertSafeUploadUrl("https://my-host.internal/code.zip", [".myqcloud.com"])).toThrow(
       UploadTargetError,
     );
     expect(assertSafeUploadUrl("https://my-host.internal/code.zip", [".internal"]).host).toBe(
       "my-host.internal",
     );
+    expect(assertSafeUploadUrl("https://my-host.internal/code.zip", ["my-host.internal"]).host).toBe(
+      "my-host.internal",
+    );
+    expect(() =>
+      assertSafeUploadUrl("https://sub.my-host.internal/code.zip", ["my-host.internal"]),
+    ).toThrow(UploadTargetError);
   });
 });
 

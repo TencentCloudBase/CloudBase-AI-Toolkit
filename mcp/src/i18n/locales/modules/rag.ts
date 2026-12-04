@@ -25,6 +25,8 @@ export const rag = defineModule(
     readDocPathEmpty:
       "readDoc 需要一个具体文档路径，{docPath} 里没有路径部分。例如传 /quick-start，或传 action=findByName / action=searchDocs 返回的文档地址。",
     searchDocsSuccess: "CloudBase 文档搜索成功",
+    skillRetired:
+      "技能文档 \"{skillName}\" 已下线，不再提供内容。请改用云函数或云托管部署相关技能；不传 skillName 可查看当前可用清单。",
     skillNotFound:
       "未找到技能文档 \"{skillName}\"。可用技能文档：{available}。{remoteHint}",
     skillRemoteHint: " 你也可以直接从这个地址获取技能文档：{url}",
@@ -84,6 +86,8 @@ export const rag = defineModule(
     readDocPathEmpty:
       "readDoc needs a concrete document path; {docPath} carries no path. For example pass /quick-start, or a document address returned by action=findByName / action=searchDocs.",
     searchDocsSuccess: "CloudBase doc search succeeded",
+    skillRetired:
+      "Skill \"{skillName}\" has been retired and its content is no longer served. Use a cloud function or CloudRun deployment skill instead; call without skillName to see the current catalog.",
     skillNotFound:
       "Skill document \"{skillName}\" not found. Available skill docs: {available}.{remoteHint}",
     skillRemoteHint: " You can also try fetching the skill doc directly from: {url}",

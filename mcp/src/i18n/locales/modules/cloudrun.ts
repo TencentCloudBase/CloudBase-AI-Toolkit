@@ -12,7 +12,7 @@ export const cloudrun = defineModule(
     "error.cloudModeLocalAction":
       "{action} 在 cloud mode 下不可用：该动作需要读写本地项目目录。deploy 请改用 package 回执或 imageUrl，initEnv、traffic、delete、updateConfig 可直接使用。",
     "error.uploadUrlRejected":
-      "上传地址未通过安全校验（{code}），请重新调用 queryCloudRun(action=\"getUploadUrl\") 取地址。",
+      "上传地址未通过安全校验（{code}）。请改用 manageCloudRun(action=\"deploy\", targetPath=...) 从本地代码部署；重复取地址不会改变结果。",
     "error.receiptRejected":
       "部署回执未通过校验（{code}），请重新取地址并上传代码包后再部署。",
     "error.deploySourceConflict":
@@ -398,7 +398,7 @@ export const cloudrun = defineModule(
     "error.cloudModeLocalAction":
       "{action} is unavailable in cloud mode because it reads or writes the local project directory. For deploy, use the package receipt or imageUrl; initEnv, traffic, delete and updateConfig are available.",
     "error.uploadUrlRejected":
-      "The upload URL failed the safety check ({code}). Call queryCloudRun(action=\"getUploadUrl\") again.",
+      "The upload URL failed the safety check ({code}). Use manageCloudRun(action=\"deploy\", targetPath=...) to deploy from local code instead; requesting a new URL will not change this result.",
     "error.receiptRejected":
       "The deploy receipt failed validation ({code}). Take a fresh upload URL, PUT the package, then deploy again.",
     "error.deploySourceConflict":

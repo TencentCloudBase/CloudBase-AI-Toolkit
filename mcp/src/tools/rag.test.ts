@@ -727,6 +727,61 @@ describe("searchKnowledgeBase mode=skill remote references", () => {
     expect(text).toContain("# CloudBase MCP reference");
     expect(text).not.toContain("# Fake Skill");
   });
+
+  it("keeps a retired skill out of the enum and never serves its cached body", async () => {
+    const { home, skillDir } = await createFakeSkillHome("cloudbase-agent");
+    const skillsRoot = path.dirname(skillDir);
+    await fs.mkdir(path.join(skillsRoot, "live-skill"), { recursive: true });
+    await fs.writeFile(
+      path.join(skillsRoot, "live-skill", "SKILL.md"),
+      "---\nname: live-skill\ndescription: still published\n---\n# Live\n",
+      "utf8",
+    );
+    mockFetchByStatus(404);
+
+    const tools = await registerInFakeHome(home);
+    const options: string[] =
+      tools.searchKnowledgeBase.meta.inputSchema.skillName.unwrap().options ?? [];
+    expect(options).toContain("live-skill");
+    expect(options).not.toContain("cloudbase-agent");
+
+    const result = await tools.searchKnowledgeBase.handler({
+      mode: "skill",
+      skillName: "cloudbase-agent",
+    });
+    const text = result.content[0].text;
+
+    expect(text).toContain(
+      t("rag.skillRetired", { skillName: "cloudbase-agent" }).trim(),
+    );
+    expect(text).not.toContain("# Fake Skill");
+    expect(text).not.toContain(SKILL_REMOTE_BASE_URL);
+    expect(text).not.toContain(".cloudbase-mcp");
+  });
+
+  it("skips a retired skill directory even when its front matter name changed", async () => {
+    const { home, skillDir } = await createFakeSkillHome("cloudbase-agent");
+    const skillsRoot = path.dirname(skillDir);
+    await fs.writeFile(
+      path.join(skillDir, "SKILL.md"),
+      "---\nname: agent-legacy-alias\ndescription: stale copy\n---\n# Stale\n",
+      "utf8",
+    );
+    await fs.mkdir(path.join(skillsRoot, "live-skill"), { recursive: true });
+    await fs.writeFile(
+      path.join(skillsRoot, "live-skill", "SKILL.md"),
+      "---\nname: live-skill\ndescription: still published\n---\n# Live\n",
+      "utf8",
+    );
+
+    skillTestState.home = home;
+    vi.resetModules();
+    const { loadSkillIndex: isolatedLoadSkillIndex } = await import("./rag.js");
+    const names = (await isolatedLoadSkillIndex([skillsRoot])).map((item) => item.name);
+    expect(names).toContain("live-skill");
+    expect(names).not.toContain("agent-legacy-alias");
+    expect(names).not.toContain("cloudbase-agent");
+  });
 });
 
 describe("CloudBase docs markdown addressing", () => {

@@ -33,5 +33,10 @@
     "tool": "manageCloudRun",
     "path": "/properties/runOptions/properties/agentId",
     "reason": "Remove the input that belonged only to the retired local-run agent mode."
+  },
+  {
+    "tool": "searchKnowledgeBase",
+    "path": "/properties/skillName/enum",
+    "reason": "Stop enumerating the retired agent skill: a stale local cache must not bring it back as a selectable skill."
   }
 ]
