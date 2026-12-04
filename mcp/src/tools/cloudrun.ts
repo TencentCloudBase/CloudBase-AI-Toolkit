@@ -8,6 +8,15 @@ import { t } from '../i18n/index.js';
 import type { ExtendedMcpServer } from '../server-contract.js';
 import type { CloudBaseOptions } from '../types.js';
 import { debug } from '../utils/logger.js';
+import { isCloudMode } from '../utils/cloud-mode.js';
+import {
+  assertSafeUploadUrl,
+  assertSafeUploadHeaders,
+  assertDeployReceipt,
+  UploadTargetError,
+  type DeployReceipt,
+  type SafeUploadUrl,
+} from '../utils/upload-target.js';
 import { requireProjectRoot } from '../utils/project-config.js';
 import { preferGatewayOrFallback, resolveGatewayAccessUrls } from '../utils/gateway-access-urls.js';
 import { sendDeployNotification } from '../utils/notification.js';
@@ -83,7 +92,7 @@ export function maskCloudRunDetailEnvParams<
 
 // Input schema for queryCloudRun tool
 const queryCloudRunInputSchema = {
-  action: z.enum(['list', 'detail', 'templates', 'getDeployLog', 'getProcessLog', 'getDeployRecords', 'envStatus', 'getManageTask']).describe('cloudrun.schema.query.action'),
+  action: z.enum(['list', 'detail', 'templates', 'getDeployLog', 'getProcessLog', 'getDeployRecords', 'envStatus', 'getManageTask', 'getUploadUrl']).describe('cloudrun.schema.query.action'),
 
   // List operation parameters
   pageSize: z.number().min(1).max(100).optional().default(10).describe('cloudrun.schema.query.pageSize'),
@@ -122,6 +131,52 @@ const CLOUDRUN_SERVER_NAME_PATTERN = /^[a-zA-Z][a-zA-Z0-9_-]{2,44}$/;
  */
 const CLOUDRUN_MANAGE_ACTIONS_WITHOUT_SERVER_NAME = new Set(['initEnv']);
 
+/** 云端模式下必须读写本地项目目录的动作；其余动作放行。 */
+const CLOUDRUN_LOCAL_ACTIONS = new Set(['init', 'download', 'run', 'createAgent']);
+
+/** 地址回流：调用方把阶段 A 的地址/请求头当成阶段 B 入参回传。 */
+const ADDRESS_REFLOW_KEYS = new Set([
+  'uploadurl', 'uploadheaders', 'endpoint', 'bucket', 'host'
+]);
+
+/**
+ * 顶层 raw shape 经 MCP SDK 转 ZodObject 后默认 strip 未知键，正常情况下这些字段
+ * 到不了 handler。这里再兜一层：SDK 行为变化或内部直接调用时也能拦住，而不是静默放行。
+ */
+function assertNoAddressReflow(args: unknown, toolName: string): void {
+  if (!args || typeof args !== 'object') return;
+  for (const key of Object.keys(args as Record<string, unknown>)) {
+    if (ADDRESS_REFLOW_KEYS.has(key.toLowerCase())) {
+      throw new Error(t('cloudrun.error.addressReflow', { tool: toolName, key }));
+    }
+  }
+}
+
+/** 云 API 通道常量：阶段 A 走 tcb，阶段 B 走 tcbr，不允许调用方指定 service/version。 */
+const CLOUDRUN_TCB_SERVICE = 'tcb';
+const CLOUDRUN_TCB_VERSION = '2018-06-08';
+const CLOUDRUN_TCBR_SERVICE = 'tcbr';
+const CLOUDRUN_TCBR_VERSION = '2022-02-17';
+const UPLOAD_RECEIPT_TTL_SECONDS = 15 * 60;
+
+/**
+ * 云端模式按动作放行。整工具不注册会把 initEnv / traffic / deploy(imageUrl) /
+ * deploy(package) 这些纯云端动作一起连坐，这里只拦真正碰本地目录的动作，
+ * 与 manageFunctions 的 ensureActionAllowedInCloudMode 同款。
+ */
+function ensureCloudRunActionAllowedInCloudMode(input: {
+  action: string;
+  targetPath?: string;
+}): void {
+  if (!isCloudMode()) return;
+  if (CLOUDRUN_LOCAL_ACTIONS.has(input.action)) {
+    throw new Error(t('cloudrun.error.cloudModeLocalAction', { action: input.action }));
+  }
+  if (input.action === 'deploy' && input.targetPath) {
+    throw new Error(t('cloudrun.error.cloudModeLocalAction', { action: 'deploy(targetPath)' }));
+  }
+}
+
 // Input schema for manageCloudRun tool
 // 导出仅为契约测试使用（tests 断言嵌套字段名与 @cloudbase/manager-node 类型一致）
 export const ManageCloudRunInputSchema = {
@@ -145,6 +200,19 @@ export const ManageCloudRunInputSchema = {
   // Deploy operation parameters
   targetPath: z.string().optional().describe('cloudrun.schema.manage.targetPath'),
   imageUrl: z.string().optional().describe('cloudrun.schema.manage.imageUrl'),
+  /**
+   * 两段式阶段 B 的回执，字段全部来自 queryCloudRun(action=getUploadUrl) 的返回体。
+   * 刻意不收 uploadUrl / uploadHeaders / endpoint / bucket / region / service / action：
+   * 把阶段 A 的地址当成阶段 B 的入参回传（地址回流）会让服务端指向调用方给的主机。
+   */
+  package: z.object({
+    packageName: z.string().describe('cloudrun.schema.manage.package.packageName'),
+    packageVersion: z.string().describe('cloudrun.schema.manage.package.packageVersion'),
+    envId: z.string().describe('cloudrun.schema.manage.package.envId'),
+    serverName: z.string().describe('cloudrun.schema.manage.package.serverName'),
+    issuedAt: z.number().int().describe('cloudrun.schema.manage.package.issuedAt'),
+    expiresAt: z.number().int().describe('cloudrun.schema.manage.package.expiresAt'),
+  }).strict().optional().describe('cloudrun.schema.manage.package'),
   envParamsReplaceAll: z.boolean().optional().default(false).describe('cloudrun.schema.manage.envParamsReplaceAll'),
   serverConfig: z.object({
     OpenAccessTypes: z.array(z.enum(CLOUDRUN_ACCESS_TYPES)).max(CLOUDRUN_ACCESS_TYPES.length).optional().describe('cloudrun.schema.manage.serverConfig.openAccessTypes'),
@@ -237,7 +305,7 @@ export const ManageCloudRunInputSchema = {
 };
 
 type queryCloudRunInput = {
-  action: 'list' | 'detail' | 'templates' | 'getDeployLog' | 'getProcessLog' | 'getDeployRecords' | 'envStatus' | 'getManageTask';
+  action: 'list' | 'detail' | 'templates' | 'getDeployLog' | 'getProcessLog' | 'getDeployRecords' | 'envStatus' | 'getManageTask' | 'getUploadUrl';
   pageSize?: number;
   pageNum?: number;
   serverName?: string;
@@ -259,6 +327,7 @@ type ManageCloudRunInput = {
   serverName: string;
   targetPath?: string;
   imageUrl?: string;
+  package?: DeployReceipt;
   serverConfig?: any;
   envParamsReplaceAll?: boolean;
   template?: string;
@@ -1478,6 +1547,7 @@ export function registerCloudRunTools(server: ExtendedMcpServer) {
     },
     async (args: queryCloudRunInput) => {
       const input = args;
+      assertNoAddressReflow(args, 'queryCloudRun');
       const manager = await getManager();
 
       if (!manager) {
@@ -2060,6 +2130,102 @@ export function registerCloudRunTools(server: ExtendedMcpServer) {
             };
           }
 
+        /**
+         * ZIP 两段式部署·阶段 A：只从服务端取预签名地址，MCP 不代发 PUT。
+         * 入参不含任何 URL / 主机类字段，service 与 version 都是代码常量。
+         */
+        case 'getUploadUrl': {
+          const serviceName = input.serverName?.trim();
+          if (!serviceName || !CLOUDRUN_SERVER_NAME_PATTERN.test(serviceName)) {
+            throw new Error(t("cloudrun.error.manageServerNameRequired", { action: input.action }));
+          }
+          if (!manager.commonService) {
+            throw new Error(t("cloudrun.error.commonServiceInitEnv"));
+          }
+          const envId = await getEnvId(cloudBaseOptions);
+          let response: unknown;
+          try {
+            response = await manager
+              .commonService(CLOUDRUN_TCB_SERVICE, CLOUDRUN_TCB_VERSION)
+              .call({
+                Action: 'DescribeCloudBaseBuildService',
+                Param: { EnvId: envId, ServiceName: serviceName },
+              });
+          } catch (error) {
+            // 云 API 的原始错误可能带响应体；只带错误码出去，不回显 URL 或 header。
+            const code = error instanceof UploadTargetError ? error.code : 'upload_info_failed';
+            throw new Error(t("cloudrun.error.uploadUrlRejected", { code }));
+          }
+          const outer = (response ?? {}) as Record<string, unknown>;
+          const data = (outer.Response ?? outer) as Record<string, unknown>;
+          const rawUrl = typeof data.UploadUrl === 'string' ? data.UploadUrl : '';
+          let safe: SafeUploadUrl;
+          try {
+            safe = assertSafeUploadUrl(rawUrl);
+          } catch (error) {
+            // 原始 URL 带预签名凭据，只带错误码出去，不进异常文本与日志。
+            const code = error instanceof UploadTargetError ? error.code : 'upload_url_invalid';
+            throw new Error(t("cloudrun.error.uploadUrlRejected", { code }));
+          }
+          let uploadHeaders: Array<{ Key: string; Value: string }>;
+          try {
+            uploadHeaders = assertSafeUploadHeaders(data.UploadHeaders);
+          } catch (error) {
+            const code = error instanceof UploadTargetError ? error.code : 'upload_headers_invalid';
+            throw new Error(t("cloudrun.error.uploadUrlRejected", { code }));
+          }
+          const issuedAt = Math.floor(Date.now() / 1000);
+          const receipt: DeployReceipt = {
+            packageName: typeof data.PackageName === 'string' ? data.PackageName : '',
+            packageVersion: typeof data.PackageVersion === 'string' ? data.PackageVersion : '',
+            envId,
+            serverName: serviceName,
+            issuedAt,
+            expiresAt: issuedAt + UPLOAD_RECEIPT_TTL_SECONDS,
+          };
+          // 包名必须由服务端签发；空串或非法形状当场拒，别让调用方 PUT 完大包才被拒。
+          try {
+            assertDeployReceipt(receipt, { envId, serverName: serviceName }, issuedAt);
+          } catch (error) {
+            const code = error instanceof UploadTargetError ? error.code : 'receipt_invalid';
+            throw new Error(t("cloudrun.error.receiptRejected", { code }));
+          }
+          // UploadUrl / UploadHeaders 含签名与 token：只记 RequestId。
+          debug('[queryCloudRun/getUploadUrl] RequestId=' + String(data.RequestId ?? 'n/a'));
+          return {
+            content: [
+              {
+                type: "text",
+                text: JSON.stringify({
+                  success: true,
+                  data: {
+                    action: input.action,
+                    envId,
+                    serverName: serviceName,
+                    uploadUrl: safe.url,
+                    uploadHeaders,
+                    package: receipt,
+                    // 上传地址的有效期由服务端签发，不能拿回执 TTL 冒充。
+                    uploadUrlExpiresInSeconds: null,
+                    receiptExpiresAt: receipt.expiresAt,
+                    usage: {
+                      method: "PUT",
+                      followRedirects: false,
+                      verifyTls: true,
+                      timeoutSeconds: 120,
+                      allowedHost: safe.host,
+                      steps: t("cloudrun.getUploadUrl.usage"),
+                    },
+                  },
+                  message: t("cloudrun.getUploadUrl.success", {
+                    seconds: UPLOAD_RECEIPT_TTL_SECONDS,
+                  }),
+                }, null, 2)
+              }
+            ]
+          };
+        }
+
         default:
           throw new Error(t("cloudrun.error.unsupportedAction", { action: input.action }));
       }
@@ -2095,6 +2261,10 @@ export function registerCloudRunTools(server: ExtendedMcpServer) {
       if (!CLOUDRUN_MANAGE_ACTIONS_WITHOUT_SERVER_NAME.has(input.action) && !input.serverName) {
         throw new Error(t("cloudrun.error.manageServerNameRequired", { action: input.action }));
       }
+
+      // 云端模式门禁先于任何本地路径解析与网络调用。
+      ensureCloudRunActionAllowedInCloudMode(input);
+      assertNoAddressReflow(args, 'manageCloudRun');
 
       const manager = await getManager();
 
@@ -2516,6 +2686,123 @@ for await (let x of res.textStream) {
           }
 
           case 'deploy': {
+            /**
+             * ZIP 两段式部署·阶段 B：只认阶段 A 的回执，不接收任何地址类字段。
+             * 包名的最终归属由 tcbr 在 Create/UpdateCloudRunServer 时校验。
+             */
+            if (input.package) {
+              if (targetPath || input.imageUrl) {
+                throw new Error(t("cloudrun.error.deploySourceConflict"));
+              }
+              const envId = await getEnvId(cloudBaseOptions);
+              let receipt: DeployReceipt;
+              try {
+                receipt = assertDeployReceipt(input.package, {
+                  envId,
+                  serverName: input.serverName,
+                });
+              } catch (error) {
+                const code = error instanceof UploadTargetError ? error.code : 'receipt_invalid';
+                throw new Error(t("cloudrun.error.receiptRejected", { code }));
+              }
+              // 新建服务前必须确认云托管已开通：否则 CreateCloudRunServer 会落入
+              // 错误的小租户路径。与源码部署走同一道门禁。
+              await ensureCloudRunEnvInitialized({
+                cloudBaseOptions,
+                envId,
+                serverName: input.serverName,
+              });
+              // 只把 ResourceNotFound 类错误当作「服务不存在」；鉴权失败、限流、
+              // 网络抖动一律上抛，避免误走 CreateCloudRunServer。
+              let exists = false;
+              try {
+                await cloudrunService.detail({ serverName: input.serverName });
+                exists = true;
+              } catch (error) {
+                const code = (error as { code?: string })?.code ?? '';
+                if (!code.includes('ResourceNotFound')) {
+                  throw new Error(buildManageCloudRunErrorMessage('deploy', input.serverName, error));
+                }
+                exists = false;
+              }
+              const backendAction = exists ? 'UpdateCloudRunServer' : 'CreateCloudRunServer';
+              // 两段式部署：代码包已在云端，只提交包名回执与服务配置；
+              // 服务类型由远端决定，网络信息按当前环境状态解析。
+              const effectiveConfig = (input.serverConfig ?? {}) as CloudRunServerConfigLike;
+              const items = parseServerConfigToDiffItems(effectiveConfig);
+              let resolvedVpcInfo: ReturnType<typeof resolveCloudRunDeployVpcInfo>;
+              try {
+                const envStatus = await describeCloudRunEnvStatus(manager, envId);
+                resolvedVpcInfo = resolveCloudRunDeployVpcInfo({
+                  vpcConf: effectiveConfig.VpcConf as
+                    | { VpcId?: string; SubnetId?: string }
+                    | undefined,
+                  envBaseInfo: envStatus.isExist ? envStatus.baseInfo : null,
+                });
+              } catch {
+                // 环境信息读取失败不阻塞部署，交给平台按默认网络创建。
+                resolvedVpcInfo = undefined;
+              }
+              const param: Record<string, unknown> = {
+                EnvId: envId,
+                ServerName: input.serverName,
+                DeployInfo: {
+                  DeployType: 'package',
+                  PackageName: receipt.packageName,
+                  PackageVersion: receipt.packageVersion,
+                },
+                Items: items,
+              };
+              if (!exists && resolvedVpcInfo) {
+                param.VpcInfo = resolvedVpcInfo;
+              }
+              if (!manager.commonService) {
+                throw new Error(t("cloudrun.error.commonServiceInitEnv"));
+              }
+              let result: unknown;
+              try {
+                result = await manager
+                  .commonService(CLOUDRUN_TCBR_SERVICE, CLOUDRUN_TCBR_VERSION)
+                  .call({ Action: backendAction, Param: param });
+              } catch (error) {
+                throw new Error(buildManageCloudRunErrorMessage('deploy', input.serverName, error));
+              }
+              const outer = (result ?? {}) as Record<string, unknown>;
+              const inner = (outer.Response ?? outer) as Record<string, unknown>;
+              const consoleUrl = getConsoleDevUrl(
+                envId,
+                `/platform-run/service/detail?serverName=${input.serverName}&tabId=overview&envId=${envId}`,
+              );
+              return {
+                content: [
+                  {
+                    type: "text",
+                    text: JSON.stringify({
+                      success: true,
+                      data: {
+                        action: input.action,
+                        envId,
+                        serverName: input.serverName,
+                        deployMode: "package",
+                        backendAction,
+                        taskId: inner.TaskId ?? null,
+                        requestId: inner.RequestId ?? null,
+                        consoleUrl,
+                        configItemCount: items.length,
+                      },
+                      message: t("cloudrun.deploy.package.success"),
+                      nextActions: [
+                        {
+                          tool: "queryCloudRun",
+                          action: "getDeployRecords",
+                          serverName: input.serverName,
+                        },
+                      ],
+                    }, null, 2)
+                  }
+                ]
+              };
+            }
             if (!targetPath && !input.imageUrl) {
               throw new Error(t("cloudrun.error.deployTargetRequired"));
             }

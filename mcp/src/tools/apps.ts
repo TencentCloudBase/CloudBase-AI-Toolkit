@@ -539,7 +539,6 @@ export function registerAppTools(server: ExtendedMcpServer) {
                   hint: t("apps.nextActionUploadHint"),
                   details: [
                     t("apps.packDetail", { cmd: zipCmd }),
-                    t("apps.uploadDetail", { url: cosInfoResult.UploadUrl }),
                     t("apps.deployDetail", {
                       serviceName,
                       cosTimestamp: cosInfoResult.UnixTimestamp,

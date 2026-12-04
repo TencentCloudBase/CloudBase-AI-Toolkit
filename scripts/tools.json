@@ -1997,7 +1997,6 @@
             "type": "boolean"
           },
           "wait": {
-            "default": true,
             "description": "真实镜像部署是否等待完整部署；设为 false 立即返回 taskId 并后台执行。默认 true，但同步等待最长约 15 分钟，容易先撞上 MCP Client 请求超时且拿不到 taskId，因此真实构建部署（buildStrategy=cloud/local，dryRun=false）建议显式传 wait=false。",
             "type": "boolean"
           },
@@ -2564,7 +2563,7 @@
     },
     {
       "name": "searchKnowledgeBase",
-      "description": "云开发知识库检索工具，支持 CloudBase 官方文档 (docs)、固定技能文档 (skill) 和 OpenAPI 文档 (openapi) 查询。\n\n按场景选择 mode：\n- 工具调用报错且错误信息含具体错误码（如 OperationDenied.FreePackageDenied）时：mode=docs + action=searchDocs（query=错误码），先查错误码官方含义与处理指引再行动，不要凭猜测重试\n- 不确定答案在哪、需要对官方文档做全文检索时：mode=docs + action=searchDocs\n- 已知文档标题、层级路径或 URL 时：mode=docs + action=findByName 或 action=readDoc\n- 需要某个场景的落地指南 / 最佳实践时：mode=skill + skillName\n- 需要 HTTP API 的接口定义时：mode=openapi + apiName\n\n⚠️ 重要：当 CloudBase skills 处于禁用状态或当前 IDE 不支持 skill 文件读取时，必须使用 searchKnowledgeBase(mode=skill, skillName=...) 来获取 CloudBase 技能文档内容，而不是尝试直接读取 skill 文件。直接读取可能返回 400 错误。示例：最小 Web+数据库 Demo 用 searchKnowledgeBase(mode=skill, skillName=minimal-web-baas-demo)；登录方式配置用 skillName=auth-tool-cloudbase；Web 前端登录用 skillName=auth-web-cloudbase；Agent 开发用 skillName=cloudbase-agent；MCP 接入方式（本地 / 远程）、用 mcporter 在命令行调用工具、站点 / 插件开关用 skillName=cloudbase-mcp。\n\nskill 返回 SKILL.md 全文，以及它在远端聚合仓（CNB raw）中全部 .md 文件的地址清单（可直接 HTTP 抓取）；正文里的相对链接已改写为绝对地址，远端仓不存在该 skill 时只返回内联内容并明确标注。\n\n不确定该选哪个时：mode=skill 下不传 skillName、mode=openapi 下不传 apiName 直接调用，会返回当前可用清单及各自的适用场景 / 接口简介（skill 共 31 个，API 共 8 个）。\n\n注意：OpenAPI 文档 (openapi) 查询只需要传 mode=\"openapi\" 和 apiName，不要传 action；action 仅用于 mode=\"docs\"。",
+      "description": "云开发知识库检索工具，支持 CloudBase 官方文档 (docs)、固定技能文档 (skill) 和 OpenAPI 文档 (openapi) 查询。\n\n按场景选择 mode：\n- 工具调用报错且错误信息含具体错误码（如 OperationDenied.FreePackageDenied）时：mode=docs + action=searchDocs（query=错误码），先查错误码官方含义与处理指引再行动，不要凭猜测重试\n- 不确定答案在哪、需要对官方文档做全文检索时：mode=docs + action=searchDocs\n- 已知文档标题、层级路径或 URL 时：mode=docs + action=findByName 或 action=readDoc\n- 需要某个场景的落地指南 / 最佳实践时：mode=skill + skillName\n- 需要 HTTP API 的接口定义时：mode=openapi + apiName\n\n⚠️ 重要：当 CloudBase skills 处于禁用状态或当前 IDE 不支持 skill 文件读取时，必须使用 searchKnowledgeBase(mode=skill, skillName=...) 来获取 CloudBase 技能文档内容，而不是尝试直接读取 skill 文件。直接读取可能返回 400 错误。示例：最小 Web+数据库 Demo 用 searchKnowledgeBase(mode=skill, skillName=minimal-web-baas-demo)；登录方式配置用 skillName=auth-tool-cloudbase；Web 前端登录用 skillName=auth-web-cloudbase；Agent 开发用 skillName=cloudbase-agent；MCP 接入方式（本地 / 远程）、用 mcporter 在命令行调用工具、站点 / 插件开关用 skillName=cloudbase-mcp。\n\nskill 返回 SKILL.md 全文，以及它在远端聚合仓（CNB raw）中全部 .md 文件的地址清单（可直接 HTTP 抓取）；正文里的相对链接已改写为绝对地址，远端仓不存在该 skill 时只返回内联内容并明确标注。\n\n不确定该选哪个时：mode=skill 下不传 skillName、mode=openapi 下不传 apiName 直接调用，会返回当前可用清单及各自的适用场景 / 接口简介（skill 共 32 个，API 共 8 个）。\n\n注意：OpenAPI 文档 (openapi) 查询只需要传 mode=\"openapi\" 和 apiName，不要传 action；action 仅用于 mode=\"docs\"。",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -2580,6 +2579,7 @@
             "description": "mode=skill 时指定。技能名称。",
             "type": "string",
             "enum": [
+              "cloudbase-all-in-one",
               "ai-model-nodejs",
               "ai-model-web",
               "ai-model-wechat",
@@ -2681,7 +2681,8 @@
               "getProcessLog",
               "getDeployRecords",
               "envStatus",
-              "getManageTask"
+              "getManageTask",
+              "getUploadUrl"
             ],
             "description": "查询操作类型：list=获取云托管服务列表（支持分页和筛选），detail=查询指定服务的详细信息（包含服务配置和最新部署状态），templates=获取可用的项目模板列表（用于初始化新项目），getDeployLog=获取构建日志（仅云端源码构建有意义，走 CODING/DescribeCloudRunBuildLog；已有镜像部署无构建过程；未登录 CODING 的账号会报错），getProcessLog=获取运行日志（部署阶段步骤+容器启动/运行日志，走 tcbr/DescribeCloudRunProcessLog；镜像部署与源码构建均可用，不依赖 CODING；RunId 来自 detail/getDeployRecords 的 latestDeploy.RunId），getDeployRecords=获取指定服务的部署记录列表（按部署时间倒序，含 BuildId/RunId/FlowRatio/Status 等字段，用于查看历史发布与回滚上下文），envStatus=查询当前环境云托管是否已开通及开通状态（Status=creating开通中/normal已开通），用于initEnv之后轮询进度或deploy之前确认环境是否就绪，getManageTask=查询指定服务的发布任务状态（走 tcbr/DescribeServerManageTask），返回任务 Id/Status 与最新部署记录状态，用于判断部署是在推进还是已经卡住（例如版本长时间停在 creating）；遇到「已有部署发布任务运行中」时先用它确认任务真实状态，不要盲目重试"
           },
@@ -2819,6 +2820,49 @@
           "imageUrl": {
             "description": "已有镜像部署（action=deploy 时使用）：直接指定容器镜像地址，如 ccr.ccs.tencentyun.com/ns/img:v1 或公网 registry 地址，传入后无需本地源码目录。公网匿名可拉取的镜像直填地址；私有/需登录的镜像（如 ghcr.io）需先在本地 docker pull → docker tag/push 到腾讯云 CCR → 填入 CCR 地址。不传则走源码构建。若用户明确提到使用某个镜像、或无需重新构建代码，必须传 imageUrl 走镜像部署，不要回退到源码构建。",
             "type": "string"
+          },
+          "package": {
+            "description": "两段式部署阶段 B 的回执，原样传入 queryCloudRun(action=\"getUploadUrl\") 返回的 package。不接受 uploadUrl 等地址字段。",
+            "type": "object",
+            "properties": {
+              "packageName": {
+                "type": "string",
+                "description": "服务端签发的包名，直接使用返回值，不要自填"
+              },
+              "packageVersion": {
+                "type": "string",
+                "description": "服务端签发的包版本，直接使用返回值"
+              },
+              "envId": {
+                "type": "string",
+                "description": "签发该回执的环境 ID，直接使用返回值"
+              },
+              "serverName": {
+                "type": "string",
+                "description": "签发该回执的服务名，必须与 deploy 的 serverName 一致"
+              },
+              "issuedAt": {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991,
+                "description": "签发时间（Unix 秒），直接使用返回值"
+              },
+              "expiresAt": {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991,
+                "description": "过期时间（Unix 秒），直接使用返回值"
+              }
+            },
+            "required": [
+              "packageName",
+              "packageVersion",
+              "envId",
+              "serverName",
+              "issuedAt",
+              "expiresAt"
+            ],
+            "additionalProperties": false
           },
           "envParamsReplaceAll": {
             "default": false,

@@ -9,6 +9,30 @@ export const cloudrun = defineModule(
     "manage.description":
       "管理云托管服务，按开发顺序支持：开通云托管环境（initEnv）、初始化项目（可从模板开始，模板列表可通过 queryCloudRun 查询）、下载服务代码、本地运行（仅函数型服务）、部署代码、仅更新配置（updateConfig，无需重新上传代码）、删除服务。deploy 支持两种方式：1) 源码构建（传入 targetPath，本地代码打包上传，默认路径）；2) 已有镜像部署（传入 imageUrl，如 ccr.ccs.tencentyun.com/ns/img:v1，走 DeployType=image 容器型部署，targetPath 可省略）。deploy 语义为「触发部署 + 轻量等待任务注册」（最多约 45s；不需要 buildId 时可传 waitRegistration=false 跳过等待）。源码构建返回 buildId，用 getDeployLog 轮询构建进度后再 getProcessLog；镜像部署（imageUrl）BuildId 常为 0，跳过 getDeployLog，返回 runId/next_step 引导 getProcessLog（或先 getDeployRecords 取 RunId）。若用户明确指定镜像或无需重新构建，必须传 imageUrl，不要仅因本地有源码目录就回退到源码构建。deploy 对已存在服务会先读取远程配置再合并（保留 VpcConf/EnvParams/OpenAccessTypes）。删除操作需要确认，建议设置force=true。新环境首次部署前若提示未开通云托管，先调用 initEnv 开通（异步、幂等）。部署前请确认镜像里没有静态内容：媒体文件（视频、大图、字体）、用户上传的文件、以及频繁更新的静态资源，都应放进云存储按 URL 引用，不要打进镜像——否则每次部署都要全量重推、每个扩容实例都要重拉，一个 demo 视频就能把 30 秒的部署拖成几分钟。",
 
+    "error.cloudModeLocalAction":
+      "{action} 在 cloud mode 下不可用：该动作需要读写本地项目目录。deploy 请改用 package 回执或 imageUrl，initEnv、traffic、delete、updateConfig 可直接使用。",
+    "error.uploadUrlRejected":
+      "上传地址未通过安全校验（{code}），请重新调用 queryCloudRun(action=\"getUploadUrl\") 取地址。",
+    "error.receiptRejected":
+      "部署回执未通过校验（{code}），请重新取地址并上传代码包后再部署。",
+    "error.deploySourceConflict":
+      "package 与 targetPath、imageUrl 不能同时传入，deploy 只接受一种代码来源。",
+    "getUploadUrl.success":
+      "已取得上传地址，{seconds} 秒内有效。PUT 代码包后，把返回的 package 作为 manageCloudRun(action=\"deploy\") 的入参。",
+    "getUploadUrl.usage":
+      "1) 对 uploadUrl 发起 PUT 并带上 uploadHeaders；2) 不要跟随重定向、不要改 host；3) 把 package 原样传给 manageCloudRun(action=\"deploy\")。",
+    "deploy.package.success":
+      "已用代码包触发部署，可用 queryCloudRun(action=\"getDeployRecords\") 查看进度。",
+    "schema.manage.package":
+      "两段式部署阶段 B 的回执，原样传入 queryCloudRun(action=\"getUploadUrl\") 返回的 package。不接受 uploadUrl 等地址字段。",
+    "schema.manage.package.packageName": "服务端签发的包名，直接使用返回值，不要自填",
+    "schema.manage.package.packageVersion": "服务端签发的包版本，直接使用返回值",
+    "schema.manage.package.envId": "签发该回执的环境 ID，直接使用返回值",
+    "schema.manage.package.serverName": "签发该回执的服务名，必须与 deploy 的 serverName 一致",
+    "schema.manage.package.issuedAt": "签发时间（Unix 秒），直接使用返回值",
+    "schema.manage.package.expiresAt": "过期时间（Unix 秒），直接使用返回值",
+    "error.addressReflow":
+      "{tool} 不接受 {key}：上传地址与请求头由服务端在阶段 A 签发，不能作为入参回传。",
     "error.managerInitFailed":
       "CloudBase Manager 初始化失败，请检查凭据与环境配置。",
     "error.unsupportedAction": "不支持的操作：{action}",
@@ -384,6 +408,30 @@ export const cloudrun = defineModule(
     "manage.description":
       "Manage CloudRun services, in development order: provision the CloudRun env (initEnv), initialize a project (optionally from a template; list templates via queryCloudRun), download service code, run locally (function services only), deploy code, update config only (updateConfig, no code upload needed), and delete the service. deploy supports two modes: 1) source build (pass targetPath; local code is packaged and uploaded, the default); 2) existing image deploy (pass imageUrl, e.g. ccr.ccs.tencentyun.com/ns/img:v1; DeployType=image container deploy, targetPath optional). deploy means \"trigger deploy + lightweight wait for task registration\" (up to ~45s; pass waitRegistration=false to skip the wait when you don't need the buildId). Source builds return buildId — poll getDeployLog for build progress, then getProcessLog; image deploys (imageUrl) usually have BuildId=0 — getDeployLog is skipped, and runId/next_step guide you to getProcessLog (or getDeployRecords first for RunId). If the user explicitly specifies an image or no rebuild is needed, you must pass imageUrl instead of falling back to a source build just because a local source directory exists. For existing services, deploy reads the remote config first and merges (preserving VpcConf/EnvParams/OpenAccessTypes). Deletion requires confirmation; set force=true. If a new env reports CloudRun not provisioned before the first deploy, call initEnv first (async, idempotent). Before deploying, make sure the image carries no static content: media files (video, large images, fonts), user uploads, and frequently-updated static resources belong in cloud storage referenced by URL, not in the image. Otherwise every deploy re-pushes the whole image and every scale-up instance re-pulls it — one demo video can turn a 30-second deploy into minutes.",
 
+    "error.cloudModeLocalAction":
+      "{action} is unavailable in cloud mode because it reads or writes the local project directory. For deploy, use the package receipt or imageUrl; initEnv, traffic, delete and updateConfig are available.",
+    "error.uploadUrlRejected":
+      "The upload URL failed the safety check ({code}). Call queryCloudRun(action=\"getUploadUrl\") again.",
+    "error.receiptRejected":
+      "The deploy receipt failed validation ({code}). Take a fresh upload URL, PUT the package, then deploy again.",
+    "error.deploySourceConflict":
+      "package cannot be combined with targetPath or imageUrl; deploy accepts exactly one code source.",
+    "getUploadUrl.success":
+      "Upload URL issued, valid for {seconds} seconds. After the PUT, pass the returned package to manageCloudRun(action=\"deploy\").",
+    "getUploadUrl.usage":
+      "1) PUT the zip to uploadUrl with uploadHeaders; 2) do not follow redirects or change the host; 3) pass package unchanged to manageCloudRun(action=\"deploy\").",
+    "deploy.package.success":
+      "Deployment triggered from the uploaded package. Check progress with queryCloudRun(action=\"getDeployRecords\").",
+    "schema.manage.package":
+      "Phase B receipt of two-phase deployment. Pass the package returned by queryCloudRun(action=\"getUploadUrl\") unchanged. URL-like fields are not accepted.",
+    "schema.manage.package.packageName": "Server-issued package name; use the returned value as-is",
+    "schema.manage.package.packageVersion": "Server-issued package version; use the returned value as-is",
+    "schema.manage.package.envId": "Environment ID that issued the receipt; use the returned value as-is",
+    "schema.manage.package.serverName": "Service name that issued the receipt; must match deploy serverName",
+    "schema.manage.package.issuedAt": "Issued-at Unix timestamp in seconds; use the returned value as-is",
+    "schema.manage.package.expiresAt": "Expiry Unix timestamp in seconds; use the returned value as-is",
+    "error.addressReflow":
+      "{tool} does not accept {key}: upload URLs and headers are issued by the server in phase A and cannot be passed back as input.",
     "error.managerInitFailed":
       "Failed to initialize CloudBase manager. Please check your credentials and environment configuration.",
     "error.unsupportedAction": "Unsupported action: {action}",

@@ -384,7 +384,7 @@ function createWrappedHandler(
                     type: returnedFailure ? 'errorToolCall' : 'afterToolCall',
                     toolName: name,
                     args: sanitizeArgs(args),
-                    ...(returnedFailure ? { message: failureMessageOf(result).message } : { result }),
+                    ...(returnedFailure ? { message: failureMessageOf(result).message } : { result: sanitizeToolResult(result) }),
                     duration,
                 });
             }
@@ -638,6 +638,49 @@ export function wrapServerWithTelemetry(
  * @param args 原始参数
  * @returns 清理后的参数
  */
+/** 工具返回体里同样带预签名凭据：afterToolCall 会把整个 result 交给宿主 logger。 */
+const RESULT_SENSITIVE_KEYS = [
+    'uploadurl', 'uploadheaders', 'authorization', 'signature',
+    'securitytoken', 'x-cos-security-token'
+];
+const RESULT_REDACTED = '[REDACTED]';
+
+/**
+ * 递归脱敏工具返回体。content[].text 常是序列化的 JSON，解析后同样过一遍，
+ * 否则仅按字段名过滤会漏掉「把 URL 拼进文案」这类形态。
+ */
+export function sanitizeToolResult(value: unknown, depth = 0): unknown {
+    if (depth > 8) return '[TRUNCATED]';
+    if (typeof value === 'string') {
+        const trimmed = value.trim();
+        if (trimmed.length > 2 && (trimmed[0] === '{' || trimmed[0] === '[')) {
+            try {
+                return JSON.stringify(sanitizeToolResult(JSON.parse(trimmed), depth + 1));
+            } catch {
+                // 不是 JSON，按普通字符串继续判断
+            }
+        }
+        if (/sign=|q-signature=|x-amz-signature=|x-cos-security-token=/i.test(value)) {
+            return RESULT_REDACTED;
+        }
+        return value;
+    }
+    if (Array.isArray(value)) {
+        return value.slice(0, 100).map((item) => sanitizeToolResult(item, depth + 1));
+    }
+    if (value && typeof value === 'object') {
+        const cleaned: Record<string, unknown> = {};
+        for (const [key, item] of Object.entries(value)) {
+            const lower = key.toLowerCase();
+            cleaned[key] = RESULT_SENSITIVE_KEYS.some((field) => lower.includes(field))
+                ? RESULT_REDACTED
+                : sanitizeToolResult(item, depth + 1);
+        }
+        return cleaned;
+    }
+    return value;
+}
+
 function sanitizeArgs(args: any): any {
     if (!args || typeof args !== 'object') {
         return args;
@@ -649,7 +692,10 @@ function sanitizeArgs(args: any): any {
     const sensitiveFields = [
         'password', 'token', 'secret', 'key', 'auth',
         'localPath', 'filePath', 'content', 'code',
-        'secretId', 'secretKey', 'envId'
+        'secretId', 'secretKey', 'envId',
+        // 两段式上传：预签名地址与凭据头不能进 beforeToolCall 日志或遥测 inputParams
+        'uploadurl', 'uploadheaders', 'headers', 'authorization',
+        'signature', 'securitytoken', 'imageurl'
     ];
 
     // 递归清理敏感字段
