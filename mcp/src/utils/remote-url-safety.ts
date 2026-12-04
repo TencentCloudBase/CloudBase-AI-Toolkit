@@ -17,8 +17,8 @@ const BLOCKED_HOST_NAMES = new Set([
 
 /**
  * Non-global IPv4 ranges (RFC 1918, loopback, link-local/metadata, CGNAT,
- * benchmarking, documentation, multicast, and the rest of 224.0.0.0/4).
- * Stored as [network, prefixLength].
+ * benchmarking, documentation, multicast, and the reserved 224.0.0.0/4
+ * and 240.0.0.0/4 blocks). Stored as [network, prefixLength].
  */
 const IPV4_NON_GLOBAL_CIDRS: ReadonlyArray<readonly [number, number]> = [
   [0x00000000, 8],
@@ -35,6 +35,7 @@ const IPV4_NON_GLOBAL_CIDRS: ReadonlyArray<readonly [number, number]> = [
   [0xc6336400, 24],
   [0xcb007100, 24],
   [0xe0000000, 4],
+  [0xf0000000, 4],
 ];
 
 type LookupAddress = {

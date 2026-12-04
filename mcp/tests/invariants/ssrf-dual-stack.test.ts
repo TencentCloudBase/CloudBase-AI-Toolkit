@@ -38,6 +38,8 @@ const PRIVATE_LITERALS = [
   "0x7f000001",
   "0177.0.0.1",
   "127.1",
+  "240.0.0.0",
+  "255.255.255.255",
 ];
 
 const PUBLIC_LITERALS = [
