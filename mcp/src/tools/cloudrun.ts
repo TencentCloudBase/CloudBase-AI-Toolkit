@@ -284,8 +284,6 @@ export const ManageCloudRunInputSchema = {
   runOptions: z.object({
     port: z.number().min(1).max(65535).optional().default(3000).describe('cloudrun.schema.manage.runOptions.port'),
     envParams: z.record(z.string(), z.string()).optional().describe('cloudrun.schema.manage.runOptions.envParams'),
-    runMode: z.enum(['normal', 'agent']).optional().default('normal').describe('cloudrun.schema.manage.runOptions.runMode'),
-    agentId: z.string().optional().describe('cloudrun.schema.manage.runOptions.agentId')
   }).optional().describe('cloudrun.schema.manage.runOptions'),
 
   // Common parameters
@@ -335,46 +333,9 @@ type ManageCloudRunInput = {
   runOptions?: {
     port?: number;
     envParams?: Record<string, string>;
-    runMode?: 'normal' | 'agent';
-    agentId?: string;
   };
   waitRegistration?: boolean;
 };
-
-/**
- * Check if a project is an Agent project
- * @param projectPath Project directory path
- * @returns true if it's an Agent project
- */
-function checkIfAgentProject(projectPath: string): boolean {
-  try {
-    // Check if package.json exists and contains @cloudbase/aiagent-framework dependency
-    const packageJsonPath = path.join(projectPath, 'package.json');
-    if (fs.existsSync(packageJsonPath)) {
-      const packageJson = JSON.parse(fs.readFileSync(packageJsonPath, 'utf8'));
-      const dependencies = { ...packageJson.dependencies, ...packageJson.devDependencies };
-      if (dependencies['@cloudbase/aiagent-framework']) {
-        return true;
-      }
-    }
-
-    // Check if index.js contains Agent-related code
-    const indexJsPath = path.join(projectPath, 'index.js');
-    if (fs.existsSync(indexJsPath)) {
-      const content = fs.readFileSync(indexJsPath, 'utf8');
-      if (content.includes('@cloudbase/aiagent-framework') ||
-        content.includes('BotRunner') ||
-        content.includes('IBot') ||
-        content.includes('BotCore')) {
-        return true;
-      }
-    }
-
-    return false;
-  } catch (error) {
-    return false;
-  }
-}
 
 /**
  * Directories that are never a CloudRun project, checked as whole trees (the directory
@@ -2641,9 +2602,8 @@ export function registerCloudRunTools(server: ExtendedMcpServer) {
                   if (fs.existsSync(packageJsonPath)) {
                     try {
                       const packageJson = JSON.parse(fs.readFileSync(packageJsonPath, 'utf8'));
-                      // If it has function-specific dependencies or scripts, treat as function
-                      if (packageJson.dependencies?.['@cloudbase/aiagent-framework'] ||
-                        packageJson.scripts?.['dev']?.includes('cloudrun run')) {
+                      // If the dev script runs cloudrun locally, treat as function
+                      if (packageJson.scripts?.['dev']?.includes('cloudrun run')) {
                         serverType = 'function';
                       } else {
                         serverType = 'container';
@@ -3157,9 +3117,7 @@ export function registerCloudRunTools(server: ExtendedMcpServer) {
               throw new Error(t("cloudrun.error.localRunContainerUnsupported"));
             }
 
-            // Check if this is an Agent project
-            const isAgent = checkIfAgentProject(targetPath);
-            const runMode = input.runOptions?.runMode || (isAgent ? 'agent' : 'normal');
+            const runMode = 'normal';
 
             // Check if service is already running and verify process exists
             if (runningProcesses.has(input.serverName)) {
@@ -3196,7 +3154,6 @@ export function registerCloudRunTools(server: ExtendedMcpServer) {
               PORT: String(runPort),
               ENABLE_CORS: 'true',
               ALLOWED_ORIGINS: '*',
-              ...(runMode === 'agent' ? { RUN_MODE: 'agent' } : {}),
             });
 
             // Choose execution method based on run mode
@@ -3237,7 +3194,6 @@ export function registerCloudRunTools(server: ExtendedMcpServer) {
                       pid: child.pid,
                       port: runPort,
                       runMode: runMode,
-                      isAgent: isAgent,
                       command: script,
                       cwd: targetPath
                     },

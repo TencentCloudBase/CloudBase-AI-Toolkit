@@ -97,7 +97,6 @@ Use when the user wants to manage CloudBase resources via command line, **or** w
 - PostgreSQL schema design, RLS and migration workflow → `postgresql-development-cloudbase`
 - When CloudBase MCP tools are already available in this session and the user did not ask for CLI → prefer MCP
 - Console UI operations
-- CloudBase Agent SDK development → use `cloudbase-agent-ts`
 
 ## How to use this skill (for a coding agent)
 

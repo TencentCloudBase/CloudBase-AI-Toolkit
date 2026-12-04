@@ -23,5 +23,15 @@
     "tool": "manageCloudRun",
     "path": "/properties/agentConfig",
     "reason": "Remove the input that belonged only to the retired AI agent scaffolding action."
+  },
+  {
+    "tool": "manageCloudRun",
+    "path": "/properties/runOptions/properties/runMode",
+    "reason": "Remove the local-run agent mode; local run now has a single mode."
+  },
+  {
+    "tool": "manageCloudRun",
+    "path": "/properties/runOptions/properties/agentId",
+    "reason": "Remove the input that belonged only to the retired local-run agent mode."
   }
 ]

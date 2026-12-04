@@ -380,16 +380,12 @@ export const cloudrun = defineModule(
       "本地运行端口配置，仅函数型服务有效。指定服务在本地运行时监听的端口号，默认3000。确保端口未被其他程序占用",
     "schema.manage.runOptions.envParams":
       "本地运行时的附加环境变量配置，用于本地开发和调试。格式为键值对，如{\"DEBUG\":\"true\",\"LOG_LEVEL\":\"debug\"}。这些变量仅在本地运行时生效",
-    "schema.manage.runOptions.runMode":
-      "运行模式：normal=普通函数模式，agent=Agent模式（用于AI智能体开发）",
-    "schema.manage.runOptions.agentId":
-      "Agent ID，在agent模式下使用，用于标识特定的Agent实例",
     "schema.manage.waitRegistration":
       "deploy 时是否等待平台登记本次发布（默认 true，最多约 45 秒）。等待是为了拿到后续查询所需的标识（源码构建的 BuildId / 镜像部署的 RunId）；设为 false 时只做一次探测就返回，响应更快，适合不需要 buildId、之后再按需查询发布任务状态的场景",
     "schema.manage.force":
       "强制操作开关，用于跳过确认提示。默认false（需要确认），设置为true时跳过所有确认步骤。删除操作时强烈建议设置为true以避免误操作",
     "schema.manage.serverType":
-      "服务类型配置：function=函数型云托管（仅支持Node.js，有特殊的开发要求和限制，适合简单的API服务），container=容器型服务（推荐使用，支持任意语言和框架如Java/Go/Python/PHP/.NET等，适合大多数应用场景）。不提供时自动检测：1)现有服务类型 2)有Dockerfile→container 3)有@cloudbase/aiagent-framework依赖→function 4)其他情况→container",
+      "服务类型配置：function=函数型云托管（仅支持Node.js，有特殊的开发要求和限制，适合简单的API服务），container=容器型服务（推荐使用，支持任意语言和框架如Java/Go/Python/PHP/.NET等，适合大多数应用场景）。不提供时自动检测：1)现有服务类型 2)有Dockerfile→container 3)其他情况→container",
   },
   {
     "query.title": "Query CloudRun service info",
@@ -782,15 +778,11 @@ export const cloudrun = defineModule(
       "Local run port, effective for function services only. Specifies the port the service listens on locally, default 3000. Make sure the port is not already in use",
     "schema.manage.runOptions.envParams":
       "Extra environment variables for local runs, used for local development and debugging. Key-value pairs, e.g. {\"DEBUG\":\"true\",\"LOG_LEVEL\":\"debug\"}. These variables apply to local runs only",
-    "schema.manage.runOptions.runMode":
-      "Run mode: normal=plain function mode, agent=Agent mode (for AI agent development)",
-    "schema.manage.runOptions.agentId":
-      "Agent ID, used in agent mode to identify a specific Agent instance",
     "schema.manage.waitRegistration":
       "Whether deploy waits for the platform to register this release (default true, up to ~45s). Waiting yields the identifier needed for follow-up queries (BuildId for source builds, RunId for image deploys). Set false to probe once and return immediately - faster, and suitable when you don't need the buildId and will query the deploy-task state on demand instead",
     "schema.manage.force":
       "Force switch, used to skip confirmation prompts. Default false (confirmation required); true skips all confirmation steps. Setting true is strongly recommended for delete operations to avoid accidental interruptions",
     "schema.manage.serverType":
-      "Service type: function=function-type CloudRun (Node.js only, with special development requirements and limits, suitable for simple API services), container=container service (recommended; supports any language and framework such as Java/Go/Python/PHP/.NET, suitable for most scenarios). When omitted it is detected automatically: 1) the existing service type 2) a Dockerfile exists→container 3) a @cloudbase/aiagent-framework dependency exists→function 4) otherwise→container",
+      "Service type: function=function-type CloudRun (Node.js only, with special development requirements and limits, suitable for simple API services), container=container service (recommended; supports any language and framework such as Java/Go/Python/PHP/.NET, suitable for most scenarios). When omitted it is detected automatically: 1) the existing service type 2) a Dockerfile exists→container 3) otherwise→container",
   },
 );

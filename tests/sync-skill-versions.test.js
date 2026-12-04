@@ -94,8 +94,8 @@ describe('sync skill versions', () => {
     const rootDir = makeTempRoot();
     const rootSkill = path.join(rootDir, 'config', 'source', 'skills', 'SKILL.md');
     const nestedSkills = [
-      path.join(rootDir, 'config', 'source', 'skills', 'cloudbase-agent', 'py', 'skill.md'),
-      path.join(rootDir, 'config', 'source', 'skills', 'cloudbase-agent', 'ts', 'skill.md'),
+      path.join(rootDir, 'config', 'source', 'skills', 'nested-a', 'py', 'skill.md'),
+      path.join(rootDir, 'config', 'source', 'skills', 'nested-b', 'ts', 'skill.md'),
     ];
 
     writeSkill(rootSkill, '2.21.1');

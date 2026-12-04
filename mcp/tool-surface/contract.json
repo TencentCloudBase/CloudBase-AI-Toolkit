@@ -2903,17 +2903,6 @@
               "additionalProperties": {
                 "type": "string"
               }
-            },
-            "runMode": {
-              "default": "normal",
-              "type": "string",
-              "enum": [
-                "normal",
-                "agent"
-              ]
-            },
-            "agentId": {
-              "type": "string"
             }
           }
         },

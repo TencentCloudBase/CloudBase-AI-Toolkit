@@ -276,19 +276,6 @@ const SKILL_METADATA = {
       examples: ["ai in mini program", "wx cloud ai"],
     },
   },
-  "cloudbase-agent": {
-    priority: 6,
-    docs: ["https://docs.cloudbase.net/ai/cloudbase-ai-toolkit/prompts/cloudbase-agent"],
-    phrases: ["agent", "智能体", "ag-ui", "langgraph", "langchain"],
-    noneOf: [],
-    minScore: 6,
-    retrieval: {
-      aliases: ["ai agent", "智能体", "ag-ui"],
-      intents: ["build ai agent"],
-      entities: ["AG-UI", "LangGraph", "LangChain", "Agent SDK"],
-      examples: ["build agent", "deploy ai agent"],
-    },
-  },
   "cloudbase-wechat-integration": {
     priority: 6,
     docs: ["https://docs.cloudbase.net/ai/cloudbase-ai-toolkit/prompts/cloudbase-wechat-integration"],

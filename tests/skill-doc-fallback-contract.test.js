@@ -31,7 +31,7 @@ describe('searchKnowledgeBase skill-doc fallback contract', () => {
   test('description provides concrete skillName examples for fallback', () => {
     expect(source).toMatch(/skillName=auth-tool/);
     expect(source).toMatch(/skillName=auth-web/);
-    expect(source).toMatch(/skillName=cloudbase-agent/);
+    expect(source).not.toMatch(/skillName=cloudbase-agent/);
   });
 
   test('description warns against direct skill file reads', () => {

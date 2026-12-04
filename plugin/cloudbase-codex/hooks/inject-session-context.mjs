@@ -22,7 +22,7 @@ Only ask follow-up questions when blocked by missing credentials or irreversible
 var SKILL_LAYERS = [
   { name: "Platform & Guidelines", skills: ["cloudbase", "cloudbase-platform", "cloudbase-cli"] },
   { name: "Frontend", skills: ["web-development", "miniprogram-development", "ui-design"] },
-  { name: "Backend", skills: ["cloudrun-development", "cloud-functions", "cloudbase-agent"] },
+  { name: "Backend", skills: ["cloudrun-development", "cloud-functions"] },
   { name: "Authentication", skills: ["auth-tool-cloudbase", "auth-web-cloudbase", "auth-wechat-miniprogram", "auth-nodejs-cloudbase"] },
   { name: "Database", skills: ["cloudbase-document-database-web-sdk", "cloudbase-document-database-in-wechat-miniprogram", "relational-database-web-cloudbase", "relational-database-mcp-cloudbase", "postgresql-development-cloudbase"] },
   { name: "Storage & API", skills: ["cloud-storage-web", "http-api-cloudbase"] },
@@ -40,7 +40,6 @@ var SKILL_SHORT_DESC = {
   "ui-design": "UI/UX 设计规范、配色、布局",
   "cloudrun-development": "CloudBase Run 后端服务",
   "cloud-functions": "云函数（事件/HTTP）",
-  "cloudbase-agent": "AI Agent SDK（AG-UI/LangGraph）",
   "auth-tool-cloudbase": "管理端认证 provider 配置",
   "auth-web-cloudbase": "Web SDK 认证客户端",
   "auth-wechat-miniprogram": "小程序认证（OPENID）",

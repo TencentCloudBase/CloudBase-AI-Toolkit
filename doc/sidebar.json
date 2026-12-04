@@ -135,8 +135,7 @@
             "items": [
               "ai/cloudbase-ai-toolkit/prompts/ai-model-web",
               "ai/cloudbase-ai-toolkit/prompts/ai-model-nodejs",
-              "ai/cloudbase-ai-toolkit/prompts/ai-model-wechat",
-              "ai/cloudbase-ai-toolkit/prompts/cloudbase-agent"
+              "ai/cloudbase-ai-toolkit/prompts/ai-model-wechat"
             ]
           },
           {

@@ -704,64 +704,6 @@
         ]
       }
     },
-    "cloudbase-agent": {
-      "priority": 6,
-      "promptSignals": {
-        "phrases": [
-          "ai agent",
-          "智能体",
-          "agent sdk",
-          "ag-ui",
-          "agent 部署"
-        ],
-        "allOf": [
-          [
-            "agent",
-            "sdk"
-          ],
-          [
-            "agent",
-            "部署"
-          ],
-          [
-            "agent",
-            "cloudbase"
-          ]
-        ],
-        "anyOf": [
-          "langgraph",
-          "langchain",
-          "fastapi",
-          "ag-ui"
-        ],
-        "minScore": 6,
-        "noneOf": [
-          "api 设计",
-          "部署一下"
-        ]
-      },
-      "retrieval": {
-        "aliases": [
-          "agent",
-          "ag-ui",
-          "agent sdk"
-        ],
-        "intents": [
-          "构建 agent",
-          "部署 agent",
-          "agent 服务器"
-        ],
-        "entities": [
-          "@cloudbase/agent-server",
-          "AG-UI",
-          "AbstractAgent"
-        ],
-        "examples": [
-          "构建 ai agent",
-          "部署 agent 服务"
-        ]
-      }
-    },
     "cloudbase-cli": {
       "priority": 6,
       "bashPatterns": [
