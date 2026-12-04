@@ -44,6 +44,7 @@ import {
   TCB_QUERY_REGIONS,
 } from "../utils/site-map.js";
 import { readProjectEnvId, writeProjectConfig } from "../utils/project-config.js";
+import { resolveEnvCapability, versionOf } from "../utils/env-capabilities.js";
 import { buildDescribeEnvsFilter } from "../utils/describe-envs-query.js";
 import { normalizeLang, setPanelLang, t, type Lang } from "../i18n/index.js";
 import {
@@ -1344,40 +1345,19 @@ async function enrichEnvInfoWithBilling(params: {
 }
 
 /**
- * Derive a RuntimeMode hint from the EnvInfo payload so the AI agent can
- * immediately tell which CloudBase data backends are actually present in
- * this environment.
+ * C2: derive the legacy view (`RuntimeMode` / `RuntimeBackends` /
+ * `RuntimeModeHints`) from the environment capability conclusion.
  *
- * Reality model (revised after observing a real PG environment): a single
- * CloudBase environment can have any combination of:
- * - PostgreSQL (CloudBase PG / pgstore): signaled by `EnvInfo.PostgreSQL[]`
- *   non-empty and/or `EnvInfo.Meta` containing `postgresql=enable`.
- * - NoSQL document database (flexdb): signaled ONLY by a usable entry in
- *   `EnvInfo.Databases[]`. The usable signal is a non-empty `InstanceId`
- *   (FlexDB Tag, typically `tnt-...` — same value `getDatabaseInstanceId`
- *   / ListTables `Tag` consume) with `Status` missing or `RUNNING`.
- *   Cloud storage (`EnvInfo.Storages[]` / CreateEnv `storage`) is unrelated
- *   and must never flip `RuntimeBackends.nosql`.
- * - MySQL: signaled by a non-empty `EnvInfo.MysqlInstances[]` (or similar
- *   field, name varies). In a pure PG environment this is absent.
+ * C2.1 field mapping (capability conclusion → existing output):
+ * - `postgresProvisionState() === true`  → `RuntimeMode` + `RuntimeBackends.postgresql`
+ * - `Databases[].Version === "database"` → `RuntimeBackends.nosql`
+ * - `postgresProvisionState() === false` → "legacy NoSQL backend" hint branch
+ * - `postgresProvisionState() === "unknown"` → no `RuntimeMode`/`RuntimeBackends`
+ *                                     (unknown is not `false`); treat as unresolved
  *
- * In particular: a CloudBase PG environment commonly STILL has flexdb
- * provisioned in parallel (`Databases[].InstanceId = tnt-...`). NoSQL is
- * therefore "co-present" — its collection APIs and NoSQL `securityRule`s
- * remain valid for collections that already live there. The thing that is
- * NOT a substitute for the new PG surface is using NoSQL collections to
- * model a brand-new business table that the task explicitly puts in PG.
- *
- * What this enrichment does:
- * - Adds `EnvInfo.RuntimeMode = "postgresql" | "nosql"` based on whether
- *   PG is present. This is the recommended primary backend for new
- *   business data when set to "postgresql".
- * - Adds `EnvInfo.RuntimeBackends`, a structured snapshot of which
- *   backends are actually available (postgresql / nosql / mysql), so the
- *   agent does not have to re-read `Databases`/`PostgreSQL`.
- * - Adds `EnvInfo.RuntimeModeHints` summarizing which API/tool to prefer
- *   for new code, including an explicit `MysqlNotAvailable` line when
- *   MySQL is absent — that one IS a hard "do not use" signal.
+ * `resolveEnvCapability` defers the judgement to manager-node's
+ * `deriveEnvCapabilities` / `postgresProvisionState`; while the installed SDK
+ * lacks them it keeps one legacy branch over `PostgreSQL[]` / `Meta[]`.
  */
 /** Exported for unit tests / live-fixture checks against FlexDB InstanceId. */
 export function isUsableNoSqlDatabaseEntry(db: unknown): boolean {
@@ -1405,16 +1385,11 @@ async function enrichEnvInfoWithRuntimeMode(result: any, manager?: any) {
     return result;
   }
 
+  // C2: the capability conclusion is authoritative. `unknown` must not be coerced to false.
+  const capability = resolveEnvCapability(envInfo);
+  const hasPostgresql = capability.kind === "postgres";
+  const postgresUnknown = capability.kind === "unknown";
   const pgList = Array.isArray(envInfo.PostgreSQL) ? envInfo.PostgreSQL : [];
-  const metaList = Array.isArray(envInfo.Meta) ? envInfo.Meta : [];
-  const metaPostgresEnabled = metaList.some(
-    (item: any) =>
-      item &&
-      typeof item.Key === "string" &&
-      /^postgre[_]?sql$/i.test(item.Key) &&
-      String(item.Value).toLowerCase() === "enable",
-  );
-  const hasPostgresql = pgList.length > 0 || metaPostgresEnabled;
 
   // NoSQL = flexdb tenant id on Databases[].InstanceId (typically tnt-...).
   // Aligns with getDatabaseInstanceId() / ListTables Tag. Storage is unrelated.
@@ -1438,11 +1413,21 @@ async function enrichEnvInfoWithRuntimeMode(result: any, manager?: any) {
         isUsableNoSqlDatabaseEntry(db) &&
         pgdocInstanceNames.includes(String(db.InstanceId)),
     );
-  const hasNoSql = databasesList.some(
-    (db: any) =>
-      isUsableNoSqlDatabaseEntry(db) &&
-      !(pgdocTakenOver && pgdocInstanceNames.includes(String(db.InstanceId))),
-  );
+  // SDK conclusion first, but only `database` is conclusive: manager-node
+  // returns it when a RUNNING tenant that is not a pgdoc projection exists.
+  // `database_v2` means "this env has pgdoc", NOT "there is no flexdb tenant" —
+  // a PG env can still list one (the version is a single env-level value), so
+  // that case falls through to the per-entry check below.
+  const databaseVersion = versionOf(capability.derived, "Databases");
+  const hasNoSqlFromSdk = databaseVersion === "database" ? true : undefined;
+  const hasNoSql =
+    typeof hasNoSqlFromSdk === "boolean"
+      ? hasNoSqlFromSdk
+      : databasesList.some(
+          (db: any) =>
+            isUsableNoSqlDatabaseEntry(db) &&
+            !(pgdocTakenOver && pgdocInstanceNames.includes(String(db.InstanceId))),
+        );
 
   // MySQL field name has been seen as MysqlInstances / MySQLInstances /
   // MySQL across API versions; check any of them.
@@ -1485,7 +1470,24 @@ async function enrichEnvInfoWithRuntimeMode(result: any, manager?: any) {
     ? "postgresql"
     : "nosql";
 
-  const hints = hasPostgresql
+  const unknownHints = {
+    PrimaryBackend:
+      "The environment backend type could not be determined: DescribeEnvInfo did not return a usable capability conclusion and the PostgreSQL signal is missing. Do not assume app.rdb() or app.database() — confirm the environment first.",
+    BusinessDataAPI:
+      "Unknown backend. Query the environment again (queryEnv action=info) before choosing app.rdb() or app.database().",
+    Permissions:
+      "Unknown backend. Confirm whether the environment is PostgreSQL before choosing RLS or NoSQL collection rules.",
+    Storage:
+      "Unknown storage generation. Confirm the environment before choosing app.uploadFile() or app.storage.from().",
+    MysqlNotAvailable:
+      "MySQL availability is unknown. Probe queryMysqlDatabase or the console before relying on it.",
+    RecommendedSkills:
+      "No backend skill can be recommended until the environment type is confirmed.",
+  };
+
+  const hints = postgresUnknown
+    ? unknownHints
+    : hasPostgresql
     ? {
         PrimaryBackend:
           "PostgreSQL (CloudBase PG) is provisioned — prefer it for any NEW business data the task introduces.",
@@ -1549,96 +1551,21 @@ async function enrichEnvInfoWithRuntimeMode(result: any, manager?: any) {
     ...result,
     EnvInfo: {
       ...envInfo,
-      RuntimeMode: runtimeMode,
-      RuntimeBackends: {
-        postgresql: hasPostgresql,
-        nosql: hasNoSql,
-        mysql: hasMysql,
-      },
+      ...(postgresUnknown
+        ? { RuntimeBackendsUnknown: true }
+        : {
+            RuntimeMode: runtimeMode,
+            RuntimeBackends: {
+              postgresql: hasPostgresql,
+              nosql: hasNoSql,
+              mysql: hasMysql,
+            },
+          }),
       RuntimeModeHints: hintsWithPgdoc,
       FunctionBackend: functionBackend,
       FunctionRuntimes: functionRuntimes,
     },
   };
-}
-
-/**
- * Keys written by later queryEnv(info) enrichers. Raw DescribeEnvInfo must
- * not overwrite them, even when EnvBaseInfo uses the same name.
- */
-const ENV_INFO_OWNED_KEYS = new Set([
-  "BillingInfo",
-  "RuntimeMode",
-  "RuntimeBackends",
-  "RuntimeModeHints",
-  "FunctionBackend",
-  "FunctionRuntimes",
-  "staticDomainRouteEnabled",
-  "accessUrlReachable",
-  "routeDisabled",
-  "disabledAccessUrls",
-]);
-
-/**
- * Fill EnvInfo keys that Manager SDK getEnvInfo() dropped.
- *
- * getEnvInfo() copies DescribeEnvInfo EnvBaseInfo through a handwritten
- * allowlist, so newly added fields (and previously omitted ones such as
- * PostgreSQL, Meta, StaticStorages, LogServices) never reach callers.
- * Copy every missing key from the raw EnvBaseInfo. Values already present
- * on the SDK result stay. Billing and runtime enrichers still run around
- * this step and own their fields.
- */
-async function enrichEnvInfoWithMissingFields(
-  manager: any,
-  result: any,
-  envId: string,
-): Promise<any> {
-  const envInfo = result?.EnvInfo;
-  if (!envInfo || typeof envInfo !== "object") {
-    return result;
-  }
-
-  try {
-    const capiResult = await manager.commonService("tcb", "2018-06-08").call({
-      Action: "DescribeEnvInfo",
-      Param: { EnvId: envId },
-    });
-
-    const envBaseInfo =
-      capiResult?.EnvInfo?.EnvBaseInfo ||
-      capiResult?.Response?.EnvInfo?.EnvBaseInfo;
-
-    if (!envBaseInfo || typeof envBaseInfo !== "object" || Array.isArray(envBaseInfo)) {
-      return result;
-    }
-
-    const filled: Record<string, unknown> = {};
-    for (const [key, value] of Object.entries(envBaseInfo)) {
-      if (ENV_INFO_OWNED_KEYS.has(key) || value === undefined) {
-        continue;
-      }
-      if ((envInfo as Record<string, unknown>)[key] !== undefined) {
-        continue;
-      }
-      filled[key] = value;
-    }
-
-    if (Object.keys(filled).length === 0) {
-      return result;
-    }
-
-    return {
-      ...result,
-      EnvInfo: {
-        ...envInfo,
-        ...filled,
-      },
-    };
-  } catch {
-    // A failed DescribeEnvInfo leaves the SDK payload unchanged.
-    return result;
-  }
 }
 
 export type EnvRuntimeBackends = {
@@ -1664,9 +1591,10 @@ export async function queryEnvRuntimeBackends(
     },
     requireEnvId: true,
   });
-  let result = await manager.env.getEnvInfo();
-  result = await enrichEnvInfoWithMissingFields(manager, result, envId);
-  result = await enrichEnvInfoWithRuntimeMode(result, manager);
+  const result = await enrichEnvInfoWithRuntimeMode(
+    await manager.env.getEnvInfo(),
+    manager,
+  );
 
   const enrichedEnvInfo = result?.EnvInfo as
     | {
@@ -3542,11 +3470,6 @@ export function registerEnvTools(server: ExtendedMcpServer) {
               envId,
               logger: server.logger,
             });
-            // Fill EnvBaseInfo keys the SDK allowlist dropped. Runs before
-            // static-domain and runtime enrichers so those still own their fields.
-            if (envId) {
-              result = await enrichEnvInfoWithMissingFields(cloudbaseInfo, result, envId);
-            }
             // Project gateway Route.Enable next to StaticDomain (do not rewrite StaticDomain).
             result = await enrichEnvInfoWithStaticDomainRouteEnabled(
               cloudbaseInfo,

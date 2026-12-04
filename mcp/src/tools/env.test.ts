@@ -2239,6 +2239,8 @@ describe("env tools - queryEnv", () => {
         Alias: "bound",
         PackageId: "baas_personal",
         PackageName: "个人版",
+        PostgreSQL: [],
+        Meta: [],
         Storages: [{ Bucket: "bucket-1" }],
       },
     });
@@ -2405,7 +2407,7 @@ describe("env tools - queryEnv", () => {
     expect(payload.EnvInfo.routeDisabled).toBeUndefined();
   });
 
-  it("queryEnv(info) fills EnvBaseInfo keys the SDK omitted without clobbering enrichers", async () => {
+  it("queryEnv(info) derives RuntimeMode from EnvInfo.profile without a raw DescribeEnvInfo call", async () => {
     const commonServiceCall = vi.fn(async ({ Action }: { Action: string }) => {
       if (Action === "DescribeBillingInfo") {
         return {
@@ -2419,34 +2421,6 @@ describe("env tools - queryEnv", () => {
           ],
         };
       }
-      if (Action === "DescribeEnvInfo") {
-        return {
-          EnvInfo: {
-            EnvBaseInfo: {
-              EnvId: "env-raw",
-              PackageId: "raw-package",
-              PostgreSQL: [{ InstanceId: "pg-raw" }],
-              Meta: [{ Key: "other", Value: "x" }],
-              Storages: [{ Bucket: "raw-bucket" }],
-              LogServices: [{ LogsetId: "ls-1", TopicId: "tp-1" }],
-              StaticStorages: [
-                {
-                  StaticDomain: "env-test.tcloudbaseapp.com",
-                  Bucket: "hosting-bucket",
-                },
-              ],
-              FutureFlag: "on",
-              BillingInfo: { PayMode: "RAW" },
-              RuntimeMode: "nosql",
-              RuntimeBackends: { postgresql: false, nosql: false, mysql: false },
-              staticDomainRouteEnabled: true,
-              accessUrlReachable: true,
-              routeDisabled: false,
-              disabledAccessUrls: ["https://evil.example/"],
-            },
-          },
-        };
-      }
       return {};
     });
 
@@ -2457,26 +2431,14 @@ describe("env tools - queryEnv", () => {
             EnvId: "env-test",
             PackageId: "baas_personal",
             PostgreSQL: [{ InstanceId: "pg-sdk" }],
-            Meta: [{ Key: "postgresql", Value: "enable" }],
-            Storages: [{ Bucket: "sdk-bucket" }],
+            profile: {
+              schemaVersion: 1,
+              postgres: { enabled: true },
+              unknown: [],
+            },
           },
         }),
-        describeHttpServiceRoute: vi.fn().mockResolvedValue({
-          Domains: [
-            {
-              Domain: "env-test.tcloudbaseapp.com",
-              IsDefault: true,
-              Routes: [
-                {
-                  Path: "/",
-                  Enable: false,
-                  UpstreamResourceType: "STATIC_STORE",
-                  UpstreamResourceName: "staticstore",
-                },
-              ],
-            },
-          ],
-        }),
+        describeHttpServiceRoute: vi.fn().mockResolvedValue({ Domains: [] }),
       },
       commonService: vi.fn(() => ({ call: commonServiceCall })),
     });
@@ -2488,34 +2450,45 @@ describe("env tools - queryEnv", () => {
       ).content[0].text,
     );
 
-    expect(commonServiceCall).toHaveBeenCalledWith({
-      Action: "DescribeEnvInfo",
-      Param: { EnvId: "env-test" },
-    });
-    expect(payload.EnvInfo.EnvId).toBe("env-test");
-    expect(payload.EnvInfo.PackageId).toBe("baas_personal");
-    expect(payload.EnvInfo.PostgreSQL).toEqual([{ InstanceId: "pg-sdk" }]);
-    expect(payload.EnvInfo.Meta).toEqual([{ Key: "postgresql", Value: "enable" }]);
-    expect(payload.EnvInfo.Storages).toEqual([{ Bucket: "sdk-bucket" }]);
-    expect(payload.EnvInfo.LogServices).toEqual([{ LogsetId: "ls-1", TopicId: "tp-1" }]);
-    expect(payload.EnvInfo.FutureFlag).toBe("on");
-    expect(payload.EnvInfo.StaticStorages[0]).toMatchObject({
-      StaticDomain: "env-test.tcloudbaseapp.com",
-      Bucket: "hosting-bucket",
-      staticDomainRouteEnabled: false,
-    });
-    expect(payload.EnvInfo.BillingInfo).toMatchObject({
-      PayMode: "PREPAYMENT",
-      ExpireTime: "2026-12-31 00:00:00",
-    });
+    expect(commonServiceCall).not.toHaveBeenCalledWith(
+      expect.objectContaining({ Action: "DescribeEnvInfo" }),
+    );
     expect(payload.EnvInfo.RuntimeMode).toBe("postgresql");
     expect(payload.EnvInfo.RuntimeBackends.postgresql).toBe(true);
-    expect(payload.EnvInfo.staticDomainRouteEnabled).toBe(false);
-    expect(payload.EnvInfo.accessUrlReachable).toBe(false);
-    expect(payload.EnvInfo.routeDisabled).toBe(true);
-    expect(payload.EnvInfo.disabledAccessUrls).toEqual([
-      "https://env-test.tcloudbaseapp.com/",
-    ]);
+    expect(payload.EnvInfo.profile).toMatchObject({
+      schemaVersion: 1,
+      postgres: { enabled: true },
+    });
+  });
+
+  it("queryEnv(info) does not coerce an unknown profile to false", async () => {
+    mockGetCloudBaseManager.mockResolvedValue({
+      env: {
+        getEnvInfo: vi.fn().mockResolvedValue({
+          EnvInfo: {
+            EnvId: "env-test",
+            profile: {
+              schemaVersion: 1,
+              postgres: { enabled: false },
+              unknown: ["postgres.enabled"],
+            },
+          },
+        }),
+        describeHttpServiceRoute: vi.fn().mockResolvedValue({ Domains: [] }),
+      },
+      commonService: vi.fn(() => ({ call: vi.fn().mockResolvedValue({}) })),
+    });
+
+    const { tools } = createMockServer();
+    const payload = JSON.parse(
+      (
+        await tools.queryEnv.handler({ action: "info", envId: "env-test" })
+      ).content[0].text,
+    );
+
+    expect(payload.EnvInfo.RuntimeMode).toBeUndefined();
+    expect(payload.EnvInfo.RuntimeBackends).toBeUndefined();
+    expect(payload.EnvInfo.RuntimeBackendsUnknown).toBe(true);
   });
 
   it("queryEnv(info) keeps SDK StaticStorages when DescribeEnvInfo also returns them", async () => {
@@ -2663,6 +2636,8 @@ describe("env tools - queryEnv", () => {
         name: "running flexdb",
         envInfo: {
           EnvId: "env-test",
+          PostgreSQL: [],
+          Meta: [],
           Databases: [{ InstanceId: "tnt-1", Status: "RUNNING" }],
         },
         expected: { postgresql: false, nosql: true, mysql: false },
@@ -2672,6 +2647,8 @@ describe("env tools - queryEnv", () => {
         name: "storages-only must not set nosql",
         envInfo: {
           EnvId: "env-test",
+          PostgreSQL: [],
+          Meta: [],
           Storages: [{ Bucket: "bucket-only" }],
         },
         expected: { postgresql: false, nosql: false, mysql: false },
@@ -2681,6 +2658,8 @@ describe("env tools - queryEnv", () => {
         name: "empty InstanceId ignored",
         envInfo: {
           EnvId: "env-test",
+          PostgreSQL: [],
+          Meta: [],
           Databases: [{ InstanceId: "", Status: "RUNNING" }],
           Storages: [{ Bucket: "bucket-1" }],
         },
@@ -2691,6 +2670,8 @@ describe("env tools - queryEnv", () => {
         name: "non-RUNNING Databases ignored",
         envInfo: {
           EnvId: "env-test",
+          PostgreSQL: [],
+          Meta: [],
           Databases: [{ InstanceId: "tnt-pending", Status: "CREATING" }],
         },
         expected: { postgresql: false, nosql: false, mysql: false },
@@ -2721,6 +2702,8 @@ describe("env tools - queryEnv", () => {
         name: "empty Databases array is nosql=false",
         envInfo: {
           EnvId: "env-test",
+          PostgreSQL: [],
+          Meta: [],
           Databases: [],
         },
         expected: { postgresql: false, nosql: false, mysql: false },
