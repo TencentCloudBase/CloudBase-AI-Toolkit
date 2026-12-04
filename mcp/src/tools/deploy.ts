@@ -9,7 +9,7 @@ import path from "node:path";
 import { z } from "zod";
 import { getCloudBaseManager, getEnvId } from "../cloudbase-manager.js";
 import { t } from "../i18n/index.js";
-import type { ExtendedMcpServer } from "../server.js";
+import type { ExtendedMcpServer } from "../server-contract.js";
 import { jsonContent } from "../utils/json-content.js";
 import { requireProjectRoot } from "../utils/project-config.js";
 import { findDestructiveStatements } from "../utils/sql-risk.js";

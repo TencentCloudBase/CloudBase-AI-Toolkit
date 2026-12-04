@@ -5,7 +5,7 @@ import * as os from "os";
 import * as path from "path";
 import { z } from "zod";
 import { createCloudBaseManagerWithOptions } from "../cloudbase-manager.js";
-import { ExtendedMcpServer } from "../server.js";
+import type { ExtendedMcpServer } from "../server-contract.js";
 import { isCloudMode } from "../utils/cloud-mode.js";
 import { jsonContent } from "../utils/json-content.js";
 import { debug, warn } from "../utils/logger.js";

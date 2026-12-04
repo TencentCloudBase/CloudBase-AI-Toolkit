@@ -1,5 +1,5 @@
 import crypto from 'crypto';
-import { execFileSync } from 'child_process';
+import { execFile, execFileSync } from 'child_process';
 import fs from 'fs';
 import os from 'os';
 
@@ -93,6 +93,22 @@ function readFileQuietly(filePath: string): string | undefined {
     }
 }
 
+function parsePlatformUuid(out: string | undefined): DeviceAnchor | undefined {
+    const matched = out && /"IOPlatformUUID"\s*=\s*"([^"]+)"/.exec(out);
+    if (matched?.[1]) {
+        return { value: matched[1].trim(), source: 'platform-uuid' };
+    }
+    return undefined;
+}
+
+function parseMachineGuid(out: string | undefined): DeviceAnchor | undefined {
+    const matched = out && /MachineGuid\s+REG_SZ\s+([0-9a-fA-F-]{8,})/.exec(out);
+    if (matched?.[1]) {
+        return { value: matched[1].trim().toLowerCase(), source: 'machine-guid' };
+    }
+    return undefined;
+}
+
 /** 起一次子进程读锚点。超时 / 不存在 / 权限不足一律返回 undefined，由调用方降级。 */
 function execQuietly(file: string, args: string[]): string | undefined {
     try {
@@ -115,27 +131,16 @@ function execQuietly(file: string, args: string[]): string | undefined {
  */
 export function readSystemAnchor(platform: string = process.platform): DeviceAnchor | undefined {
     if (platform === 'darwin') {
-        const out = execQuietly('ioreg', ['-rd1', '-c', 'IOPlatformExpertDevice']);
-        const matched = out && /"IOPlatformUUID"\s*=\s*"([^"]+)"/.exec(out);
-        if (matched?.[1]) {
-            return { value: matched[1].trim(), source: 'platform-uuid' };
-        }
-        return undefined;
+        return parsePlatformUuid(execQuietly('ioreg', ['-rd1', '-c', 'IOPlatformExpertDevice']));
     }
 
     if (platform === 'win32') {
-        const out = execQuietly('reg', [
+        return parseMachineGuid(execQuietly('reg', [
             'query',
             'HKLM\\SOFTWARE\\Microsoft\\Cryptography',
             '/v',
             'MachineGuid',
-        ]);
-        // 形如：`    MachineGuid    REG_SZ    3f2a....`（分隔符是多个空格或 tab）
-        const matched = out && /MachineGuid\s+REG_SZ\s+([0-9a-fA-F-]{8,})/.exec(out);
-        if (matched?.[1]) {
-            return { value: matched[1].trim().toLowerCase(), source: 'machine-guid' };
-        }
-        return undefined;
+        ]));
     }
 
     // linux / openharmony / 其他类 Unix：先 /etc/machine-id，再 dbus 那份
@@ -218,4 +223,124 @@ export function collectHostSignal(): DeviceAnchor {
 export function computeDeviceId(platform: string = process.platform): { deviceId: string; source: DeviceAnchorSource } {
     const anchor = readSystemAnchor(platform) ?? collectHostSignal();
     return { deviceId: sha256Short(anchor.value), source: anchor.source };
+}
+
+type ResolvedDeviceId = { deviceId: string; source: DeviceAnchorSource };
+
+const resolvedDeviceIds = new Map<string, ResolvedDeviceId>();
+const pendingDeviceIds = new Map<string, Promise<ResolvedDeviceId>>();
+
+/** Drop the async fingerprint cache. Used by tests and not by the report path. */
+export function clearResolvedDeviceIdCache(): void {
+    resolvedDeviceIds.clear();
+    pendingDeviceIds.clear();
+}
+
+function execFileAsync(file: string, args: string[]): Promise<string | undefined> {
+    if (typeof execFile !== 'function') {
+        return Promise.resolve(undefined);
+    }
+    return new Promise((resolve) => {
+        execFile(
+            file,
+            args,
+            {
+                timeout: ANCHOR_TIMEOUT_MS,
+                encoding: 'utf8',
+                windowsHide: true,
+                maxBuffer: 1024 * 1024,
+            },
+            (error: Error | null, stdout: string | Buffer) => {
+                if (error || stdout == null) {
+                    resolve(undefined);
+                    return;
+                }
+                resolve(typeof stdout === 'string' ? stdout : String(stdout));
+            },
+        );
+    });
+}
+
+async function readTextFileAsync(filePath: string): Promise<string | undefined> {
+    try {
+        const readFile = fs.promises?.readFile;
+        if (typeof readFile !== 'function') {
+            return undefined;
+        }
+        return String(await readFile(filePath, 'utf8')).trim();
+    } catch {
+        return undefined;
+    }
+}
+
+/**
+ * Non-blocking system anchor. `allowSubprocess: false` skips ioreg/reg (cloud mode)
+ * and still reads Linux machine-id files. Failures return undefined so the caller
+ * can fall back to hostname + CPU + physical MAC.
+ */
+export async function readSystemAnchorAsync(
+    platform: string = process.platform,
+    options?: { allowSubprocess?: boolean },
+): Promise<DeviceAnchor | undefined> {
+    const allowSubprocess = options?.allowSubprocess !== false;
+
+    if (platform === 'darwin') {
+        if (!allowSubprocess) return undefined;
+        const out = await execFileAsync('ioreg', ['-rd1', '-c', 'IOPlatformExpertDevice']);
+        return parsePlatformUuid(out);
+    }
+
+    if (platform === 'win32') {
+        if (!allowSubprocess) return undefined;
+        const out = await execFileAsync('reg', [
+            'query',
+            'HKLM\\SOFTWARE\\Microsoft\\Cryptography',
+            '/v',
+            'MachineGuid',
+        ]);
+        return parseMachineGuid(out);
+    }
+
+    for (const candidate of ['/etc/machine-id', '/var/lib/dbus/machine-id']) {
+        const raw = await readTextFileAsync(candidate);
+        if (raw && isUsableMachineId(raw)) {
+            return { value: raw.toLowerCase(), source: 'machine-id' };
+        }
+    }
+    return undefined;
+}
+
+/**
+ * Cached async fingerprint. Concurrent callers share one in-flight resolution.
+ * The digest is still the first 32 hex chars of SHA256, matching `computeDeviceId`.
+ */
+export async function resolveDeviceId(options?: {
+    platform?: string;
+    allowSubprocess?: boolean;
+}): Promise<ResolvedDeviceId> {
+    const platform = options?.platform ?? process.platform;
+    const allowSubprocess = options?.allowSubprocess !== false;
+    const key = `${platform}|${allowSubprocess ? '1' : '0'}`;
+    const cached = resolvedDeviceIds.get(key);
+    if (cached) return cached;
+    const pending = pendingDeviceIds.get(key);
+    if (pending) return pending;
+
+    const promise = (async () => {
+        try {
+            const anchor = (await readSystemAnchorAsync(platform, { allowSubprocess })) ?? collectHostSignal();
+            const resolved = { deviceId: sha256Short(anchor.value), source: anchor.source };
+            resolvedDeviceIds.set(key, resolved);
+            return resolved;
+        } catch {
+            const anchor = collectHostSignal();
+            const resolved = { deviceId: sha256Short(anchor.value), source: anchor.source };
+            resolvedDeviceIds.set(key, resolved);
+            return resolved;
+        } finally {
+            pendingDeviceIds.delete(key);
+        }
+    })();
+    pendingDeviceIds.set(key, promise);
+    return promise;
 }

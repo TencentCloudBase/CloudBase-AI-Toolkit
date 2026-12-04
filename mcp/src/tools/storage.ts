@@ -3,7 +3,7 @@ import * as os from "os";
 import * as path from "path";
 import { z } from "zod";
 import { getCloudBaseManager, getEnvId } from '../cloudbase-manager.js';
-import { ExtendedMcpServer } from '../server.js';
+import type { ExtendedMcpServer } from '../server-contract.js';
 import { buildJsonToolResult } from '../utils/tool-result.js';
 import { t } from "../i18n/index.js";
 

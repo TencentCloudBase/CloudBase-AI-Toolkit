@@ -1,5 +1,5 @@
 import { ResourceTemplate } from "@modelcontextprotocol/sdk/server/mcp.js";
-import type { ExtendedMcpServer } from "../server.js";
+import type { ExtendedMcpServer } from "../server-contract.js";
 import { resolvePanelLang, t, type Lang, type MessageKey } from "../i18n/index.js";
 import { resolveEnvCreditsFallback } from "./env-credits.js";
 import { debug } from "../utils/logger.js";

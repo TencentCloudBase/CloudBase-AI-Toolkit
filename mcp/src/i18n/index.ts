@@ -1,4 +1,4 @@
-import { readProjectConfig } from "../utils/project-config.js";
+import { readProjectConfig } from "../utils/project-config-reader.js";
 import { zh, type MessageKey, type Messages } from "./locales/zh.js";
 import { en } from "./locales/en.js";
 

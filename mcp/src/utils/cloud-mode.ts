@@ -5,9 +5,9 @@
  * 2. Environment variable CLOUDBASE_MCP_CLOUD_MODE=true
  * 3. Environment variable MCP_CLOUD_MODE=true
  *
- * Intentionally does not import logger: logger.ts calls isCloudMode() during
- * module init, so importing logger here creates a circular dependency that
- * crashes `node dist/cli.cjs --cloud-mode` with `debug is not a function`.
+ * Intentionally does not import logger. logger.ts calls isCloudMode() on the
+ * first log write, so importing logger here can still cycle while this module
+ * is initializing and crash `node dist/cli.cjs --cloud-mode`.
  */
 export function isCloudMode(): boolean {
   // Check for CLI argument first

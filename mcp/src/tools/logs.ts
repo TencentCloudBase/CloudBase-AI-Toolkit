@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { getCloudBaseManager, logCloudBaseResult } from "../cloudbase-manager.js";
-import type { ExtendedMcpServer } from "../server.js";
+import type { ExtendedMcpServer } from "../server-contract.js";
 import { jsonContent } from "../utils/json-content.js";
 import {
   LOG_SERVICE_NOT_ENABLED_ERROR_CODE,

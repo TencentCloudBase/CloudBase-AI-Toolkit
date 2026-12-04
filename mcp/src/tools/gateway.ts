@@ -5,7 +5,7 @@ import {
   getEnvId,
   logCloudBaseResult,
 } from "../cloudbase-manager.js";
-import { ExtendedMcpServer } from "../server.js";
+import type { ExtendedMcpServer } from "../server-contract.js";
 import {
   rankGatewayAccessUrls,
   toAccessUrlEnvelope,

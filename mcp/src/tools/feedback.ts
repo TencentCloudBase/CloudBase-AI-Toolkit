@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { t } from "../i18n/index.js";
-import type { ExtendedMcpServer } from "../server.js";
+import type { ExtendedMcpServer } from "../server-contract.js";
 import { jsonContent } from "../utils/json-content.js";
 import { resolveSiteAndRegion, type SiteId } from "../utils/site-map.js";
 

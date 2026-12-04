@@ -1,6 +1,6 @@
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { ToolAnnotations as SdkToolAnnotations } from "@modelcontextprotocol/sdk/types.js";
-import { ExtendedMcpServer } from "../server.js";
+import type { ExtendedMcpServer } from "../server-contract.js";
 import { normalizeLang, setPanelLang } from "../i18n/index.js";
 import { isCloudMode, shouldRegisterTool } from './cloud-mode.js';
 import { debug } from './logger.js';

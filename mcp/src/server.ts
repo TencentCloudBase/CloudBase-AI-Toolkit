@@ -1,4 +1,6 @@
-import { McpServer, type RegisteredTool } from "@modelcontextprotocol/sdk/server/mcp.js";
+import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import type { ExtendedMcpServer } from "./server-contract.js";
+export type { CloudBaseRegisterToolConfig, ExtendedMcpServer } from "./server-contract.js";
 import { registerDatabaseTools } from "./tools/databaseNoSQL.js";
 import { registerPGDatabaseTools } from "./tools/databasePG.js";
 import { registerSQLDatabaseTools } from "./tools/databaseSQL.js";
@@ -35,7 +37,7 @@ import { z } from "zod";
 import { info } from './utils/logger.js';
 import { resolveSiteAndRegion, SITE_REGION_MAP } from "./utils/site-map.js";
 import { buildJsonToolResult, isToolPayloadError } from "./utils/tool-result.js";
-import { wrapServerWithTelemetry, applyCategoryAnnotationMeta, type ToolAnnotations } from "./utils/tool-wrapper.js";
+import { wrapServerWithTelemetry, applyCategoryAnnotationMeta } from "./utils/tool-wrapper.js";
 import {
   normalizeClientName,
   readClientCapabilitiesFromServer,
@@ -197,55 +199,6 @@ function parseEnabledPlugins(
   );
 
   return enabledPlugins;
-}
-
-/**
- * registerTool config with CloudBase `annotations.category` retained after
- * MCP SDK >=1.26 closed ToolAnnotations to strip unknown keys at the type level.
- */
-export type CloudBaseRegisterToolConfig = {
-  title?: string;
-  description?: string;
-  inputSchema?: any;
-  outputSchema?: any;
-  annotations?: ToolAnnotations;
-  _meta?: Record<string, unknown>;
-};
-
-// Extend McpServer with CloudBase options and category-aware registerTool.
-export interface ExtendedMcpServer extends McpServer {
-  cloudBaseOptions?: CloudBaseOptions;
-  authOptions?: AuthOptions;
-  /** 实例输出语言（zh/en）：description 注册选择 + 工具输出文案默认语言 */
-  lang?: Lang;
-  ide?: string;
-  /** MCP client 来源标识（hosted 场景由上游解析注入，如 cursor / claude-code） */
-  client?: string;
-  /**
-   * Metadata-only client identity used when this request has no handshake.
-   * `{ name, version }` only. Not a protocol object.
-   */
-  clientInfo?: { name: string; version?: string };
-  logger?: Logger;
-  enabledPlugins?: string[];
-  pluginOptions?: PluginOptions;
-  /** Registered tools for external hosts (e.g. WeChat IDE) to re-register. */
-  toolDefs: Array<{ name: string; description: string; inputSchema: any; handler: (input: any) => Promise<any> }>;
-
-  /** Process (stdio) or unused when the caller already opened a request slot. */
-  envSlot: EnvSlot;
-
-  setLogger(logger: Logger): void;
-
-  /**
-   * Same as MCP SDK registerTool, but annotations may include CloudBase `category`.
-   * Handler typing stays intentionally loose to match existing tool call sites.
-   */
-  registerTool(
-    name: string,
-    config: CloudBaseRegisterToolConfig,
-    cb: (...args: any[]) => any,
-  ): RegisteredTool;
 }
 
 /**

@@ -8,7 +8,7 @@ const { mockReadProjectConfig } = vi.hoisted(() => ({
 // （readProjectConfig 默认从 process.cwd() 逐级向上找）。测试进程的 cwd 取决于 vitest 从哪里被调用，
 // 仓库里是否恰好存在该文件不受测试控制，会让「默认 zh」这条用例时好时坏。
 // 这里把文件系统读取隔离掉，只验证解析链本身。
-vi.mock("../utils/project-config.js", () => ({
+vi.mock("../utils/project-config-reader.js", () => ({
   readProjectConfig: mockReadProjectConfig,
 }));
 
