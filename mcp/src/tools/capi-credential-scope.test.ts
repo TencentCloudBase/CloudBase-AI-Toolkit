@@ -212,8 +212,10 @@ describe("callCloudApi handler 自己取凭据范围", () => {
     registerCapiTools(server as any);
 
     call.mockClear();
-    await expect(handlers.callCloudApi({ service: "scf", action: "Invoke" }))
-      .rejects.toThrow(/单环境凭据|single-env credential/);
+    for (const action of ["Invoke", "InvokeFunction"]) {
+      await expect(handlers.callCloudApi({ service: "scf", action }))
+        .rejects.toThrow(/单环境凭据|single-env credential/);
+    }
     expect(call).not.toHaveBeenCalled();
 
     const result = await handlers.callCloudApi({

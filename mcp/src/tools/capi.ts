@@ -593,7 +593,8 @@ export function registerCapiTools(server: ExtendedMcpServer) {
             const resolvedVersion = resolveServiceVersion(service, version);
 
             assertTcbCloudRunActionAllowed(service, action);
-            const isScfInvoke = service === "scf" && action.toLowerCase() === "invoke";
+            const isScfInvoke =
+                service === "scf" && ["invoke", "invokefunction"].includes(action.toLowerCase());
             if (isScfInvoke && cloudBaseOptions?.credentialScope === "env") {
                 throw new Error(t("functions.invokeSingleEnvUnsupported"));
             }
