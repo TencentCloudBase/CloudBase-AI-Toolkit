@@ -5,8 +5,7 @@
  * - 64052388 (prevent skill injection from ambient context and word fragments)
  * - e01117bc (match file paths and shell commands deterministically)
  *
- * Also documents LIVE-10: `globToRegex` throws uncaught SyntaxError on unclosed `[`
- * and `hasPromptTerm` omits ASCII word boundaries for >=5 char terms.
+ * Unclosed `[` in globs is a literal, and every pure ASCII token keeps a word boundary.
  */
 import { describe, expect, it } from "vitest";
 import {
@@ -21,7 +20,7 @@ import {
   normalizePromptText,
   PROJECT_CONTEXT_PROMPT_SCORE_BOOST,
 } from "../../plugin/cloudbase/hooks/prompt-patterns.mjs";
-import { arb, assertProperty, checkProperty } from "../../mcp/src/tests/pbt/pbt-engine.ts";
+import { arb, assertProperty } from "../../mcp/src/tests/pbt/pbt-engine.ts";
 
 describe("PBT: Plugin Prompt Normalization & Skill-Inject Matching (commits 64052388, e01117bc)", () => {
   /**
@@ -174,47 +173,32 @@ describe("PBT: Plugin Prompt Normalization & Skill-Inject Matching (commits 6405
   });
 
   /**
-   * LIVE BUG #10 — plugin/cloudbase/hooks/prompt-patterns.mjs:193-210 & 56
-   * (10a) `globToRegex` copies an unclosed `[` verbatim into `new RegExp(...)`, throwing
-   *      an uncaught `SyntaxError: Invalid regular expression: Unterminated character class`.
-   * (10b) `hasPromptTerm` only enforces word boundaries on 1-4 char ASCII tokens, so 5+ char
-   *      ASCII tokens like `"mysql"` match as substrings inside unrelated words like `"xmysqlx"`.
+   * An unclosed "[" is a literal, so globToRegex must not throw.
+   * Pure ASCII tokens of any length, including 5+ characters, must not match
+   * inside a larger ASCII word.
    */
-  it("LIVE-10 (prompt-patterns.mjs): PBT discovers uncaught SyntaxError in globToRegex on unclosed '[' and >=5 char boundary bypass", () => {
+  it("globToRegex treats an unclosed '[' as a literal and hasPromptTerm bounds long ASCII tokens", () => {
     const unclosedGlobArb = arb
       .stringFromCharset("abcdefghijklmnopqrstuvwxyz0123456789/_-", { minLength: 0, maxLength: 10 })
       .map((s) => `${s}[abc`);
 
-    const globRes = checkProperty(
-      "live-bug-8a-glob-unclosed-bracket",
-      unclosedGlobArb,
-      (glob) => {
-        const re = globToRegex(glob);
-        return re instanceof RegExp;
-      },
-      { seed: 202611, trials: 100 },
-    );
-
-    expect(globRes.passed).toBe(false);
-    if (!globRes.passed) {
-      expect(globRes.shrunkCounterexample).toBe("[abc");
-      expect(globRes.error).toBeInstanceOf(SyntaxError);
-    }
+    assertProperty("glob-unclosed-bracket-is-literal", unclosedGlobArb, (glob) => {
+      const re = globToRegex(glob);
+      expect(re).toBeInstanceOf(RegExp);
+      expect(re.test(glob)).toBe(true);
+    });
 
     const fiveCharTermArb = arb.constantFrom("mysql", "oauth", "redis", "nginx");
-    const boundaryRes = checkProperty(
-      "live-bug-8b-5char-ascii-boundary",
+    assertProperty(
+      "long-ascii-term-word-boundary",
       arb.tuple(
         fiveCharTermArb,
         arb.stringFromCharset("abcdefghijklmnopqrstuvwxyz", { minLength: 1, maxLength: 4 }),
       ),
-      ([term, pad]) => hasPromptTerm(`${pad}${term}${pad}`, term) === false,
-      { seed: 202612, trials: 100 },
+      ([term, pad]) => {
+        expect(hasPromptTerm(`${pad}${term}${pad}`, term)).toBe(false);
+        expect(hasPromptTerm(` ${term} `, term)).toBe(true);
+      },
     );
-
-    expect(boundaryRes.passed).toBe(false);
-    if (!boundaryRes.passed) {
-      expect(boundaryRes.shrunkCounterexample).toEqual(["mysql", "a"]);
-    }
   });
 });
