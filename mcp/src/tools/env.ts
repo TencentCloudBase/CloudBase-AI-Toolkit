@@ -35,6 +35,7 @@ import {
   type EnvCandidate,
 } from "../cloudbase-manager.js";
 import type { ExtendedMcpServer } from "../server-contract.js";
+import { resolveLocalEndpoint } from "../local-endpoint.js";
 import { debug } from "../utils/logger.js";
 import {
   getConsoleDevUrl,
@@ -831,9 +832,10 @@ export function getCredentialScope(cloudBaseOptions?: {
 
 /**
  * Scope of the credential the manager actually signs this call with.
- * getCloudBaseManager prefers host-supplied secretId/secretKey or requestFn
- * over the local login state, so in that case only the host's own
- * credentialScope declaration applies and the local binding is ignored.
+ * getCloudBaseManager prefers host-supplied secretId/secretKey or requestFn,
+ * or the CLOUDBASE_LOCAL_ENDPOINT loopback transport, over the local login
+ * state, so in those cases only the host's own credentialScope declaration
+ * applies and the local binding is ignored.
  */
 export function getActiveCredentialScope(cloudBaseOptions?: {
   credentialScope?: string;
@@ -844,7 +846,8 @@ export function getActiveCredentialScope(cloudBaseOptions?: {
   if (cloudBaseOptions?.credentialScope === "env") return "single_env";
   const hostSupplied = Boolean(
     (cloudBaseOptions?.secretId && cloudBaseOptions?.secretKey) ||
-      cloudBaseOptions?.requestFn,
+      cloudBaseOptions?.requestFn ||
+      resolveLocalEndpoint(),
   );
   return hostSupplied ? "account" : getCredentialScope(cloudBaseOptions);
 }

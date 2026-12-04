@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const { authStoreData, call } = vi.hoisted(() => ({
-  call: vi.fn(async () => { throw new Error("invalid token"); }),
+  call: vi.fn(async (): Promise<any> => { throw new Error("invalid token"); }),
   authStoreData: {} as Record<string, any>,
 }));
 
@@ -44,7 +44,7 @@ vi.mock("../cloudbase-manager.js", () => ({
 import { getCloudBaseManager } from "../cloudbase-manager.js";
 import { registerFunctionTools } from "./functions.js";
 import { peekLoginState } from "../auth.js";
-import { getCredentialScope } from "./env.js";
+import { getActiveCredentialScope, getCredentialScope } from "./env.js";
 import { buildCapiFailureResult, registerCapiTools } from "./capi.js";
 
 /**
@@ -101,7 +101,7 @@ describe("callCloudApi credential scope comes from the resolved credential", () 
     const getEnvInfo = vi.fn(async () => { throw new Error("no env info in test"); });
     const invokeFunction = vi.fn(async () => ({ RequestId: "req-1", RetMsg: "ok" }));
     call.mockClear();
-    call.mockImplementationOnce(async () => ({ RequestId: "req-2" }) as any);
+    call.mockImplementationOnce(async () => ({ RequestId: "req-2" }));
     vi.mocked(getCloudBaseManager).mockImplementationOnce(async () => ({
       env: { getEnvInfo },
       functions: { invokeFunction },
@@ -122,6 +122,21 @@ describe("callCloudApi credential scope comes from the resolved credential", () 
       registerCapiTools(server as any);
       await handlers.callCloudApi({ service: "scf", action: "Invoke" });
       expect(call).toHaveBeenCalled();
+    }
+  });
+
+  it("does not let a resolved local API key decide scope for the loopback endpoint", async () => {
+    authStoreData.credential = {
+      secretId: "sid", secretKey: "skey", authSource: "api_key", apiKey: "k", envId: "env-a",
+    };
+    await peekLoginState();
+    expect(getActiveCredentialScope({})).toBe("single_env");
+    process.env.CLOUDBASE_LOCAL_ENDPOINT = "http://127.0.0.1:3000";
+    try {
+      expect(getActiveCredentialScope({})).toBe("account");
+      expect(getActiveCredentialScope({ credentialScope: "env" })).toBe("single_env");
+    } finally {
+      delete process.env.CLOUDBASE_LOCAL_ENDPOINT;
     }
   });
 
