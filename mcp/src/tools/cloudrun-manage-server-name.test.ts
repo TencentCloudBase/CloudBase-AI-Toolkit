@@ -13,7 +13,7 @@ vi.mock("../cloudbase-manager.js", () => ({
 }));
 
 /**
- * Every manage action except `initEnv` reads `serverName` — `init`/`download`/`createAgent` turn it
+ * Every manage action except `initEnv` reads `serverName` — `init`/`download` turn it
  * into an on-disk directory, the rest use it as a service name. `initEnv` provisions the environment
  * and never touches it.
  */
@@ -23,7 +23,6 @@ const ACTIONS_REQUIRING_SERVER_NAME = [
   "run",
   "deploy",
   "delete",
-  "createAgent",
   "updateConfig",
   "traffic",
 ] as const;
@@ -47,7 +46,7 @@ function createMockServer() {
 }
 
 /**
- * `manageCloudRun` turns `serverName` into a path for `init`, `download` and `createAgent`: the
+ * `manageCloudRun` turns `serverName` into a path for `init` and `download`: the
  * Manager SDK resolves it against `targetPath` and extracts the downloaded template archive there,
  * and the handler writes `<targetPath>/<serverName>/{cloudbaserc.json,package.json,...}`. The value
  * must stay a single path segment.

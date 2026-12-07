@@ -21,6 +21,12 @@ const CloudBaseDocsActionEnum = z.enum([
   "searchDocs",
 ]);
 
+/**
+ * 已下线技能。用户机器上的 web-template 缓存可能仍留着旧目录，索引层直接跳过，
+ * 免得旧正文回到可选值列表和查询结果里。下线新技能时同步加到这里。
+ */
+const RETIRED_SKILL_NAMES = new Set(["cloudbase-agent"]);
+
 // ============ 缓存配置 ============
 // Paths are resolved per call so tests (and a changed HOME) do not stick to
 // the directory captured at import time.
@@ -1026,7 +1032,20 @@ export async function registerRagTools(server: ExtendedMcpServer) {
           );
         }
 
-        const skill = skills.find((item) => item.name === skillName!.trim());
+        const requestedSkillName = skillName!.trim();
+        // 有些客户端不按枚举过滤入参，这里再挡一次：已下线技能不能落到本地缓存正文。
+        if (RETIRED_SKILL_NAMES.has(requestedSkillName)) {
+          return {
+            content: [
+              {
+                type: "text",
+                text: t("rag.skillRetired", { skillName: requestedSkillName }),
+              },
+            ],
+          };
+        }
+
+        const skill = skills.find((item) => item.name === requestedSkillName);
 
         if (!skill) {
           const remoteHint =
@@ -1211,6 +1230,13 @@ async function collectSkillDescriptions(rootDir: string): Promise<SkillInfo[]> {
     }
     const name = extractNameFromFrontMatter(content) ?? fallbackName;
     if (!name) continue;
+    // 目录名也要查：缓存里的旧 SKILL.md 可能改过 frontmatter 的 name。
+    if (
+      RETIRED_SKILL_NAMES.has(name) ||
+      (fallbackName !== null && RETIRED_SKILL_NAMES.has(fallbackName))
+    ) {
+      continue;
+    }
     const description = extractDescriptionFromFrontMatter(content);
     if (description)
       result.push({ name, description, absolutePath: skillFile });

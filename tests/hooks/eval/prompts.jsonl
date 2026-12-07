@@ -30,7 +30,6 @@
 {"prompt": "调用量为 0，帮我查一下监控", "expectedSkills": ["ops-inspector"], "category": "ops", "note": "正例：ops-inspector v3 故障剧本 — 调用量为 0"}
 {"prompt": "报错 ACCESS_TOKEN_INVALID 怎么排查", "expectedSkills": ["ops-inspector"], "category": "ops", "note": "正例：ops-inspector v3 故障剧本 — ACCESS_TOKEN_INVALID"}
 {"prompt": "代码审查一下我的项目", "expectedSkills": ["cloudbase-code-review"], "category": "review", "note": "正例：代码审查"}
-{"prompt": "做一个 AI agent 对话机器人", "expectedSkills": ["cloudbase-agent"], "category": "agent", "note": "正例：Agent 开发"}
 {"prompt": "用 MySQL 存储业务数据", "expectedSkills": ["postgresql-development"], "category": "database", "note": "正例：MySQL 已废弃，用户提到 MySQL 应引导迁移到 PG"}
 {"prompt": "设计 PostgreSQL 数据模型", "expectedSkills": ["postgresql-development"], "category": "database", "note": "正例：PG 建模（data-model-creation 已废弃）"}
 {"prompt": "按照 spec 工作流开发新功能", "expectedSkills": ["spec-workflow"], "category": "workflow", "note": "正例：spec 流程"}

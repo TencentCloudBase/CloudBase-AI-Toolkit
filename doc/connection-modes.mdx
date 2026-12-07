@@ -204,7 +204,7 @@ MCP 服务不在开发者本机，因此**涉及本机文件系统与本地进�
 另有一组**动作级限制**——工具本身仍在，但依赖本地文件系统的动作会在调用时返回明确错误：
 
 - `manageFunctions`：涉及本地代码上传的动作；改用 `queryFunctions` 的 `getFunctionUploadUrl` 取预签名地址，上传 zip 后走 `code` 入参部署（两段式）
-- `manageCloudRun`：`init` / `download` / `run` / `createAgent` 以及带 `targetPath` 的 `deploy` 依赖本地目录，调用时直接报错；`deploy(package)`、`deploy(imageUrl)`、`initEnv`、`traffic`、`delete`、`updateConfig` 可直接使用
+- `manageCloudRun`：`init` / `download` / `run` 以及带 `targetPath` 的 `deploy` 依赖本地目录，调用时直接报错；`deploy(package)`、`deploy(imageUrl)`、`initEnv`、`traffic`、`delete`、`updateConfig` 可直接使用
 - `manageApps`：`deployApp` 传入 `filePath` / `localPath` 时不可用，改用 `getUploadUrl` 取预签名 URL、上传后带 `cosTimestamp` 调用
 - `manageHosting`：`upload` / `downloadFile` / `downloadDirectory` 依赖本地路径，调用时直接报错。部署静态站点改用 `manageApps` 的两步式上传；单纯上传或下载已有托管文件在远端没有替代路径，需改本地模式
 - `manageStorage` 中读写本地文件的动作
@@ -487,7 +487,7 @@ TCB_AUTH_OAUTH_ENDPOINT=https://auth.your-domain.com/oauth
 | 云托管 | `manageCloudRun.delete` |
 | 数据库迁移 | `managePgDatabase.execute`、`applyMigration` —— 按 **SQL 语句**判定，不看 action 名 |
 | 域名与路由 | `envDomainManagement.delete`、`manageEnv.removeSecurityDomain`、`manageGateway.deleteRoute`、`deleteCustomDomain` |
-| 账号与发布 | `manageAgents.deleteAgent`、`manageAppAuth.deleteProvider`、`deleteApiKey`、`manageApps.deleteApp`、`deleteAppVersion` |
+| 账号与发布 | `manageAppAuth.deleteProvider`、`deleteApiKey`、`manageApps.deleteApp`、`deleteAppVersion` |
 
 ### 安全边界
 
@@ -528,7 +528,6 @@ TCB_AUTH_OAUTH_ENDPOINT=https://auth.your-domain.com/oauth
 | `app-auth` | 是 | 应用侧认证配置 |
 | `permissions` | 是 | 权限、角色与安全规则 |
 | `logs` | 是 | 日志服务状态与日志检索 |
-| `agents` | 是 | Agent 查询与管理 |
 | `apps` | 是 | CloudApp 应用与版本管理 |
 | `capi` | 是 | 通用云 API 调用 |
 | `feedback` | 是 | 默认注册 `prepareFeedback`，生成案例或开发复盘草稿，确认后给出提交链接，不代为提交 |

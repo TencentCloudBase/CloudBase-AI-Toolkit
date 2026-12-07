@@ -93,8 +93,7 @@ Overrides convenience. Full rationale lives in `{web-development}`.
 | Existing MySQL (do not recommend) | `{relational-database-tool}` | `{relational-database-web}` | `{postgresql-development}`, `{no-sql-web-sdk}` | Only when the environment already has MySQL |
 | Cloud Functions | `{cloud-functions}` | domain skill | `{cloudrun-development}` | Event vs HTTP, runtime, `scf_bootstrap` |
 | CloudRun backend | `{cloudrun-development}` | domain skill | `{cloud-functions}` | Container boundary, Dockerfile, CORS |
-| AI Agent | `{cloudbase-agent}` | `{cloud-functions}` / `{cloudrun-development}` | — | AG-UI, SSE streaming |
-| AI model (text/image/stream) | `{ai-model-web}` (or node/wechat) | sibling AI skills | `{cloudbase-agent}` first | Token Credits / Growth Plan preflight |
+| AI model (text/image/stream) | `{ai-model-web}` (or node/wechat) | sibling AI skills | sibling AI skills | Token Credits / Growth Plan preflight |
 | UI generation | `{ui-design}` | platform skill | backend-only skills | Design specification first |
 | Ops / troubleshooting | `{ops-inspector}` | `{cloud-functions}`, `{cloudrun-development}` | `{ui-design}`, `{spec-workflow}` | CLS, log time range |
 | Spec / architecture | `{spec-workflow}` | platform guideline | jumping straight to code | Requirements → design → tasks |

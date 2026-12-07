@@ -378,7 +378,6 @@
     "skillName=cloud-api-operations": true,
     "skillName=cloud-functions": true,
     "skillName=cloud-storage-web": true,
-    "skillName=cloudbase-agent": true,
     "skillName=cloudbase-cli": true,
     "skillName=cloudbase-code-review": true,
     "skillName=cloudbase-declarative-deploy": true,
@@ -424,6 +423,7 @@
     "action=getDeployRecords": true,
     "action=envStatus": true,
     "action=getManageTask": true,
+    "action=getUploadUrl": true,
     "action=<outside allowed>": false,
     "serverType=function": true,
     "serverType=container": true,
@@ -437,7 +437,6 @@
     "action=run": true,
     "action=deploy": true,
     "action=delete": true,
-    "action=createAgent": true,
     "action=updateConfig": true,
     "action=initEnv": true,
     "action=traffic": true,
@@ -693,21 +692,6 @@
     "action=createLogService": true,
     "action=<outside allowed>": false,
     "confirm=<string>": false
-  },
-  "queryAgents": {
-    "required": true,
-    "action=listAgents": true,
-    "action=getAgent": true,
-    "action=getAgentLogs": true,
-    "action=<outside allowed>": false
-  },
-  "manageAgents": {
-    "required": true,
-    "action=createAgent": true,
-    "action=updateAgent": true,
-    "action=deleteAgent": true,
-    "action=<outside allowed>": false,
-    "installDependency=<string>": false
   },
   "callCloudApi": {
     "required": true,

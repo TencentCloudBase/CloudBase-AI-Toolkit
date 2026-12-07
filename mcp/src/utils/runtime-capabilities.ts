@@ -19,7 +19,6 @@ export interface LocalOnlyCapability {
 }
 
 export const LOCAL_ONLY_CAPABILITIES: readonly LocalOnlyCapability[] = [
-  { tool: "manageAgents", capability: "local-only" },
   { tool: "managePgDatabase", action: "applyMigration", capability: "local-only" },
   { tool: "managePgDatabase", action: "fetchMigration", capability: "local-only" },
 ];

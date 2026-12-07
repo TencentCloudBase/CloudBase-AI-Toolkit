@@ -132,7 +132,7 @@ const CLOUDRUN_SERVER_NAME_PATTERN = /^[a-zA-Z][a-zA-Z0-9_-]{2,44}$/;
 const CLOUDRUN_MANAGE_ACTIONS_WITHOUT_SERVER_NAME = new Set(['initEnv']);
 
 /** 云端模式下必须读写本地项目目录的动作；其余动作放行。 */
-const CLOUDRUN_LOCAL_ACTIONS = new Set(['init', 'download', 'run', 'createAgent']);
+const CLOUDRUN_LOCAL_ACTIONS = new Set(['init', 'download', 'run']);
 
 /** 地址回流：调用方把阶段 A 的地址/请求头当成阶段 B 入参回传。 */
 const ADDRESS_REFLOW_KEYS = new Set([
@@ -155,8 +155,6 @@ function assertNoAddressReflow(args: unknown, toolName: string): void {
 /** 云 API 通道常量：阶段 A 走 tcb，阶段 B 走 tcbr，不允许调用方指定 service/version。 */
 const CLOUDRUN_TCB_SERVICE = 'tcb';
 const CLOUDRUN_TCB_VERSION = '2018-06-08';
-const CLOUDRUN_TCBR_SERVICE = 'tcbr';
-const CLOUDRUN_TCBR_VERSION = '2022-02-17';
 const UPLOAD_RECEIPT_TTL_SECONDS = 15 * 60;
 
 /**
@@ -180,7 +178,7 @@ function ensureCloudRunActionAllowedInCloudMode(input: {
 // Input schema for manageCloudRun tool
 // 导出仅为契约测试使用（tests 断言嵌套字段名与 @cloudbase/manager-node 类型一致）
 export const ManageCloudRunInputSchema = {
-  action: z.enum(['init', 'download', 'run', 'deploy', 'delete', 'createAgent', 'updateConfig', 'initEnv', 'traffic']).describe('cloudrun.schema.manage.action'),
+  action: z.enum(['init', 'download', 'run', 'deploy', 'delete', 'updateConfig', 'initEnv', 'traffic']).describe('cloudrun.schema.manage.action'),
   // Optional so that `initEnv` can be called the way it is documented (envId only) instead of forcing
   // callers to invent a placeholder name. The pattern still applies whenever a value is present; the
   // handler fails closed on a missing value for every action that actually uses it.
@@ -284,17 +282,7 @@ export const ManageCloudRunInputSchema = {
   runOptions: z.object({
     port: z.number().min(1).max(65535).optional().default(3000).describe('cloudrun.schema.manage.runOptions.port'),
     envParams: z.record(z.string(), z.string()).optional().describe('cloudrun.schema.manage.runOptions.envParams'),
-    runMode: z.enum(['normal', 'agent']).optional().default('normal').describe('cloudrun.schema.manage.runOptions.runMode'),
-    agentId: z.string().optional().describe('cloudrun.schema.manage.runOptions.agentId')
   }).optional().describe('cloudrun.schema.manage.runOptions'),
-
-  // Agent creation parameters
-  agentConfig: z.object({
-    agentName: z.string().describe('cloudrun.schema.manage.agentConfig.agentName'),
-    botTag: z.string().optional().describe('cloudrun.schema.manage.agentConfig.botTag'),
-    description: z.string().optional().describe('cloudrun.schema.manage.agentConfig.description'),
-    template: z.string().optional().default('blank').describe('cloudrun.schema.manage.agentConfig.template')
-  }).optional().describe('cloudrun.schema.manage.agentConfig'),
 
   // Common parameters
   force: z.boolean().optional().default(false).describe('cloudrun.schema.manage.force'),
@@ -318,7 +306,7 @@ type queryCloudRunInput = {
 };
 
 type ManageCloudRunInput = {
-  action: 'init' | 'download' | 'run' | 'deploy' | 'delete' | 'createAgent' | 'updateConfig' | 'initEnv' | 'traffic';
+  action: 'init' | 'download' | 'run' | 'deploy' | 'delete' | 'updateConfig' | 'initEnv' | 'traffic';
   /**
    * Required by every action except `initEnv`. The schema types it as optional (initEnv takes no
    * service name), so the handler enforces presence before any branch reads it — see the guard at the
@@ -343,52 +331,9 @@ type ManageCloudRunInput = {
   runOptions?: {
     port?: number;
     envParams?: Record<string, string>;
-    runMode?: 'normal' | 'agent';
-    agentId?: string;
-  };
-  agentConfig?: {
-    agentName: string;
-    botTag?: string;
-    description?: string;
-    template?: string;
   };
   waitRegistration?: boolean;
 };
-
-/**
- * Check if a project is an Agent project
- * @param projectPath Project directory path
- * @returns true if it's an Agent project
- */
-function checkIfAgentProject(projectPath: string): boolean {
-  try {
-    // Check if package.json exists and contains @cloudbase/aiagent-framework dependency
-    const packageJsonPath = path.join(projectPath, 'package.json');
-    if (fs.existsSync(packageJsonPath)) {
-      const packageJson = JSON.parse(fs.readFileSync(packageJsonPath, 'utf8'));
-      const dependencies = { ...packageJson.dependencies, ...packageJson.devDependencies };
-      if (dependencies['@cloudbase/aiagent-framework']) {
-        return true;
-      }
-    }
-
-    // Check if index.js contains Agent-related code
-    const indexJsPath = path.join(projectPath, 'index.js');
-    if (fs.existsSync(indexJsPath)) {
-      const content = fs.readFileSync(indexJsPath, 'utf8');
-      if (content.includes('@cloudbase/aiagent-framework') ||
-        content.includes('BotRunner') ||
-        content.includes('IBot') ||
-        content.includes('BotCore')) {
-        return true;
-      }
-    }
-
-    return false;
-  } catch (error) {
-    return false;
-  }
-}
 
 /**
  * Directories that are never a CloudRun project, checked as whole trees (the directory
@@ -598,7 +543,7 @@ export function validateAndNormalizePath(inputPath: string): string {
  * `CLOUDRUN_SERVER_NAME_PATTERN` already rejects separators and dots, so a well-formed name cannot
  * escape — this is the second line at the sink, where the name becomes a local directory: `init` and
  * `download` hand it to the Manager SDK (which resolves it against `targetPath` and extracts the
- * downloaded archive there), and `createAgent` writes a project skeleton into it. Widening the naming
+ * downloaded archive there),. Widening the naming
  * rule later must not be able to re-open traversal, and callers take the resolved path from here
  * instead of re-joining the name themselves.
  *
@@ -2506,198 +2451,19 @@ export function registerCloudRunTools(server: ExtendedMcpServer) {
             };
           }
 
-          case 'createAgent': {
-            if (!targetPath) {
-              throw new Error(t("cloudrun.error.targetPathRequired", { action: "createAgent" }));
-            }
-
-            if (!input.agentConfig) {
-              throw new Error(t("cloudrun.error.agentConfigRequired"));
-            }
-
-            const { agentName, botTag, description, template = 'blank' } = input.agentConfig;
-
-            // Generate BotId
-            const botId = botTag ? `ibot-${agentName}-${botTag}` : `ibot-${agentName}-${Date.now()}`;
-
-            // Create Agent using CloudBase Manager
-            const agentResult = await manager.agent.createFunctionAgent(targetPath, {
-              Name: agentName,
-              BotId: botId,
-              Introduction: description || `Agent created by ${agentName}`,
-              Avatar: undefined
-            });
-
-            // Create project directory
-            const projectDir = resolveCloudRunProjectDir(targetPath, input.serverName);
-            if (!fs.existsSync(projectDir)) {
-              fs.mkdirSync(projectDir, { recursive: true });
-            }
-
-            // Generate package.json
-            const packageJson = {
-              name: input.serverName,
-              version: "1.0.0",
-              description: description || `Agent created by ${agentName}`,
-              main: "index.js",
-              scripts: {
-                "dev": "tcb cloudrun run --runMode=agent -w",
-                "deploy": "tcb cloudrun deploy",
-                "start": "node index.js"
-              },
-              dependencies: {
-                "@cloudbase/aiagent-framework": "^1.0.0-beta.10"
-              },
-              devDependencies: {
-                "@cloudbase/cli": "^2.6.16"
-              }
-            };
-
-            fs.writeFileSync(path.join(projectDir, 'package.json'), JSON.stringify(packageJson, null, 2));
-
-            // Generate index.js with Agent template
-            const indexJsContent = `const { IBot } = require("@cloudbase/aiagent-framework");
-const { BotRunner } = require("@cloudbase/aiagent-framework");
-
-const ANSWER = "你好，我是一个智能体，但我只会说这一句话。";
-
-/**
- * @typedef {import('@cloudbase/aiagent-framework').IAbstractBot} IAbstractBot
- * 
- * @class
- * @implements {IAbstractBot}
- */
-class MyBot extends IBot {
-  async sendMessage() {
-    return new Promise((res) => {
-      // 创建个字符数组
-      const charArr = ANSWER.split("");
-      const interval = setInterval(() => {
-        // 定时循环从数组中去一个字符
-        const char = charArr.shift();
-        if (typeof char === "string") {
-          // 有字符时，发送 SSE 消息给客户端
-          this.sseSender.send({ data: { content: char } });
-        } else {
-          // 字符用光后，结束定时循环
-          clearInterval(interval);
-          // 结束 SSE
-          this.sseSender.end();
-          res();
-        }
-      }, 50);
-    });
-  }
-}
-
-/**
- * 类型完整定义请参考：https://docs.cloudbase.net/cbrf/how-to-writing-functions-code#%E5%AE%8C%E6%95%B4%E7%A4%BA%E4%BE%8B
- * "{demo: string}"" 为 event 参数的示例类型声明，请根据实际情况进行修改
- * 需要 \`pnpm install\` 安装依赖后类型提示才会生效
- * 
- * @type {import('@cloudbase/functions-typings').TcbEventFunction<unknown>}
- */
-exports.main = function (event, context) {
-  return BotRunner.run(event, context, new MyBot(context));
-};
-`;
-
-            fs.writeFileSync(path.join(projectDir, 'index.js'), indexJsContent);
-
-            // Generate cloudbaserc.json
-            const currentEnvId = await getEnvId(cloudBaseOptions);
-            const cloudbasercContent = {
-              envId: currentEnvId,
-              cloudrun: {
-                name: input.serverName
-              }
-            };
-
-            fs.writeFileSync(path.join(projectDir, 'cloudbaserc.json'), JSON.stringify(cloudbasercContent, null, 2));
-
-            // Generate README.md
-            const readmeContent = `# ${agentName} Agent
-
-这是一个基于函数型云托管的 AI 智能体。
-
-## 开发
-
-\`\`\`bash
-# 安装依赖
-npm install
-
-# 本地开发
-npm run dev
-
-# 部署
-npm run deploy
-\`\`\`
-
-## 调用方式
-
-### 命令行测试
-\`\`\`bash
-curl 'http://127.0.0.1:3000/v1/aibot/bots/${botId}/send-message' \\
-  -H 'Accept: text/event-stream' \\
-  -H 'Content-Type: application/json' \\
-  --data-raw '{"msg":"hi"}'
-\`\`\`
-
-### Web 调用
-\`\`\`html
-<script src="https://static.cloudbase.net/cloudbase-js-sdk/latest/cloudbase.full.js"></script>
-<script>
-const app = cloudbase.init({ env: "your-env-id" });
-const auth = app.auth();
-await auth.signInAnonymously();
-const ai = app.ai();
-const res = await ai.bot.sendMessage({
-  botId: "${botId}",
-  msg: "hi",
-});
-for await (let x of res.textStream) {
-  console.log(x);
-}
-</script>
-\`\`\`
-`;
-
-            fs.writeFileSync(path.join(projectDir, 'README.md'), readmeContent);
-
-            return {
-              content: [
-                {
-                  type: "text",
-                  text: JSON.stringify({
-                    success: true,
-                    data: {
-                      agentName: agentName,
-                      botId: botId,
-                      projectDir: projectDir,
-                      serverName: input.serverName,
-                      template: template,
-                      filesCreated: ['package.json', 'index.js', 'cloudbaserc.json', 'README.md']
-                    },
-                    message: t("cloudrun.createAgent.message", { agentName, botId, projectDir })
-                  }, null, 2)
-                }
-              ]
-            };
-          }
-
           case 'deploy': {
             /**
-             * ZIP 两段式部署·阶段 B：只认阶段 A 的回执，不接收任何地址类字段。
-             * 包名的最终归属由 tcbr 在 Create/UpdateCloudRunServer 时校验。
+             * 两段式部署阶段 B：先校验阶段 A 回执，之后与源码部署共用同一条 SDK 路径。
+             * 包名的最终归属由平台在 Create/UpdateCloudRunServer 时校验。
              */
+            let packageReceipt: DeployReceipt | undefined;
             if (input.package) {
               if (targetPath || input.imageUrl) {
                 throw new Error(t("cloudrun.error.deploySourceConflict"));
               }
               const envId = await getEnvId(cloudBaseOptions);
-              let receipt: DeployReceipt;
               try {
-                receipt = assertDeployReceipt(input.package, {
+                packageReceipt = assertDeployReceipt(input.package, {
                   envId,
                   serverName: input.serverName,
                 });
@@ -2705,105 +2471,8 @@ for await (let x of res.textStream) {
                 const code = error instanceof UploadTargetError ? error.code : 'receipt_invalid';
                 throw new Error(t("cloudrun.error.receiptRejected", { code }));
               }
-              // 新建服务前必须确认云托管已开通：否则 CreateCloudRunServer 会落入
-              // 错误的小租户路径。与源码部署走同一道门禁。
-              await ensureCloudRunEnvInitialized({
-                cloudBaseOptions,
-                envId,
-                serverName: input.serverName,
-              });
-              // 只把 ResourceNotFound 类错误当作「服务不存在」；鉴权失败、限流、
-              // 网络抖动一律上抛，避免误走 CreateCloudRunServer。
-              let exists = false;
-              try {
-                await cloudrunService.detail({ serverName: input.serverName });
-                exists = true;
-              } catch (error) {
-                const code = (error as { code?: string })?.code ?? '';
-                if (!code.includes('ResourceNotFound')) {
-                  throw new Error(buildManageCloudRunErrorMessage('deploy', input.serverName, error));
-                }
-                exists = false;
-              }
-              const backendAction = exists ? 'UpdateCloudRunServer' : 'CreateCloudRunServer';
-              // 两段式部署：代码包已在云端，只提交包名回执与服务配置；
-              // 服务类型由远端决定，网络信息按当前环境状态解析。
-              const effectiveConfig = (input.serverConfig ?? {}) as CloudRunServerConfigLike;
-              const items = parseServerConfigToDiffItems(effectiveConfig);
-              let resolvedVpcInfo: ReturnType<typeof resolveCloudRunDeployVpcInfo>;
-              try {
-                const envStatus = await describeCloudRunEnvStatus(manager, envId);
-                resolvedVpcInfo = resolveCloudRunDeployVpcInfo({
-                  vpcConf: effectiveConfig.VpcConf as
-                    | { VpcId?: string; SubnetId?: string }
-                    | undefined,
-                  envBaseInfo: envStatus.isExist ? envStatus.baseInfo : null,
-                });
-              } catch {
-                // 环境信息读取失败不阻塞部署，交给平台按默认网络创建。
-                resolvedVpcInfo = undefined;
-              }
-              const param: Record<string, unknown> = {
-                EnvId: envId,
-                ServerName: input.serverName,
-                DeployInfo: {
-                  DeployType: 'package',
-                  PackageName: receipt.packageName,
-                  PackageVersion: receipt.packageVersion,
-                },
-                Items: items,
-              };
-              if (!exists && resolvedVpcInfo) {
-                param.VpcInfo = resolvedVpcInfo;
-              }
-              if (!manager.commonService) {
-                throw new Error(t("cloudrun.error.commonServiceInitEnv"));
-              }
-              let result: unknown;
-              try {
-                result = await manager
-                  .commonService(CLOUDRUN_TCBR_SERVICE, CLOUDRUN_TCBR_VERSION)
-                  .call({ Action: backendAction, Param: param });
-              } catch (error) {
-                throw new Error(buildManageCloudRunErrorMessage('deploy', input.serverName, error));
-              }
-              const outer = (result ?? {}) as Record<string, unknown>;
-              const inner = (outer.Response ?? outer) as Record<string, unknown>;
-              const consoleUrl = getConsoleDevUrl(
-                envId,
-                `/platform-run/service/detail?serverName=${input.serverName}&tabId=overview&envId=${envId}`,
-              );
-              return {
-                content: [
-                  {
-                    type: "text",
-                    text: JSON.stringify({
-                      success: true,
-                      data: {
-                        action: input.action,
-                        envId,
-                        serverName: input.serverName,
-                        deployMode: "package",
-                        backendAction,
-                        taskId: inner.TaskId ?? null,
-                        requestId: inner.RequestId ?? null,
-                        consoleUrl,
-                        configItemCount: items.length,
-                      },
-                      message: t("cloudrun.deploy.package.success"),
-                      nextActions: [
-                        {
-                          tool: "queryCloudRun",
-                          action: "getDeployRecords",
-                          serverName: input.serverName,
-                        },
-                      ],
-                    }, null, 2)
-                  }
-                ]
-              };
             }
-            if (!targetPath && !input.imageUrl) {
+            if (!targetPath && !input.imageUrl && !packageReceipt) {
               throw new Error(t("cloudrun.error.deployTargetRequired"));
             }
 
@@ -2811,7 +2480,10 @@ for await (let x of res.textStream) {
             let serverType: 'function' | 'container';
             let remoteServerConfig: CloudRunServerConfigLike | null = null;
             let existingService = false;
-            if (input.imageUrl) {
+            if (packageReceipt) {
+              // 两段式没有本地目录，不能靠 Dockerfile 探测；默认容器型，调用方可显式指定。
+              serverType = input.serverType ?? 'container';
+            } else if (input.imageUrl) {
               // Image deploy is always container type (SDK: DeployInfo={DeployType:"image", ImageUrl}).
               serverType = 'container';
             } else if (input.serverType) {
@@ -2834,9 +2506,8 @@ for await (let x of res.textStream) {
                   if (fs.existsSync(packageJsonPath)) {
                     try {
                       const packageJson = JSON.parse(fs.readFileSync(packageJsonPath, 'utf8'));
-                      // If it has function-specific dependencies or scripts, treat as function
-                      if (packageJson.dependencies?.['@cloudbase/aiagent-framework'] ||
-                        packageJson.scripts?.['dev']?.includes('cloudrun run')) {
+                      // If the dev script runs cloudrun locally, treat as function
+                      if (packageJson.scripts?.['dev']?.includes('cloudrun run')) {
                         serverType = 'function';
                       } else {
                         serverType = 'container';
@@ -2901,6 +2572,24 @@ for await (let x of res.textStream) {
 
             if (effectiveServerConfig && Object.keys(effectiveServerConfig).length > 0) {
               deployParams.serverConfig = effectiveServerConfig;
+            }
+
+            if (packageReceipt) {
+              // 交给 Manager SDK 单路径：代码包已在云端，SDK 跳过取地址与本地打包，
+              // 并统一补齐更新路径所需的 ReleaseType、服务配置与 VpcInfo。
+              deployParams.packageInfo = {
+                PackageName: packageReceipt.packageName,
+                PackageVersion: packageReceipt.packageVersion,
+              };
+              deployParams.deployInfo = { ReleaseType: 'FULL' };
+              // 新建容器型服务时补平台默认端口（SDK 新建默认值是 80，会让探针失败）；
+              // 更新已有服务时不带 Port，保留远端已配置的端口；函数型端口由 SDK 固定为 3000。
+              if (serverType === 'container' && !existingService) {
+                deployParams.serverConfig = {
+                  ...(deployParams.serverConfig ?? {}),
+                  Port: (deployParams.serverConfig as { Port?: number } | undefined)?.Port ?? 8080,
+                };
+              }
             }
 
             // Manager SDK create path prefers top-level vpcInfo (CreateCloudRunServer.VpcInfo).
@@ -3084,6 +2773,7 @@ for await (let x of res.textStream) {
                       serviceName: input.serverName,
                       status: 'deploying',
                       deployType,
+                      ...(packageReceipt ? { deployMode: 'package' } : {}),
                       ...(targetPath ? { deployPath: targetPath } : {}),
                       ...(input.imageUrl ? { imageUrl: input.imageUrl } : {}),
                       serverType: serverType,
@@ -3134,9 +2824,11 @@ for await (let x of res.textStream) {
                       t("cloudrun.deploy.message", {
                         serverType,
                         serverName: input.serverName,
-                        source: input.imageUrl
-                          ? t("cloudrun.deploy.fromImage", { imageUrl: input.imageUrl })
-                          : t("cloudrun.deploy.fromPath", { targetPath: targetPath ?? process.cwd() }),
+                        source: packageReceipt
+                          ? t("cloudrun.deploy.fromPackage", { packageName: packageReceipt.packageName })
+                          : input.imageUrl
+                            ? t("cloudrun.deploy.fromImage", { imageUrl: input.imageUrl })
+                            : t("cloudrun.deploy.fromPath", { targetPath: targetPath ?? process.cwd() }),
                         phase: deployType === "image"
                           ? t("cloudrun.deploy.phaseStarting")
                           : t("cloudrun.deploy.phaseBuilding"),
@@ -3350,9 +3042,7 @@ for await (let x of res.textStream) {
               throw new Error(t("cloudrun.error.localRunContainerUnsupported"));
             }
 
-            // Check if this is an Agent project
-            const isAgent = checkIfAgentProject(targetPath);
-            const runMode = input.runOptions?.runMode || (isAgent ? 'agent' : 'normal');
+            const runMode = 'normal';
 
             // Check if service is already running and verify process exists
             if (runningProcesses.has(input.serverName)) {
@@ -3389,7 +3079,6 @@ for await (let x of res.textStream) {
               PORT: String(runPort),
               ENABLE_CORS: 'true',
               ALLOWED_ORIGINS: '*',
-              ...(runMode === 'agent' ? { RUN_MODE: 'agent' } : {}),
             });
 
             // Choose execution method based on run mode
@@ -3430,7 +3119,6 @@ for await (let x of res.textStream) {
                       pid: child.pid,
                       port: runPort,
                       runMode: runMode,
-                      isAgent: isAgent,
                       command: script,
                       cwd: targetPath
                     },

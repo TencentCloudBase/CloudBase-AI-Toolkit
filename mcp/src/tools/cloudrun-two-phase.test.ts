@@ -32,12 +32,16 @@ function parseToolResult(res: any) {
   return JSON.parse(res.content[0].text);
 }
 
+/** 线上签发地址：host 来自 DescribeCloudBaseBuildService 的真实返回体，路径与签名是占位值。 */
 const VALID_UPLOAD_URL =
+  "https://cloudbaserun-code-cos.cloudbase.net/pkg/placeholder/pkg.zip?q-signature=placeholder";
+const LEGACY_COS_UPLOAD_URL =
   "https://build-1250000000.cos.ap-shanghai.myqcloud.com/pkg/code.zip?sign=placeholder";
 
 function makeManager(options: {
   uploadUrl?: string;
   detailExists?: boolean;
+  detailServerConfig?: Record<string, unknown>;
   onCall?: (action: string, param: any) => void;
 } = {}) {
   const calls: Array<{ service: string; version: string; action: string; param: any }> = [];
@@ -66,13 +70,13 @@ function makeManager(options: {
     cloudrun: {
       detail: vi.fn(async () => {
         if (!options.detailExists) throw Object.assign(new Error("ResourceNotFound.ServerNotFound"), { code: "ResourceNotFound.ServerNotFound" });
-        return { ServerConfig: {} };
+        return { ServerConfig: options.detailServerConfig ?? {} };
       }),
       deploy: vi.fn(async () => ({})),
       getDeployRecords: vi.fn(async () => ({})),
     },
   };
-  return { manager, commonService, call, calls };
+  return { manager, commonService, call, calls, deploy: manager.cloudrun.deploy };
 }
 
 async function issueReceipt(tools: Record<string, RegisteredTool>) {
@@ -114,8 +118,20 @@ describe("cloudrun two-phase deploy", () => {
     expect(res.data.usage).toMatchObject({
       method: "PUT",
       followRedirects: false,
-      allowedHost: "build-1250000000.cos.ap-shanghai.myqcloud.com",
+      allowedHost: "cloudbaserun-code-cos.cloudbase.net",
     });
+  });
+
+  it("phase A still accepts a server-issued COS domain URL", async () => {
+    const { manager } = makeManager({ uploadUrl: LEGACY_COS_UPLOAD_URL });
+    mockGetCloudBaseManager.mockReturnValue(manager);
+    const { tools } = await createCloudRunTools();
+
+    const res = parseToolResult(
+      await tools.queryCloudRun.handler({ action: "getUploadUrl", serverName: "my-service" }),
+    );
+    expect(res.success).toBe(true);
+    expect(res.data.usage.allowedHost).toBe("build-1250000000.cos.ap-shanghai.myqcloud.com");
   });
 
   it("phase A refuses a server-issued URL that points at cloud metadata", async () => {
@@ -158,16 +174,72 @@ describe("cloudrun two-phase deploy", () => {
     }
   });
 
-  it("phase B triggers CreateCloudRunServer with a package DeployInfo and no URL", async () => {
-    let seenAction = "";
-    let seenParam: any;
-    const { manager, commonService } = makeManager({
-      onCall: (action, param) => {
-        if (action !== "DescribeCloudBaseBuildService") {
-          seenAction = action;
-          seenParam = param;
-        }
-      },
+  function deployParamsOf(deploy: any): any[] {
+    return deploy.mock.calls.map((c: any[]) => c[0]);
+  }
+
+  it("phase B delegates to the SDK deploy path with only the package receipt", async () => {
+    const { manager, call, deploy } = makeManager();
+    mockGetCloudBaseManager.mockReturnValue(manager);
+    const { tools } = await createCloudRunTools();
+    const receipt = await issueReceipt(tools);
+
+    const res = parseToolResult(
+      await tools.manageCloudRun.handler({
+        action: "deploy",
+        serverName: "my-service",
+        package: receipt,
+        waitRegistration: false,
+      }),
+    );
+
+    expect(res.success).toBe(true);
+    expect(res.data.deployMode).toBe("package");
+    const params = deployParamsOf(deploy);
+    expect(params).toHaveLength(1);
+    expect(params[0]).toMatchObject({
+      serverName: "my-service",
+      serverType: "container",
+      packageInfo: { PackageName: "pkg-2f8c1a.zip", PackageVersion: "v1" },
+      deployInfo: { ReleaseType: "FULL" },
+      serverConfig: { Port: 8080 },
+    });
+    expect(params[0].targetPath).toBeUndefined();
+    expect(JSON.stringify(params[0])).not.toContain("http");
+    // 不再自己拼 Create/UpdateCloudRunServer 请求，这两条 Action 由 SDK 内部发起。
+    const actions = call.mock.calls.map((c: any[]) => c[0].Action);
+    expect(actions).not.toContain("CreateCloudRunServer");
+    expect(actions).not.toContain("UpdateCloudRunServer");
+  });
+
+  it("phase B keeps an explicit serverType and does not force a port on function services", async () => {
+    const { manager, deploy } = makeManager({ detailExists: true });
+    mockGetCloudBaseManager.mockReturnValue(manager);
+    const { tools } = await createCloudRunTools();
+    const receipt = await issueReceipt(tools);
+
+    const res = parseToolResult(
+      await tools.manageCloudRun.handler({
+        action: "deploy",
+        serverName: "my-service",
+        serverType: "function",
+        package: receipt,
+        waitRegistration: false,
+      }),
+    );
+
+    expect(res.success).toBe(true);
+    const params = deployParamsOf(deploy);
+    expect(params).toHaveLength(1);
+    expect(params[0].serverType).toBe("function");
+    expect(params[0].serverConfig?.Port).toBeUndefined();
+    expect(params[0].deployInfo).toEqual({ ReleaseType: "FULL" });
+  });
+
+  it("phase B does not overwrite the port of an existing container service", async () => {
+    const { manager, deploy } = makeManager({
+      detailExists: true,
+      detailServerConfig: { Port: 9090 },
     });
     mockGetCloudBaseManager.mockReturnValue(manager);
     const { tools } = await createCloudRunTools();
@@ -178,32 +250,22 @@ describe("cloudrun two-phase deploy", () => {
         action: "deploy",
         serverName: "my-service",
         package: receipt,
+        waitRegistration: false,
       }),
     );
 
     expect(res.success).toBe(true);
-    expect(res.data.deployMode).toBe("package");
-    expect(seenAction).toBe("CreateCloudRunServer");
-    expect(seenParam).toMatchObject({
-      EnvId: "env-abc",
-      ServerName: "my-service",
-      DeployInfo: {
-        DeployType: "package",
-        PackageName: "pkg-2f8c1a.zip",
-        PackageVersion: "v1",
-      },
-    });
-    expect(JSON.stringify(seenParam)).not.toContain("http");
-    expect(commonService).toHaveBeenCalledWith("tcbr", "2022-02-17");
+    const params = deployParamsOf(deploy);
+    expect(params).toHaveLength(1);
+    // Updating sends no Port at all, so the SDK cannot push 8080 onto a service using 9090.
+    expect(params[0].serverConfig?.Port).toBeUndefined();
+    expect(params[0].deployInfo).toEqual({ ReleaseType: "FULL" });
   });
 
-  it("phase B uses UpdateCloudRunServer when the service already exists", async () => {
-    let seenAction = "";
-    const { manager } = makeManager({
+  it("phase B keeps an explicitly requested port when updating an existing service", async () => {
+    const { manager, deploy } = makeManager({
       detailExists: true,
-      onCall: (action) => {
-        if (action !== "DescribeCloudBaseBuildService") seenAction = action;
-      },
+      detailServerConfig: { Port: 9090 },
     });
     mockGetCloudBaseManager.mockReturnValue(manager);
     const { tools } = await createCloudRunTools();
@@ -212,17 +274,37 @@ describe("cloudrun two-phase deploy", () => {
     await tools.manageCloudRun.handler({
       action: "deploy",
       serverName: "my-service",
+      serverConfig: { Port: 9091 },
       package: receipt,
+      waitRegistration: false,
     });
-    expect(seenAction).toBe("UpdateCloudRunServer");
+
+    expect(deployParamsOf(deploy)[0].serverConfig?.Port).toBe(9091);
   });
 
-  it("phase B refuses a receipt issued for another environment", async () => {
-    const { manager, commonService } = makeManager();
+  it("phase B keeps an explicitly requested port when creating a service", async () => {
+    const { manager, deploy } = makeManager();
     mockGetCloudBaseManager.mockReturnValue(manager);
     const { tools } = await createCloudRunTools();
     const receipt = await issueReceipt(tools);
-    commonService.mockClear();
+
+    await tools.manageCloudRun.handler({
+      action: "deploy",
+      serverName: "my-service",
+      serverConfig: { Port: 7070 },
+      package: receipt,
+      waitRegistration: false,
+    });
+
+    expect(deployParamsOf(deploy)[0].serverConfig?.Port).toBe(7070);
+  });
+
+  it("phase B refuses a receipt issued for another environment", async () => {
+    const { manager, deploy } = makeManager();
+    mockGetCloudBaseManager.mockReturnValue(manager);
+    const { tools } = await createCloudRunTools();
+    const receipt = await issueReceipt(tools);
+    deploy.mockClear();
 
     await expect(
       tools.manageCloudRun.handler({
@@ -231,14 +313,15 @@ describe("cloudrun two-phase deploy", () => {
         package: { ...receipt, envId: "env-other" },
       }),
     ).rejects.toThrow(/receipt_env_mismatch/);
-    expect(commonService).not.toHaveBeenCalled();
+    expect(deploy).not.toHaveBeenCalled();
   });
 
   it("phase B refuses a receipt mixed with a local code source", async () => {
-    const { manager } = makeManager();
+    const { manager, deploy } = makeManager();
     mockGetCloudBaseManager.mockReturnValue(manager);
     const { tools } = await createCloudRunTools();
     const receipt = await issueReceipt(tools);
+    deploy.mockClear();
 
     await expect(
       tools.manageCloudRun.handler({
@@ -248,6 +331,7 @@ describe("cloudrun two-phase deploy", () => {
         package: receipt,
       }),
     ).rejects.toThrow(/只接受一种代码来源/);
+    expect(deploy).not.toHaveBeenCalled();
   });
 
   it("cloud mode keeps the tool registered and rejects only local actions", async () => {
@@ -271,7 +355,7 @@ describe("cloudrun two-phase deploy", () => {
   });
 
   it("cloud mode still allows a pure-cloud package deploy", async () => {
-    const { manager } = makeManager();
+    const { manager, deploy } = makeManager();
     mockGetCloudBaseManager.mockReturnValue(manager);
     vi.stubEnv("CLOUDBASE_MCP_CLOUD_MODE", "true");
     const { tools } = await createCloudRunTools();
@@ -282,9 +366,11 @@ describe("cloudrun two-phase deploy", () => {
         action: "deploy",
         serverName: "my-service",
         package: receipt,
+        waitRegistration: false,
       }),
     );
     expect(res.success).toBe(true);
     expect(res.data.deployMode).toBe("package");
+    expect(deployParamsOf(deploy)).toHaveLength(1);
   });
 });

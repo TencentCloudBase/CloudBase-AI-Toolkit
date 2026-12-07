@@ -10,15 +10,25 @@
 import { isIP } from "node:net";
 
 /**
- * 平台签发上传地址时使用的域名后缀。
+ * 平台签发上传地址时允许的主机规则。
  *
- * 这是保守默认集，不是契约：只放行 COS 对象上传域，云 API 网关域与静态站点域
- * 一并排除（后者任何租户都能注册）。真实签发 host 的精确模式要等站点采样后收敛，
- * 新增后缀前必须先用真实返回体做正向用例，不能为了让报错消失而放宽。
+ * 规则以 "." 开头时按域名后缀匹配，否则要求 host 完全相等。DescribeCloudBaseBuildService
+ * 在国内站与国际站实际签发的都是 `cloudbaserun-code-cos.cloudbase.net`，用精确 host 收录，
+ * 不放宽到整个 `cloudbase.net`（静态站点域可被租户注册）。`.myqcloud.com` 保留给仍走
+ * COS 对象上传域的环境。新增规则前必须先用真实返回体做正向用例，不能为了让报错消失而放宽。
  */
-export const DEFAULT_UPLOAD_HOST_SUFFIXES = [
+export const DEFAULT_UPLOAD_HOST_RULES = [
   ".myqcloud.com",
+  "cloudbaserun-code-cos.cloudbase.net",
 ] as const;
+
+/** 后缀规则要求 host 比规则更长，避免把规则本身当成主机名放行。 */
+function matchesUploadHostRule(host: string, rule: string): boolean {
+  const normalized = rule.toLowerCase();
+  return normalized.startsWith(".")
+    ? host.endsWith(normalized) && host.length > normalized.length
+    : host === normalized;
+}
 
 /** 回执各段只允许安全字符，且必须以字母数字开头（纯 "." / ".." 不算包名）。 */
 const RECEIPT_PART_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
@@ -49,12 +59,12 @@ export interface SafeUploadUrl {
  * 校验服务端签发的上传地址。
  *
  * 拒绝：非 https、带 userinfo、非 443 端口、带 fragment、IP 字面量（含环回 /
- * RFC1918 / 云元数据 / IPv6）、尾点 FQDN、以及不在白名单后缀内的任意主机名。
+ * RFC1918 / 云元数据 / IPv6）、尾点 FQDN、以及不匹配任何主机白名单规则的主机名。
  * 通过时返回规范化后的 URL 与小写 host，调用方只用这两项。
  */
 export function assertSafeUploadUrl(
   raw: string,
-  suffixes: readonly string[] = DEFAULT_UPLOAD_HOST_SUFFIXES,
+  hostRules: readonly string[] = DEFAULT_UPLOAD_HOST_RULES,
 ): SafeUploadUrl {
   if (typeof raw !== "string" || !raw.trim()) {
     throw new UploadTargetError("upload_url_missing");
@@ -100,9 +110,7 @@ export function assertSafeUploadUrl(
     throw new UploadTargetError("upload_url_ip_literal");
   }
 
-  const allowed = suffixes.some(
-    (suffix) => host.endsWith(suffix.toLowerCase()) && host.length > suffix.length,
-  );
+  const allowed = hostRules.some((rule) => matchesUploadHostRule(host, rule));
   if (!allowed) {
     throw new UploadTargetError("upload_url_host_not_allowed");
   }

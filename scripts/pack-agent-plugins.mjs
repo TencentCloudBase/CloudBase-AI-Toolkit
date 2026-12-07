@@ -24,7 +24,6 @@
  *
  * Output names are version-free — the release tag carries the version, so the
  * zip URL stays stable across releases:
- *   dist/cloudbase-agent-plugin.zip
  *   dist/cloudbase-sites-agent-plugin.zip
  *
  * Usage:

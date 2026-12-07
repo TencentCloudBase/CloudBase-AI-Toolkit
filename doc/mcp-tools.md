@@ -2,7 +2,7 @@ import ParameterTable from '../../api-reference/components/ApiContainer';
 
 # MCP 工具
 
-当前包含 44 个工具，按功能分组如下。
+当前包含 42 个工具，按功能分组如下。
 
 源数据: [tools.json](https://github.com/TencentCloudBase/CloudBase-AI-ToolKit/blob/main/scripts/tools.json)
 
@@ -102,11 +102,6 @@ import ParameterTable from '../../api-reference/components/ApiContainer';
 
 - [`queryLogs`](#querylogs)
 - [`manageLogs`](#managelogs)
-
-### AI Agent
-
-- [`queryAgents`](#queryagents)
-- [`manageAgents`](#manageagents)
 
 ### 云 API
 
@@ -2436,11 +2431,11 @@ CloudBase 云函数统一写入口。支持创建函数、更新代码、更新�
 - 需要某个场景的落地指南 / 最佳实践时：mode=skill + skillName
 - 需要 HTTP API 的接口定义时：mode=openapi + apiName
 
-⚠️ 重要：当 CloudBase skills 处于禁用状态或当前 IDE 不支持 skill 文件读取时，必须使用 searchKnowledgeBase(mode=skill, skillName=...) 来获取 CloudBase 技能文档内容，而不是尝试直接读取 skill 文件。直接读取可能返回 400 错误。示例：最小 Web+数据库 Demo 用 searchKnowledgeBase(mode=skill, skillName=minimal-web-baas-demo)；登录方式配置用 skillName=auth-tool-cloudbase；Web 前端登录用 skillName=auth-web-cloudbase；Agent 开发用 skillName=cloudbase-agent；MCP 接入方式（本地 / 远程）、用 mcporter 在命令行调用工具、站点 / 插件开关用 skillName=cloudbase-mcp。
+⚠️ 重要：当 CloudBase skills 处于禁用状态或当前 IDE 不支持 skill 文件读取时，必须使用 searchKnowledgeBase(mode=skill, skillName=...) 来获取 CloudBase 技能文档内容，而不是尝试直接读取 skill 文件。直接读取可能返回 400 错误。示例：最小 Web+数据库 Demo 用 searchKnowledgeBase(mode=skill, skillName=minimal-web-baas-demo)；登录方式配置用 skillName=auth-tool-cloudbase；Web 前端登录用 skillName=auth-web-cloudbase；MCP 接入方式（本地 / 远程）、用 mcporter 在命令行调用工具、站点 / 插件开关用 skillName=cloudbase-mcp。
 
 skill 返回 SKILL.md 全文，以及它在远端聚合仓（CNB raw）中全部 .md 文件的地址清单（可直接 HTTP 抓取）；正文里的相对链接已改写为绝对地址，远端仓不存在该 skill 时只返回内联内容并明确标注。
 
-不确定该选哪个时：mode=skill 下不传 skillName、mode=openapi 下不传 apiName 直接调用，会返回当前可用清单及各自的适用场景 / 接口简介（skill 共 32 个，API 共 8 个）。
+不确定该选哪个时：mode=skill 下不传 skillName、mode=openapi 下不传 apiName 直接调用，会返回当前可用清单及各自的适用场景 / 接口简介（skill 共 30 个，API 共 8 个）。
 
 注意：OpenAPI 文档 (openapi) 查询只需要传 mode="openapi" 和 apiName，不要传 action；action 仅用于 mode="docs"。
 
@@ -2457,7 +2452,7 @@ skill 返回 SKILL.md 全文，以及它在远端聚合仓（CNB raw）中全部
     {
       name: "skillName",
       type: "string",
-      description: `mode=skill 时指定。技能名称。 可填写的值: "cloudbase-all-in-one", "ai-model-nodejs", "ai-model-web", "ai-model-wechat", "auth-nodejs-cloudbase", "auth-tool-cloudbase", "auth-web-cloudbase", "auth-wechat-miniprogram", "cloud-api-operations", "cloud-functions", "cloud-storage-web", "cloudbase-agent", "cloudbase-cli", "cloudbase-code-review", "cloudbase-declarative-deploy", "cloudbase-document-database-in-wechat-miniprogram", "cloudbase-document-database-web-sdk", "cloudbase-mcp", "cloudbase-platform", "cloudbase-wechat-integration", "cloudrun-development", "http-api-cloudbase", "minimal-web-baas-demo", "miniprogram-development", "ops-inspector", "postgresql-best-practices-cloudbase", "postgresql-development-cloudbase", "relational-database-mcp-cloudbase", "relational-database-web-cloudbase", "spec-workflow", "ui-design", "web-development"`,
+      description: `mode=skill 时指定。技能名称。 可填写的值: "ai-model-nodejs", "ai-model-web", "ai-model-wechat", "auth-nodejs-cloudbase", "auth-tool-cloudbase", "auth-web-cloudbase", "auth-wechat-miniprogram", "cloud-api-operations", "cloud-functions", "cloud-storage-web", "cloudbase-cli", "cloudbase-code-review", "cloudbase-declarative-deploy", "cloudbase-document-database-in-wechat-miniprogram", "cloudbase-document-database-web-sdk", "cloudbase-mcp", "cloudbase-platform", "cloudbase-wechat-integration", "cloudrun-development", "http-api-cloudbase", "minimal-web-baas-demo", "miniprogram-development", "ops-inspector", "postgresql-best-practices-cloudbase", "postgresql-development-cloudbase", "relational-database-mcp-cloudbase", "relational-database-web-cloudbase", "spec-workflow", "ui-design", "web-development"`,
     },
     {
       name: "apiName",
@@ -2573,7 +2568,7 @@ skill 返回 SKILL.md 全文，以及它在远端聚合仓（CNB raw）中全部
       name: "action",
       type: "string",
       required: true,
-      description: `云托管服务管理操作类型：init=从模板初始化新的云托管项目代码（在 targetPath 下创建以 serverName 命名的子目录），download=从云端下载现有服务的代码到本地，run=在本地运行函数型云托管服务（仅支持函数型服务），deploy=触发部署并轻量等待任务注册（不会 hang 等完整构建；源码构建用 getDeployLog 轮询，镜像部署跳过 getDeployLog 直接 getProcessLog），updateConfig=仅更新服务配置不重新上传代码，delete=删除指定的云托管服务（不可恢复，需要确认），createAgent=创建函数型 Agent，initEnv=开通当前环境的云托管（异步、幂等，适合新环境首次部署前使用），traffic=流量管理与灰度发布（子操作见 trafficOp） 可填写的值: "init", "download", "run", "deploy", "delete", "createAgent", "updateConfig", "initEnv", "traffic"`,
+      description: `云托管服务管理操作类型：init=从模板初始化新的云托管项目代码（在 targetPath 下创建以 serverName 命名的子目录），download=从云端下载现有服务的代码到本地，run=在本地运行函数型云托管服务（仅支持函数型服务），deploy=触发部署并轻量等待任务注册（不会 hang 等完整构建；源码构建用 getDeployLog 轮询，镜像部署跳过 getDeployLog 直接 getProcessLog），updateConfig=仅更新服务配置不重新上传代码，delete=删除指定的云托管服务（不可恢复，需要确认），initEnv=开通当前环境的云托管（异步、幂等，适合新环境首次部署前使用），traffic=流量管理与灰度发布（子操作见 trafficOp） 可填写的值: "init", "download", "run", "deploy", "delete", "updateConfig", "initEnv", "traffic"`,
     },
     {
       name: "serverName",
@@ -2905,44 +2900,6 @@ skill 返回 SKILL.md 全文，以及它在远端聚合仓（CNB raw）中全部
           name: "envParams",
           type: "object",
           description: `本地运行时的附加环境变量配置，用于本地开发和调试。格式为键值对，如{"DEBUG":"true","LOG_LEVEL":"debug"}。这些变量仅在本地运行时生效`,
-        },
-        {
-          name: "runMode",
-          type: "string",
-          description: `运行模式：normal=普通函数模式，agent=Agent模式（用于AI智能体开发） 可填写的值: "normal", "agent"`,
-        },
-        {
-          name: "agentId",
-          type: "string",
-          description: `Agent ID，在agent模式下使用，用于标识特定的Agent实例`,
-        }
-      ],
-    },
-    {
-      name: "agentConfig",
-      type: "object",
-      description: `Agent配置项，仅在createAgent操作时使用`,
-      children: [
-        {
-          name: "agentName",
-          type: "string",
-          required: true,
-          description: `Agent名称，用于生成BotId`,
-        },
-        {
-          name: "botTag",
-          type: "string",
-          description: `Bot标签，用于生成BotId，不提供时自动生成`,
-        },
-        {
-          name: "description",
-          type: "string",
-          description: `Agent描述信息`,
-        },
-        {
-          name: "template",
-          type: "string",
-          description: `Agent模板类型，默认为blank（空白模板）`,
         }
       ],
     },
@@ -2954,7 +2911,7 @@ skill 返回 SKILL.md 全文，以及它在远端聚合仓（CNB raw）中全部
     {
       name: "serverType",
       type: "string",
-      description: `服务类型配置：function=函数型云托管（仅支持Node.js，有特殊的开发要求和限制，适合简单的API服务），container=容器型服务（推荐使用，支持任意语言和框架如Java/Go/Python/PHP/.NET等，适合大多数应用场景）。不提供时自动检测：1)现有服务类型 2)有Dockerfile→container 3)有@cloudbase/aiagent-framework依赖→function 4)其他情况→container 可填写的值: "function", "container"`,
+      description: `服务类型配置：function=函数型云托管（仅支持Node.js，有特殊的开发要求和限制，适合简单的API服务），container=容器型服务（推荐使用，支持任意语言和框架如Java/Go/Python/PHP/.NET等，适合大多数应用场景）。不提供时自动检测：1)现有服务类型 2)有Dockerfile→container 3)其他情况→container 可填写的值: "function", "container"`,
     },
     {
       name: "waitRegistration",
@@ -4510,120 +4467,6 @@ CloudBase 日志域写入入口。用于开通 CLS 日志服务（对齐 Manager
       name: "confirm",
       type: "boolean",
       description: `开通日志服务前的显式确认。必须传 \`confirm=true\`；未传时返回 CONFIRM_REQUIRED。`,
-    },
-    {
-      name: "envId",
-      type: "string",
-      description: `本次调用指定环境，优先于已绑定的环境，只对本次调用生效`,
-    }
-  ]}
-/>
-
----
-
-### `queryAgents`
-CloudBase Agent 域统一只读入口。支持列表、详情与日志查询。
-
-#### 参数
-
-<ParameterTable
-  parameters={[
-    {
-      name: "action",
-      type: "string",
-      required: true,
-      description: ` 可填写的值: "listAgents", "getAgent", "getAgentLogs"`,
-    },
-    {
-      name: "agentId",
-      type: "string",
-    },
-    {
-      name: "pageNumber",
-      type: "number",
-    },
-    {
-      name: "pageSize",
-      type: "number",
-    },
-    {
-      name: "params",
-      type: "object",
-    },
-    {
-      name: "envId",
-      type: "string",
-      description: `本次调用指定环境，优先于已绑定的环境，只对本次调用生效`,
-    }
-  ]}
-/>
-
----
-
-### `manageAgents`
-CloudBase Agent 域统一写入口。支持创建、更新和删除远端 Agent。
-
-#### 参数
-
-<ParameterTable
-  parameters={[
-    {
-      name: "action",
-      type: "string",
-      required: true,
-      description: ` 可填写的值: "createAgent", "updateAgent", "deleteAgent"`,
-    },
-    {
-      name: "agentId",
-      type: "string",
-    },
-    {
-      name: "name",
-      type: "string",
-    },
-    {
-      name: "description",
-      type: "string",
-    },
-    {
-      name: "runtime",
-      type: "string",
-    },
-    {
-      name: "timeout",
-      type: "number",
-    },
-    {
-      name: "memorySize",
-      type: "number",
-    },
-    {
-      name: "installDependency",
-      type: "boolean",
-    },
-    {
-      name: "zipFile",
-      type: "string",
-    },
-    {
-      name: "cosBucketRegion",
-      type: "string",
-    },
-    {
-      name: "tempCosObjectName",
-      type: "string",
-    },
-    {
-      name: "sessionConfig",
-      type: "object",
-    },
-    {
-      name: "cwd",
-      type: "string",
-    },
-    {
-      name: "params",
-      type: "object",
     },
     {
       name: "envId",

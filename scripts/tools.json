@@ -2563,7 +2563,7 @@
     },
     {
       "name": "searchKnowledgeBase",
-      "description": "云开发知识库检索工具，支持 CloudBase 官方文档 (docs)、固定技能文档 (skill) 和 OpenAPI 文档 (openapi) 查询。\n\n按场景选择 mode：\n- 工具调用报错且错误信息含具体错误码（如 OperationDenied.FreePackageDenied）时：mode=docs + action=searchDocs（query=错误码），先查错误码官方含义与处理指引再行动，不要凭猜测重试\n- 不确定答案在哪、需要对官方文档做全文检索时：mode=docs + action=searchDocs\n- 已知文档标题、层级路径或 URL 时：mode=docs + action=findByName 或 action=readDoc\n- 需要某个场景的落地指南 / 最佳实践时：mode=skill + skillName\n- 需要 HTTP API 的接口定义时：mode=openapi + apiName\n\n⚠️ 重要：当 CloudBase skills 处于禁用状态或当前 IDE 不支持 skill 文件读取时，必须使用 searchKnowledgeBase(mode=skill, skillName=...) 来获取 CloudBase 技能文档内容，而不是尝试直接读取 skill 文件。直接读取可能返回 400 错误。示例：最小 Web+数据库 Demo 用 searchKnowledgeBase(mode=skill, skillName=minimal-web-baas-demo)；登录方式配置用 skillName=auth-tool-cloudbase；Web 前端登录用 skillName=auth-web-cloudbase；Agent 开发用 skillName=cloudbase-agent；MCP 接入方式（本地 / 远程）、用 mcporter 在命令行调用工具、站点 / 插件开关用 skillName=cloudbase-mcp。\n\nskill 返回 SKILL.md 全文，以及它在远端聚合仓（CNB raw）中全部 .md 文件的地址清单（可直接 HTTP 抓取）；正文里的相对链接已改写为绝对地址，远端仓不存在该 skill 时只返回内联内容并明确标注。\n\n不确定该选哪个时：mode=skill 下不传 skillName、mode=openapi 下不传 apiName 直接调用，会返回当前可用清单及各自的适用场景 / 接口简介（skill 共 32 个，API 共 8 个）。\n\n注意：OpenAPI 文档 (openapi) 查询只需要传 mode=\"openapi\" 和 apiName，不要传 action；action 仅用于 mode=\"docs\"。",
+      "description": "云开发知识库检索工具，支持 CloudBase 官方文档 (docs)、固定技能文档 (skill) 和 OpenAPI 文档 (openapi) 查询。\n\n按场景选择 mode：\n- 工具调用报错且错误信息含具体错误码（如 OperationDenied.FreePackageDenied）时：mode=docs + action=searchDocs（query=错误码），先查错误码官方含义与处理指引再行动，不要凭猜测重试\n- 不确定答案在哪、需要对官方文档做全文检索时：mode=docs + action=searchDocs\n- 已知文档标题、层级路径或 URL 时：mode=docs + action=findByName 或 action=readDoc\n- 需要某个场景的落地指南 / 最佳实践时：mode=skill + skillName\n- 需要 HTTP API 的接口定义时：mode=openapi + apiName\n\n⚠️ 重要：当 CloudBase skills 处于禁用状态或当前 IDE 不支持 skill 文件读取时，必须使用 searchKnowledgeBase(mode=skill, skillName=...) 来获取 CloudBase 技能文档内容，而不是尝试直接读取 skill 文件。直接读取可能返回 400 错误。示例：最小 Web+数据库 Demo 用 searchKnowledgeBase(mode=skill, skillName=minimal-web-baas-demo)；登录方式配置用 skillName=auth-tool-cloudbase；Web 前端登录用 skillName=auth-web-cloudbase；MCP 接入方式（本地 / 远程）、用 mcporter 在命令行调用工具、站点 / 插件开关用 skillName=cloudbase-mcp。\n\nskill 返回 SKILL.md 全文，以及它在远端聚合仓（CNB raw）中全部 .md 文件的地址清单（可直接 HTTP 抓取）；正文里的相对链接已改写为绝对地址，远端仓不存在该 skill 时只返回内联内容并明确标注。\n\n不确定该选哪个时：mode=skill 下不传 skillName、mode=openapi 下不传 apiName 直接调用，会返回当前可用清单及各自的适用场景 / 接口简介（skill 共 30 个，API 共 8 个）。\n\n注意：OpenAPI 文档 (openapi) 查询只需要传 mode=\"openapi\" 和 apiName，不要传 action；action 仅用于 mode=\"docs\"。",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -2579,7 +2579,6 @@
             "description": "mode=skill 时指定。技能名称。",
             "type": "string",
             "enum": [
-              "cloudbase-all-in-one",
               "ai-model-nodejs",
               "ai-model-web",
               "ai-model-wechat",
@@ -2590,7 +2589,6 @@
               "cloud-api-operations",
               "cloud-functions",
               "cloud-storage-web",
-              "cloudbase-agent",
               "cloudbase-cli",
               "cloudbase-code-review",
               "cloudbase-declarative-deploy",
@@ -2753,12 +2751,11 @@
               "run",
               "deploy",
               "delete",
-              "createAgent",
               "updateConfig",
               "initEnv",
               "traffic"
             ],
-            "description": "云托管服务管理操作类型：init=从模板初始化新的云托管项目代码（在 targetPath 下创建以 serverName 命名的子目录），download=从云端下载现有服务的代码到本地，run=在本地运行函数型云托管服务（仅支持函数型服务），deploy=触发部署并轻量等待任务注册（不会 hang 等完整构建；源码构建用 getDeployLog 轮询，镜像部署跳过 getDeployLog 直接 getProcessLog），updateConfig=仅更新服务配置不重新上传代码，delete=删除指定的云托管服务（不可恢复，需要确认），createAgent=创建函数型 Agent，initEnv=开通当前环境的云托管（异步、幂等，适合新环境首次部署前使用），traffic=流量管理与灰度发布（子操作见 trafficOp）"
+            "description": "云托管服务管理操作类型：init=从模板初始化新的云托管项目代码（在 targetPath 下创建以 serverName 命名的子目录），download=从云端下载现有服务的代码到本地，run=在本地运行函数型云托管服务（仅支持函数型服务），deploy=触发部署并轻量等待任务注册（不会 hang 等完整构建；源码构建用 getDeployLog 轮询，镜像部署跳过 getDeployLog 直接 getProcessLog），updateConfig=仅更新服务配置不重新上传代码，delete=删除指定的云托管服务（不可恢复，需要确认），initEnv=开通当前环境的云托管（异步、幂等，适合新环境首次部署前使用），traffic=流量管理与灰度发布（子操作见 trafficOp）"
           },
           "serverName": {
             "description": "云托管服务名称，用于标识和管理服务。命名规则：支持大小写字母、数字、连字符和下划线，必须以字母开头，长度3-45个字符。在init操作中会作为在targetPath下创建的子目录名，在其他操作中作为目标服务名。initEnv 操作不需要此参数",
@@ -3211,47 +3208,8 @@
                 "additionalProperties": {
                   "type": "string"
                 }
-              },
-              "runMode": {
-                "default": "normal",
-                "description": "运行模式：normal=普通函数模式，agent=Agent模式（用于AI智能体开发）",
-                "type": "string",
-                "enum": [
-                  "normal",
-                  "agent"
-                ]
-              },
-              "agentId": {
-                "description": "Agent ID，在agent模式下使用，用于标识特定的Agent实例",
-                "type": "string"
               }
             }
-          },
-          "agentConfig": {
-            "description": "Agent配置项，仅在createAgent操作时使用",
-            "type": "object",
-            "properties": {
-              "agentName": {
-                "type": "string",
-                "description": "Agent名称，用于生成BotId"
-              },
-              "botTag": {
-                "description": "Bot标签，用于生成BotId，不提供时自动生成",
-                "type": "string"
-              },
-              "description": {
-                "description": "Agent描述信息",
-                "type": "string"
-              },
-              "template": {
-                "default": "blank",
-                "description": "Agent模板类型，默认为blank（空白模板）",
-                "type": "string"
-              }
-            },
-            "required": [
-              "agentName"
-            ]
           },
           "force": {
             "default": false,
@@ -3259,7 +3217,7 @@
             "type": "boolean"
           },
           "serverType": {
-            "description": "服务类型配置：function=函数型云托管（仅支持Node.js，有特殊的开发要求和限制，适合简单的API服务），container=容器型服务（推荐使用，支持任意语言和框架如Java/Go/Python/PHP/.NET等，适合大多数应用场景）。不提供时自动检测：1)现有服务类型 2)有Dockerfile→container 3)有@cloudbase/aiagent-framework依赖→function 4)其他情况→container",
+            "description": "服务类型配置：function=函数型云托管（仅支持Node.js，有特殊的开发要求和限制，适合简单的API服务），container=容器型服务（推荐使用，支持任意语言和框架如Java/Go/Python/PHP/.NET等，适合大多数应用场景）。不提供时自动检测：1)现有服务类型 2)有Dockerfile→container 3)其他情况→container",
             "type": "string",
             "enum": [
               "function",
@@ -5012,119 +4970,6 @@
           "confirm": {
             "description": "开通日志服务前的显式确认。必须传 `confirm=true`；未传时返回 CONFIRM_REQUIRED。",
             "type": "boolean"
-          },
-          "envId": {
-            "description": "本次调用指定环境，优先于已绑定的环境，只对本次调用生效",
-            "type": "string"
-          }
-        },
-        "required": [
-          "action"
-        ],
-        "$schema": "http://json-schema.org/draft-07/schema#"
-      }
-    },
-    {
-      "name": "queryAgents",
-      "description": "CloudBase Agent 域统一只读入口。支持列表、详情与日志查询。",
-      "inputSchema": {
-        "type": "object",
-        "properties": {
-          "action": {
-            "type": "string",
-            "enum": [
-              "listAgents",
-              "getAgent",
-              "getAgentLogs"
-            ]
-          },
-          "agentId": {
-            "type": "string"
-          },
-          "pageNumber": {
-            "type": "number"
-          },
-          "pageSize": {
-            "type": "number"
-          },
-          "params": {
-            "type": "object",
-            "propertyNames": {
-              "type": "string"
-            },
-            "additionalProperties": {}
-          },
-          "envId": {
-            "description": "本次调用指定环境，优先于已绑定的环境，只对本次调用生效",
-            "type": "string"
-          }
-        },
-        "required": [
-          "action"
-        ],
-        "$schema": "http://json-schema.org/draft-07/schema#"
-      }
-    },
-    {
-      "name": "manageAgents",
-      "description": "CloudBase Agent 域统一写入口。支持创建、更新和删除远端 Agent。",
-      "inputSchema": {
-        "type": "object",
-        "properties": {
-          "action": {
-            "type": "string",
-            "enum": [
-              "createAgent",
-              "updateAgent",
-              "deleteAgent"
-            ]
-          },
-          "agentId": {
-            "type": "string"
-          },
-          "name": {
-            "type": "string"
-          },
-          "description": {
-            "type": "string"
-          },
-          "runtime": {
-            "type": "string"
-          },
-          "timeout": {
-            "type": "number"
-          },
-          "memorySize": {
-            "type": "number"
-          },
-          "installDependency": {
-            "type": "boolean"
-          },
-          "zipFile": {
-            "type": "string"
-          },
-          "cosBucketRegion": {
-            "type": "string"
-          },
-          "tempCosObjectName": {
-            "type": "string"
-          },
-          "sessionConfig": {
-            "type": "object",
-            "propertyNames": {
-              "type": "string"
-            },
-            "additionalProperties": {}
-          },
-          "cwd": {
-            "type": "string"
-          },
-          "params": {
-            "type": "object",
-            "propertyNames": {
-              "type": "string"
-            },
-            "additionalProperties": {}
           },
           "envId": {
             "description": "本次调用指定环境，优先于已绑定的环境，只对本次调用生效",

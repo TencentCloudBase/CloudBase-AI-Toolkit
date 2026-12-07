@@ -37,7 +37,6 @@ function resolveVersion(rootDir, version) {
 /**
  * Recursively collect skill entrypoints.
  * Matches `SKILL.md` / `skill.md` case-insensitively so nested skills such as
- * `cloudbase-agent/{py,ts}/skill.md` are not silently skipped.
  */
 function walkSkillFiles(dir, out) {
   let entries;

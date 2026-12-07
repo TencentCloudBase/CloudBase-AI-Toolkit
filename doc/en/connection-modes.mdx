@@ -204,7 +204,7 @@ Because the MCP server does not run on the developer's machine, **tools involvin
 Some tools remain registered but have **action-level restrictions**: actions that depend on the local filesystem return an explicit error when called.
 
 - `manageFunctions`: actions that upload local source code; use `queryFunctions` `getFunctionUploadUrl` for a presigned URL, upload the zip, then deploy through the `code` parameter (two-phase)
-- `manageCloudRun`: `init` / `download` / `run` / `createAgent` and `deploy` with `targetPath` depend on local files and return an explicit error. `deploy(package)`, `deploy(imageUrl)`, `initEnv`, `traffic`, `delete` and `updateConfig` are available
+- `manageCloudRun`: `init` / `download` / `run` and `deploy` with `targetPath` depend on local files and return an explicit error. `deploy(package)`, `deploy(imageUrl)`, `initEnv`, `traffic`, `delete` and `updateConfig` are available
 - `manageApps`: `deployApp` cannot use `filePath` / `localPath`; call `getUploadUrl` for a presigned URL, upload the archive, then call the action with `cosTimestamp`
 - `manageHosting`: `upload` / `downloadFile` / `downloadDirectory` depend on local paths and fail on call. Deploy static sites through the `manageApps` two-step upload instead; uploading or downloading already-hosted files has no remote substitute and needs local mode
 - `manageStorage`: actions that read from or write to local files
@@ -488,7 +488,7 @@ Destructive actions request confirmation before they run (MCP elicitation). Whet
 | CloudRun | `manageCloudRun.delete` |
 | Migrations | `managePgDatabase.execute`, `applyMigration` — judged by the **SQL statement**, not the action name |
 | Domains and routing | `envDomainManagement.delete`, `manageEnv.removeSecurityDomain`, `manageGateway.deleteRoute`, `deleteCustomDomain` |
-| Accounts and releases | `manageAgents.deleteAgent`, `manageAppAuth.deleteProvider`, `deleteApiKey`, `manageApps.deleteApp`, `deleteAppVersion` |
+| Accounts and releases | `manageAppAuth.deleteProvider`, `deleteApiKey`, `manageApps.deleteApp`, `deleteAppVersion` |
 
 ### Boundaries
 
@@ -529,7 +529,6 @@ The current plugin names, default-enabled set, and compatible aliases are define
 | `app-auth` | Yes | Application-side authentication configuration |
 | `permissions` | Yes | Permissions, roles, and security rules |
 | `logs` | Yes | Log service status and log search |
-| `agents` | Yes | Agent queries and management |
 | `apps` | Yes | CloudApp application and version management |
 | `capi` | Yes | Generic Cloud API calls |
 | `feedback` | Yes | Registers `prepareFeedback` by default, which drafts a case study or retrospective and returns a submission link after confirmation; it never submits on your behalf |

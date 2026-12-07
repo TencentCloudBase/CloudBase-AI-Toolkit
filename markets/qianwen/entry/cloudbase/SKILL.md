@@ -99,7 +99,6 @@ npx -y mcporter@0.16.1 call --stdio "npx -y @cloudbase/npm-launcher@1.3.0 @cloud
 - **数据**：`postgresql-development-cloudbase`、`postgresql-best-practices-cloudbase`、`cloudbase-document-database-web-sdk`、`cloudbase-document-database-in-wechat-miniprogram`、`relational-database-mcp-cloudbase`、`relational-database-web-cloudbase`
 - **计算与部署**：`cloud-functions`、`cloudrun-development`、`cloudbase-declarative-deploy`、`cloudbase-cli`、`cloud-storage-web`
 - **身份**：`auth-tool-cloudbase`、`auth-web-cloudbase`、`auth-nodejs-cloudbase`、`auth-wechat-miniprogram`
-- **AI**：`ai-model-web`、`ai-model-nodejs`、`ai-model-wechat`、`cloudbase-agent`
 - **运维与方法**：`ops-inspector`、`cloud-api-operations`、`cloudbase-mcp`、`cloudbase-code-review`、`cloudbase-platform`、`cloudbase-wechat-integration`、`spec-workflow`
 
 **没有 MCP 时的兜底**：让用户在 WorkBuddy、豆包、Kimi、MiniMax 等客户端里装「腾讯云 CloudBase」连接器（同一套能力），或者直接看 <https://cloudbase.net> 文档。不要凭空编工具名和配置项。
