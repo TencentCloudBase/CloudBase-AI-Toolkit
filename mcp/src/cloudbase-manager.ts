@@ -17,6 +17,7 @@ import {
     readRequestedEnvId,
     type EnvSource,
 } from './utils/env-binding.js';
+import { assertEnvIdAllowed } from './utils/bound-env.js';
 import { createLocalCloudApiRequestFn, resolveLocalEndpoint } from './local-endpoint.js';
 import { buildDescribeEnvsFilter } from './utils/describe-envs-query.js';
 import { normalizeEnvIdValue } from './utils/env-id.js';
@@ -641,6 +642,10 @@ async function resolveEnvIdForCall(cloudBaseOptions?: CloudBaseOptions): Promise
         return 'local';
     }
 
+    // `cachedEnvId` is this session's own choice (`auth set_env`, or a project
+    // file discovered earlier in this process), not the CLI's `env use` default —
+    // MCP never reads that store. So it outranks the env var and the project
+    // file, and the dispatch order below is what `prepareAuthEnvironment` mirrors.
     const cachedEnvId = envManager.getCachedEnvId();
     if (cachedEnvId) {
         debug('使用缓存中的 envId:', { envId: cachedEnvId });
@@ -947,6 +952,9 @@ export async function getCloudBaseManager(options: GetManagerOptions = {}): Prom
         }
 
         const resolvedEnvId = finalEnvId || loginEnvId;
+        // Second construction path (login-state credentials). Same boundary as
+        // the options path, applied before anything is sent.
+        assertEnvIdAllowed(resolvedEnvId, cloudBaseOptions);
         if (!envSource && resolvedEnvId && resolvedEnvId === loginEnvId) {
             envSource = "login_state";
         }
@@ -979,6 +987,11 @@ export async function getCloudBaseManager(options: GetManagerOptions = {}): Prom
  * @returns CloudBase manager instance
  */
 export function createCloudBaseManagerWithOptions(cloudBaseOptions: CloudBaseOptions): CloudBase {
+    // Every manager is built here or on the login-state path below; guarding
+    // both is how 80+ call sites inherit the credential boundary instead of
+    // each one re-checking it. The options ride along so a host that brought
+    // its own credential is not judged against the local credential file.
+    assertEnvIdAllowed(cloudBaseOptions.envId, cloudBaseOptions);
     debug('Create manager with provided CloudBase options:', {
         envId: cloudBaseOptions.envId,
         region: cloudBaseOptions.region,
