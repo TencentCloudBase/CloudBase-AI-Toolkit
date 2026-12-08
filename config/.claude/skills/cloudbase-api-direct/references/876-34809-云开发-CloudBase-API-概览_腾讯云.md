@@ -2,7 +2,7 @@
 
 ## API 概览
 
-最近更新时间：2026-11-18 02:37:45
+最近更新时间：2026-12-08 04:29:15
 
 -   微信扫一扫 
 -   QQ
@@ -100,7 +100,9 @@ _我的收藏_
 | [DescribeHTTPServiceRoute](/document/api/876/129798) | 查询HTTP访问服务路由信息 | 20 |
 | [ModifyHTTPServiceRoute](/document/api/876/129797) | 修改HTTP访问服务路由 | 20 |
 | [DescribeHTTPServiceCachePurgeTask](/document/api/876/137742) | 查询HTTP访问服务缓存清除任务 | 20 |
+| [DescribePlatformHTTPServiceCachePurgeTask](/document/api/876/141918) | 查询平台HTTP访问服务缓存清除任务 | 20 |
 | [PurgeHTTPServiceCache](/document/api/876/137741) | 清除HTTP服务域名缓存 | 20 |
+| [PurgePlatformHTTPServiceCache](/document/api/876/141917) | 清除平台下HTTP服务域名缓存 | 20 |
 | [CreatePlatformHTTPServiceRoute](/document/api/876/138911) | 创建平台HTTP访问服务路由 | 20 |
 | [VerifyPlatformHTTPServiceRoute](/document/api/876/138907) | 校验平台HTTP访问服务路由 | 20 |
 | [DeletePlatformHTTPServiceRoute](/document/api/876/138910) | 删除平台HTTP访问服务路由 | 20 |

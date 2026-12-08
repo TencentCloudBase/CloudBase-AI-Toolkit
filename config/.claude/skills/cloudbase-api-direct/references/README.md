@@ -1,6 +1,6 @@
 # CloudBase API 文档索引
 
-爬取时间: 2026-12-07T11:24:00.492Z
+爬取时间: 2026-12-08T13:06:51.815Z
 
 ## 文档列表
 
@@ -64,7 +64,9 @@
 - [云开发 CloudBase 查询HTTP访问服务路由信息_腾讯云](./876-129798-云开发-CloudBase-查询HTTP访问服务路由信息_腾讯云.md)
 - [云开发 CloudBase 修改HTTP访问服务路由_腾讯云](./876-129797-云开发-CloudBase-修改HTTP访问服务路由_腾讯云.md)
 - [云开发 CloudBase 查询HTTP访问服务缓存清除任务_腾](./876-137742-云开发-CloudBase-查询HTTP访问服务缓存清除任务_腾.md)
+- [云开发 CloudBase 查询平台HTTP访问服务缓存清除任务](./876-141918-云开发-CloudBase-查询平台HTTP访问服务缓存清除任务.md)
 - [云开发 CloudBase 清除HTTP服务域名缓存_腾讯云](./876-137741-云开发-CloudBase-清除HTTP服务域名缓存_腾讯云.md)
+- [云开发 CloudBase 清除平台下HTTP服务域名缓存_腾讯](./876-141917-云开发-CloudBase-清除平台下HTTP服务域名缓存_腾讯.md)
 - [云开发 CloudBase 创建平台HTTP访问服务路由_腾讯云](./876-138911-云开发-CloudBase-创建平台HTTP访问服务路由_腾讯云.md)
 - [云开发 CloudBase 校验平台HTTP访问服务路由_腾讯云](./876-138907-云开发-CloudBase-校验平台HTTP访问服务路由_腾讯云.md)
 - [云开发 CloudBase 删除平台HTTP访问服务路由_腾讯云](./876-138910-云开发-CloudBase-删除平台HTTP访问服务路由_腾讯云.md)
