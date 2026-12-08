@@ -849,6 +849,28 @@ describe("databaseInstanceIdCache TTL", () => {
     }
   });
 
+  it("文档型实例缺失时按两种成因给出替代做法与模式说明页", async () => {
+    const { getDatabaseInstanceId } = await import("./cloudbase-manager.js");
+    const cloudbase = {
+      env: {
+        getEnvInfo: vi.fn(async () => ({
+          EnvInfo: { PostgreSQL: [{ InstanceName: "pg-1" }] },
+        })),
+      },
+    };
+    const options = { cloudBaseOptions: { envId: "env-no-nosql" }, cloudbase } as any;
+
+    await expect(getDatabaseInstanceId(options)).rejects.toMatchObject({
+      name: "ToolPayloadError",
+      payload: expect.objectContaining({
+        code: "DATABASE_INSTANCE_NOT_FOUND",
+        message: expect.stringContaining("pgdoc"),
+        doc_links: expect.arrayContaining([
+          "https://docs.cloudbase.net/quick-start/classic-overview",
+        ]),
+      }),
+    });
+  });
 });
 
 describe("env binding slot", () => {
