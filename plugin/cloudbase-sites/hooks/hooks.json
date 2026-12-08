@@ -5,7 +5,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "bash ${CODEX_PLUGIN_ROOT:-${CLAUDE_PLUGIN_ROOT}}/hooks/on-session-start.sh"
+            "command": "node \"${CLAUDE_PLUGIN_ROOT}/hooks/run-bash-hook.mjs\" on-session-start.sh"
           }
         ]
       }
@@ -15,7 +15,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "node ${CODEX_PLUGIN_ROOT:-${CLAUDE_PLUGIN_ROOT}}/hooks/on-user-prompt-submit.mjs"
+            "command": "node \"${CLAUDE_PLUGIN_ROOT}/hooks/on-user-prompt-submit.mjs\""
           }
         ]
       }
@@ -26,7 +26,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "bash ${CODEX_PLUGIN_ROOT:-${CLAUDE_PLUGIN_ROOT}}/hooks/on-file-change.sh"
+            "command": "node \"${CLAUDE_PLUGIN_ROOT}/hooks/run-bash-hook.mjs\" on-file-change.sh"
           }
         ]
       }
