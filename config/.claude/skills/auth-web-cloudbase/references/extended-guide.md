@@ -253,7 +253,8 @@ console.log(
   userResult.data.user.user_metadata?.nickName,
 )
 
-// Update user (except email, phone)
+// Update user (except email, phone, and password).
+// avatar_url / avatarUrl may be an https URL or a data URI. Either field over 200 KB is rejected.
 const updateProfileResult = await auth.updateUser({
   nickname: 'New Name',
   gender: 'MALE',
