@@ -58,8 +58,9 @@ CloudBase PG (`app.rdb()`, `app.storage.from('bucket')`) uses **different API me
 | `.orderBy("field", { ascending: false })` | `.order("field", { ascending: false })` |
 | `.count()` | `.select("*", { count: "exact" })` — count is in response |
 | `.offset(n)` | `.range(from, to)` |
-| `app.uploadFile()` (legacy NoSQL upload) | `app.storage.from('bucket').upload(key, file)` |
-| `app.getTempFileURL()` (legacy NoSQL URL) | `app.storage.from('bucket').createSignedUrl(key, expiresIn)` |
+| `app.uploadFile()` (legacy NoSQL upload) | `app.storage.from('bucket').upload(key, file)`. Known-length files are capped at 200 MB; larger files use `uploadResumable()` |
+| `app.getTempFileURL()` (legacy NoSQL URL) | `app.storage.from('bucket').createSignedUrl(key, expiresIn)` when the UI needs a URL |
+| `app.downloadFile()` (legacy download) | `app.storage.from('bucket').download(key)` — `data` is a `Blob` |
 | `app.storage.from()` (no bucket name) | `app.storage.from('bucket')` — **must** pass bucket name |
 
 **If you find yourself typing `.where()` or `.orderBy()` or `.count()` — stop and use the correct method from the right column.**
@@ -68,9 +69,9 @@ CloudBase PG (`app.rdb()`, `app.storage.from('bucket')`) uses **different API me
 
 0. **First, confirm this environment actually has PostgreSQL provisioned.** Call `queryEnv(action="info", envId=...)` and read the derived `EnvInfo.RuntimeBackends` block (`{ postgresql, nosql, mysql }`) along with `EnvInfo.RuntimeMode`. It is only safe to apply this skill's PG-specific guidance when `RuntimeBackends.postgresql === true` (equivalently, `EnvInfo.PostgreSQL` is non-empty AND/OR `EnvInfo.Meta` contains `postgresql=enable`).
    - PG mode is a **new-environment mode** selected when creating a CloudBase environment with PostgreSQL. Do not try to "upgrade" a legacy environment in place; create/select a PG-mode environment instead.
-   - If `RuntimeBackends.postgresql === false`, STOP — this is a legacy NoSQL-only env: switch to `cloudbase-document-database-web-sdk` for browser data and `cloud-storage-web` (with `app.uploadFile()`) for uploads. Do not write `app.rdb()` code, do not enable RLS, do not create a pgstore bucket here.
+   - If `RuntimeBackends.postgresql === false`, STOP — this is a legacy NoSQL-only env: switch to `cloudbase-document-database-web-sdk` for browser data and `cloud-storage-web` (`app.storage.from().upload()` / `download()`) for files. Do not write `app.rdb()` code, do not enable RLS, do not create a pgstore bucket here.
    - If both `postgresql` and `nosql` are `true` (the common case in a PG environment), they coexist. Apply this skill to NEW business data the task asks you to put in PG (e.g. articles / role tables explicitly described as PG). Existing NoSQL collections, the bucket reported in `EnvInfo.Storages[]`, and any `managePermissions(resourceType="noSqlDatabase")` rules continue to govern the legacy NoSQL data — do NOT migrate or rewrite them unless the task explicitly asks. Once pgdoc has taken over the document API, CUSTOM security rules on those collections no longer apply — see `references/pgdoc.md`.
-   - Note: in a PG env, `EnvInfo.Storages[]` is the legacy NoSQL bucket. It still works for legacy `app.uploadFile()` flows but is NOT a usable pgstore bucket — never reuse it as the `<bucket>` segment in `app.storage.from('<bucket>').upload('<key>', file)`.
+   - Note: in a PG env, `EnvInfo.Storages[]` is the legacy NoSQL bucket. It still works for `app.storage.from().upload()` / `download()` but is NOT a usable pgstore bucket — never reuse it as the `<bucket>` segment in `app.storage.from('<bucket>').upload('<key>', file)`.
 
 > **Creating a PG-mode environment**
 >
@@ -267,11 +268,17 @@ CloudBase PG (`app.rdb()`) uses **postgREST-style** query helpers, **NOT** Cloud
 
 **Golden rule**: `app.rdb()` 的查询链只使用上方 "Common query helpers" 列出的 helper 方法。如果你习惯写 `.where()` / `.orderBy()` / `.count()`，请立即改用对应的 postgREST 方法。Supabase 的 `@supabase/postgrest-js` 同样不使用这些方法名。
 
-Storage (v3): use `app.storage.from('<bucket>').upload('<key>', file)` — check installed SDK surface before copying:
+Storage (v3): use `app.storage.from('<bucket>')`. Upload with `upload('<key>', file)`. Read bytes with `download('<key>')` (`data` is a `Blob`; a WeChat Mini Program then calls `data.arrayBuffer()` and writes that buffer to the file system). Ask for a URL with `createSignedUrl` or `getPublicUrl`, not with `download()`.
 
 ```ts
-const { data } = await app.storage.from('covers').upload(`${file.name}`, file);
+const bucket = app.storage.from('covers');
+const { data, error } = await bucket.upload(`${file.name}`, file);
+if (error) throw error;
+const downloaded = await bucket.download(file.name);
+if (downloaded.error) throw downloaded.error;
 ```
+
+`upload()`, `update()`, and `uploadToSignedUrl()` reject a known-length body above **200 MB**. Use `uploadResumable()` for a larger file. `await` still returns `{ data, error }`, and `data` is `{ path, fullPath, uploadUrl, size }` with no object id. Full limits, the signed-token route, and the mini program save path are in `../cloud-storage-web/SKILL.md`.
 
 ### Bucket existence is mandatory (Supabase parity)
 
