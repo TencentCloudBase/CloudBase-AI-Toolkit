@@ -360,6 +360,8 @@ console.log('Reassigned', updatedCount, 'todos');
 
 ## Delete Operations
 
+`collection.remove()` with no `where()` and no `doc(id)` deletes every document in the collection (js-sdk 3.10.2 restores that behavior by filling `{ _id: { $exists: true } }`). Scope every delete.
+
 ### Delete by Document ID
 
 Delete a specific document:

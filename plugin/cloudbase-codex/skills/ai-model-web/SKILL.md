@@ -1,6 +1,6 @@
 ---
 name: ai-model-web
-description: "Use this skill when a browser/Web app (React, Vue, Next, Nuxt, static sites, SPAs, dashboards, AI chat UI, 页面, 前端, 网页) needs AI models via @cloudbase/js-sdk. Default routing for Web/frontend AI — call directly from the browser, do NOT propose a Node.js proxy. Covers generateText and streamText; models via ai.createModel with groups cloudbase, the legacy hunyuan-v3 / hunyuan-exp, or custom-*, model id in the `model` field. MUST run two-step preflight before code — see body. NOT for Node.js backend (use ai-model-nodejs), Mini Program (use ai-model-wechat), or image generation (Node SDK only)."
+description: "Use this skill when a browser/Web app (React, Vue, Next, Nuxt, static sites, SPAs, dashboards, AI chat UI, 页面, 前端, 网页) needs AI models via @cloudbase/js-sdk. Default routing for Web/frontend AI — call directly from the browser, do NOT propose a Node.js proxy. Covers generateText, streamText, and image generation via ai.createImageModel('cloudbase') with model hy-image-v3.5-preview (messages input; image URL at choices[].delta.image.url, valid 12 hours). Text models via ai.createModel with groups cloudbase, the legacy hunyuan-v3 / hunyuan-exp, or custom-*, model id in the `model` field. MUST run two-step preflight before code — see body. NOT for Node.js backend (use ai-model-nodejs) or Mini Program (use ai-model-wechat). The Node hunyuan-image prompt API stays on ai-model-nodejs."
 version: 2.38.3
 license: MIT
 alwaysApply: false
@@ -16,19 +16,20 @@ If a referenced sibling skill file is missing from this environment, ask the use
 
 Use this skill for **calling AI models in browser/Web applications** via `@cloudbase/js-sdk`.
 
-> 🧭 **Runtime-plane default for Web.** Any time the user's request is framed around a page, a Web app, the frontend, React/Vue/Next/Nuxt, a dashboard UI, or "add AI to my H5", this skill is the default routing target. **Do NOT first propose a Node.js / cloud-function / CloudRun proxy**; `@cloudbase/js-sdk` can call the model from the browser directly. Only switch to `ai-model-nodejs` if the user explicitly asks for a backend/server call, image generation, or a scenario that truly needs server-side keys or long-running work. This decision is independent of which concrete model the user picks — model names (`deepseek-*`, `glm-*`, `hunyuan-*`, `kimi-*`, …) only affect the `model` field, not the routing plane.
+> 🧭 **Runtime-plane default for Web.** Any time the user's request is framed around a page, a Web app, the frontend, React/Vue/Next/Nuxt, a dashboard UI, or "add AI to my H5", this skill is the default routing target. **Do NOT first propose a Node.js / cloud-function / CloudRun proxy**; `@cloudbase/js-sdk` can call the model from the browser directly, including `hy-image-v3.5-preview` image generation. Only switch to `ai-model-nodejs` if the user explicitly asks for a backend/server call, the Node `hunyuan-image` prompt API, or a scenario that truly needs server-side keys or long-running work. This decision is independent of which concrete text model the user picks — model names (`deepseek-*`, `glm-*`, `hunyuan-*`, `kimi-*`, …) only affect the `model` field, not the routing plane.
 
 **Use it when you need to:**
 
 - Integrate AI text generation into a frontend Web app
 - Stream AI responses for a better UX
 - Call Hunyuan / DeepSeek / GLM / Kimi / MiniMax models from the browser
+- Generate images in the browser with `hy-image-v3.5-preview`
 
 **Do NOT use for:**
 
 - Node.js backend or cloud functions → use the `ai-model-nodejs` skill
 - WeChat Mini Program → use the `ai-model-wechat` skill
-- Image generation → use the `ai-model-nodejs` skill (Node SDK only)
+- The Node `createImageModel("hunyuan-image")` + `prompt` API → use the `ai-model-nodejs` skill
 - Runtimes without a CloudBase SDK (native apps, Python, Go, etc.) → use the `http-api-cloudbase` skill (it now includes the `ai_model` OpenAPI spec for direct HTTP calls; do NOT build a custom HTTP proxy)
 
 ---
@@ -377,11 +378,37 @@ interface Usage {
 
 ---
 
+## Image generation — `hy-image-v3.5-preview`
+
+Browser image generation uses `@cloudbase/js-sdk` **3.11.0+**. It is a different entry from text `createModel(...)` and from the Node `hunyuan-image` prompt API.
+
+```js
+const imageModel = ai.createImageModel("cloudbase");
+const res = await imageModel.generateImage({
+  model: "hy-image-v3.5-preview",
+  messages: [
+    {
+      role: "user",
+      content: [{ type: "text", text: "A cute kitten playing on the grass" }],
+    },
+  ],
+  size: "1024x1024",
+});
+const url = res.choices?.[0]?.delta?.image?.url;
+```
+
+- `createImageModel` takes the provider `"cloudbase"`. The model id goes in `generateImage({ model })`.
+- The input is `messages`, not `prompt`. The last `role: "user"` message is this turn's instruction.
+- The delivered URL is `choices[].delta.image.url`. It is valid for **12 hours**. Do not read `res.data[0].url`.
+- A model with no configured route throws `InvalidParamsError`. Do not fall back to another subpath. The configured subpath for this model is `wand/hunyuan-image/v35-generation`.
+- Run the same two-step preflight as text generation, and confirm `hy-image-v3.5-preview` is enabled before emitting the call.
+- `size` is `"${width}x${height}"`. Width and height are each in `[256, 8192]`, and the area is at most 16777216 (4096×4096). Omit `size` to let the model choose. `generate_max_pixels` applies only when `size` is omitted: `1048576` (1K), `2359296` (1.5K, default), or `4194304` (2K).
+
 ## Best Practices
 
 1. **Run the two-step preflight first** — ① eligibility (Token Credits resource pack via `DescribeEnvPostpayPackage`) + ② group readiness (`DescribeAIModels` to inspect what is enabled, `DescribeManagedAIModelList` for the authoritative supported-model catalog, `UpdateAIModel` with a full-replacement `Models[]` and `Status: 1` when the target model is missing). Skipping preflight leads straight to "model not found" / "model not enabled" errors at runtime.
 2. **Never assume any model is already enabled** — not `deepseek-v4.1-flash`, not `hunyuan-*`, not anything. Always verify with `DescribeAIModels` first; if the target is missing, look up the exact `Model` string in `DescribeManagedAIModelList` (do **not** guess the spelling or invent vendor prefixes) and then `UpdateAIModel` to enable it.
-3. **`createModel` accepts exactly four kinds of values** — `"cloudbase"` (the main managed group), `"hunyuan-v3"` (legacy plan group, only `hy3`, being retired), `"hunyuan-exp"` (older legacy builtin), or a user-defined GroupName registered via `CreateAIModel` (**MUST start with `custom-`**, e.g. `custom-kimi`, `custom-openai-compat`). **Never** guess with `createModel("deepseek")` / `createModel("kimi")` / `createModel("custom")`.
+3. **`createModel` accepts exactly four kinds of values** — `"cloudbase"` (the main managed group), `"hunyuan-v3"` (legacy plan group, only `hy3`, being retired), `"hunyuan-exp"` (older legacy builtin), or a user-defined GroupName registered via `CreateAIModel` (**MUST start with `custom-`**, e.g. `custom-kimi`, `custom-openai-compat`). **Never** guess with `createModel("deepseek")` / `createModel("kimi")` / `createModel("custom")`. Image generation is `createImageModel("cloudbase")` plus `model: "hy-image-v3.5-preview"` and a `messages` array — do not pass that model id to `createModel`.
 4. **Do not invent SDK method names or parameters.** This SKILL.md is the authoritative reference for `@cloudbase/js-sdk`'s AI surface — look up the method signature here (or in the Type Definitions section below) before writing code. If a method or field is not documented here, stop and ask, or check the live contract via the MCP tools. No guessing.
 5. **Show pricing before enabling a new managed model** — `DescribeManagedAIModelList` returns `ModelSpec` (context length, max input/output tokens) + `ModelChargingInfo` (input / output / cache prices, billing unit). Surface the prices to the user before calling `UpdateAIModel`.
 6. **Use streaming for long responses** — better perceived latency and interactivity.
