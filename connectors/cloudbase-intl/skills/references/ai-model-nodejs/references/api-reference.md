@@ -62,7 +62,7 @@ const usage = await res.usage;        // token usage
 
 ## generateImage() — image generation
 
-⚠️ **Image generation is only available in the Node SDK**, not in the JS SDK (Web) or WeChat Mini Program.
+⚠️ **This `hunyuan-image` + `prompt` example is the Node SDK image API.** Browser `hy-image-v3.5-preview` is `@cloudbase/js-sdk` `createImageModel("cloudbase")` with a `messages` array (`ai-model-web`). WeChat Mini Program image generation is not this API.
 
 ⚠️ **Image generation also consumes the Token Credits resource pack**, so the two-step preflight must pass before calling it. Per-call cost is higher than text and calls take longer (set cloud function timeout to 900 s).
 
