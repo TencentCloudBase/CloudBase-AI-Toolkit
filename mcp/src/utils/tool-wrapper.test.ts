@@ -118,6 +118,47 @@ describe("wrapServerWithTelemetry", () => {
     });
   });
 
+  it("adds knowledge lookups to structured failures without replacing next_step", async () => {
+    let wrappedHandler: ((args: any) => Promise<any>) | undefined;
+
+    const server = {
+      registerTool: vi.fn((_name: string, _meta: any, handler: (args: any) => Promise<any>) => {
+        wrappedHandler = handler;
+        return undefined;
+      }),
+      logger: vi.fn(),
+      cloudBaseOptions: undefined,
+      ide: "Cursor",
+    } as any;
+
+    wrapServerWithTelemetry(server);
+    server.registerTool("demo", {}, async () => {
+      throw new ToolPayloadError({
+        ok: false,
+        code: "PG_NOT_READY",
+        message: "PostgreSQL is not ready.",
+        next_step: { tool: "queryEnv", action: "info" },
+        nextActions: [{ tool: "queryEnv", action: "info" }],
+      });
+    });
+
+    await expect(wrappedHandler?.({})).rejects.toMatchObject({
+      name: "ToolPayloadError",
+      payload: expect.objectContaining({
+        next_step: { tool: "queryEnv", action: "info" },
+        nextActions: expect.arrayContaining([
+          { tool: "queryEnv", action: "info" },
+          expect.objectContaining({ tool: "searchKnowledgeBase", action: "skill" }),
+          expect.objectContaining({
+            tool: "searchKnowledgeBase",
+            action: "searchDocs",
+            suggested_args: expect.objectContaining({ query: "PG_NOT_READY" }),
+          }),
+        ]),
+      }),
+    });
+  });
+
   it("should report requestId from successful tool payloads", async () => {
     await withTelemetryEnabled(async () => {
       let wrappedHandler: ((args: any) => Promise<any>) | undefined;
