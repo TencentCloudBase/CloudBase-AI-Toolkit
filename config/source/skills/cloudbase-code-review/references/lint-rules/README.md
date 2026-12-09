@@ -261,7 +261,7 @@ function checkStorageUrlConcat(files) {
     content.split('\n').forEach((line, i) => {
       if (/envId.*bucket|bucket.*envId|拼接.*URL|fileID.*\.com\/|tcb\.com\/.*\$\{/i.test(line)) {
         record('STO-002', 'warning',
-          `检测到可能的 URL 拼接。上传后应使用 fileID + app.getTempFileURL() 获取可访问 URL。`,
+          `检测到可能的 URL 拼接。上传后用 fileID + app.storage.from().createSignedUrl() 获取可访问 URL，或用 from().download() 读取 Blob。`,
           file, i + 1);
       }
     });
@@ -441,7 +441,7 @@ process.exit(report.summary.errors > 0 ? 1 : 0);
 | NOSQL-001 | error | Web 代码用 wx.cloud.database() |
 | NOSQL-004 | error | 手动设置 _openid |
 | NOSQL-006 | warning | .add() 用 result.id 而非 result._id |
-| STO-002 | warning | URL 拼接替代 getTempFileURL |
+| STO-002 | warning | URL 拼接替代 createSignedUrl / download |
 | STORAGE001 | error | 缺少 localhost:5173 安全域名 |
 | PG-CR001 | error | db.from() 无对应 CREATE TABLE |
 | PG-CR003 | warning | 上传缺少存储配置 |

@@ -2,7 +2,7 @@ import ParameterTable from '../../api-reference/components/ApiContainer';
 
 # MCP 工具
 
-当前包含 46 个工具，按功能分组如下。
+当前包含 44 个工具，按功能分组如下。
 
 源数据: [tools.json](https://github.com/TencentCloudBase/CloudBase-AI-ToolKit/blob/main/scripts/tools.json)
 
@@ -103,24 +103,19 @@ import ParameterTable from '../../api-reference/components/ApiContainer';
 - [`queryLogs`](#querylogs)
 - [`manageLogs`](#managelogs)
 
-### AI Agent
-
-- [`queryAgents`](#queryagents)
-- [`manageAgents`](#manageagents)
-
 ### 云 API
 
 - [`callCloudApi`](#callcloudapi)
-
-### 环境 Issue
-
-- [`queryIssues`](#queryissues)
-- [`queryIssueRules`](#queryissuerules)
 
 ### 消息推送
 
 - [`queryMessagePush`](#querymessagepush)
 - [`manageMessagePush`](#managemessagepush)
+
+### 环境 Issue
+
+- [`queryIssues`](#queryissues)
+- [`queryIssueRules`](#queryissuerules)
 
 ---
 
@@ -171,7 +166,7 @@ CloudBase（腾讯云开发）开发阶段登录与环境绑定。不确定该�
     {
       name: "authMode",
       type: "string",
-      description: `认证模式：device=设备码授权（默认，浏览器可在另一台机器完成）；web=本机浏览器回调授权，授权页可直接填 API Key，要求 agent 与浏览器在同一台机器 可填写的值: "device", "web"`,
+      description: `认证模式：device=设备码授权（默认，浏览器可在另一台机器完成）；web=本机浏览器回调授权，授权页可直接填 API Key，要求 agent 与浏览器在同一台机器。若当前已有账号级登录，start_auth 会直接返回 AUTH_READY 而不拉起浏览器；要用 API Key 登录，先 auth(logout, confirm="yes") 再 start_auth(authMode="web")。API Key 登录优先顺序：本机 web 授权页填 key（同机）> MCP 配置环境变量（无人值守）> login_by_api_key（key 会进对话，仅兜底） 可填写的值: "device", "web"`,
     },
     {
       name: "oauthEndpoint",
@@ -211,7 +206,7 @@ CloudBase（腾讯云开发）开发阶段登录与环境绑定。不确定该�
     {
       name: "apiKey",
       type: "string",
-      description: `CloudBase API Key，action=login_by_api_key 时必填。不要把生产密钥粘进对话：同机时改用 auth(start_auth, authMode=web) 在本机授权页填写，或执行 tcb login --flow web`,
+      description: `CloudBase API Key，login_by_api_key 登录时必填。生产密钥不要粘进对话：同机优先在本机 web 授权页填写（完整步骤见 authMode），无人值守走 MCP 环境变量。已有账号级登录时先 logout，否则授权页不会拉起。环境级 key 登录后只能看到绑定环境，管理面云 API 不可用`,
     },
     {
       name: "apiKeyEnvId",
@@ -2441,11 +2436,11 @@ CloudBase 云函数统一写入口。支持创建函数、更新代码、更新�
 - 需要某个场景的落地指南 / 最佳实践时：mode=skill + skillName
 - 需要 HTTP API 的接口定义时：mode=openapi + apiName
 
-⚠️ 重要：当 CloudBase skills 处于禁用状态或当前 IDE 不支持 skill 文件读取时，必须使用 searchKnowledgeBase(mode=skill, skillName=...) 来获取 CloudBase 技能文档内容，而不是尝试直接读取 skill 文件。直接读取可能返回 400 错误。示例：最小 Web+数据库 Demo 用 searchKnowledgeBase(mode=skill, skillName=minimal-web-baas-demo)；登录方式配置用 skillName=auth-tool-cloudbase；Web 前端登录用 skillName=auth-web-cloudbase；Agent 开发用 skillName=cloudbase-agent；MCP 接入方式（本地 / 远程）、用 mcporter 在命令行调用工具、站点 / 插件开关用 skillName=cloudbase-mcp。
+⚠️ 重要：当 CloudBase skills 处于禁用状态或当前 IDE 不支持 skill 文件读取时，必须使用 searchKnowledgeBase(mode=skill, skillName=...) 来获取 CloudBase 技能文档内容，而不是尝试直接读取 skill 文件。直接读取可能返回 400 错误。示例：最小 Web+数据库 Demo 用 searchKnowledgeBase(mode=skill, skillName=minimal-web-baas-demo)；登录方式配置用 skillName=auth-tool-cloudbase；Web 前端登录用 skillName=auth-web-cloudbase；MCP 接入方式（本地 / 远程）、用 mcporter 在命令行调用工具、站点 / 插件开关用 skillName=cloudbase-mcp。
 
 skill 返回 SKILL.md 全文，以及它在远端聚合仓（CNB raw）中全部 .md 文件的地址清单（可直接 HTTP 抓取）；正文里的相对链接已改写为绝对地址，远端仓不存在该 skill 时只返回内联内容并明确标注。
 
-不确定该选哪个时：mode=skill 下不传 skillName、mode=openapi 下不传 apiName 直接调用，会返回当前可用清单及各自的适用场景 / 接口简介（skill 共 31 个，API 共 8 个）。
+不确定该选哪个时：mode=skill 下不传 skillName、mode=openapi 下不传 apiName 直接调用，会返回当前可用清单及各自的适用场景 / 接口简介（skill 共 30 个，API 共 8 个）。
 
 注意：OpenAPI 文档 (openapi) 查询只需要传 mode="openapi" 和 apiName，不要传 action；action 仅用于 mode="docs"。
 
@@ -2462,7 +2457,7 @@ skill 返回 SKILL.md 全文，以及它在远端聚合仓（CNB raw）中全部
     {
       name: "skillName",
       type: "string",
-      description: `mode=skill 时指定。技能名称。 可填写的值: "ai-model-nodejs", "ai-model-web", "ai-model-wechat", "auth-nodejs-cloudbase", "auth-tool-cloudbase", "auth-web-cloudbase", "auth-wechat-miniprogram", "cloud-api-operations", "cloud-functions", "cloud-storage-web", "cloudbase-agent", "cloudbase-cli", "cloudbase-code-review", "cloudbase-declarative-deploy", "cloudbase-document-database-in-wechat-miniprogram", "cloudbase-document-database-web-sdk", "cloudbase-mcp", "cloudbase-platform", "cloudbase-wechat-integration", "cloudrun-development", "http-api-cloudbase", "minimal-web-baas-demo", "miniprogram-development", "ops-inspector", "postgresql-best-practices-cloudbase", "postgresql-development-cloudbase", "relational-database-mcp-cloudbase", "relational-database-web-cloudbase", "spec-workflow", "ui-design", "web-development"`,
+      description: `mode=skill 时指定。技能名称。 可填写的值: "ai-model-nodejs", "ai-model-web", "ai-model-wechat", "auth-nodejs-cloudbase", "auth-tool-cloudbase", "auth-web-cloudbase", "auth-wechat-miniprogram", "cloud-api-operations", "cloud-functions", "cloud-storage-web", "cloudbase-cli", "cloudbase-code-review", "cloudbase-declarative-deploy", "cloudbase-document-database-in-wechat-miniprogram", "cloudbase-document-database-web-sdk", "cloudbase-mcp", "cloudbase-platform", "cloudbase-wechat-integration", "cloudrun-development", "http-api-cloudbase", "minimal-web-baas-demo", "miniprogram-development", "ops-inspector", "postgresql-best-practices-cloudbase", "postgresql-development-cloudbase", "relational-database-mcp-cloudbase", "relational-database-web-cloudbase", "spec-workflow", "ui-design", "web-development"`,
     },
     {
       name: "apiName",
@@ -2515,7 +2510,7 @@ skill 返回 SKILL.md 全文，以及它在远端聚合仓（CNB raw）中全部
       name: "action",
       type: "string",
       required: true,
-      description: `查询操作类型：list=获取云托管服务列表（支持分页和筛选），detail=查询指定服务的详细信息（包含服务配置和最新部署状态），templates=获取可用的项目模板列表（用于初始化新项目），getDeployLog=获取构建日志（仅云端源码构建有意义，走 CODING/DescribeCloudRunBuildLog；已有镜像部署无构建过程；未登录 CODING 的账号会报错），getProcessLog=获取运行日志（部署阶段步骤+容器启动/运行日志，走 tcbr/DescribeCloudRunProcessLog；镜像部署与源码构建均可用，不依赖 CODING；RunId 来自 detail/getDeployRecords 的 latestDeploy.RunId），getDeployRecords=获取指定服务的部署记录列表（按部署时间倒序，含 BuildId/RunId/FlowRatio/Status 等字段，用于查看历史发布与回滚上下文），envStatus=查询当前环境云托管是否已开通及开通状态（Status=creating开通中/normal已开通），用于initEnv之后轮询进度或deploy之前确认环境是否就绪，getManageTask=查询指定服务的发布任务状态（走 tcbr/DescribeServerManageTask），返回任务 Id/Status 与最新部署记录状态，用于判断部署是在推进还是已经卡住（例如版本长时间停在 creating）；遇到「已有部署发布任务运行中」时先用它确认任务真实状态，不要盲目重试 可填写的值: "list", "detail", "templates", "getDeployLog", "getProcessLog", "getDeployRecords", "envStatus", "getManageTask"`,
+      description: `查询操作类型：list=获取云托管服务列表（支持分页和筛选），detail=查询指定服务的详细信息（包含服务配置和最新部署状态），templates=获取可用的项目模板列表（用于初始化新项目），getDeployLog=获取构建日志（仅云端源码构建有意义，走 CODING/DescribeCloudRunBuildLog；已有镜像部署无构建过程；未登录 CODING 的账号会报错），getProcessLog=获取运行日志（部署阶段步骤+容器启动/运行日志，走 tcbr/DescribeCloudRunProcessLog；镜像部署与源码构建均可用，不依赖 CODING；RunId 来自 detail/getDeployRecords 的 latestDeploy.RunId），getDeployRecords=获取指定服务的部署记录列表（按部署时间倒序，含 BuildId/RunId/FlowRatio/Status 等字段，用于查看历史发布与回滚上下文），envStatus=查询当前环境云托管是否已开通及开通状态（Status=creating开通中/normal已开通），用于initEnv之后轮询进度或deploy之前确认环境是否就绪，getManageTask=查询指定服务的发布任务状态（走 tcbr/DescribeServerManageTask），返回任务 Id/Status 与最新部署记录状态，用于判断部署是在推进还是已经卡住（例如版本长时间停在 creating）；遇到「已有部署发布任务运行中」时先用它确认任务真实状态，不要盲目重试 可填写的值: "list", "detail", "templates", "getDeployLog", "getProcessLog", "getDeployRecords", "envStatus", "getManageTask", "getUploadUrl"`,
     },
     {
       name: "pageSize",
@@ -2578,7 +2573,7 @@ skill 返回 SKILL.md 全文，以及它在远端聚合仓（CNB raw）中全部
       name: "action",
       type: "string",
       required: true,
-      description: `云托管服务管理操作类型：init=从模板初始化新的云托管项目代码（在 targetPath 下创建以 serverName 命名的子目录），download=从云端下载现有服务的代码到本地，run=在本地运行函数型云托管服务（仅支持函数型服务），deploy=触发部署并轻量等待任务注册（不会 hang 等完整构建；源码构建用 getDeployLog 轮询，镜像部署跳过 getDeployLog 直接 getProcessLog），updateConfig=仅更新服务配置不重新上传代码，delete=删除指定的云托管服务（不可恢复，需要确认），createAgent=创建函数型 Agent，initEnv=开通当前环境的云托管（异步、幂等，适合新环境首次部署前使用），traffic=流量管理与灰度发布（子操作见 trafficOp） 可填写的值: "init", "download", "run", "deploy", "delete", "createAgent", "updateConfig", "initEnv", "traffic"`,
+      description: `云托管服务管理操作类型：init=从模板初始化新的云托管项目代码（在 targetPath 下创建以 serverName 命名的子目录），download=从云端下载现有服务的代码到本地，run=在本地运行函数型云托管服务（仅支持函数型服务），deploy=触发部署并轻量等待任务注册（不会 hang 等完整构建；源码构建用 getDeployLog 轮询，镜像部署跳过 getDeployLog 直接 getProcessLog），updateConfig=仅更新服务配置不重新上传代码，delete=删除指定的云托管服务（不可恢复，需要确认），initEnv=开通当前环境的云托管（异步、幂等，适合新环境首次部署前使用），traffic=流量管理与灰度发布（子操作见 trafficOp） 可填写的值: "init", "download", "run", "deploy", "delete", "updateConfig", "initEnv", "traffic"`,
     },
     {
       name: "serverName",
@@ -2629,6 +2624,49 @@ skill 返回 SKILL.md 全文，以及它在远端聚合仓（CNB raw）中全部
       name: "imageUrl",
       type: "string",
       description: `已有镜像部署（action=deploy 时使用）：直接指定容器镜像地址，如 ccr.ccs.tencentyun.com/ns/img:v1 或公网 registry 地址，传入后无需本地源码目录。公网匿名可拉取的镜像直填地址；私有/需登录的镜像（如 ghcr.io）需先在本地 docker pull → docker tag/push 到腾讯云 CCR → 填入 CCR 地址。不传则走源码构建。若用户明确提到使用某个镜像、或无需重新构建代码，必须传 imageUrl 走镜像部署，不要回退到源码构建。`,
+    },
+    {
+      name: "package",
+      type: "object",
+      description: `两段式部署阶段 B 的回执，原样传入 queryCloudRun(action="getUploadUrl") 返回的 package。不接受 uploadUrl 等地址字段。`,
+      children: [
+        {
+          name: "packageName",
+          type: "string",
+          required: true,
+          description: `服务端签发的包名，直接使用返回值，不要自填`,
+        },
+        {
+          name: "packageVersion",
+          type: "string",
+          required: true,
+          description: `服务端签发的包版本，直接使用返回值`,
+        },
+        {
+          name: "envId",
+          type: "string",
+          required: true,
+          description: `签发该回执的环境 ID，直接使用返回值`,
+        },
+        {
+          name: "serverName",
+          type: "string",
+          required: true,
+          description: `签发该回执的服务名，必须与 deploy 的 serverName 一致`,
+        },
+        {
+          name: "issuedAt",
+          type: "integer",
+          required: true,
+          description: `签发时间（Unix 秒），直接使用返回值`,
+        },
+        {
+          name: "expiresAt",
+          type: "integer",
+          required: true,
+          description: `过期时间（Unix 秒），直接使用返回值`,
+        }
+      ],
     },
     {
       name: "envParamsReplaceAll",
@@ -2867,44 +2905,6 @@ skill 返回 SKILL.md 全文，以及它在远端聚合仓（CNB raw）中全部
           name: "envParams",
           type: "object",
           description: `本地运行时的附加环境变量配置，用于本地开发和调试。格式为键值对，如{"DEBUG":"true","LOG_LEVEL":"debug"}。这些变量仅在本地运行时生效`,
-        },
-        {
-          name: "runMode",
-          type: "string",
-          description: `运行模式：normal=普通函数模式，agent=Agent模式（用于AI智能体开发） 可填写的值: "normal", "agent"`,
-        },
-        {
-          name: "agentId",
-          type: "string",
-          description: `Agent ID，在agent模式下使用，用于标识特定的Agent实例`,
-        }
-      ],
-    },
-    {
-      name: "agentConfig",
-      type: "object",
-      description: `Agent配置项，仅在createAgent操作时使用`,
-      children: [
-        {
-          name: "agentName",
-          type: "string",
-          required: true,
-          description: `Agent名称，用于生成BotId`,
-        },
-        {
-          name: "botTag",
-          type: "string",
-          description: `Bot标签，用于生成BotId，不提供时自动生成`,
-        },
-        {
-          name: "description",
-          type: "string",
-          description: `Agent描述信息`,
-        },
-        {
-          name: "template",
-          type: "string",
-          description: `Agent模板类型，默认为blank（空白模板）`,
         }
       ],
     },
@@ -2916,7 +2916,7 @@ skill 返回 SKILL.md 全文，以及它在远端聚合仓（CNB raw）中全部
     {
       name: "serverType",
       type: "string",
-      description: `服务类型配置：function=函数型云托管（仅支持Node.js，有特殊的开发要求和限制，适合简单的API服务），container=容器型服务（推荐使用，支持任意语言和框架如Java/Go/Python/PHP/.NET等，适合大多数应用场景）。不提供时自动检测：1)现有服务类型 2)有Dockerfile→container 3)有@cloudbase/aiagent-framework依赖→function 4)其他情况→container 可填写的值: "function", "container"`,
+      description: `服务类型配置：function=函数型云托管（仅支持Node.js，有特殊的开发要求和限制，适合简单的API服务），container=容器型服务（推荐使用，支持任意语言和框架如Java/Go/Python/PHP/.NET等，适合大多数应用场景）。不提供时自动检测：1)现有服务类型 2)有Dockerfile→container 3)其他情况→container 可填写的值: "function", "container"`,
     },
     {
       name: "waitRegistration",
@@ -4483,120 +4483,6 @@ CloudBase 日志域写入入口。用于开通 CLS 日志服务（对齐 Manager
 
 ---
 
-### `queryAgents`
-CloudBase Agent 域统一只读入口。支持列表、详情与日志查询。
-
-#### 参数
-
-<ParameterTable
-  parameters={[
-    {
-      name: "action",
-      type: "string",
-      required: true,
-      description: ` 可填写的值: "listAgents", "getAgent", "getAgentLogs"`,
-    },
-    {
-      name: "agentId",
-      type: "string",
-    },
-    {
-      name: "pageNumber",
-      type: "number",
-    },
-    {
-      name: "pageSize",
-      type: "number",
-    },
-    {
-      name: "params",
-      type: "object",
-    },
-    {
-      name: "envId",
-      type: "string",
-      description: `本次调用指定环境，优先于已绑定的环境，只对本次调用生效`,
-    }
-  ]}
-/>
-
----
-
-### `manageAgents`
-CloudBase Agent 域统一写入口。支持创建、更新和删除远端 Agent。
-
-#### 参数
-
-<ParameterTable
-  parameters={[
-    {
-      name: "action",
-      type: "string",
-      required: true,
-      description: ` 可填写的值: "createAgent", "updateAgent", "deleteAgent"`,
-    },
-    {
-      name: "agentId",
-      type: "string",
-    },
-    {
-      name: "name",
-      type: "string",
-    },
-    {
-      name: "description",
-      type: "string",
-    },
-    {
-      name: "runtime",
-      type: "string",
-    },
-    {
-      name: "timeout",
-      type: "number",
-    },
-    {
-      name: "memorySize",
-      type: "number",
-    },
-    {
-      name: "installDependency",
-      type: "boolean",
-    },
-    {
-      name: "zipFile",
-      type: "string",
-    },
-    {
-      name: "cosBucketRegion",
-      type: "string",
-    },
-    {
-      name: "tempCosObjectName",
-      type: "string",
-    },
-    {
-      name: "sessionConfig",
-      type: "object",
-    },
-    {
-      name: "cwd",
-      type: "string",
-    },
-    {
-      name: "params",
-      type: "object",
-    },
-    {
-      name: "envId",
-      type: "string",
-      description: `本次调用指定环境，优先于已绑定的环境，只对本次调用生效`,
-    }
-  ]}
-/>
-
----
-
 ### `callCloudApi`
 通用的云 API 调用工具，主要用于 CloudBase / 腾讯云管控面与依赖资源相关 API 调用。**调用前必读接口索引** https://docs.cloudbase.net/ai/cloudbase-ai-toolkit/api-reference.md （每日自动同步的 Action 级索引，含 rate limit；先查此索引确认 service/Action/参数，避免猜测 Action 名称；索引未覆盖的产品再去该产品官方 API 文档核对）。如果你的目标是通过 HTTP 协议直接集成 auth/functions/cloudrun/storage/mysqldb 等 CloudBase 业务 API，请不要优先使用 callCloudApi，而应优先查看对应 OpenAPI / Swagger。现有 OpenAPI / Swagger 能力不是通用的管控面 Action 集合；管控面 API 请优先参考 CloudBase API 概览 https://cloud.tencent.com/document/product/876/34809 与云开发依赖资源接口指引 https://cloud.tencent.com/document/product/876/34808。对于 tcb service，常用 Action 分类如下：
 
@@ -4647,101 +4533,6 @@ CloudBase Agent 域统一写入口。支持创建、更新和删除远端 Agent�
       name: "envId",
       type: "string",
       description: `本次调用指定环境，优先于已绑定的环境，只对本次调用生效`,
-    }
-  ]}
-/>
-
----
-
-### `queryIssues`
-只读查询环境里平台检测出的 Issue。action=list 返回按规则聚合的 EnvIssueGroups、每组最多 20 条 Affected 预览和整个环境的 Summary；action=get 只按资源级 EnvIssueId 查详情，传入规则 Code 时先用列表解析：唯一命中才取详情，多条命中返回 Candidates 由调用方选择。Summary 描述整个环境，不受筛选和分页影响：Healthy 只有在扫描成功、Undetectable=0、全部规则都有成功覆盖且没有 OPEN/IGNORED Issue 时才为 true；Undetectable 表示本轮无法判定的规则，不等于健康。状态只有 OPEN/IGNORED；扫描和忽略不暴露给 MCP。
-
-#### 参数
-
-<ParameterTable
-  parameters={[
-    {
-      name: "action",
-      type: "string",
-      required: true,
-      description: `list 查询规则组列表和摘要，get 查询单条资源级 Issue 详情 可填写的值: "list", "get"`,
-    },
-    {
-      name: "envId",
-      type: "string",
-      description: `CloudBase 环境 ID；不传时使用已绑定环境`,
-    },
-    {
-      name: "issueId",
-      type: "string",
-      description: `action=get 必填；资源级 EnvIssueId。传规则 Code 时会先按 Code 筛选列表解析`,
-    },
-    {
-      name: "codes",
-      type: "array of string",
-      description: `按对外规则编码筛选，例：PG_RLS_NOT_ENABLED`,
-    },
-    {
-      name: "categories",
-      type: "array of string",
-      description: `按问题分类筛选`,
-    },
-    {
-      name: "levels",
-      type: "array of string",
-      description: `按严重等级筛选`,
-    },
-    {
-      name: "sources",
-      type: "array of string",
-      description: `按检测来源筛选`,
-    },
-    {
-      name: "statuses",
-      type: "array of string",
-      description: `按处理状态筛选；不传时只返回 OPEN`,
-    },
-    {
-      name: "limit",
-      type: "integer",
-      description: `分页条数，按规则组计；默认 20，上限 200`,
-    },
-    {
-      name: "offset",
-      type: "integer",
-      description: `分页偏移，不可为负`,
-    }
-  ]}
-/>
-
----
-
-### `queryIssueRules`
-只读查询已启用的 Issue 展示规则目录，回答平台会检查什么；不依赖某个环境已经产生 Issue。envId 只用于校验当前用户对该环境的访问权限；不传时使用当前绑定环境。每条规则包含 RuleId、对外 Code、分类、等级、来源、标题、判定说明、文档链接和是否可忽略。
-
-#### 参数
-
-<ParameterTable
-  parameters={[
-    {
-      name: "envId",
-      type: "string",
-      description: `CloudBase 环境 ID，可选；用于归属校验`,
-    },
-    {
-      name: "categories",
-      type: "array of string",
-      description: `按问题分类筛选`,
-    },
-    {
-      name: "levels",
-      type: "array of string",
-      description: `按严重等级筛选`,
-    },
-    {
-      name: "sources",
-      type: "array of string",
-      description: `按检测来源筛选`,
     }
   ]}
 />
@@ -4884,6 +4675,101 @@ CloudBase Agent 域统一写入口。支持创建、更新和删除远端 Agent�
       name: "envId",
       type: "string",
       description: `本次调用指定环境，优先于已绑定的环境，只对本次调用生效`,
+    }
+  ]}
+/>
+
+---
+
+### `queryIssues`
+只读查询环境里平台检测出的 Issue。action=list 返回按规则聚合的 EnvIssueGroups、每组最多 20 条 Affected 预览和整个环境的 Summary；action=get 只按资源级 EnvIssueId 查详情，传入规则 Code 时先用列表解析：唯一命中才取详情，多条命中返回 Candidates 由调用方选择。Summary 描述整个环境，不受筛选和分页影响：Healthy 只有在扫描成功、Undetectable=0、全部规则都有成功覆盖且没有 OPEN/IGNORED Issue 时才为 true；Undetectable 表示本轮无法判定的规则，不等于健康。状态只有 OPEN/IGNORED；扫描和忽略不暴露给 MCP。
+
+#### 参数
+
+<ParameterTable
+  parameters={[
+    {
+      name: "action",
+      type: "string",
+      required: true,
+      description: `list 查询规则组列表和摘要，get 查询单条资源级 Issue 详情 可填写的值: "list", "get"`,
+    },
+    {
+      name: "issueId",
+      type: "string",
+      description: `action=get 必填；资源级 EnvIssueId。传规则 Code 时会先按 Code 筛选列表解析`,
+    },
+    {
+      name: "codes",
+      type: "array of string",
+      description: `按对外规则编码筛选，例：PG_RLS_NOT_ENABLED`,
+    },
+    {
+      name: "envId",
+      type: "string",
+      description: `本次调用指定环境，优先于已绑定的环境，只对本次调用生效`,
+    },
+    {
+      name: "categories",
+      type: "array of string",
+      description: `按问题分类筛选`,
+    },
+    {
+      name: "levels",
+      type: "array of string",
+      description: `按严重等级筛选`,
+    },
+    {
+      name: "sources",
+      type: "array of string",
+      description: `按检测来源筛选`,
+    },
+    {
+      name: "statuses",
+      type: "array of string",
+      description: `按处理状态筛选；不传时只返回 OPEN`,
+    },
+    {
+      name: "limit",
+      type: "integer",
+      description: `分页条数，按规则组计；默认 20，上限 200`,
+    },
+    {
+      name: "offset",
+      type: "integer",
+      description: `分页偏移，不可为负`,
+    }
+  ]}
+/>
+
+---
+
+### `queryIssueRules`
+只读查询已启用的 Issue 展示规则目录，回答平台会检查什么；不依赖某个环境已经产生 Issue。envId 只用于校验当前用户对该环境的访问权限；不传时使用当前绑定环境。每条规则包含 RuleId、对外 Code、分类、等级、来源、标题、判定说明、文档链接和是否可忽略。
+
+#### 参数
+
+<ParameterTable
+  parameters={[
+    {
+      name: "envId",
+      type: "string",
+      description: `本次调用指定环境，优先于已绑定的环境，只对本次调用生效`,
+    },
+    {
+      name: "categories",
+      type: "array of string",
+      description: `按问题分类筛选`,
+    },
+    {
+      name: "levels",
+      type: "array of string",
+      description: `按严重等级筛选`,
+    },
+    {
+      name: "sources",
+      type: "array of string",
+      description: `按检测来源筛选`,
     }
   ]}
 />

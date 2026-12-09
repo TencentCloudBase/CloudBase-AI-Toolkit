@@ -270,35 +270,6 @@ scenarios:
   label: CloudRun backend
   mustCheckBeforeAction:
   - Container boundary, Dockerfile, CORS
-- id: ai-agent
-  priority: 85
-  signals:
-  - AI Agent
-  - 智能体
-  - 智能体开发
-  - AG-UI protocol
-  - LangGraph
-  - LangChain
-  - CrewAI
-  - streaming agent
-  - agent UI
-  firstRead: cloudbase-agent
-  thenRead:
-  - cloud-functions
-  - cloudrun-development
-  beforeAction:
-  - 先确认是 Agent 开发而不是普通云函数。
-  - 确认 AG-UI 协议、SSE streaming、部署目标（云函数或 CloudRun）。
-  doNotUse:
-  - cloud-functions
-  - cloudrun-development
-  commonMistakes:
-  - 把 Agent 开发误当成普通云函数开发。
-  - 未确认 AG-UI 协议就直接写代码。
-  - 遗漏 SSE streaming 处理或前端事件解析。
-  label: AI Agent (智能体开发)
-  mustCheckBeforeAction:
-  - AG-UI protocol, scf_bootstrap, SSE streaming
 - id: minimal-web-baas-demo
   priority: 99
   signals:
@@ -412,7 +383,6 @@ scenarios:
   - 小程序端优先调用 `callCloudApi` 的 `DescribeActivityInfo`（参数 activityNames 为 ai_miniprogram_inspire_plan）判断成长计划是否报名；命中用 `cloudbase` / `hy3`（先确认 `hy3` 已在该分组内启用）；存量代码里的 `hunyuan-v3` 分组只剩 `hy3`、正在退场，`hunyuan-exp` 的默认模型 `hunyuan-2.0-instruct-20251111` 已于 2026-05-31 下线；未命中引导 `https://docs.cloudbase.net/ai/ai-inspire-plan` 或退回资源包 + 非 hunyuan 模型。
   - 指定的模型不在托管列表时走自定义接入（CloudBase 控制台 `#/ai` 或 `callCloudApi(tcb, CreateAIModel)`），不要点名任何第三方品牌。
   doNotUse:
-  - cloudbase-agent
   - cloud-functions
   - cloudrun-development
   commonMistakes:

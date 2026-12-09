@@ -9,6 +9,30 @@ export const cloudrun = defineModule(
     "manage.description":
       "管理云托管服务，按开发顺序支持：开通云托管环境（initEnv）、初始化项目（可从模板开始，模板列表可通过 queryCloudRun 查询）、下载服务代码、本地运行（仅函数型服务）、部署代码、仅更新配置（updateConfig，无需重新上传代码）、删除服务。deploy 支持两种方式：1) 源码构建（传入 targetPath，本地代码打包上传，默认路径）；2) 已有镜像部署（传入 imageUrl，如 ccr.ccs.tencentyun.com/ns/img:v1，走 DeployType=image 容器型部署，targetPath 可省略）。deploy 语义为「触发部署 + 轻量等待任务注册」（最多约 45s；不需要 buildId 时可传 waitRegistration=false 跳过等待）。源码构建返回 buildId，用 getDeployLog 轮询构建进度后再 getProcessLog；镜像部署（imageUrl）BuildId 常为 0，跳过 getDeployLog，返回 runId/next_step 引导 getProcessLog（或先 getDeployRecords 取 RunId）。若用户明确指定镜像或无需重新构建，必须传 imageUrl，不要仅因本地有源码目录就回退到源码构建。deploy 对已存在服务会先读取远程配置再合并（保留 VpcConf/EnvParams/OpenAccessTypes）。删除操作需要确认，建议设置force=true。新环境首次部署前若提示未开通云托管，先调用 initEnv 开通（异步、幂等）。部署前请确认镜像里没有静态内容：媒体文件（视频、大图、字体）、用户上传的文件、以及频繁更新的静态资源，都应放进云存储按 URL 引用，不要打进镜像——否则每次部署都要全量重推、每个扩容实例都要重拉，一个 demo 视频就能把 30 秒的部署拖成几分钟。",
 
+    "error.cloudModeLocalAction":
+      "{action} 在 cloud mode 下不可用：该动作需要读写本地项目目录。deploy 请改用 package 回执或 imageUrl，initEnv、traffic、delete、updateConfig 可直接使用。",
+    "error.uploadUrlRejected":
+      "上传地址未通过安全校验（{code}）。请改用 manageCloudRun(action=\"deploy\", targetPath=...) 从本地代码部署；重复取地址不会改变结果。",
+    "error.receiptRejected":
+      "部署回执未通过校验（{code}），请重新取地址并上传代码包后再部署。",
+    "error.deploySourceConflict":
+      "package 与 targetPath、imageUrl 不能同时传入，deploy 只接受一种代码来源。",
+    "getUploadUrl.success":
+      "已取得上传地址，{seconds} 秒内有效。PUT 代码包后，把返回的 package 作为 manageCloudRun(action=\"deploy\") 的入参。",
+    "getUploadUrl.usage":
+      "1) 对 uploadUrl 发起 PUT 并带上 uploadHeaders；2) 不要跟随重定向、不要改 host；3) 把 package 原样传给 manageCloudRun(action=\"deploy\")。",
+    "deploy.package.success":
+      "已用代码包触发部署，可用 queryCloudRun(action=\"getDeployRecords\") 查看进度。",
+    "schema.manage.package":
+      "两段式部署阶段 B 的回执，原样传入 queryCloudRun(action=\"getUploadUrl\") 返回的 package。不接受 uploadUrl 等地址字段。",
+    "schema.manage.package.packageName": "服务端签发的包名，直接使用返回值，不要自填",
+    "schema.manage.package.packageVersion": "服务端签发的包版本，直接使用返回值",
+    "schema.manage.package.envId": "签发该回执的环境 ID，直接使用返回值",
+    "schema.manage.package.serverName": "签发该回执的服务名，必须与 deploy 的 serverName 一致",
+    "schema.manage.package.issuedAt": "签发时间（Unix 秒），直接使用返回值",
+    "schema.manage.package.expiresAt": "过期时间（Unix 秒），直接使用返回值",
+    "error.addressReflow":
+      "{tool} 不接受 {key}：上传地址与请求头由服务端在阶段 A 签发，不能作为入参回传。",
     "error.managerInitFailed":
       "CloudBase Manager 初始化失败，请检查凭据与环境配置。",
     "error.unsupportedAction": "不支持的操作：{action}",
@@ -41,7 +65,6 @@ export const cloudrun = defineModule(
       "请按官方入参表检查 initEnv 的参数：EnvType / EnvId 必填，VpcId / SubNetIds 可选；该接口不需要 Region，也没有 PackageType 参数。",
     "error.genericRetry": "请检查服务状态、部署参数和目标目录后重试。",
     "error.targetPathRequired": "{action} 操作需要提供 targetPath",
-    "error.agentConfigRequired": "createAgent 操作需要提供 agentConfig",
     "error.deployTargetRequired":
       "deploy 操作需要提供 targetPath（源码构建）或 imageUrl（已有镜像）",
     "error.serverConfigRequired":
@@ -126,13 +149,11 @@ export const cloudrun = defineModule(
     "traffic.rollback.message":
       "已将服务 '{serverName}' 回滚到上一个稳定版本。",
 
-    "createAgent.message":
-      "已成功创建 Agent '{agentName}'（BotId：'{botId}'），位于 {projectDir}",
-
     "deploy.message":
       "已触发 {serverType} 服务 '{serverName}' 的部署（{source}）。部署任务注册中/{phase}（status=deploying）；本次调用不会等待完整部署完成。",
     "deploy.fromImage": "镜像 {imageUrl}",
     "deploy.fromPath": "来自 {targetPath}",
+    "deploy.fromPackage": "已上传代码包 {packageName}",
     "deploy.phaseBuilding": "构建中",
     "deploy.phaseStarting": "启动中",
     "deploy.warningSuffix":
@@ -238,7 +259,7 @@ export const cloudrun = defineModule(
     "schema.query.revealEnvParams":
       "是否返回服务环境变量（ServerConfig.EnvParams）明文值（仅 action=detail 时生效）。默认 false，值脱敏为 \"***\"（保留 key，足够排查配置了哪些变量、变更是否生效）；true 时返回明文，敏感变量（如带密码的 DATABASE_URL）可能暴露给模型上下文，谨慎使用",
     "schema.manage.action":
-      "云托管服务管理操作类型：init=从模板初始化新的云托管项目代码（在 targetPath 下创建以 serverName 命名的子目录），download=从云端下载现有服务的代码到本地，run=在本地运行函数型云托管服务（仅支持函数型服务），deploy=触发部署并轻量等待任务注册（不会 hang 等完整构建；源码构建用 getDeployLog 轮询，镜像部署跳过 getDeployLog 直接 getProcessLog），updateConfig=仅更新服务配置不重新上传代码，delete=删除指定的云托管服务（不可恢复，需要确认），createAgent=创建函数型 Agent，initEnv=开通当前环境的云托管（异步、幂等，适合新环境首次部署前使用），traffic=流量管理与灰度发布（子操作见 trafficOp）",
+      "云托管服务管理操作类型：init=从模板初始化新的云托管项目代码（在 targetPath 下创建以 serverName 命名的子目录），download=从云端下载现有服务的代码到本地，run=在本地运行函数型云托管服务（仅支持函数型服务），deploy=触发部署并轻量等待任务注册（不会 hang 等完整构建；源码构建用 getDeployLog 轮询，镜像部署跳过 getDeployLog 直接 getProcessLog），updateConfig=仅更新服务配置不重新上传代码，delete=删除指定的云托管服务（不可恢复，需要确认），initEnv=开通当前环境的云托管（异步、幂等，适合新环境首次部署前使用），traffic=流量管理与灰度发布（子操作见 trafficOp）",
     "schema.manage.serverName":
       "云托管服务名称，用于标识和管理服务。命名规则：支持大小写字母、数字、连字符和下划线，必须以字母开头，长度3-45个字符。在init操作中会作为在targetPath下创建的子目录名，在其他操作中作为目标服务名。initEnv 操作不需要此参数",
     "schema.manage.trafficOp":
@@ -360,21 +381,12 @@ export const cloudrun = defineModule(
       "本地运行端口配置，仅函数型服务有效。指定服务在本地运行时监听的端口号，默认3000。确保端口未被其他程序占用",
     "schema.manage.runOptions.envParams":
       "本地运行时的附加环境变量配置，用于本地开发和调试。格式为键值对，如{\"DEBUG\":\"true\",\"LOG_LEVEL\":\"debug\"}。这些变量仅在本地运行时生效",
-    "schema.manage.runOptions.runMode":
-      "运行模式：normal=普通函数模式，agent=Agent模式（用于AI智能体开发）",
-    "schema.manage.runOptions.agentId":
-      "Agent ID，在agent模式下使用，用于标识特定的Agent实例",
-    "schema.manage.agentConfig": "Agent配置项，仅在createAgent操作时使用",
-    "schema.manage.agentConfig.agentName": "Agent名称，用于生成BotId",
-    "schema.manage.agentConfig.botTag": "Bot标签，用于生成BotId，不提供时自动生成",
-    "schema.manage.agentConfig.description": "Agent描述信息",
-    "schema.manage.agentConfig.template": "Agent模板类型，默认为blank（空白模板）",
     "schema.manage.waitRegistration":
       "deploy 时是否等待平台登记本次发布（默认 true，最多约 45 秒）。等待是为了拿到后续查询所需的标识（源码构建的 BuildId / 镜像部署的 RunId）；设为 false 时只做一次探测就返回，响应更快，适合不需要 buildId、之后再按需查询发布任务状态的场景",
     "schema.manage.force":
       "强制操作开关，用于跳过确认提示。默认false（需要确认），设置为true时跳过所有确认步骤。删除操作时强烈建议设置为true以避免误操作",
     "schema.manage.serverType":
-      "服务类型配置：function=函数型云托管（仅支持Node.js，有特殊的开发要求和限制，适合简单的API服务），container=容器型服务（推荐使用，支持任意语言和框架如Java/Go/Python/PHP/.NET等，适合大多数应用场景）。不提供时自动检测：1)现有服务类型 2)有Dockerfile→container 3)有@cloudbase/aiagent-framework依赖→function 4)其他情况→container",
+      "服务类型配置：function=函数型云托管（仅支持Node.js，有特殊的开发要求和限制，适合简单的API服务），container=容器型服务（推荐使用，支持任意语言和框架如Java/Go/Python/PHP/.NET等，适合大多数应用场景）。不提供时自动检测：1)现有服务类型 2)有Dockerfile→container 3)其他情况→container",
   },
   {
     "query.title": "Query CloudRun service info",
@@ -384,6 +396,30 @@ export const cloudrun = defineModule(
     "manage.description":
       "Manage CloudRun services, in development order: provision the CloudRun env (initEnv), initialize a project (optionally from a template; list templates via queryCloudRun), download service code, run locally (function services only), deploy code, update config only (updateConfig, no code upload needed), and delete the service. deploy supports two modes: 1) source build (pass targetPath; local code is packaged and uploaded, the default); 2) existing image deploy (pass imageUrl, e.g. ccr.ccs.tencentyun.com/ns/img:v1; DeployType=image container deploy, targetPath optional). deploy means \"trigger deploy + lightweight wait for task registration\" (up to ~45s; pass waitRegistration=false to skip the wait when you don't need the buildId). Source builds return buildId — poll getDeployLog for build progress, then getProcessLog; image deploys (imageUrl) usually have BuildId=0 — getDeployLog is skipped, and runId/next_step guide you to getProcessLog (or getDeployRecords first for RunId). If the user explicitly specifies an image or no rebuild is needed, you must pass imageUrl instead of falling back to a source build just because a local source directory exists. For existing services, deploy reads the remote config first and merges (preserving VpcConf/EnvParams/OpenAccessTypes). Deletion requires confirmation; set force=true. If a new env reports CloudRun not provisioned before the first deploy, call initEnv first (async, idempotent). Before deploying, make sure the image carries no static content: media files (video, large images, fonts), user uploads, and frequently-updated static resources belong in cloud storage referenced by URL, not in the image. Otherwise every deploy re-pushes the whole image and every scale-up instance re-pulls it — one demo video can turn a 30-second deploy into minutes.",
 
+    "error.cloudModeLocalAction":
+      "{action} is unavailable in cloud mode because it reads or writes the local project directory. For deploy, use the package receipt or imageUrl; initEnv, traffic, delete and updateConfig are available.",
+    "error.uploadUrlRejected":
+      "The upload URL failed the safety check ({code}). Use manageCloudRun(action=\"deploy\", targetPath=...) to deploy from local code instead; requesting a new URL will not change this result.",
+    "error.receiptRejected":
+      "The deploy receipt failed validation ({code}). Take a fresh upload URL, PUT the package, then deploy again.",
+    "error.deploySourceConflict":
+      "package cannot be combined with targetPath or imageUrl; deploy accepts exactly one code source.",
+    "getUploadUrl.success":
+      "Upload URL issued, valid for {seconds} seconds. After the PUT, pass the returned package to manageCloudRun(action=\"deploy\").",
+    "getUploadUrl.usage":
+      "1) PUT the zip to uploadUrl with uploadHeaders; 2) do not follow redirects or change the host; 3) pass package unchanged to manageCloudRun(action=\"deploy\").",
+    "deploy.package.success":
+      "Deployment triggered from the uploaded package. Check progress with queryCloudRun(action=\"getDeployRecords\").",
+    "schema.manage.package":
+      "Phase B receipt of two-phase deployment. Pass the package returned by queryCloudRun(action=\"getUploadUrl\") unchanged. URL-like fields are not accepted.",
+    "schema.manage.package.packageName": "Server-issued package name; use the returned value as-is",
+    "schema.manage.package.packageVersion": "Server-issued package version; use the returned value as-is",
+    "schema.manage.package.envId": "Environment ID that issued the receipt; use the returned value as-is",
+    "schema.manage.package.serverName": "Service name that issued the receipt; must match deploy serverName",
+    "schema.manage.package.issuedAt": "Issued-at Unix timestamp in seconds; use the returned value as-is",
+    "schema.manage.package.expiresAt": "Expiry Unix timestamp in seconds; use the returned value as-is",
+    "error.addressReflow":
+      "{tool} does not accept {key}: upload URLs and headers are issued by the server in phase A and cannot be passed back as input.",
     "error.managerInitFailed":
       "Failed to initialize CloudBase manager. Please check your credentials and environment configuration.",
     "error.unsupportedAction": "Unsupported action: {action}",
@@ -417,8 +453,6 @@ export const cloudrun = defineModule(
     "error.genericRetry":
       "Check the service status, deploy parameters, and target directory, then retry.",
     "error.targetPathRequired": "targetPath is required for {action} operation",
-    "error.agentConfigRequired":
-      "agentConfig is required for createAgent operation",
     "error.deployTargetRequired":
       "targetPath (source build) or imageUrl (existing image) is required for deploy operation",
     "error.serverConfigRequired":
@@ -508,13 +542,11 @@ export const cloudrun = defineModule(
     "traffic.rollback.message":
       "Rolled back service '{serverName}' to the previous stable version.",
 
-    "createAgent.message":
-      "Successfully created Agent '{agentName}' with BotId '{botId}' in {projectDir}",
-
     "deploy.message":
       "Triggered deployment for {serverType} service '{serverName}' ({source}). Deployment is registering/{phase} (status=deploying); this call does not wait for full completion.",
     "deploy.fromImage": "from image {imageUrl}",
     "deploy.fromPath": "from {targetPath}",
+    "deploy.fromPackage": "uploaded package {packageName}",
     "deploy.phaseBuilding": "building",
     "deploy.phaseStarting": "starting",
     "deploy.warningSuffix":
@@ -623,7 +655,7 @@ export const cloudrun = defineModule(
     "schema.query.revealEnvParams":
       "Whether to return plaintext service environment variables (ServerConfig.EnvParams) (effective only with action=detail). Default false, values are masked as \"***\" (keys are kept, which is enough to check which variables are configured and whether a change took effect); when true, plaintext is returned and sensitive variables (such as a DATABASE_URL containing a password) may be exposed to the model context — use with care",
     "schema.manage.action":
-      "CloudRun service management action: init=initialize new CloudRun project code from a template (creates a subdirectory named after serverName under targetPath), download=download an existing service's code locally, run=run a function-type CloudRun service locally (function services only), deploy=trigger the deploy and wait lightly for task registration (does not hang for the full build; poll getDeployLog for source builds, skip getDeployLog and use getProcessLog for image deploys), updateConfig=update the service config only without re-uploading code, delete=delete a CloudRun service (irreversible, requires confirmation), createAgent=create a function-type Agent, initEnv=provision CloudRun for the current env (asynchronous and idempotent; use before the first deploy in a new env), traffic=traffic management and canary release (sub-actions in trafficOp)",
+      "CloudRun service management action: init=initialize new CloudRun project code from a template (creates a subdirectory named after serverName under targetPath), download=download an existing service's code locally, run=run a function-type CloudRun service locally (function services only), deploy=trigger the deploy and wait lightly for task registration (does not hang for the full build; poll getDeployLog for source builds, skip getDeployLog and use getProcessLog for image deploys), updateConfig=update the service config only without re-uploading code, delete=delete a CloudRun service (irreversible, requires confirmation), initEnv=provision CloudRun for the current env (asynchronous and idempotent; use before the first deploy in a new env), traffic=traffic management and canary release (sub-actions in trafficOp)",
     "schema.manage.serverName":
       "CloudRun service name, used to identify and manage the service. Naming rules: upper/lowercase letters, digits, hyphens, and underscores; must start with a letter; 3-45 characters. For init it is the subdirectory name created under targetPath; for other actions it is the target service name. The initEnv action does not need this parameter",
     "schema.manage.trafficOp":
@@ -748,24 +780,11 @@ export const cloudrun = defineModule(
       "Local run port, effective for function services only. Specifies the port the service listens on locally, default 3000. Make sure the port is not already in use",
     "schema.manage.runOptions.envParams":
       "Extra environment variables for local runs, used for local development and debugging. Key-value pairs, e.g. {\"DEBUG\":\"true\",\"LOG_LEVEL\":\"debug\"}. These variables apply to local runs only",
-    "schema.manage.runOptions.runMode":
-      "Run mode: normal=plain function mode, agent=Agent mode (for AI agent development)",
-    "schema.manage.runOptions.agentId":
-      "Agent ID, used in agent mode to identify a specific Agent instance",
-    "schema.manage.agentConfig":
-      "Agent config, used only with the createAgent action",
-    "schema.manage.agentConfig.agentName":
-      "Agent name, used to generate the BotId",
-    "schema.manage.agentConfig.botTag":
-      "Bot tag, used to generate the BotId; generated automatically when omitted",
-    "schema.manage.agentConfig.description": "Agent description",
-    "schema.manage.agentConfig.template":
-      "Agent template type, defaults to blank (empty template)",
     "schema.manage.waitRegistration":
       "Whether deploy waits for the platform to register this release (default true, up to ~45s). Waiting yields the identifier needed for follow-up queries (BuildId for source builds, RunId for image deploys). Set false to probe once and return immediately - faster, and suitable when you don't need the buildId and will query the deploy-task state on demand instead",
     "schema.manage.force":
       "Force switch, used to skip confirmation prompts. Default false (confirmation required); true skips all confirmation steps. Setting true is strongly recommended for delete operations to avoid accidental interruptions",
     "schema.manage.serverType":
-      "Service type: function=function-type CloudRun (Node.js only, with special development requirements and limits, suitable for simple API services), container=container service (recommended; supports any language and framework such as Java/Go/Python/PHP/.NET, suitable for most scenarios). When omitted it is detected automatically: 1) the existing service type 2) a Dockerfile exists→container 3) a @cloudbase/aiagent-framework dependency exists→function 4) otherwise→container",
+      "Service type: function=function-type CloudRun (Node.js only, with special development requirements and limits, suitable for simple API services), container=container service (recommended; supports any language and framework such as Java/Go/Python/PHP/.NET, suitable for most scenarios). When omitted it is detected automatically: 1) the existing service type 2) a Dockerfile exists→container 3) otherwise→container",
   },
 );

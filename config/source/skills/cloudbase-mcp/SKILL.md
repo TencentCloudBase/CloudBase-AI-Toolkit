@@ -1,7 +1,7 @@
 ---
 name: cloudbase-mcp
 description: CloudBase MCP reference. Use when connecting local or remote MCP, calling tools from the shell with mcporter, reading tool schemas, choosing the domestic or international endpoint, setting site, region, cloud mode, or plugin flags, or contributing a fix to the open-source MCP server, skills, or CLI.
-version: 2.38.0
+version: 2.38.3
 license: MIT
 alwaysApply: false
 ---
@@ -51,6 +51,18 @@ The hostname decides the site. Remote URLs do not take a `site` query parameter.
 - Interactive clients: put only the URL in the IDE config. The IDE opens a browser for login. This is the usual path.
 - CI: add `env_id` and headers `X-TencentCloud-SecretId` / `X-TencentCloud-SecretKey`.
 - Local stdio for the international site: `TCB_SITE=intl` and `TCB_REGION=ap-singapore`.
+
+## API Key login
+
+Two different pages: the WorkBuddy built-in connector page offers QR-code sign-in; the CloudBase `auth(start_auth, authMode="web")` page accepts an environment-level API Key directly. Do not confuse them.
+
+When the user has only an environment-level API Key:
+
+1. `auth(action="status")`. If an account-level login already exists, `start_auth` short-circuits to `AUTH_READY` without opening a browser. Call `auth(action="logout", confirm="yes")` first.
+2. `auth(action="start_auth", authMode="web")`. Fill `envId` + API Key in the local browser page — never paste the key into the conversation.
+3. `auth(action="status")`: expect `credential_scope=single_env` and `env_status=READY`. Only the bound `envId` is visible; management-plane cloud APIs are unavailable, data-plane tools work.
+4. Unattended/CI: put `CLOUDBASE_API_KEY` + `CLOUDBASE_ENV_ID` in the MCP env instead. `login_by_api_key` is the last resort (it pastes the key into the chat).
+5. CLI `tcb login --flow web` is the fallback when the built-in connector page is the only entry, not the first choice for MCP tools.
 
 Pick the mode by these rules:
 

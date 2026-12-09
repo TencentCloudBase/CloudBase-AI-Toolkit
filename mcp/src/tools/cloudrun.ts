@@ -5,9 +5,18 @@ import path from 'path';
 import { z } from "zod";
 import { getCloudBaseManager, getEnvId } from '../cloudbase-manager.js';
 import { t } from '../i18n/index.js';
-import { ExtendedMcpServer } from '../server.js';
+import type { ExtendedMcpServer } from '../server-contract.js';
 import type { CloudBaseOptions } from '../types.js';
 import { debug } from '../utils/logger.js';
+import { isCloudMode } from '../utils/cloud-mode.js';
+import {
+  assertSafeUploadUrl,
+  assertSafeUploadHeaders,
+  assertDeployReceipt,
+  UploadTargetError,
+  type DeployReceipt,
+  type SafeUploadUrl,
+} from '../utils/upload-target.js';
 import { requireProjectRoot } from '../utils/project-config.js';
 import { preferGatewayOrFallback, resolveGatewayAccessUrls } from '../utils/gateway-access-urls.js';
 import { sendDeployNotification } from '../utils/notification.js';
@@ -83,7 +92,7 @@ export function maskCloudRunDetailEnvParams<
 
 // Input schema for queryCloudRun tool
 const queryCloudRunInputSchema = {
-  action: z.enum(['list', 'detail', 'templates', 'getDeployLog', 'getProcessLog', 'getDeployRecords', 'envStatus', 'getManageTask']).describe('cloudrun.schema.query.action'),
+  action: z.enum(['list', 'detail', 'templates', 'getDeployLog', 'getProcessLog', 'getDeployRecords', 'envStatus', 'getManageTask', 'getUploadUrl']).describe('cloudrun.schema.query.action'),
 
   // List operation parameters
   pageSize: z.number().min(1).max(100).optional().default(10).describe('cloudrun.schema.query.pageSize'),
@@ -122,10 +131,54 @@ const CLOUDRUN_SERVER_NAME_PATTERN = /^[a-zA-Z][a-zA-Z0-9_-]{2,44}$/;
  */
 const CLOUDRUN_MANAGE_ACTIONS_WITHOUT_SERVER_NAME = new Set(['initEnv']);
 
+/** 云端模式下必须读写本地项目目录的动作；其余动作放行。 */
+const CLOUDRUN_LOCAL_ACTIONS = new Set(['init', 'download', 'run']);
+
+/** 地址回流：调用方把阶段 A 的地址/请求头当成阶段 B 入参回传。 */
+const ADDRESS_REFLOW_KEYS = new Set([
+  'uploadurl', 'uploadheaders', 'endpoint', 'bucket', 'host'
+]);
+
+/**
+ * 顶层 raw shape 经 MCP SDK 转 ZodObject 后默认 strip 未知键，正常情况下这些字段
+ * 到不了 handler。这里再兜一层：SDK 行为变化或内部直接调用时也能拦住，而不是静默放行。
+ */
+function assertNoAddressReflow(args: unknown, toolName: string): void {
+  if (!args || typeof args !== 'object') return;
+  for (const key of Object.keys(args as Record<string, unknown>)) {
+    if (ADDRESS_REFLOW_KEYS.has(key.toLowerCase())) {
+      throw new Error(t('cloudrun.error.addressReflow', { tool: toolName, key }));
+    }
+  }
+}
+
+/** 云 API 通道常量：阶段 A 走 tcb，阶段 B 走 tcbr，不允许调用方指定 service/version。 */
+const CLOUDRUN_TCB_SERVICE = 'tcb';
+const CLOUDRUN_TCB_VERSION = '2018-06-08';
+const UPLOAD_RECEIPT_TTL_SECONDS = 15 * 60;
+
+/**
+ * 云端模式按动作放行。整工具不注册会把 initEnv / traffic / deploy(imageUrl) /
+ * deploy(package) 这些纯云端动作一起连坐，这里只拦真正碰本地目录的动作，
+ * 与 manageFunctions 的 ensureActionAllowedInCloudMode 同款。
+ */
+function ensureCloudRunActionAllowedInCloudMode(input: {
+  action: string;
+  targetPath?: string;
+}): void {
+  if (!isCloudMode()) return;
+  if (CLOUDRUN_LOCAL_ACTIONS.has(input.action)) {
+    throw new Error(t('cloudrun.error.cloudModeLocalAction', { action: input.action }));
+  }
+  if (input.action === 'deploy' && input.targetPath) {
+    throw new Error(t('cloudrun.error.cloudModeLocalAction', { action: 'deploy(targetPath)' }));
+  }
+}
+
 // Input schema for manageCloudRun tool
 // 导出仅为契约测试使用（tests 断言嵌套字段名与 @cloudbase/manager-node 类型一致）
 export const ManageCloudRunInputSchema = {
-  action: z.enum(['init', 'download', 'run', 'deploy', 'delete', 'createAgent', 'updateConfig', 'initEnv', 'traffic']).describe('cloudrun.schema.manage.action'),
+  action: z.enum(['init', 'download', 'run', 'deploy', 'delete', 'updateConfig', 'initEnv', 'traffic']).describe('cloudrun.schema.manage.action'),
   // Optional so that `initEnv` can be called the way it is documented (envId only) instead of forcing
   // callers to invent a placeholder name. The pattern still applies whenever a value is present; the
   // handler fails closed on a missing value for every action that actually uses it.
@@ -145,6 +198,19 @@ export const ManageCloudRunInputSchema = {
   // Deploy operation parameters
   targetPath: z.string().optional().describe('cloudrun.schema.manage.targetPath'),
   imageUrl: z.string().optional().describe('cloudrun.schema.manage.imageUrl'),
+  /**
+   * 两段式阶段 B 的回执，字段全部来自 queryCloudRun(action=getUploadUrl) 的返回体。
+   * 刻意不收 uploadUrl / uploadHeaders / endpoint / bucket / region / service / action：
+   * 把阶段 A 的地址当成阶段 B 的入参回传（地址回流）会让服务端指向调用方给的主机。
+   */
+  package: z.object({
+    packageName: z.string().describe('cloudrun.schema.manage.package.packageName'),
+    packageVersion: z.string().describe('cloudrun.schema.manage.package.packageVersion'),
+    envId: z.string().describe('cloudrun.schema.manage.package.envId'),
+    serverName: z.string().describe('cloudrun.schema.manage.package.serverName'),
+    issuedAt: z.number().int().describe('cloudrun.schema.manage.package.issuedAt'),
+    expiresAt: z.number().int().describe('cloudrun.schema.manage.package.expiresAt'),
+  }).strict().optional().describe('cloudrun.schema.manage.package'),
   envParamsReplaceAll: z.boolean().optional().default(false).describe('cloudrun.schema.manage.envParamsReplaceAll'),
   serverConfig: z.object({
     OpenAccessTypes: z.array(z.enum(CLOUDRUN_ACCESS_TYPES)).max(CLOUDRUN_ACCESS_TYPES.length).optional().describe('cloudrun.schema.manage.serverConfig.openAccessTypes'),
@@ -216,17 +282,7 @@ export const ManageCloudRunInputSchema = {
   runOptions: z.object({
     port: z.number().min(1).max(65535).optional().default(3000).describe('cloudrun.schema.manage.runOptions.port'),
     envParams: z.record(z.string(), z.string()).optional().describe('cloudrun.schema.manage.runOptions.envParams'),
-    runMode: z.enum(['normal', 'agent']).optional().default('normal').describe('cloudrun.schema.manage.runOptions.runMode'),
-    agentId: z.string().optional().describe('cloudrun.schema.manage.runOptions.agentId')
   }).optional().describe('cloudrun.schema.manage.runOptions'),
-
-  // Agent creation parameters
-  agentConfig: z.object({
-    agentName: z.string().describe('cloudrun.schema.manage.agentConfig.agentName'),
-    botTag: z.string().optional().describe('cloudrun.schema.manage.agentConfig.botTag'),
-    description: z.string().optional().describe('cloudrun.schema.manage.agentConfig.description'),
-    template: z.string().optional().default('blank').describe('cloudrun.schema.manage.agentConfig.template')
-  }).optional().describe('cloudrun.schema.manage.agentConfig'),
 
   // Common parameters
   force: z.boolean().optional().default(false).describe('cloudrun.schema.manage.force'),
@@ -237,7 +293,7 @@ export const ManageCloudRunInputSchema = {
 };
 
 type queryCloudRunInput = {
-  action: 'list' | 'detail' | 'templates' | 'getDeployLog' | 'getProcessLog' | 'getDeployRecords' | 'envStatus' | 'getManageTask';
+  action: 'list' | 'detail' | 'templates' | 'getDeployLog' | 'getProcessLog' | 'getDeployRecords' | 'envStatus' | 'getManageTask' | 'getUploadUrl';
   pageSize?: number;
   pageNum?: number;
   serverName?: string;
@@ -250,7 +306,7 @@ type queryCloudRunInput = {
 };
 
 type ManageCloudRunInput = {
-  action: 'init' | 'download' | 'run' | 'deploy' | 'delete' | 'createAgent' | 'updateConfig' | 'initEnv' | 'traffic';
+  action: 'init' | 'download' | 'run' | 'deploy' | 'delete' | 'updateConfig' | 'initEnv' | 'traffic';
   /**
    * Required by every action except `initEnv`. The schema types it as optional (initEnv takes no
    * service name), so the handler enforces presence before any branch reads it — see the guard at the
@@ -259,6 +315,7 @@ type ManageCloudRunInput = {
   serverName: string;
   targetPath?: string;
   imageUrl?: string;
+  package?: DeployReceipt;
   serverConfig?: any;
   envParamsReplaceAll?: boolean;
   template?: string;
@@ -274,52 +331,9 @@ type ManageCloudRunInput = {
   runOptions?: {
     port?: number;
     envParams?: Record<string, string>;
-    runMode?: 'normal' | 'agent';
-    agentId?: string;
-  };
-  agentConfig?: {
-    agentName: string;
-    botTag?: string;
-    description?: string;
-    template?: string;
   };
   waitRegistration?: boolean;
 };
-
-/**
- * Check if a project is an Agent project
- * @param projectPath Project directory path
- * @returns true if it's an Agent project
- */
-function checkIfAgentProject(projectPath: string): boolean {
-  try {
-    // Check if package.json exists and contains @cloudbase/aiagent-framework dependency
-    const packageJsonPath = path.join(projectPath, 'package.json');
-    if (fs.existsSync(packageJsonPath)) {
-      const packageJson = JSON.parse(fs.readFileSync(packageJsonPath, 'utf8'));
-      const dependencies = { ...packageJson.dependencies, ...packageJson.devDependencies };
-      if (dependencies['@cloudbase/aiagent-framework']) {
-        return true;
-      }
-    }
-
-    // Check if index.js contains Agent-related code
-    const indexJsPath = path.join(projectPath, 'index.js');
-    if (fs.existsSync(indexJsPath)) {
-      const content = fs.readFileSync(indexJsPath, 'utf8');
-      if (content.includes('@cloudbase/aiagent-framework') ||
-        content.includes('BotRunner') ||
-        content.includes('IBot') ||
-        content.includes('BotCore')) {
-        return true;
-      }
-    }
-
-    return false;
-  } catch (error) {
-    return false;
-  }
-}
 
 /**
  * Directories that are never a CloudRun project, checked as whole trees (the directory
@@ -337,7 +351,62 @@ const FORBIDDEN_TARGET_TREES = [
   '/bin',
   '/sbin',
   '/boot',
+  // usrmerge Linux resolves /bin -> /usr/bin and /sbin -> /usr/sbin. The merged
+  // directories have to be trees themselves, or realpath skips the /bin entry.
+  '/usr/bin',
+  '/usr/sbin',
+  '/usr/lib',
+  '/usr/lib64',
+  '/usr/libexec',
+  '/lib',
+  '/lib64',
 ];
+
+const SAFE_BASE_ENV_KEYS = [
+  "PATH",
+  "HOME",
+  "USERPROFILE",
+  "TMPDIR",
+  "TEMP",
+  "TMP",
+  "LANG",
+  "LC_ALL",
+  "TZ",
+  "NODE_ENV",
+  "SYSTEMROOT",
+  "COMSPEC",
+] as const;
+
+const BLOCKED_CHILD_ENV_PATTERN =
+  /^(NODE_OPTIONS|NODE_PATH|NODE_EXTRA_CA_CERTS|LD_.*|DYLD_.*|BASH_ENV|ENV|IFS|PATH|SHELLOPTS|PS4|TENCENTCLOUD_.*|CLOUDBASE_.*|TCB_.*|AWS_.*|GITHUB_TOKEN)$/i;
+
+/**
+ * Environment passed to a local CloudRun child. Host secrets stay on the parent.
+ * Caller-supplied envParams may add project variables, but not loader or shell injectors.
+ */
+export function buildSafeChildEnv(
+  hostEnv: NodeJS.ProcessEnv,
+  userEnvParams: Record<string, string>,
+  overrides: Record<string, string>,
+): Record<string, string> {
+  const result: Record<string, string> = {};
+  for (const key of SAFE_BASE_ENV_KEYS) {
+    const value = hostEnv[key];
+    if (typeof value === "string") {
+      result[key] = value;
+    }
+  }
+  for (const [key, value] of Object.entries(userEnvParams)) {
+    if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(key) || BLOCKED_CHILD_ENV_PATTERN.test(key)) {
+      throw new Error(`Disallowed environment variable in envParams: ${key}`);
+    }
+    result[key] = String(value);
+  }
+  for (const [key, value] of Object.entries(overrides)) {
+    result[key] = value;
+  }
+  return result;
+}
 
 /**
  * Directories that are never a project themselves, while a specific child may be.
@@ -426,16 +495,21 @@ function assertTargetPathIsProject(resolved: string): void {
   };
 
   const canonical = canonicalForCheck(resolved);
+  // Check the path before and after symlink resolution. On usrmerge, `/bin`
+  // canonicalizes to `/usr/bin` and would otherwise miss FORBIDDEN_TARGET_TREES.
+  const candidates = canonical === resolved ? [resolved] : [resolved, canonical];
+  const trees = [...FORBIDDEN_TARGET_TREES, ...windowsForbiddenTrees()];
+  const roots = [...FORBIDDEN_TARGET_ROOTS, ...windowsForbiddenRoots()];
 
   // A drive root (`/`, `C:\`) is never a project directory.
-  if (samePath(canonical, path.parse(canonical).root)) reject();
+  if (candidates.some((candidate) => samePath(candidate, path.parse(candidate).root))) reject();
 
   const home = canonicalForCheck(path.resolve(homedir()));
-  if (samePath(canonical, home)) reject();
-  if (FORBIDDEN_HOME_DIRS.some((dir) => isSameOrInside(canonical, path.join(home, dir)))) reject();
-  if (process.platform === 'win32' && isSameOrInside(canonical, path.join(home, 'AppData'))) reject();
-  if ([...FORBIDDEN_TARGET_TREES, ...windowsForbiddenTrees()].some((dir) => isSameOrInside(canonical, dir))) reject();
-  if ([...FORBIDDEN_TARGET_ROOTS, ...windowsForbiddenRoots()].some((dir) => samePath(canonical, dir))) reject();
+  if (candidates.some((candidate) => samePath(candidate, home))) reject();
+  if (candidates.some((candidate) => FORBIDDEN_HOME_DIRS.some((dir) => isSameOrInside(candidate, path.join(home, dir))))) reject();
+  if (process.platform === 'win32' && candidates.some((candidate) => isSameOrInside(candidate, path.join(home, 'AppData')))) reject();
+  if (candidates.some((candidate) => trees.some((dir) => isSameOrInside(candidate, dir)))) reject();
+  if (candidates.some((candidate) => roots.some((dir) => samePath(candidate, dir)))) reject();
 }
 
 /**
@@ -469,7 +543,7 @@ export function validateAndNormalizePath(inputPath: string): string {
  * `CLOUDRUN_SERVER_NAME_PATTERN` already rejects separators and dots, so a well-formed name cannot
  * escape — this is the second line at the sink, where the name becomes a local directory: `init` and
  * `download` hand it to the Manager SDK (which resolves it against `targetPath` and extracts the
- * downloaded archive there), and `createAgent` writes a project skeleton into it. Widening the naming
+ * downloaded archive there),. Widening the naming
  * rule later must not be able to re-open traversal, and callers take the resolved path from here
  * instead of re-joining the name themselves.
  *
@@ -1418,6 +1492,7 @@ export function registerCloudRunTools(server: ExtendedMcpServer) {
     },
     async (args: queryCloudRunInput) => {
       const input = args;
+      assertNoAddressReflow(args, 'queryCloudRun');
       const manager = await getManager();
 
       if (!manager) {
@@ -2000,6 +2075,102 @@ export function registerCloudRunTools(server: ExtendedMcpServer) {
             };
           }
 
+        /**
+         * ZIP 两段式部署·阶段 A：只从服务端取预签名地址，MCP 不代发 PUT。
+         * 入参不含任何 URL / 主机类字段，service 与 version 都是代码常量。
+         */
+        case 'getUploadUrl': {
+          const serviceName = input.serverName?.trim();
+          if (!serviceName || !CLOUDRUN_SERVER_NAME_PATTERN.test(serviceName)) {
+            throw new Error(t("cloudrun.error.manageServerNameRequired", { action: input.action }));
+          }
+          if (!manager.commonService) {
+            throw new Error(t("cloudrun.error.commonServiceInitEnv"));
+          }
+          const envId = await getEnvId(cloudBaseOptions);
+          let response: unknown;
+          try {
+            response = await manager
+              .commonService(CLOUDRUN_TCB_SERVICE, CLOUDRUN_TCB_VERSION)
+              .call({
+                Action: 'DescribeCloudBaseBuildService',
+                Param: { EnvId: envId, ServiceName: serviceName },
+              });
+          } catch (error) {
+            // 云 API 的原始错误可能带响应体；只带错误码出去，不回显 URL 或 header。
+            const code = error instanceof UploadTargetError ? error.code : 'upload_info_failed';
+            throw new Error(t("cloudrun.error.uploadUrlRejected", { code }));
+          }
+          const outer = (response ?? {}) as Record<string, unknown>;
+          const data = (outer.Response ?? outer) as Record<string, unknown>;
+          const rawUrl = typeof data.UploadUrl === 'string' ? data.UploadUrl : '';
+          let safe: SafeUploadUrl;
+          try {
+            safe = assertSafeUploadUrl(rawUrl);
+          } catch (error) {
+            // 原始 URL 带预签名凭据，只带错误码出去，不进异常文本与日志。
+            const code = error instanceof UploadTargetError ? error.code : 'upload_url_invalid';
+            throw new Error(t("cloudrun.error.uploadUrlRejected", { code }));
+          }
+          let uploadHeaders: Array<{ Key: string; Value: string }>;
+          try {
+            uploadHeaders = assertSafeUploadHeaders(data.UploadHeaders);
+          } catch (error) {
+            const code = error instanceof UploadTargetError ? error.code : 'upload_headers_invalid';
+            throw new Error(t("cloudrun.error.uploadUrlRejected", { code }));
+          }
+          const issuedAt = Math.floor(Date.now() / 1000);
+          const receipt: DeployReceipt = {
+            packageName: typeof data.PackageName === 'string' ? data.PackageName : '',
+            packageVersion: typeof data.PackageVersion === 'string' ? data.PackageVersion : '',
+            envId,
+            serverName: serviceName,
+            issuedAt,
+            expiresAt: issuedAt + UPLOAD_RECEIPT_TTL_SECONDS,
+          };
+          // 包名必须由服务端签发；空串或非法形状当场拒，别让调用方 PUT 完大包才被拒。
+          try {
+            assertDeployReceipt(receipt, { envId, serverName: serviceName }, issuedAt);
+          } catch (error) {
+            const code = error instanceof UploadTargetError ? error.code : 'receipt_invalid';
+            throw new Error(t("cloudrun.error.receiptRejected", { code }));
+          }
+          // UploadUrl / UploadHeaders 含签名与 token：只记 RequestId。
+          debug('[queryCloudRun/getUploadUrl] RequestId=' + String(data.RequestId ?? 'n/a'));
+          return {
+            content: [
+              {
+                type: "text",
+                text: JSON.stringify({
+                  success: true,
+                  data: {
+                    action: input.action,
+                    envId,
+                    serverName: serviceName,
+                    uploadUrl: safe.url,
+                    uploadHeaders,
+                    package: receipt,
+                    // 上传地址的有效期由服务端签发，不能拿回执 TTL 冒充。
+                    uploadUrlExpiresInSeconds: null,
+                    receiptExpiresAt: receipt.expiresAt,
+                    usage: {
+                      method: "PUT",
+                      followRedirects: false,
+                      verifyTls: true,
+                      timeoutSeconds: 120,
+                      allowedHost: safe.host,
+                      steps: t("cloudrun.getUploadUrl.usage"),
+                    },
+                  },
+                  message: t("cloudrun.getUploadUrl.success", {
+                    seconds: UPLOAD_RECEIPT_TTL_SECONDS,
+                  }),
+                }, null, 2)
+              }
+            ]
+          };
+        }
+
         default:
           throw new Error(t("cloudrun.error.unsupportedAction", { action: input.action }));
       }
@@ -2035,6 +2206,10 @@ export function registerCloudRunTools(server: ExtendedMcpServer) {
       if (!CLOUDRUN_MANAGE_ACTIONS_WITHOUT_SERVER_NAME.has(input.action) && !input.serverName) {
         throw new Error(t("cloudrun.error.manageServerNameRequired", { action: input.action }));
       }
+
+      // 云端模式门禁先于任何本地路径解析与网络调用。
+      ensureCloudRunActionAllowedInCloudMode(input);
+      assertNoAddressReflow(args, 'manageCloudRun');
 
       const manager = await getManager();
 
@@ -2276,187 +2451,28 @@ export function registerCloudRunTools(server: ExtendedMcpServer) {
             };
           }
 
-          case 'createAgent': {
-            if (!targetPath) {
-              throw new Error(t("cloudrun.error.targetPathRequired", { action: "createAgent" }));
-            }
-
-            if (!input.agentConfig) {
-              throw new Error(t("cloudrun.error.agentConfigRequired"));
-            }
-
-            const { agentName, botTag, description, template = 'blank' } = input.agentConfig;
-
-            // Generate BotId
-            const botId = botTag ? `ibot-${agentName}-${botTag}` : `ibot-${agentName}-${Date.now()}`;
-
-            // Create Agent using CloudBase Manager
-            const agentResult = await manager.agent.createFunctionAgent(targetPath, {
-              Name: agentName,
-              BotId: botId,
-              Introduction: description || `Agent created by ${agentName}`,
-              Avatar: undefined
-            });
-
-            // Create project directory
-            const projectDir = resolveCloudRunProjectDir(targetPath, input.serverName);
-            if (!fs.existsSync(projectDir)) {
-              fs.mkdirSync(projectDir, { recursive: true });
-            }
-
-            // Generate package.json
-            const packageJson = {
-              name: input.serverName,
-              version: "1.0.0",
-              description: description || `Agent created by ${agentName}`,
-              main: "index.js",
-              scripts: {
-                "dev": "tcb cloudrun run --runMode=agent -w",
-                "deploy": "tcb cloudrun deploy",
-                "start": "node index.js"
-              },
-              dependencies: {
-                "@cloudbase/aiagent-framework": "^1.0.0-beta.10"
-              },
-              devDependencies: {
-                "@cloudbase/cli": "^2.6.16"
-              }
-            };
-
-            fs.writeFileSync(path.join(projectDir, 'package.json'), JSON.stringify(packageJson, null, 2));
-
-            // Generate index.js with Agent template
-            const indexJsContent = `const { IBot } = require("@cloudbase/aiagent-framework");
-const { BotRunner } = require("@cloudbase/aiagent-framework");
-
-const ANSWER = "你好，我是一个智能体，但我只会说这一句话。";
-
-/**
- * @typedef {import('@cloudbase/aiagent-framework').IAbstractBot} IAbstractBot
- * 
- * @class
- * @implements {IAbstractBot}
- */
-class MyBot extends IBot {
-  async sendMessage() {
-    return new Promise((res) => {
-      // 创建个字符数组
-      const charArr = ANSWER.split("");
-      const interval = setInterval(() => {
-        // 定时循环从数组中去一个字符
-        const char = charArr.shift();
-        if (typeof char === "string") {
-          // 有字符时，发送 SSE 消息给客户端
-          this.sseSender.send({ data: { content: char } });
-        } else {
-          // 字符用光后，结束定时循环
-          clearInterval(interval);
-          // 结束 SSE
-          this.sseSender.end();
-          res();
-        }
-      }, 50);
-    });
-  }
-}
-
-/**
- * 类型完整定义请参考：https://docs.cloudbase.net/cbrf/how-to-writing-functions-code#%E5%AE%8C%E6%95%B4%E7%A4%BA%E4%BE%8B
- * "{demo: string}"" 为 event 参数的示例类型声明，请根据实际情况进行修改
- * 需要 \`pnpm install\` 安装依赖后类型提示才会生效
- * 
- * @type {import('@cloudbase/functions-typings').TcbEventFunction<unknown>}
- */
-exports.main = function (event, context) {
-  return BotRunner.run(event, context, new MyBot(context));
-};
-`;
-
-            fs.writeFileSync(path.join(projectDir, 'index.js'), indexJsContent);
-
-            // Generate cloudbaserc.json
-            const currentEnvId = await getEnvId(cloudBaseOptions);
-            const cloudbasercContent = {
-              envId: currentEnvId,
-              cloudrun: {
-                name: input.serverName
-              }
-            };
-
-            fs.writeFileSync(path.join(projectDir, 'cloudbaserc.json'), JSON.stringify(cloudbasercContent, null, 2));
-
-            // Generate README.md
-            const readmeContent = `# ${agentName} Agent
-
-这是一个基于函数型云托管的 AI 智能体。
-
-## 开发
-
-\`\`\`bash
-# 安装依赖
-npm install
-
-# 本地开发
-npm run dev
-
-# 部署
-npm run deploy
-\`\`\`
-
-## 调用方式
-
-### 命令行测试
-\`\`\`bash
-curl 'http://127.0.0.1:3000/v1/aibot/bots/${botId}/send-message' \\
-  -H 'Accept: text/event-stream' \\
-  -H 'Content-Type: application/json' \\
-  --data-raw '{"msg":"hi"}'
-\`\`\`
-
-### Web 调用
-\`\`\`html
-<script src="https://static.cloudbase.net/cloudbase-js-sdk/latest/cloudbase.full.js"></script>
-<script>
-const app = cloudbase.init({ env: "your-env-id" });
-const auth = app.auth();
-await auth.signInAnonymously();
-const ai = app.ai();
-const res = await ai.bot.sendMessage({
-  botId: "${botId}",
-  msg: "hi",
-});
-for await (let x of res.textStream) {
-  console.log(x);
-}
-</script>
-\`\`\`
-`;
-
-            fs.writeFileSync(path.join(projectDir, 'README.md'), readmeContent);
-
-            return {
-              content: [
-                {
-                  type: "text",
-                  text: JSON.stringify({
-                    success: true,
-                    data: {
-                      agentName: agentName,
-                      botId: botId,
-                      projectDir: projectDir,
-                      serverName: input.serverName,
-                      template: template,
-                      filesCreated: ['package.json', 'index.js', 'cloudbaserc.json', 'README.md']
-                    },
-                    message: t("cloudrun.createAgent.message", { agentName, botId, projectDir })
-                  }, null, 2)
-                }
-              ]
-            };
-          }
-
           case 'deploy': {
-            if (!targetPath && !input.imageUrl) {
+            /**
+             * 两段式部署阶段 B：先校验阶段 A 回执，之后与源码部署共用同一条 SDK 路径。
+             * 包名的最终归属由平台在 Create/UpdateCloudRunServer 时校验。
+             */
+            let packageReceipt: DeployReceipt | undefined;
+            if (input.package) {
+              if (targetPath || input.imageUrl) {
+                throw new Error(t("cloudrun.error.deploySourceConflict"));
+              }
+              const envId = await getEnvId(cloudBaseOptions);
+              try {
+                packageReceipt = assertDeployReceipt(input.package, {
+                  envId,
+                  serverName: input.serverName,
+                });
+              } catch (error) {
+                const code = error instanceof UploadTargetError ? error.code : 'receipt_invalid';
+                throw new Error(t("cloudrun.error.receiptRejected", { code }));
+              }
+            }
+            if (!targetPath && !input.imageUrl && !packageReceipt) {
               throw new Error(t("cloudrun.error.deployTargetRequired"));
             }
 
@@ -2464,7 +2480,10 @@ for await (let x of res.textStream) {
             let serverType: 'function' | 'container';
             let remoteServerConfig: CloudRunServerConfigLike | null = null;
             let existingService = false;
-            if (input.imageUrl) {
+            if (packageReceipt) {
+              // 两段式没有本地目录，不能靠 Dockerfile 探测；默认容器型，调用方可显式指定。
+              serverType = input.serverType ?? 'container';
+            } else if (input.imageUrl) {
               // Image deploy is always container type (SDK: DeployInfo={DeployType:"image", ImageUrl}).
               serverType = 'container';
             } else if (input.serverType) {
@@ -2487,9 +2506,8 @@ for await (let x of res.textStream) {
                   if (fs.existsSync(packageJsonPath)) {
                     try {
                       const packageJson = JSON.parse(fs.readFileSync(packageJsonPath, 'utf8'));
-                      // If it has function-specific dependencies or scripts, treat as function
-                      if (packageJson.dependencies?.['@cloudbase/aiagent-framework'] ||
-                        packageJson.scripts?.['dev']?.includes('cloudrun run')) {
+                      // If the dev script runs cloudrun locally, treat as function
+                      if (packageJson.scripts?.['dev']?.includes('cloudrun run')) {
                         serverType = 'function';
                       } else {
                         serverType = 'container';
@@ -2554,6 +2572,24 @@ for await (let x of res.textStream) {
 
             if (effectiveServerConfig && Object.keys(effectiveServerConfig).length > 0) {
               deployParams.serverConfig = effectiveServerConfig;
+            }
+
+            if (packageReceipt) {
+              // 交给 Manager SDK 单路径：代码包已在云端，SDK 跳过取地址与本地打包，
+              // 并统一补齐更新路径所需的 ReleaseType、服务配置与 VpcInfo。
+              deployParams.packageInfo = {
+                PackageName: packageReceipt.packageName,
+                PackageVersion: packageReceipt.packageVersion,
+              };
+              deployParams.deployInfo = { ReleaseType: 'FULL' };
+              // 新建容器型服务时补平台默认端口（SDK 新建默认值是 80，会让探针失败）；
+              // 更新已有服务时不带 Port，保留远端已配置的端口；函数型端口由 SDK 固定为 3000。
+              if (serverType === 'container' && !existingService) {
+                deployParams.serverConfig = {
+                  ...(deployParams.serverConfig ?? {}),
+                  Port: (deployParams.serverConfig as { Port?: number } | undefined)?.Port ?? 8080,
+                };
+              }
             }
 
             // Manager SDK create path prefers top-level vpcInfo (CreateCloudRunServer.VpcInfo).
@@ -2737,6 +2773,7 @@ for await (let x of res.textStream) {
                       serviceName: input.serverName,
                       status: 'deploying',
                       deployType,
+                      ...(packageReceipt ? { deployMode: 'package' } : {}),
                       ...(targetPath ? { deployPath: targetPath } : {}),
                       ...(input.imageUrl ? { imageUrl: input.imageUrl } : {}),
                       serverType: serverType,
@@ -2787,9 +2824,11 @@ for await (let x of res.textStream) {
                       t("cloudrun.deploy.message", {
                         serverType,
                         serverName: input.serverName,
-                        source: input.imageUrl
-                          ? t("cloudrun.deploy.fromImage", { imageUrl: input.imageUrl })
-                          : t("cloudrun.deploy.fromPath", { targetPath: targetPath ?? process.cwd() }),
+                        source: packageReceipt
+                          ? t("cloudrun.deploy.fromPackage", { packageName: packageReceipt.packageName })
+                          : input.imageUrl
+                            ? t("cloudrun.deploy.fromImage", { imageUrl: input.imageUrl })
+                            : t("cloudrun.deploy.fromPath", { targetPath: targetPath ?? process.cwd() }),
                         phase: deployType === "image"
                           ? t("cloudrun.deploy.phaseStarting")
                           : t("cloudrun.deploy.phaseBuilding"),
@@ -3003,9 +3042,7 @@ for await (let x of res.textStream) {
               throw new Error(t("cloudrun.error.localRunContainerUnsupported"));
             }
 
-            // Check if this is an Agent project
-            const isAgent = checkIfAgentProject(targetPath);
-            const runMode = input.runOptions?.runMode || (isAgent ? 'agent' : 'normal');
+            const runMode = 'normal';
 
             // Check if service is already running and verify process exists
             if (runningProcesses.has(input.serverName)) {
@@ -3038,51 +3075,22 @@ for await (let x of res.textStream) {
 
             const runPort = input.runOptions?.port ?? 3000;
             const extraEnv = input.runOptions?.envParams ?? {};
-
-            // Set environment variables for functions-framework
-            const env = {
-              ...process.env,
+            const childEnv = buildSafeChildEnv(process.env, extraEnv, {
               PORT: String(runPort),
-              ...extraEnv,
-              // Add functions-framework specific environment variables
               ENABLE_CORS: 'true',
-              ALLOWED_ORIGINS: '*'
-            };
+              ALLOWED_ORIGINS: '*',
+            });
 
             // Choose execution method based on run mode
             let child;
             const script = `const { runCLI } = require('@cloudbase/functions-framework'); runCLI();`;
 
-            if (runMode === 'agent') {
-              const childEnv = {
-                ...env,
-                PORT: String(runPort),
-                ENABLE_CORS: 'true',
-                ALLOWED_ORIGINS: '*',
-                RUN_MODE: 'agent',
-                ...extraEnv,
-              };
-              child = spawn(process.execPath, ['-e', script], {
-                cwd: targetPath,
-                env: childEnv,
-                stdio: ['ignore', 'pipe', 'pipe'],
-                detached: true
-              });
-            } else {
-              const childEnv = {
-                ...env,
-                PORT: String(runPort),
-                ENABLE_CORS: 'true',
-                ALLOWED_ORIGINS: '*',
-                ...extraEnv,
-              };
-              child = spawn(process.execPath, ['-e', script], {
-                cwd: targetPath,
-                env: childEnv,
-                stdio: ['ignore', 'pipe', 'pipe'],
-                detached: true
-              });
-            }
+            child = spawn(process.execPath, ['-e', script], {
+              cwd: targetPath,
+              env: childEnv,
+              stdio: ['ignore', 'pipe', 'pipe'],
+              detached: true
+            });
 
             // Handle process exit to clean up tracking
             child.on('exit', (code, signal) => {
@@ -3111,7 +3119,6 @@ for await (let x of res.textStream) {
                       pid: child.pid,
                       port: runPort,
                       runMode: runMode,
-                      isAgent: isAgent,
                       command: script,
                       cwd: targetPath
                     },

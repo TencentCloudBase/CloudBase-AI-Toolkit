@@ -22,7 +22,6 @@ import { appAuth } from "./modules/appAuth.js";
 import { permissions } from "./modules/permissions.js";
 import { rag } from "./modules/rag.js";
 import { logs } from "./modules/logs.js";
-import { agents } from "./modules/agents.js";
 import { msgPush } from "./modules/msgPush.js";
 import { setup } from "./modules/setup.js";
 import { interactive } from "./modules/interactive.js";
@@ -33,6 +32,7 @@ import { mcpUi } from "./modules/mcpUi.js";
 import { mcpUiCredits } from "./modules/mcpUiCredits.js";
 import { mcpUiArtifact } from "./modules/mcpUiArtifact.js";
 import { issue } from "./modules/issue.js";
+import { envCapability } from "./modules/envCapability.js";
 
 export const zh = {
   env: env.zh,
@@ -58,7 +58,6 @@ export const zh = {
   permissions: permissions.zh,
   rag: rag.zh,
   logs: logs.zh,
-  agents: agents.zh,
   msgPush: msgPush.zh,
   setup: setup.zh,
   interactive: interactive.zh,
@@ -69,6 +68,7 @@ export const zh = {
   mcpUiCredits: mcpUiCredits.zh,
   mcpUiArtifact: mcpUiArtifact.zh,
   issue: issue.zh,
+  envCapability: envCapability.zh,
 };
 
 export type Messages = typeof zh;

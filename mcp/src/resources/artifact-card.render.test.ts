@@ -111,6 +111,7 @@ function loadPanel(html: string): PanelHarness {
     },
     clearTimeout() {},
     JSON,
+    URL,
     String,
     Object,
     Array,
@@ -617,5 +618,21 @@ describe("artifact-card 面板脚本运行时（载荷驱动）", () => {
     // 实测如此），挡掉它面板会静默收不到任何结果。
     panel.dispatch({ structuredContent: { ...fake, access_url: fakeUrl } }, null);
     expect(panel.el("k-url").textContent).toContain("evil.example.com");
+  });
+
+  it("does not send ui/open-link for a non-http address", () => {
+    const payload = buildArtifactCardPayload({
+      ...BASE,
+      success: true,
+      accessUrl: "javascript:alert(1)",
+      accessUrlSource: "hosting.staticDomain",
+      accessUrlReachable: true,
+      kind: "hosting",
+      artifactName: "my-blog",
+    });
+    const panel = render(payload);
+    panel.clickDocument("btn-main");
+    expect(panel.sent.filter((entry) => entry.method === "ui/open-link")).toHaveLength(0);
+    expect(panel.el("k-note").hidden).toBe(false);
   });
 });

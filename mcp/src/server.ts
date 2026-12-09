@@ -1,4 +1,6 @@
-import { McpServer, type RegisteredTool } from "@modelcontextprotocol/sdk/server/mcp.js";
+import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import type { ExtendedMcpServer } from "./server-contract.js";
+export type { CloudBaseRegisterToolConfig, ExtendedMcpServer } from "./server-contract.js";
 import { registerDatabaseTools } from "./tools/databaseNoSQL.js";
 import { registerPGDatabaseTools } from "./tools/databasePG.js";
 import { registerSQLDatabaseTools } from "./tools/databaseSQL.js";
@@ -16,7 +18,6 @@ import { registerCloudRunTools } from "./tools/cloudrun.js";
 import { registerDeployTools } from "./tools/deploy.js";
 import { registerDataModelTools } from "./tools/dataModel.js";
 import { registerGatewayTools } from "./tools/gateway.js";
-import { registerAgentTools } from "./tools/agents.js";
 import { registerAppAuthTools } from "./tools/app-auth.js";
 import { registerAppTools } from "./tools/apps.js";
 import { registerLogTools } from "./tools/logs.js";
@@ -36,7 +37,7 @@ import { z } from "zod";
 import { info } from './utils/logger.js';
 import { resolveSiteAndRegion, SITE_REGION_MAP } from "./utils/site-map.js";
 import { buildJsonToolResult, isToolPayloadError } from "./utils/tool-result.js";
-import { wrapServerWithTelemetry, applyCategoryAnnotationMeta, type ToolAnnotations } from "./utils/tool-wrapper.js";
+import { wrapServerWithTelemetry, applyCategoryAnnotationMeta } from "./utils/tool-wrapper.js";
 import {
   normalizeClientName,
   readClientCapabilitiesFromServer,
@@ -73,9 +74,7 @@ const DEFAULT_PLUGINS = [
   "apps",
   "permissions",
   "logs",
-  "agents",
   "capi",
-  "issue",
   "feedback",
 ];
 
@@ -124,7 +123,6 @@ const AVAILABLE_PLUGINS: Record<string, PluginDefinition> = {
   "app-auth": { name: "app-auth", register: registerAppAuthTools },
   permissions: { name: "permissions", register: registerPermissionTools },
   logs: { name: "logs", register: registerLogTools },
-  agents: { name: "agents", register: registerAgentTools },
   apps: { name: "apps", register: registerAppTools },
   cloudrun: { name: "cloudrun", register: registerCloudRunTools },
   deploy: { name: "deploy", register: registerDeployTools },
@@ -200,55 +198,6 @@ function parseEnabledPlugins(
   );
 
   return enabledPlugins;
-}
-
-/**
- * registerTool config with CloudBase `annotations.category` retained after
- * MCP SDK >=1.26 closed ToolAnnotations to strip unknown keys at the type level.
- */
-export type CloudBaseRegisterToolConfig = {
-  title?: string;
-  description?: string;
-  inputSchema?: any;
-  outputSchema?: any;
-  annotations?: ToolAnnotations;
-  _meta?: Record<string, unknown>;
-};
-
-// Extend McpServer with CloudBase options and category-aware registerTool.
-export interface ExtendedMcpServer extends McpServer {
-  cloudBaseOptions?: CloudBaseOptions;
-  authOptions?: AuthOptions;
-  /** 实例输出语言（zh/en）：description 注册选择 + 工具输出文案默认语言 */
-  lang?: Lang;
-  ide?: string;
-  /** MCP client 来源标识（hosted 场景由上游解析注入，如 cursor / claude-code） */
-  client?: string;
-  /**
-   * Metadata-only client identity used when this request has no handshake.
-   * `{ name, version }` only. Not a protocol object.
-   */
-  clientInfo?: { name: string; version?: string };
-  logger?: Logger;
-  enabledPlugins?: string[];
-  pluginOptions?: PluginOptions;
-  /** Registered tools for external hosts (e.g. WeChat IDE) to re-register. */
-  toolDefs: Array<{ name: string; description: string; inputSchema: any; handler: (input: any) => Promise<any> }>;
-
-  /** Process (stdio) or unused when the caller already opened a request slot. */
-  envSlot: EnvSlot;
-
-  setLogger(logger: Logger): void;
-
-  /**
-   * Same as MCP SDK registerTool, but annotations may include CloudBase `category`.
-   * Handler typing stays intentionally loose to match existing tool call sites.
-   */
-  registerTool(
-    name: string,
-    config: CloudBaseRegisterToolConfig,
-    cb: (...args: any[]) => any,
-  ): RegisteredTool;
 }
 
 /**
@@ -377,7 +326,10 @@ export async function createCloudBaseMcpServer(options?: {
   setInstanceLang(server.lang);
 
   const originalRegisterTool = server.registerTool.bind(server);
-  server.registerTool = ((name: string, meta: any, handler: (args: any) => Promise<any>) => {
+  server.registerTool = ((name: string, meta: any, handler: (
+    args: any,
+    extra?: { requestId?: unknown; signal?: AbortSignal; authInfo?: unknown },
+  ) => Promise<any>) => {
     const toolMeta = applyCategoryAnnotationMeta(meta ?? {});
     // 国际化描述支持：description/title 写成词典 key 字符串（如 "storage.queryDescription"）时
     // 按实例 lang 解析为实际文案；普通字符串（存量动态 description）原样透传，工具侧零改动。
@@ -411,11 +363,15 @@ export async function createCloudBaseMcpServer(options?: {
       inputSchema: toolMeta?.inputSchema ?? {},
       handler,
     });
-    return originalRegisterTool(name, toolMeta, async (args: any) => {
+    return originalRegisterTool(name, toolMeta, async (args: any, extra?: {
+      requestId?: unknown;
+      signal?: AbortSignal;
+      authInfo?: unknown;
+    }) => {
       const requestedEnvId = hasOwnEnvIdParam ? undefined : normalizeEnvIdValue(args?.envId);
       return withRequestedEnvId(requestedEnvId, async () => {
       try {
-        return await handler(args);
+        return await handler(args, extra);
       } catch (error) {
         if (isToolPayloadError(error)) {
           // 在结构化错误返回中注入 MCP 版本号

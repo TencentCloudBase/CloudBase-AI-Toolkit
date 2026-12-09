@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { ExtendedMcpServer } from "../server.js";
+import type { ExtendedMcpServer } from "../server-contract.js";
 import {
   CloudApiRequestFn,
   MsgPushAction,

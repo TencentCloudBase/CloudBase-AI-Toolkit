@@ -31,6 +31,7 @@ import type {
   UsageItem,
 } from "../shared/types.js";
 import { CloudBaseMcpBridge } from "./mcp-client.js";
+import { pgStorageGatewayBaseUrl } from "./pg-gateway-url.js";
 import { SessionEnvCache, writeEnvHint } from "./mcp-bridge.js";
 import { formatBytes, formatUsageItem, mapRegion, scrubInternalCodes } from "./term-map.js";
 import {
@@ -666,7 +667,7 @@ export function createCloudBaseDataService(
       const token = await resolveAccessToken();
       if (!token) throw new Error("No access token available for PG storage upload");
       const body = Buffer.from(opts.fileBase64, "base64");
-      const url = `https://${envId}.api.tcloudbasegateway.com/v1/storages/object/${encodeURIComponent(bucket)}/${objectName.split("/").map(encodeURIComponent).join("/")}`;
+      const url = `${pgStorageGatewayBaseUrl(envId)}/v1/storages/object/${encodeURIComponent(bucket)}/${objectName.split("/").map(encodeURIComponent).join("/")}`;
       const response = await fetch(url, {
         method: "PUT",
         headers: {
@@ -692,7 +693,7 @@ export function createCloudBaseDataService(
       const token = await resolveAccessToken();
       if (!token) throw new Error("No access token for signed download URL");
       const objectName = cloudPath.replace(/^\//, "");
-      const signUrl = `https://${envId}.api.tcloudbasegateway.com/v1/storages/object/sign/${encodeURIComponent(bucket)}/${objectName.split("/").map(encodeURIComponent).join("/")}`;
+      const signUrl = `${pgStorageGatewayBaseUrl(envId)}/v1/storages/object/sign/${encodeURIComponent(bucket)}/${objectName.split("/").map(encodeURIComponent).join("/")}`;
       const response = await fetch(signUrl, {
         method: "POST",
         headers: {

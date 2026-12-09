@@ -351,6 +351,7 @@ describe("issue tools", () => {
     });
     expect(result.structuredContent.Resolution).toBe("ambiguous");
     expect(result.structuredContent.CandidateCount).toBe(2);
+    expect(result.structuredContent.next_step).toMatchObject({ action: "get", required_params: ["issueId"] });
     expect(result.structuredContent.Candidates[0]).toMatchObject({
       EnvIssueId: GROUP.Affected[0].EnvIssueId,
       Code: "PG_RLS_NOT_ENABLED",
@@ -401,9 +402,10 @@ describe("issue tools", () => {
   it("queryIssues get rejects a missing issueId before any request", async () => {
     const tools = createMockServer("env-test");
 
-    await expect(tools.queryIssues.handler({ action: "get" })).rejects.toThrow(
-      "issueId",
-    );
+    await expect(tools.queryIssues.handler({ action: "get" })).resolves.toMatchObject({
+      isError: true,
+      structuredContent: { code: "ISSUE_ID_REQUIRED", next_step: { required_params: ["issueId"] } },
+    });
     expect(mockCommonServiceCall).not.toHaveBeenCalled();
   });
 
@@ -442,14 +444,14 @@ describe("issue tools", () => {
     const tools = createMockServer("env-test");
     mockCommonServiceCall.mockResolvedValueOnce({ EnvIssueRules: [] });
 
+    mockGetEnvId.mockResolvedValueOnce("env-explicit");
     await tools.queryIssueRules.handler({
-      envId: " env-explicit ",
       categories: ["SECURITY"],
       levels: ["WARNING"],
       sources: ["CONFIG"],
     });
 
-    expect(mockGetEnvId).not.toHaveBeenCalled();
+    expect(mockGetEnvId).toHaveBeenCalled();
 
     expect(mockCommonServiceCall).toHaveBeenCalledWith({
       Action: "DescribeEnvIssueRuleList",

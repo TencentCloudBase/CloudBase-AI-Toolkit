@@ -27,12 +27,12 @@ MCP 的工具按**插件**分组，用一个变量就能整组关掉：本地 st
 | 只保留白名单（比逐项禁用更严） | `CLOUDBASE_MCP_PLUGINS_ENABLED=env,functions,hosting` |
 | 去掉本地文件与进程类工具（自托管调用方） | `CLOUDBASE_MCP_CLOUD_MODE=true` |
 
-插件名取自 `mcp/src/server.ts` 的 `DEFAULT_PLUGINS`，共 21 个：
+插件名取自 `mcp/src/server.ts` 的 `DEFAULT_PLUGINS`，共 20 个：
 
 ```
 env  database  pg_database  pg_storage  mysql_database  functions  hosting
 storage  setup  rag  cloudrun  deploy  gateway  app-auth  apps  permissions
-logs  agents  capi  issue  feedback
+logs  agents  capi  feedback
 ```
 
 `capi` 这个插件注册的工具就是 `callCloudApi`（通用云 API 通道）。**禁它是有代价的：平台版那套管控面接口（`CreatePlatformEnv` / `DescribePlatforms` / `CreateApiKey` …）在这个会话里也一起调不了了。**

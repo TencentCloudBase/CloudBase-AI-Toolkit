@@ -566,6 +566,13 @@ async function resolveCloudModeEnvId(
     cloudBaseOptions: CloudBaseOptions | undefined,
     requireEnvId: boolean,
 ): Promise<string | undefined> {
+    // Per-call envId wins over the process-level options object. Do not copy it
+    // back onto cloudBaseOptions; that object is shared across requests.
+    const requestedEnvId = readRequestedEnvId();
+    if (requestedEnvId) {
+        noteEnvBinding({ envId: requestedEnvId, source: "cloudBaseOptions" });
+        return requestedEnvId;
+    }
     if (cloudBaseOptions?.envId) {
         noteEnvBinding({ envId: cloudBaseOptions.envId, source: "cloudBaseOptions" });
         return cloudBaseOptions.envId;
@@ -739,6 +746,13 @@ export function invalidateDatabaseInstanceIdCache(options?: {
     databaseInstanceIdCache.delete(cacheKey);
 }
 
+/**
+ * 环境模式说明页。两种模式各一页：`Databases` 为空时判不出成因，两页都要给，
+ * 让调用方能按自己的环境类型直接跳转，而不是回来问「这算哪种环境」。
+ */
+const CLASSIC_MODE_DOC_URL = "https://docs.cloudbase.net/quick-start/classic-overview";
+const PG_MODE_DOC_URL = "https://docs.cloudbase.net/quick-start/pg-overview";
+
 export async function getDatabaseInstanceId(options?: {
     instanceId?: string;
     cloudBaseOptions?: CloudBaseOptions;
@@ -784,7 +798,24 @@ export async function getDatabaseInstanceId(options?: {
             options?.cloudbase ?? (await getCloudBaseManager({ cloudBaseOptions: options?.cloudBaseOptions }));
         const { EnvInfo } = await cloudbase.env.getEnvInfo();
         if (!EnvInfo?.Databases?.[0]?.InstanceId) {
-            throw new Error("无法获取数据库实例ID");
+            // 这里只能确认「没有文档型实例」，判不出成因：PG 环境（集合需 pgdoc 承载）
+            // 与传统环境未初始化，两类的下一步完全不同。原文案只有「无法获取数据库实例ID」
+            // 一句，客户端拿到后只会按原请求重试，因此把两种成因、替代工具与文档一并写进回执。
+            throwToolPayloadError({
+                ok: false,
+                code: "DATABASE_INSTANCE_NOT_FOUND",
+                message: [
+                    "当前环境没有可用的文档型数据库实例（EnvInfo.Databases 为空），集合级操作无法执行。",
+                    "① 当前是 PostgreSQL 模式环境：文档型集合需启用 pgdoc 插件，或改用 queryPgDatabase / managePgDatabase 走 SQL；",
+                    "② 当前是传统模式环境但文档型数据库未初始化：到控制台确认文档型数据库已开通。",
+                    `重试同一请求不会成功。环境模式说明：传统模式 ${CLASSIC_MODE_DOC_URL} ，PG 模式 ${PG_MODE_DOC_URL} 。`,
+                ].join(""),
+                next_step: {
+                    tool: "queryEnv",
+                    action: "info",
+                },
+                doc_links: [CLASSIC_MODE_DOC_URL, PG_MODE_DOC_URL],
+            });
         }
         return EnvInfo.Databases[0].InstanceId;
     })();

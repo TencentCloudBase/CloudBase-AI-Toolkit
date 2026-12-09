@@ -22,7 +22,7 @@ vi.mock("../cloudbase-manager.js", () => ({
   logCloudBaseResult: mockLogCloudBaseResult,
 }));
 
-function createMockServer() {
+function createMockServer(cloudBaseOptions?: Record<string, unknown>) {
   const tools: Record<
     string,
     {
@@ -32,10 +32,10 @@ function createMockServer() {
   > = {};
 
   const server: ExtendedMcpServer = {
-    cloudBaseOptions: {
+    cloudBaseOptions: (cloudBaseOptions ?? {
       envId: "env-test",
       region: "ap-guangzhou",
-    },
+    }) as ExtendedMcpServer["cloudBaseOptions"],
     logger: vi.fn(),
     registerTool: vi.fn(
       (name: string, meta: any, handler: (args: any) => Promise<any>) => {

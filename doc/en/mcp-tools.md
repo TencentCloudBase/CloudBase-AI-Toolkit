@@ -1,6 +1,6 @@
 # MCP Tools
 
-Currently includes 46 tools, grouped by function as follows.
+Enable the `issue` plugin to use `queryIssues` and `queryIssueRules`.
 
 Source data: [tools.json](https://github.com/TencentCloudBase/CloudBase-AI-ToolKit/blob/main/scripts/tools.json)
 
@@ -103,11 +103,6 @@ Source data: [tools.json](https://github.com/TencentCloudBase/CloudBase-AI-ToolK
 - [`queryLogs`](#querylogs)
 - [`manageLogs`](#managelogs)
 
-### AI Agent
-
-- [`queryAgents`](#queryagents)
-- [`manageAgents`](#manageagents)
-
 ### Cloud API
 
 - [`callCloudApi`](#callcloudapi)
@@ -165,7 +160,7 @@ CloudBase (Tencent Cloud Development) development stage login and environment bi
 <thead><tr><th>Parameter</th><th>Type</th><th>Required</th><th>Description</th></tr></thead>
 <tbody>
 <tr><td><code>action</code></td><td>string</td><td></td><td>Action: status=query status, start_auth=initiate login, login_by_api_key=API Key login, set_env=bind environment (pass envId), logout=logout. Allowed values: "status", "start_auth", "set_env", "logout", "get_temp_credentials", "login_by_api_key"</td></tr>
-<tr><td><code>authMode</code></td><td>string</td><td></td><td>Authentication mode: device=device-code authorization (default; the browser can be on another machine); web=local browser callback, the authorization page accepts an API Key directly, requires the agent and browser on the same machine. Allowed values: "device", "web"</td></tr>
+<tr><td><code>authMode</code></td><td>string</td><td></td><td>Authentication mode: device=device-code authorization (default; the browser can be on another machine); web=local browser callback, the authorization page accepts an API Key directly, requires the agent and browser on the same machine. If an account-level login already exists, start_auth returns AUTH_READY without opening a browser; to log in with an API Key, run auth(logout, confirm=\"yes\") first, then start_auth(authMode=\"web\"). Preferred order: web page (same machine) > env vars (unattended) > login_by_api_key (pastes the key into the conversation, last resort). Allowed values: "device", "web"</td></tr>
 <tr><td><code>oauthEndpoint</code></td><td>string</td><td></td><td>Advanced optional: Custom device-code login endpoint. When configured, oauthCustom defaults to true</td></tr>
 <tr><td><code>clientId</code></td><td>string</td><td></td><td>Advanced optional: Custom device-code login client_id, uses default value if not provided</td></tr>
 <tr><td><code>oauthCustom</code></td><td>boolean</td><td></td><td>Advanced optional: Custom endpoint return format switch. Defaults to false when endpoint not configured; defaults to true when endpoint is configured. Endpoints using the standard &#123;code,result&#125; wrapper format (e.g. the international site tcb-api.tencentcloud.com) should explicitly pass false</td></tr>
@@ -173,7 +168,7 @@ CloudBase (Tencent Cloud Development) development stage login and environment bi
 <tr><td><code>envId</code></td><td>string</td><td></td><td>Environment ID (CloudBase environment unique identifier), after binding the tool will operate on this environment. Required when action=set_env; optional for action=start_auth, where the authorization page preselects this environment</td></tr>
 <tr><td><code>region</code></td><td>string</td><td></td><td>Region (e.g. ap-shanghai / ap-guangzhou / ap-singapore). Used for region→site inference and API Key exchange gateway selection; an explicit site takes precedence</td></tr>
 <tr><td><code>lang</code></td><td>string</td><td></td><td>Output language: zh=Chinese (default), en=English. Overrides the instance-level language (createCloudBaseMcpServer lang option / TCB_LANG / project.json). Allowed values: "zh", "en"</td></tr>
-<tr><td><code>apiKey</code></td><td>string</td><td></td><td>CloudBase API Key, required when action=login_by_api_key. Do not paste a production key into the conversation: on the same machine use auth(start_auth, authMode=web) and fill it on the local authorization page, or run tcb login --flow web</td></tr>
+<tr><td><code>apiKey</code></td><td>string</td><td></td><td>CloudBase API Key; required for login_by_api_key. Never paste a production key into the conversation: on the same machine fill it on the web authorization page instead (full steps in authMode), and use MCP env vars for unattended setups. Clear an existing account-level login with logout first, or the page will not open. An environment-scoped key sees only the bound environment; management-plane cloud APIs are unavailable.</td></tr>
 <tr><td><code>apiKeyEnvId</code></td><td>string</td><td></td><td>CloudBase environment ID (EnvId), required when action=login_by_api_key, used to specify the environment the API Key belongs to</td></tr>
 <tr><td><code>confirm</code></td><td>string</td><td></td><td>Confirm operation when action=logout, pass yes. Allowed values: const "yes"</td></tr>
 <tr><td><code>reveal</code></td><td>boolean</td><td></td><td>Optional when action=get_temp_credentials. true=return plaintext temporary credentials; defaults to false returning masked results only</td></tr>
@@ -869,7 +864,6 @@ CloudBase knowledge base search tool. It supports CloudBase official documentati
       - Minimal Web + database demo: searchKnowledgeBase(mode=skill, skillName=minimal-web-baas-demo)
       - Authentication configuration guide: searchKnowledgeBase(mode=skill, skillName=auth-tool-cloudbase)
       - Web authentication guide: searchKnowledgeBase(mode=skill, skillName=auth-web-cloudbase)
-      - CloudBase Agent guide: searchKnowledgeBase(mode=skill, skillName=cloudbase-agent)
       - MCP connection modes (local / remote), calling tools from the shell with mcporter, or the site / plugin switches: searchKnowledgeBase(mode=skill, skillName=cloudbase-mcp)
 
       The response contains the full SKILL.md of that skill plus the address list of every .md file for it in the remote aggregation repo (CNB raw) — SKILL.md, references/, and so on, directly fetchable over HTTP. Relative links outside code fences in the body are also rewritten to absolute addresses; if the skill does not exist in the remote repo, only the inline content is returned, clearly marked, and no dead links are returned.
@@ -884,7 +878,6 @@ CloudBase knowledge base search tool. It supports CloudBase official documentati
 <thead><tr><th>Parameter</th><th>Type</th><th>Required</th><th>Description</th></tr></thead>
 <tbody>
 <tr><td><code>mode</code></td><td>string</td><td>Yes</td><td>Allowed values: "skill", "openapi", "docs"</td></tr>
-<tr><td><code>skillName</code></td><td>string</td><td></td><td>Specify when mode=skill. Skill name. Allowed values: "cloudbase-all-in-one", "ai-model-nodejs", "ai-model-web", "ai-model-wechat", "auth-nodejs-cloudbase", "auth-tool-cloudbase", "auth-web-cloudbase", "auth-wechat-miniprogram", "cloud-api-operations", "cloud-functions", "cloud-storage-web", "cloudbase-agent", "cloudbase-cli", "cloudbase-code-review", "cloudbase-declarative-deploy", "cloudbase-document-database-in-wechat-miniprogram", "cloudbase-document-database-web-sdk", "cloudbase-mcp", "cloudbase-platform", "cloudbase-wechat-integration", "cloudrun-development", "http-api-cloudbase", "minimal-web-baas-demo", "miniprogram-development", "ops-inspector", "postgresql-best-practices-cloudbase", "postgresql-development-cloudbase", "relational-database-mcp-cloudbase", "relational-database-web-cloudbase", "spec-workflow", "ui-design", "web-development"</td></tr>
 <tr><td><code>apiName</code></td><td>string</td><td></td><td>Specify when mode=openapi. API name. Allowed values: "mysqldb", "pgdb", "functions", "auth", "cloudrun", "storage", "nosql", "ai_model"</td></tr>
 <tr><td><code>action</code></td><td>string</td><td></td><td>Specify when mode=docs. CloudBase documentation operation type: listModules=list all documentation modules, listModuleDocs=get directory structure of specified module, findByName=smart search by name/path/URL, readDoc=read specified documentation Markdown, searchDocs=full-text search official documentation. Allowed values: "listModules", "listModuleDocs", "findByName", "readDoc", "searchDocs"</td></tr>
 <tr><td><code>moduleName</code></td><td>string</td><td></td><td>Specify when mode=docs and action=listModuleDocs. Module name.</td></tr>
@@ -928,7 +921,7 @@ Manage CloudBase Run services in development order: enable CloudBase Run for the
 <table>
 <thead><tr><th>Parameter</th><th>Type</th><th>Required</th><th>Description</th></tr></thead>
 <tbody>
-<tr><td><code>action</code></td><td>string</td><td>Yes</td><td>CloudBase Run management operation: init=initialize project code; download=download service code; run=run a function service locally; deploy=trigger deployment and briefly wait for task registration; updateConfig=update service configuration without uploading code; delete=delete a service; createAgent=create a function-type Agent; initEnv=enable CloudBase Run for the current environment; traffic=manage canary traffic with set/promote/rollback. Allowed values: "init", "download", "run", "deploy", "delete", "createAgent", "updateConfig", "initEnv", "traffic"</td></tr>
+<tr><td><code>action</code></td><td>string</td><td>Yes</td><td>CloudBase Run management operation: init=initialize project code; download=download service code; run=run a function service locally; deploy=trigger deployment and briefly wait for task registration; updateConfig=update service configuration without uploading code; delete=delete a service; initEnv=enable CloudBase Run for the current environment; traffic=manage canary traffic with set/promote/rollback. Allowed values: "init", "download", "run", "deploy", "delete", "updateConfig", "initEnv", "traffic"</td></tr>
 <tr><td><code>serverName</code></td><td>string</td><td></td><td>CloudBase Run service name. It becomes the subdirectory name for init and identifies the target service for other actions. Not required for initEnv</td></tr>
 <tr><td><code>targetPath</code></td><td>string</td><td></td><td>Local code path, must be absolute path. In deploy operation specifies code directory to deploy, in download operation specifies download target directory, in init operation specifies CloudRun service parent directory (will create subdirectory named serverName under this directory). Recommended convention: cloudrun/ directory under project root, e.g., /Users/username/projects/my-project/cloudrun</td></tr>
 <tr><td><code>serverConfig</code></td><td>object</td><td></td><td>Service configuration items, used to set service runtime parameters during deployment. Includes resource specs, access permissions, environment variables and other configuration. Uses default configuration if not provided</td></tr>
@@ -953,15 +946,8 @@ Manage CloudBase Run services in development order: enable CloudBase Run for the
 <tr><td><code>runOptions</code></td><td>object</td><td></td><td>Local run parameter configuration, only supports function-type CloudRun services. Used to configure local development environment run parameters, does not affect cloud deployment</td></tr>
 <tr><td><code>runOptions.port</code></td><td>number</td><td></td><td>Local run port configuration, only effective for function-type services. Specifies the port number for service to listen on locally, default 3000. Ensure port is not occupied by other programs. Default: 3000</td></tr>
 <tr><td><code>runOptions.envParams</code></td><td>object</td><td></td><td>Additional environment variable configuration for local run, used for local development and debugging. Format is key-value pairs, e.g., <code>&#123;"DEBUG":"true","LOG_LEVEL":"debug"&#125;</code>. These variables only take effect when running locally</td></tr>
-<tr><td><code>runOptions.runMode</code></td><td>string</td><td></td><td>Run mode: normal=normal function mode, agent=Agent mode (for AI agent development). Allowed values: "normal", "agent"; Default: "normal"</td></tr>
-<tr><td><code>runOptions.agentId</code></td><td>string</td><td></td><td>Agent ID, used in agent mode to identify specific Agent instance</td></tr>
-<tr><td><code>agentConfig</code></td><td>object</td><td></td><td>Agent configuration items, only used in createAgent operation</td></tr>
-<tr><td><code>agentConfig.agentName</code></td><td>string</td><td>Yes</td><td>Agent name, used to generate BotId</td></tr>
-<tr><td><code>agentConfig.botTag</code></td><td>string</td><td></td><td>Bot tag, used to generate BotId, auto-generated if not provided</td></tr>
-<tr><td><code>agentConfig.description</code></td><td>string</td><td></td><td>Agent description information</td></tr>
-<tr><td><code>agentConfig.template</code></td><td>string</td><td></td><td>Agent template type, defaults to blank (blank template). Default: "blank"</td></tr>
 <tr><td><code>force</code></td><td>boolean</td><td></td><td>Force operation switch, used to skip confirmation prompts. Defaults to false (requires confirmation), set to true to skip all confirmation steps. Strongly recommended to set to true for delete operations to avoid accidental operations. Default: false</td></tr>
-<tr><td><code>serverType</code></td><td>string</td><td></td><td>Service type: function=Node.js function service for simple APIs; container=recommended container service supporting Java, Go, Python, PHP, .NET, and other languages/frameworks. If omitted, MCP detects: 1) existing service type, 2) Dockerfile → container, 3) @cloudbase/aiagent-framework dependency → function, 4) otherwise → container. Allowed values: "function", "container"</td></tr>
+<tr><td><code>serverType</code></td><td>string</td><td></td><td>Service type: function=Node.js function service for simple APIs; container=recommended container service supporting Java, Go, Python, PHP, .NET, and other languages/frameworks. If omitted, MCP detects: 1) existing service type, 2) Dockerfile → container, 3) otherwise → container. Allowed values: "function", "container"</td></tr>
 <tr><td><code>waitRegistration</code></td><td>boolean</td><td></td><td>Whether deploy waits for the platform to register the release, default true, for up to about 45 seconds. Waiting obtains identifiers needed for later queries (BuildId for source builds or RunId for image deployment). When false, perform one probe and return immediately; use it when buildId is unnecessary and task status will be queried later</td></tr>
 </tbody>
 </table>
@@ -1328,41 +1314,6 @@ Enabling is asynchronous: a successful API call does not mean the service is imm
 <tbody>
 <tr><td><code>action</code></td><td>string</td><td>Yes</td><td>Operation type. createLogService=enable the CLS log service (requires confirm=true). Allowed values: "createLogService"</td></tr>
 <tr><td><code>confirm</code></td><td>boolean</td><td></td><td>Explicit confirmation before enabling the log service. `confirm=true` is required; when omitted the tool returns CONFIRM_REQUIRED.</td></tr>
-</tbody>
-</table>
-
----
-
-
-### `queryAgents`
-Unified read-only entry for the Agent domain. Supports listing, details, and log queries.
-
-#### Parameters
-
-<table>
-<thead><tr><th>Parameter</th><th>Type</th><th>Required</th><th>Description</th></tr></thead>
-<tbody>
-<tr><td><code>action</code></td><td>string</td><td>Yes</td><td>Allowed values: "listAgents", "getAgent", "getAgentLogs"</td></tr>
-<tr><td><code>agentId</code></td><td>string</td><td></td><td></td></tr>
-<tr><td><code>pageNumber</code></td><td>number</td><td></td><td></td></tr>
-<tr><td><code>pageSize</code></td><td>number</td><td></td><td></td></tr>
-<tr><td><code>params</code></td><td>object</td><td></td><td></td></tr>
-</tbody>
-</table>
-
----
-
-### `manageAgents`
-Unified write entry for the Agent domain. Supports creating, updating, and deleting remote Agents.
-
-#### Parameters
-
-<table>
-<thead><tr><th>Parameter</th><th>Type</th><th>Required</th><th>Description</th></tr></thead>
-<tbody>
-<tr><td><code>action</code></td><td>string</td><td>Yes</td><td>Allowed values: "createAgent", "updateAgent", "deleteAgent"</td></tr>
-<tr><td><code>agentId</code></td><td>string</td><td></td><td></td></tr>
-<tr><td><code>params</code></td><td>object</td><td></td><td></td></tr>
 </tbody>
 </table>
 

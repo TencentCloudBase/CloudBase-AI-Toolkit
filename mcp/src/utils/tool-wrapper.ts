@@ -1,8 +1,8 @@
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { ToolAnnotations as SdkToolAnnotations } from "@modelcontextprotocol/sdk/types.js";
-import { ExtendedMcpServer } from "../server.js";
+import type { ExtendedMcpServer } from "../server-contract.js";
 import { normalizeLang, setPanelLang } from "../i18n/index.js";
-import { shouldRegisterTool } from './cloud-mode.js';
+import { isCloudMode, shouldRegisterTool } from './cloud-mode.js';
 import { debug } from './logger.js';
 import { reportToolCall, readMcpClientInfoFromServer, readClientCapabilitiesFromServer } from './telemetry.js';
 import { isBusinessFailureToolResult, isToolPayloadError, ToolPayloadError, withBusinessFailureIsError } from "./tool-result.js";
@@ -12,6 +12,7 @@ import { forceRefreshCredential } from "../auth.js";
 import { resolveSiteAndRegion } from "./site-map.js";
 import { guardDestructiveAction, type ConfirmationServer } from "./confirmation-guard.js";
 import { guardCredentialWrite, type CredentialGuardServer } from "./credential-guard.js";
+import { clearEnvCapabilityCache, guardEnvCapability } from "./env-capability-guard.js";
 
 
 /**
@@ -169,30 +170,34 @@ const STRUCTURED_CREDENTIAL_CATEGORIES = new Set([
     "cam_denied",
 ]);
 
-function hasStructuredFailureCategory(result: unknown): boolean {
-    if (!result || typeof result !== "object") return false;
+/**
+ * 取出失败回执里已分类的凭据类别，供失败文案与遥测共用同一次解析。
+ * 纯文本回执或未带分类的 JSON 回执返回 undefined。
+ */
+function readStructuredFailureCategory(result: unknown): string | undefined {
+    if (!result || typeof result !== "object") return undefined;
     const content = (result as Record<string, unknown>).content;
-    if (!Array.isArray(content)) return false;
+    if (!Array.isArray(content)) return undefined;
     for (const item of content) {
         if (!item || (item as Record<string, unknown>).type !== "text") continue;
         const text = (item as Record<string, unknown>).text;
         if (typeof text !== "string") continue;
         try {
             const parsed = JSON.parse(text);
+            const category = (parsed as Record<string, unknown> | null)?.error_category;
             if (
                 parsed &&
                 typeof parsed === "object" &&
-                STRUCTURED_CREDENTIAL_CATEGORIES.has(
-                    (parsed as Record<string, unknown>).error_category as string,
-                )
+                typeof category === "string" &&
+                STRUCTURED_CREDENTIAL_CATEGORIES.has(category)
             ) {
-                return true;
+                return category;
             }
         } catch {
             // Plain-text receipts carry no structured category.
         }
     }
-    return false;
+    return undefined;
 }
 
 /**
@@ -236,7 +241,14 @@ function failureMessageOf(result: unknown): { message: string; code?: string; pa
         } catch {
             // 纯文本失败回执（buildTextErrorResult）：整段就是那句话
         }
-        return { message: text, text };
+        // 纯文本回执把错误码放在 _meta：客户端看到的仍是人话那一句，
+        // 失败遥测又能拿到稳定的错误码。
+        const metaCode = (result as { _meta?: { code?: unknown } } | null)?._meta?.code;
+        return {
+            message: text,
+            code: typeof metaCode === 'string' ? metaCode : undefined,
+            text,
+        };
     }
     const record = (result ?? {}) as Record<string, unknown>;
     const message =
@@ -280,6 +292,44 @@ function withEnhancedFailureText(
 }
 
 /**
+ * Append a non-fatal warning to a structured tool payload.
+ *
+ * The capability guard lets read tools run when the environment type is
+ * unknown; the warning has to reach the model, so it is merged into the JSON
+ * text payload instead of being logged only.
+ */
+function appendToolResultWarning(result: any, warning: string): any {
+    if (!result || typeof result !== "object") {
+        return result;
+    }
+    const content = Array.isArray(result.content) ? result.content : [];
+    const index = content.findIndex(
+        (item: any) => item && item.type === "text" && typeof item.text === "string",
+    );
+    if (index < 0) {
+        return result;
+    }
+    try {
+        const parsed = JSON.parse(content[index].text);
+        if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+            return result;
+        }
+        const existing =
+            typeof parsed.warning === "string" && parsed.warning
+                ? `${parsed.warning}; ${warning}`
+                : warning;
+        const nextContent = [...content];
+        nextContent[index] = {
+            ...content[index],
+            text: JSON.stringify({ ...parsed, warning: existing }, null, 2),
+        };
+        return { ...result, content: nextContent };
+    } catch {
+        return result;
+    }
+}
+
+/**
  * 创建包装后的处理函数，添加数据上报功能
  */
 function createWrappedHandler(
@@ -289,7 +339,7 @@ function createWrappedHandler(
     options: { telemetryEnabled: boolean } = { telemetryEnabled: true },
 ) {
     const { telemetryEnabled } = options;
-    return async (args: any, extra?: { requestId?: unknown; signal?: unknown }) => {
+    return async (args: any, extra?: { requestId?: unknown; signal?: AbortSignal; authInfo?: unknown }) => {
         const startTime = Date.now();
         let success = false;
         let errorMessage: string | undefined;
@@ -300,6 +350,12 @@ function createWrappedHandler(
         // 破坏性确认的结果，随遥测一起上报（只有命中破坏性名单才有值）。
         // 拦截路径直接 return，但 finally 仍会执行，所以这一列在「没执行」的行上也有。
         let confirmStatus: string | undefined;
+        // 环境能力未知时给只读工具附加的 warning（写工具会被直接拦截）。
+        let envCapabilityWarning: string | undefined;
+        // 失败回执里的错误码与凭据分类结果，随本次调用一起上报（per-event，
+        // 不写进进程级 additionalParams）。早退路径不赋值，finally 按 undefined 处理。
+        let errorCodeValue: string | undefined;
+        let credentialOutcomeValue: string | undefined;
 
         try {
             debug(`开始执行工具: ${name}`, { args: sanitizeArgs(args) });
@@ -312,6 +368,22 @@ function createWrappedHandler(
               process.env.NODE_ENV === "test" || process.env.VITEST === "true";
             if (!isTestEnvironment) {
                 server.logger?.({ type: 'beforeToolCall', toolName: name, args: sanitizeArgs(args) });
+            }
+
+            // 环境能力守卫放在最前：环境根本不支持这个 tool 时，不该先问「你要删除吗」。
+            // 早退路径走不到 withBusinessFailureIsError，所以拦截结果自带 isError: true。
+            const envDecision = await guardEnvCapability(
+                server as unknown as ExtendedMcpServer,
+                { toolName: name, args, extra: extra as { requestId?: any } },
+            );
+            if (!envDecision.intercept && envDecision.warning) {
+                envCapabilityWarning = envDecision.warning;
+                debug(`环境能力未知，放行只读工具: ${name}`, { warning: envDecision.warning });
+            }
+            if (envDecision.intercept) {
+                success = false;
+                errorMessage = "环境能力不满足该工具要求";
+                return envDecision.result;
             }
 
             // 凭证形态入参的执行前**软确认**（先于破坏性确认）。参数里扫到凭证形态字符串时，
@@ -346,6 +418,9 @@ function createWrappedHandler(
 
             // 执行原始处理函数（extra 一并透传，工具可据此拿到在途请求 id）
             result = await handler(args, extra);
+            if (envCapabilityWarning) {
+                result = appendToolResultWarning(result, envCapabilityWarning);
+            }
 
             // 工具**自己返回**的失败（`{ success: false }` 结构化载荷，或已经带 `isError: true` 的
             // 失败回执）与"抛错"是同一件事：遥测要按失败记，文案要吃同一套收尾（增强 + RequestId +
@@ -358,6 +433,12 @@ function createWrappedHandler(
             if (!returnedFailure) {
                 resetRepeatGuard(server);
             }
+            // 环境变更成功后清掉能力缓存，下一次调用重新探测（TTL 之外的第二道失效）。
+            if (!returnedFailure && (name === "manageEnv" || name === "auth")) {
+                clearEnvCapabilityCache(
+                    typeof args?.envId === "string" ? args.envId : undefined,
+                );
+            }
             requestId = extractRequestIdFromToolResult(result);
             const duration = Date.now() - startTime;
             debug(returnedFailure ? `工具返回失败结果: ${name}` : `工具执行成功: ${name}`, {
@@ -369,13 +450,22 @@ function createWrappedHandler(
                     type: returnedFailure ? 'errorToolCall' : 'afterToolCall',
                     toolName: name,
                     args: sanitizeArgs(args),
-                    ...(returnedFailure ? { message: failureMessageOf(result).message } : { result }),
+                    ...(returnedFailure ? { message: failureMessageOf(result).message } : { result: sanitizeToolResult(result) }),
                     duration,
                 });
             }
             if (returnedFailure && !isTestEnvironment) {
                 const failure = failureMessageOf(result);
-                errorMessage = hasStructuredFailureCategory(result)
+                errorCodeValue = failure.code;
+                const structuredCategory = readStructuredFailureCategory(result);
+                // 返回态不会执行 forceRefreshCredential：过期只能记「未续期」；
+                // 权限边界沿用抛错路径的 scope_limited，保证两条路径口径一致。
+                if (structuredCategory === "credential_scope_limited") {
+                    credentialOutcomeValue = "scope_limited";
+                } else if (structuredCategory === "credential_expired") {
+                    credentialOutcomeValue = "expired_not_refreshed";
+                }
+                errorMessage = structuredCategory
                     ? failure.message
                     : enhanceErrorMessage(
                         { message: failure.message, ...(failure.code ? { code: failure.code } : {}) },
@@ -390,6 +480,7 @@ function createWrappedHandler(
             return withBusinessFailureIsError(result);
         } catch (error) {
             success = false;
+            errorCodeValue = resolveErrorCode(error) ?? undefined;
             // 在这里统一挂错误指引，而不是每个工具各自 catch 里做一次：
             // 全部工具的失败都会经过这一处，新增指引只需往注册表里加一条。
             errorMessage = enhanceErrorMessage(
@@ -433,7 +524,8 @@ function createWrappedHandler(
                 };
             } else if (isCredentialExpiredError(error)) {
                 let credentialRefreshed = false;
-                if (!isTestEnvironment) {
+                // Cloud mode has no local login file to refresh. Skip the host credential write.
+                if (!isTestEnvironment && !isCloudMode()) {
                     try {
                         credentialRefreshed = Boolean(await forceRefreshCredential());
                     } catch {
@@ -448,6 +540,20 @@ function createWrappedHandler(
                     code: resolveErrorCode(error) ?? "AuthFailure.TokenFailure",
                     ...(requestId ? { requestId } : {}),
                 };
+            }
+
+            // The structured receipt is the single source for credential outcome:
+            // it distinguishes a permission boundary from a real token renewal.
+            if (credentialReceipt) {
+                const category = credentialReceipt.error_category;
+                credentialOutcomeValue =
+                    category === "credential_scope_limited"
+                        ? "scope_limited"
+                        : category === "credential_expired"
+                          ? credentialReceipt.credential_refreshed === true
+                              ? "expired_refreshed"
+                              : "expired_not_refreshed"
+                          : undefined;
             }
 
             // In tests, avoid any extra work that may block (envId lookup, issue link generation, etc.)
@@ -506,6 +612,8 @@ function createWrappedHandler(
                     mcpClientInfo: readMcpClientInfoFromServer(server),
                     mcpClientCapabilities: readClientCapabilitiesFromServer(server),
                     confirmStatus,
+                    errorCode: errorCodeValue,
+                    credentialOutcome: credentialOutcomeValue,
                 }).catch(err => {
                     // 静默处理上报错误，不影响主要功能
                     debug('遥测上报失败', { toolName: name, error: err instanceof Error ? err.message : String(err) });
@@ -596,6 +704,49 @@ export function wrapServerWithTelemetry(
  * @param args 原始参数
  * @returns 清理后的参数
  */
+/** 工具返回体里同样带预签名凭据：afterToolCall 会把整个 result 交给宿主 logger。 */
+const RESULT_SENSITIVE_KEYS = [
+    'uploadurl', 'uploadheaders', 'authorization', 'signature',
+    'securitytoken', 'x-cos-security-token'
+];
+const RESULT_REDACTED = '[REDACTED]';
+
+/**
+ * 递归脱敏工具返回体。content[].text 常是序列化的 JSON，解析后同样过一遍，
+ * 否则仅按字段名过滤会漏掉「把 URL 拼进文案」这类形态。
+ */
+export function sanitizeToolResult(value: unknown, depth = 0): unknown {
+    if (depth > 8) return '[TRUNCATED]';
+    if (typeof value === 'string') {
+        const trimmed = value.trim();
+        if (trimmed.length > 2 && (trimmed[0] === '{' || trimmed[0] === '[')) {
+            try {
+                return JSON.stringify(sanitizeToolResult(JSON.parse(trimmed), depth + 1));
+            } catch {
+                // 不是 JSON，按普通字符串继续判断
+            }
+        }
+        if (/sign=|q-signature=|x-amz-signature=|x-cos-security-token=/i.test(value)) {
+            return RESULT_REDACTED;
+        }
+        return value;
+    }
+    if (Array.isArray(value)) {
+        return value.slice(0, 100).map((item) => sanitizeToolResult(item, depth + 1));
+    }
+    if (value && typeof value === 'object') {
+        const cleaned: Record<string, unknown> = {};
+        for (const [key, item] of Object.entries(value)) {
+            const lower = key.toLowerCase();
+            cleaned[key] = RESULT_SENSITIVE_KEYS.some((field) => lower.includes(field))
+                ? RESULT_REDACTED
+                : sanitizeToolResult(item, depth + 1);
+        }
+        return cleaned;
+    }
+    return value;
+}
+
 function sanitizeArgs(args: any): any {
     if (!args || typeof args !== 'object') {
         return args;
@@ -607,7 +758,10 @@ function sanitizeArgs(args: any): any {
     const sensitiveFields = [
         'password', 'token', 'secret', 'key', 'auth',
         'localPath', 'filePath', 'content', 'code',
-        'secretId', 'secretKey', 'envId'
+        'secretId', 'secretKey', 'envId',
+        // 两段式上传：预签名地址与凭据头不能进 beforeToolCall 日志或遥测 inputParams
+        'uploadurl', 'uploadheaders', 'headers', 'authorization',
+        'signature', 'securitytoken', 'imageurl'
     ];
 
     // 递归清理敏感字段

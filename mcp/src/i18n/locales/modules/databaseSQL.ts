@@ -2,11 +2,6 @@ import { defineModule } from "../types.js";
 
 export const databaseSQL = defineModule(
   {
-    "gate.mysqlNotAvailable":
-      "当前环境（{envId}）未开通 MySQL，请改用 managePgDatabase / queryPgDatabase。",
-    "gate.pgOnlyMode":
-      "当前环境（{envId}）已开通 PostgreSQL，MySQL 不可用。请改用 managePgDatabase / queryPgDatabase，而不是 manageMysqlDatabase / queryMysqlDatabase。",
-    "gate.useManagePg": "请使用 managePgDatabase 执行 PostgreSQL 操作",
     "queryMysqlDatabase.title": "查询 CloudBase MySQL 数据库状态或执行只读 SQL",
     "queryMysqlDatabase.description":
       "查询 CloudBase MySQL 数据库信息。支持执行只读 SQL、查询实例创建任务结果（控制台发起）、查询 MySQL 任务状态、获取当前实例生命周期上下文，以及查询实例慢查询/错误日志。标准 getInstanceInfo/describeInstance 不返回连接凭据；仅 getConnectionInfo 透传原始连接/集群载荷（含可能的凭据），且仅用于显式 TCP 迁移。业务 CRUD 优先使用 SDK 或 runQuery/runStatement。",
@@ -108,11 +103,6 @@ export const databaseSQL = defineModule(
     "unsupportedManageAction": "不支持的 SQL 管理 action：{action}",
   },
   {
-    "gate.mysqlNotAvailable":
-      "This environment ({envId}) does not have MySQL. Use managePgDatabase / queryPgDatabase instead.",
-    "gate.pgOnlyMode":
-      "This environment ({envId}) has PostgreSQL enabled but MySQL is NOT available. Use managePgDatabase / queryPgDatabase instead of manageMysqlDatabase / queryMysqlDatabase.",
-    "gate.useManagePg": "Use managePgDatabase for PostgreSQL operations",
     "queryMysqlDatabase.title":
       "Query CloudBase MySQL database status or run read-only SQL",
     "queryMysqlDatabase.description":

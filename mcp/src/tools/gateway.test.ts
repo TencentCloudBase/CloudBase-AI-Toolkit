@@ -1464,10 +1464,10 @@ describe("gateway tools", () => {
       Action: "ModifyCloudBaseGWPrivilege",
       Param: {
         ServiceId: "env-test",
-        EnableService: true,
         Options: [{ Key: "authswitch", Value: "true" }],
       },
     });
+    expect(mockCommonServiceCall.mock.calls.at(-1)?.[0].Param).not.toHaveProperty("EnableService");
     expect(payload).toMatchObject({
       success: true,
       data: {
@@ -1476,6 +1476,23 @@ describe("gateway tools", () => {
       },
     });
     expect(payload.message).toContain("鉴权开启成功");
+  });
+
+  it("manageGateway(action=authSwitch) does not disable the HTTP service when auth is turned off", async () => {
+    const result = await tools.manageGateway.handler({
+      action: "authSwitch",
+      enable: false,
+    });
+    const payload = JSON.parse(result.content[0].text);
+    expect(payload.success).toBe(true);
+    expect(mockCommonServiceCall).toHaveBeenCalledWith({
+      Action: "ModifyCloudBaseGWPrivilege",
+      Param: {
+        ServiceId: "env-test",
+        Options: [{ Key: "authswitch", Value: "false" }],
+      },
+    });
+    expect(mockCommonServiceCall.mock.calls.at(-1)?.[0].Param).not.toHaveProperty("EnableService");
   });
 
   it("manageGateway(action=authSwitch) should require enable parameter", async () => {

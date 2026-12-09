@@ -69,6 +69,12 @@ export const deploy = defineModule(
       "\n- continueOnError：某个资源失败后继续部署其余资源（database 失败仍强制中断）",
     configNotFound:
       "未在 {cwd} 找到 cloudbaserc 配置文件（支持 json/yaml/yml/js）",
+    planExecutableConfigRejected:
+      "deployPlan 不会执行 JavaScript 配置（{file}）。只读预演只加载 JSON、YAML 或 RC。请改用 cloudbaserc.json 或 cloudbaserc.yaml。",
+    migrationPathRejected:
+      "数据库迁移目录必须是项目内的相对路径，已拒绝绝对路径、上级目录和符号链接逃逸。",
+    migrationUnreadable:
+      "无法读取待执行迁移 {file}，已拒绝继续部署（无法确认其中是否含破坏性语句）。",
     envUnresolved:
       "未能确定部署环境 ID：请在 cloudbaserc 配置 envId、通过 envId 参数指定，或先登录并绑定环境。",
     configInvalid: "cloudbaserc 配置校验未通过：{detail}",
@@ -173,6 +179,12 @@ export const deploy = defineModule(
       "\n- continueOnError: continue deploying the remaining resources after one fails (a database failure still aborts)",
     configNotFound:
       "cloudbaserc config file not found under {cwd} (json/yaml/yml/js supported)",
+    planExecutableConfigRejected:
+      "deployPlan does not execute JavaScript config ({file}). Read-only planning loads JSON, YAML, or RC only. Use cloudbaserc.json or cloudbaserc.yaml.",
+    migrationPathRejected:
+      "The database migration directory must be a relative path inside the project. Absolute paths, parent traversal, and symlink escapes are rejected.",
+    migrationUnreadable:
+      "Could not read pending migration {file}. Deployment was refused because the file could not be checked for destructive statements.",
     envUnresolved:
       "Unable to determine the deployment environment ID: set envId in cloudbaserc, pass it via the envId parameter, or log in and bind an environment first.",
     configInvalid: "cloudbaserc config validation failed: {detail}",

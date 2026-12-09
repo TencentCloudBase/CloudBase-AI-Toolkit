@@ -16,7 +16,7 @@ export const env = defineModule(
 
     // ---- Tool input schemas ----
     "schema.auth.action": "动作：status=查询状态，start_auth=发起登录，login_by_api_key=API Key登录，set_env=绑定环境(传envId)，logout=退出登录",
-    "schema.auth.authMode": "认证模式：device=设备码授权（默认，浏览器可在另一台机器完成）；web=本机浏览器回调授权，授权页可直接填 API Key，要求 agent 与浏览器在同一台机器",
+    "schema.auth.authMode": "认证模式：device=设备码授权（默认，浏览器可在另一台机器完成）；web=本机浏览器回调授权，授权页可直接填 API Key，要求 agent 与浏览器在同一台机器。若当前已有账号级登录，start_auth 会直接返回 AUTH_READY 而不拉起浏览器；要用 API Key 登录，先 auth(logout, confirm=\"yes\") 再 start_auth(authMode=\"web\")。API Key 登录优先顺序：本机 web 授权页填 key（同机）> MCP 配置环境变量（无人值守）> login_by_api_key（key 会进对话，仅兜底）",
     "schema.auth.oauthEndpoint": "高级可选：自定义 device-code 登录 endpoint。配置后 oauthCustom 默认按 true 处理",
     "schema.auth.clientId": "高级可选：自定义 device-code 登录 client_id，不传则使用默认值",
     "schema.auth.oauthCustom": "高级可选：自定义 endpoint 返回格式开关。未配置 endpoint 时默认 false；配置 endpoint 后默认 true。标准 {code,result} 包装格式的端点（如国际站 tcb-api.tencentcloud.com）应显式传 false",
@@ -25,7 +25,7 @@ export const env = defineModule(
     "schema.toolEnvId": "本次调用指定环境，优先于已绑定的环境，只对本次调用生效",
     "schema.auth.region": "地域（如 ap-shanghai / ap-guangzhou / ap-singapore）。用于 region→site 推断与 API Key 换取网关选择；显式 site 优先",
     "schema.auth.lang": "输出语言：zh=中文（默认），en=英文。覆盖实例级语言（createCloudBaseMcpServer lang 选项 / TCB_LANG / project.json）",
-    "schema.auth.apiKey": "CloudBase API Key，action=login_by_api_key 时必填。不要把生产密钥粘进对话：同机时改用 auth(start_auth, authMode=web) 在本机授权页填写，或执行 tcb login --flow web",
+    "schema.auth.apiKey": "CloudBase API Key，login_by_api_key 登录时必填。生产密钥不要粘进对话：同机优先在本机 web 授权页填写（完整步骤见 authMode），无人值守走 MCP 环境变量。已有账号级登录时先 logout，否则授权页不会拉起。环境级 key 登录后只能看到绑定环境，管理面云 API 不可用",
     "schema.auth.apiKeyEnvId": "CloudBase 环境ID(EnvId)，action=login_by_api_key 时必填，用于指定 API Key 所属环境",
     "schema.auth.confirm": "action=logout 时确认操作，传 yes",
     "schema.auth.reveal": "action=get_temp_credentials 时可选。true=返回明文临时密钥；默认 false 仅返回脱敏结果",
@@ -155,6 +155,12 @@ export const env = defineModule(
     "queryError.permissionAdvice": "请确认：1) 已选择正确的环境 2) 账号有对应权限",
     "queryError.envHeader": "环境错误：指定的环境不存在或无法访问。",
     "queryError.envAdvice": "请确认绑定的环境 ID 正确、凭据有权访问该环境；环境级凭据只能访问绑定环境。",
+    "queryError.tcbServiceNotEnabled":
+      "当前腾讯云账号还没有开通云开发。请到云开发控制台完成开通与服务授权：{consoleDevUrl}，开通后再调用本工具；重复重试不会自动开通。",
+    "queryError.tcbServiceEnabledScope":
+      "云开发已开通，当前凭据只能访问绑定的环境。请改用 queryEnv 的 info 动作并带上 envId，或换用账号级凭据；不要反复重试环境列表。",
+    "queryError.tcbServiceUnknown":
+      "暂时无法确认当前账号的开通状态。请先到云开发控制台确认：{consoleDevUrl}；已开通则改用带 envId 的接口或账号级凭据，未开通则先完成开通。",
     "queryError.network": "网络错误：请检查网络连接，稍后重试。",
     "queryError.usageHeader": "查询环境资源用量失败，建议：",
     "queryError.stepAuthStatus":
@@ -373,7 +379,7 @@ export const env = defineModule(
 
     // ---- Tool input schemas ----
     "schema.auth.action": "Action: status=query status, start_auth=start login, login_by_api_key=log in with an API Key, set_env=bind an environment (pass envId), logout=log out",
-    "schema.auth.authMode": "Authentication mode: device=device-code authorization (default; the browser can be on another machine); web=local browser callback, the authorization page accepts an API Key directly, requires the agent and browser on the same machine",
+    "schema.auth.authMode": "Authentication mode: device=device-code authorization (default; the browser can be on another machine); web=local browser callback, the authorization page accepts an API Key directly, requires the agent and browser on the same machine. If an account-level login already exists, start_auth returns AUTH_READY without opening a browser; to log in with an API Key, run auth(logout, confirm=\"yes\") first, then start_auth(authMode=\"web\"). Preferred order: web page (same machine) > env vars (unattended) > login_by_api_key (pastes the key into the conversation, last resort).",
     "schema.auth.oauthEndpoint": "Advanced optional setting: custom device-code login endpoint. When configured, oauthCustom defaults to true",
     "schema.auth.clientId": "Advanced optional setting: custom client_id for device-code login; the default is used when omitted",
     "schema.auth.oauthCustom": "Advanced optional setting: toggles the custom endpoint response format. Defaults to false without an endpoint and true when an endpoint is configured. Endpoints using the standard {code,result} wrapper format (such as the international-site tcb-api.tencentcloud.com) should explicitly pass false",
@@ -382,7 +388,7 @@ export const env = defineModule(
     "schema.toolEnvId": "Environment for this call only; overrides the bound env",
     "schema.auth.region": "Region (such as ap-shanghai / ap-guangzhou / ap-singapore). Used for region-to-site inference and API Key exchange gateway selection; an explicit site takes precedence",
     "schema.auth.lang": "Output language: zh=Chinese (default), en=English. Overrides the instance language (createCloudBaseMcpServer lang option / TCB_LANG / project.json)",
-    "schema.auth.apiKey": "CloudBase API Key; required when action=login_by_api_key. Do not paste a production key into the conversation: on the same machine use auth(start_auth, authMode=web) and fill it on the local authorization page, or run tcb login --flow web",
+    "schema.auth.apiKey": "CloudBase API Key; required for login_by_api_key. Never paste a production key into the conversation: on the same machine fill it on the web authorization page instead (full steps in authMode), and use MCP env vars for unattended setups. Clear an existing account-level login with logout first, or the page will not open. An environment-scoped key sees only the bound environment; management-plane cloud APIs are unavailable.",
     "schema.auth.apiKeyEnvId": "CloudBase environment ID (EnvId); required when action=login_by_api_key to identify the environment the API Key belongs to",
     "schema.auth.confirm": "Confirmation for action=logout; pass yes",
     "schema.auth.reveal": "Optional when action=get_temp_credentials. true returns plaintext temporary credentials; the default false returns only masked values",
@@ -525,6 +531,12 @@ export const env = defineModule(
       "Environment error: the specified environment does not exist or is not accessible.",
     "queryError.envAdvice":
       "Confirm the bound environment ID is correct and the credential can access it; an environment-scoped credential can only reach its bound environment.",
+    "queryError.tcbServiceNotEnabled":
+      "CloudBase is not enabled for this Tencent Cloud account yet. Open {consoleDevUrl} to enable the service and complete the authorization, then call this tool again. Retrying the same call will not enable the service.",
+    "queryError.tcbServiceEnabledScope":
+      "CloudBase is enabled, but this credential can only access its bound environment. Use the queryEnv info action with an envId, or switch to an account-level credential. Do not keep retrying the environment list.",
+    "queryError.tcbServiceUnknown":
+      "The service state could not be confirmed. Check {consoleDevUrl} first: if CloudBase is enabled, use an envId-scoped API or an account-level credential; otherwise enable the service first.",
     "queryError.network": "Network error: check the network connection and retry later.",
     "queryError.usageHeader": "Failed to query environment resource usage. Suggestions:",
     "queryError.stepAuthStatus":

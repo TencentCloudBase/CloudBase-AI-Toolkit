@@ -467,20 +467,5 @@
       "创建一个使用 CloudBase AI 模型的小程序应用，支持流式响应",
       "在小程序中使用混元模型生成内容并展示给用户"
     ]
-  },
-  {
-    "id": "cloudbase-agent",
-    "skill": "cloudbase-agent",
-    "title": "在应用中集成 AI Agent",
-    "description": "使用 CloudBase Agent SDK（TypeScript / Python）构建和部署 AI Agent 服务，基于 AG-UI 协议打通 Agent 与 Web / 小程序前端",
-    "shortDescription": "Agent 服务构建与部署",
-    "category": "ai",
-    "order": 4,
-    "weight": "advanced",
-    "prompts": [
-      "帮我用 CloudBase Agent SDK 搭建一个支持流式输出的 AI Agent 服务",
-      "把 LangGraph 的 Agent 通过 CloudBase Agent SDK 部署到云托管",
-      "帮我实现一个 Web 前端，接入 AG-UI 协议展示 Agent 的流式回复"
-    ]
   }
 ]

@@ -184,8 +184,11 @@ Do not use legacy NoSQL storage APIs for PG storage:
 // Wrong for PG storage
 await app.uploadFile({ cloudPath: 'covers/a.png', filePath: file });
 await app.getTempFileURL({ fileList: [...] });
+await app.downloadFile({ fileID });
 await app.storage.from().upload('covers/a.png', file);
 ```
+
+`upload()`, `update()`, and `uploadToSignedUrl()` accept at most 200 MB when the byte length is known. A larger file uses `uploadResumable()`; the awaited result is `{ path, fullPath, uploadUrl, size }` and has no object UUID. To read the object, call `download(key)` and use the returned `Blob`. A URL for `<img src>` still comes from `getPublicUrl` or `createSignedUrl`. See `../../cloud-storage-web/SKILL.md`.
 
 ## Bucket creation
 

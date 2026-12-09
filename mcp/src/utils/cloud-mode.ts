@@ -5,9 +5,9 @@
  * 2. Environment variable CLOUDBASE_MCP_CLOUD_MODE=true
  * 3. Environment variable MCP_CLOUD_MODE=true
  *
- * Intentionally does not import logger: logger.ts calls isCloudMode() during
- * module init, so importing logger here creates a circular dependency that
- * crashes `node dist/cli.cjs --cloud-mode` with `debug is not a function`.
+ * Intentionally does not import logger. logger.ts calls isCloudMode() on the
+ * first log write, so importing logger here can still cycle while this module
+ * is initializing and crash `node dist/cli.cjs --cloud-mode`.
  */
 export function isCloudMode(): boolean {
   // Check for CLI argument first
@@ -96,8 +96,12 @@ export const CLOUD_INCOMPATIBLE_TOOLS = [
   // action-level exception (env binding is handled via `auth`/setup flows).
   'setupEnvironmentId',
 
-  // CloudRun tools - local file operations
-  'manageCloudRun',
+  // manageCloudRun is intentionally NOT listed: cloud-mode gating is action-level now
+  // (cloudrun.ts#ensureCloudRunActionAllowedInCloudMode). Only actions that read or write
+  // the local project directory are rejected, so initEnv / traffic / delete / updateConfig
+  // and two-phase deploy stay available in cloud mode.
+
+
 
   // manageApps is intentionally NOT listed: deployApp with localPath/filePath is
   // blocked per-action in apps.ts (CLOUD_MODE_UNSUPPORTED_ACTION) so cloud mode

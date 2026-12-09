@@ -114,12 +114,6 @@ describe('skill quality standards', () => {
     expect(raw).toMatch(/path-to-regexp/);
   });
 
-  test('cloudbase-agent does not force global activation by default', () => {
-    const raw = readSourceSkill('cloudbase-agent');
-
-    expect(raw).toContain('alwaysApply: false');
-  });
-
   test('skill-authoring documents the repo-managed CloudBase skill review rules', () => {
     const mainSkill = readFile('skills', 'skill-authoring', 'SKILL.md');
     const reviewReference = readFile(

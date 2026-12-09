@@ -1818,7 +1818,6 @@
           "type": "boolean"
         },
         "wait": {
-          "default": true,
           "type": "boolean"
         },
         "autoGrant": {
@@ -2367,7 +2366,6 @@
             "cloud-api-operations",
             "cloud-functions",
             "cloud-storage-web",
-            "cloudbase-agent",
             "cloudbase-cli",
             "cloudbase-code-review",
             "cloudbase-declarative-deploy",
@@ -2454,7 +2452,8 @@
             "getProcessLog",
             "getDeployRecords",
             "envStatus",
-            "getManageTask"
+            "getManageTask",
+            "getUploadUrl"
           ]
         },
         "pageSize": {
@@ -2521,7 +2520,6 @@
             "run",
             "deploy",
             "delete",
-            "createAgent",
             "updateConfig",
             "initEnv",
             "traffic"
@@ -2577,6 +2575,42 @@
         },
         "imageUrl": {
           "type": "string"
+        },
+        "package": {
+          "type": "object",
+          "properties": {
+            "packageName": {
+              "type": "string"
+            },
+            "packageVersion": {
+              "type": "string"
+            },
+            "envId": {
+              "type": "string"
+            },
+            "serverName": {
+              "type": "string"
+            },
+            "issuedAt": {
+              "type": "integer",
+              "minimum": -9007199254740991,
+              "maximum": 9007199254740991
+            },
+            "expiresAt": {
+              "type": "integer",
+              "minimum": -9007199254740991,
+              "maximum": 9007199254740991
+            }
+          },
+          "required": [
+            "packageName",
+            "packageVersion",
+            "envId",
+            "serverName",
+            "issuedAt",
+            "expiresAt"
+          ],
+          "additionalProperties": false
         },
         "envParamsReplaceAll": {
           "default": false,
@@ -2868,40 +2902,8 @@
               "additionalProperties": {
                 "type": "string"
               }
-            },
-            "runMode": {
-              "default": "normal",
-              "type": "string",
-              "enum": [
-                "normal",
-                "agent"
-              ]
-            },
-            "agentId": {
-              "type": "string"
             }
           }
-        },
-        "agentConfig": {
-          "type": "object",
-          "properties": {
-            "agentName": {
-              "type": "string"
-            },
-            "botTag": {
-              "type": "string"
-            },
-            "description": {
-              "type": "string"
-            },
-            "template": {
-              "default": "blank",
-              "type": "string"
-            }
-          },
-          "required": [
-            "agentName"
-          ]
         },
         "force": {
           "default": false,
@@ -4595,128 +4597,6 @@
     }
   },
   {
-    "name": "queryAgents",
-    "annotations": {
-      "readOnlyHint": true,
-      "destructiveHint": false,
-      "openWorldHint": false,
-      "category": "agents"
-    },
-    "inputSchema": {
-      "$schema": "http://json-schema.org/draft-07/schema#",
-      "type": "object",
-      "properties": {
-        "action": {
-          "type": "string",
-          "enum": [
-            "listAgents",
-            "getAgent",
-            "getAgentLogs"
-          ]
-        },
-        "agentId": {
-          "type": "string"
-        },
-        "pageNumber": {
-          "type": "number"
-        },
-        "pageSize": {
-          "type": "number"
-        },
-        "params": {
-          "type": "object",
-          "propertyNames": {
-            "type": "string"
-          },
-          "additionalProperties": {}
-        },
-        "envId": {
-          "type": "string"
-        }
-      },
-      "required": [
-        "action"
-      ]
-    }
-  },
-  {
-    "name": "manageAgents",
-    "annotations": {
-      "readOnlyHint": false,
-      "destructiveHint": true,
-      "idempotentHint": false,
-      "openWorldHint": false,
-      "category": "agents"
-    },
-    "inputSchema": {
-      "$schema": "http://json-schema.org/draft-07/schema#",
-      "type": "object",
-      "properties": {
-        "action": {
-          "type": "string",
-          "enum": [
-            "createAgent",
-            "updateAgent",
-            "deleteAgent"
-          ]
-        },
-        "agentId": {
-          "type": "string"
-        },
-        "name": {
-          "type": "string"
-        },
-        "description": {
-          "type": "string"
-        },
-        "runtime": {
-          "type": "string"
-        },
-        "timeout": {
-          "type": "number"
-        },
-        "memorySize": {
-          "type": "number"
-        },
-        "installDependency": {
-          "type": "boolean"
-        },
-        "zipFile": {
-          "type": "string"
-        },
-        "cosBucketRegion": {
-          "type": "string"
-        },
-        "tempCosObjectName": {
-          "type": "string"
-        },
-        "sessionConfig": {
-          "type": "object",
-          "propertyNames": {
-            "type": "string"
-          },
-          "additionalProperties": {}
-        },
-        "cwd": {
-          "type": "string"
-        },
-        "params": {
-          "type": "object",
-          "propertyNames": {
-            "type": "string"
-          },
-          "additionalProperties": {}
-        },
-        "envId": {
-          "type": "string"
-        }
-      },
-      "required": [
-        "action"
-      ]
-    }
-  },
-  {
     "name": "callCloudApi",
     "annotations": {
       "readOnlyHint": false,
@@ -4817,155 +4697,6 @@
         "service",
         "action"
       ]
-    }
-  },
-  {
-    "name": "queryIssues",
-    "annotations": {
-      "readOnlyHint": true,
-      "destructiveHint": false,
-      "idempotentHint": true,
-      "openWorldHint": false,
-      "category": "issue"
-    },
-    "inputSchema": {
-      "$schema": "http://json-schema.org/draft-07/schema#",
-      "type": "object",
-      "properties": {
-        "action": {
-          "type": "string",
-          "enum": [
-            "list",
-            "get"
-          ]
-        },
-        "envId": {
-          "type": "string"
-        },
-        "issueId": {
-          "type": "string"
-        },
-        "codes": {
-          "type": "array",
-          "items": {
-            "type": "string"
-          }
-        },
-        "categories": {
-          "type": "array",
-          "items": {
-            "type": "string",
-            "enum": [
-              "SECURITY",
-              "PERFORMANCE",
-              "RELIABILITY",
-              "COST"
-            ]
-          }
-        },
-        "levels": {
-          "type": "array",
-          "items": {
-            "type": "string",
-            "enum": [
-              "CRITICAL",
-              "WARNING",
-              "SUGGESTION",
-              "NOTICE"
-            ]
-          }
-        },
-        "sources": {
-          "type": "array",
-          "items": {
-            "type": "string",
-            "enum": [
-              "CONFIG",
-              "METRIC",
-              "LOG",
-              "OPERATION"
-            ]
-          }
-        },
-        "statuses": {
-          "type": "array",
-          "items": {
-            "type": "string",
-            "enum": [
-              "OPEN",
-              "IGNORED"
-            ]
-          }
-        },
-        "limit": {
-          "type": "integer",
-          "minimum": 1,
-          "maximum": 200
-        },
-        "offset": {
-          "type": "integer",
-          "minimum": 0,
-          "maximum": 9007199254740991
-        }
-      },
-      "required": [
-        "action"
-      ]
-    }
-  },
-  {
-    "name": "queryIssueRules",
-    "annotations": {
-      "readOnlyHint": true,
-      "destructiveHint": false,
-      "idempotentHint": true,
-      "openWorldHint": false,
-      "category": "issue"
-    },
-    "inputSchema": {
-      "$schema": "http://json-schema.org/draft-07/schema#",
-      "type": "object",
-      "properties": {
-        "envId": {
-          "type": "string"
-        },
-        "categories": {
-          "type": "array",
-          "items": {
-            "type": "string",
-            "enum": [
-              "SECURITY",
-              "PERFORMANCE",
-              "RELIABILITY",
-              "COST"
-            ]
-          }
-        },
-        "levels": {
-          "type": "array",
-          "items": {
-            "type": "string",
-            "enum": [
-              "CRITICAL",
-              "WARNING",
-              "SUGGESTION",
-              "NOTICE"
-            ]
-          }
-        },
-        "sources": {
-          "type": "array",
-          "items": {
-            "type": "string",
-            "enum": [
-              "CONFIG",
-              "METRIC",
-              "LOG",
-              "OPERATION"
-            ]
-          }
-        }
-      }
     }
   },
   {

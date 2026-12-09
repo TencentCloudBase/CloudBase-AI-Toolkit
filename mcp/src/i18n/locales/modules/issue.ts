@@ -10,7 +10,6 @@ export const issue = defineModule(
       "Undetectable 表示本轮无法判定的规则，不等于健康。状态只有 OPEN/IGNORED；扫描和忽略不暴露给 MCP。",
     queryIssuesAction:
       "list 查询规则组列表和摘要，get 查询单条资源级 Issue 详情",
-    queryIssuesEnvId: "CloudBase 环境 ID；不传时使用已绑定环境",
     queryIssuesIssueId:
       "action=get 必填；资源级 EnvIssueId。传规则 Code 时会先按 Code 筛选列表解析",
     queryIssuesCodes: "按对外规则编码筛选，例：PG_RLS_NOT_ENABLED",
@@ -25,7 +24,6 @@ export const issue = defineModule(
       "只读查询已启用的 Issue 展示规则目录，回答平台会检查什么；不依赖某个环境已经产生 Issue。" +
       "envId 只用于校验当前用户对该环境的访问权限；不传时使用当前绑定环境。" +
       "每条规则包含 RuleId、对外 Code、分类、等级、来源、标题、判定说明、文档链接和是否可忽略。",
-    queryIssueRulesEnvId: "CloudBase 环境 ID，可选；用于归属校验",
     issueIdRequired: "issueId 必填：action=get 需要资源级 EnvIssueId 或规则 Code",
     previewMissing:
       "列表计数显示唯一命中，但没有返回可用的 Affected 预览。请改用资源级 EnvIssueId 查询详情",
@@ -39,7 +37,6 @@ export const issue = defineModule(
       "Undetectable counts rules that could not be evaluated and is not health. Status is limited to OPEN/IGNORED; scan and ignore operations are not exposed through MCP.",
     queryIssuesAction:
       "list for rule groups and summary, get for one resource-level issue",
-    queryIssuesEnvId: "CloudBase environment ID; defaults to the bound environment",
     queryIssuesIssueId:
       "Required for action=get. Resource-level EnvIssueId; a rule Code is resolved through the Code filter first",
     queryIssuesCodes: "Filter by external rule code, e.g. PG_RLS_NOT_ENABLED",
@@ -54,8 +51,6 @@ export const issue = defineModule(
       "Read-only catalog of enabled issue display rules, answering what the platform checks without requiring issues in an environment. " +
       "envId only authorizes the caller against that environment; when omitted, the currently bound environment is used. " +
       "Each rule carries RuleId, external Code, category, level, source, title, detection text, doc link, and ignorable flag.",
-    queryIssueRulesEnvId:
-      "CloudBase environment ID, optional; used for ownership authorization",
     issueIdRequired:
       "issueId is required: action=get needs a resource-level EnvIssueId or rule Code",
     previewMissing:

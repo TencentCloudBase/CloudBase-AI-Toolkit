@@ -46,11 +46,11 @@ vi.mock("../utils/cloud-mode.js", () => ({
   isCloudMode: mockIsCloudMode,
 }));
 
-function createMockServer() {
+function createMockServer(cloudBaseOptions?: Record<string, unknown>) {
   const tools: Record<string, { meta: any; handler: (args: any) => Promise<any> }> = {};
 
   const server: ExtendedMcpServer = {
-    cloudBaseOptions: { envId: "env-test", region: "ap-guangzhou" },
+    cloudBaseOptions: (cloudBaseOptions ?? { envId: "env-test", region: "ap-guangzhou" }) as ExtendedMcpServer["cloudBaseOptions"],
     logger: vi.fn(),
     registerTool: vi.fn((name, meta, handler) => {
       tools[name] = { meta, handler };
@@ -657,6 +657,38 @@ describe("app tools", () => {
         ]),
       },
     });
+  });
+
+  it("queryApps(action=getBuildLog) reads an unwrapped LogList and the resolved env id", async () => {
+    const previousEnv = process.env.CLOUDBASE_ENV_ID;
+    process.env.CLOUDBASE_ENV_ID = "from-process-env";
+    mockGetEnvId.mockResolvedValue("from-manager");
+    mockDescribeBuildLog.mockResolvedValueOnce({
+      Total: 1,
+      LogList: [{ Message: "unwrapped", Time: "2026-06-03 12:00:00", Level: "INFO" }],
+      NextStart: 20,
+    });
+    try {
+      const { tools: unbound } = createMockServer({ region: "ap-guangzhou" });
+      const result = await unbound.queryApps.handler({
+        action: "getBuildLog",
+        serviceName: "demo-app",
+        buildId: "2603252682",
+      });
+      const payload = JSON.parse(result.content[0].text);
+      expect(mockGetEnvId).toHaveBeenCalled();
+      expect(mockDescribeBuildLog).toHaveBeenCalledWith(expect.objectContaining({
+        Param: expect.objectContaining({ EnvId: "from-manager" }),
+      }));
+      expect(payload.data.logs).toEqual([
+        expect.objectContaining({ Message: "unwrapped" }),
+      ]);
+      expect(payload.data.total).toBe(1);
+      expect(payload.data.nextStart).toBe(20);
+    } finally {
+      if (previousEnv === undefined) delete process.env.CLOUDBASE_ENV_ID;
+      else process.env.CLOUDBASE_ENV_ID = previousEnv;
+    }
   });
 
   it("queryApps(action=getBuildLog) accepts a numeric buildId and rejects non-numeric ones", async () => {

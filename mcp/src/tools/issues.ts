@@ -1,6 +1,9 @@
 import { z } from "zod";
 import { getCloudBaseManager, getEnvId } from "../cloudbase-manager.js";
 import type { ExtendedMcpServer } from "../server.js";
+import { buildJsonToolResult } from "../utils/tool-result.js";
+import { runWithEnvSlot } from "../utils/env-binding.js";
+import { normalizeEnvIdValue } from "../utils/env-id.js";
 import { t } from "../i18n/index.js";
 
 const CATEGORY = "issue";
@@ -11,6 +14,7 @@ const UUID_PATTERN =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 const issueFilterSchema = {
+  envId: z.string().optional().describe("env.schema.toolEnvId"),
   categories: z.array(z.enum(["SECURITY", "PERFORMANCE", "RELIABILITY", "COST"]))
     .optional().describe("issue.queryIssuesCategories"),
   levels: z.array(z.enum(["CRITICAL", "WARNING", "SUGGESTION", "NOTICE"]))
@@ -19,9 +23,7 @@ const issueFilterSchema = {
     .optional().describe("issue.queryIssuesSources"),
 };
 
-type IssueRuleToolInput = z.infer<z.ZodObject<typeof issueFilterSchema>> & {
-  envId?: string;
-};
+type IssueRuleToolInput = z.infer<z.ZodObject<typeof issueFilterSchema>>;
 
 type IssueToolInput = IssueRuleToolInput & {
   action: "list" | "get";
@@ -166,9 +168,7 @@ function toolResult(
   options?: { isError?: boolean },
 ) {
   return {
-    content: [
-      { type: "text" as const, text: JSON.stringify(payload, null, 2) },
-    ],
+    ...buildJsonToolResult(payload),
     structuredContent: payload,
     ...(options?.isError ? { isError: true as const } : {}),
   };
@@ -176,6 +176,13 @@ function toolResult(
 
 export function registerIssueTools(server: ExtendedMcpServer) {
   const cloudBaseOptions = server.cloudBaseOptions;
+
+  // The transport can share its environment slot across overlapping calls.
+  function withIssueEnv<T>(requested: string | undefined, call: (envId: string) => Promise<T>) {
+    return runWithEnvSlot({ binding: null, requestedEnvId: normalizeEnvIdValue(requested) }, async () =>
+      call(await getEnvId({ ...cloudBaseOptions })),
+    );
+  }
 
   const callIssueApi = async (
     envId: string,
@@ -201,7 +208,6 @@ export function registerIssueTools(server: ExtendedMcpServer) {
       description: "issue.queryIssuesDescription",
       inputSchema: {
         action: z.enum(["list", "get"]).describe("issue.queryIssuesAction"),
-        envId: z.string().optional().describe("issue.queryIssuesEnvId"),
         issueId: z.string().optional().describe("issue.queryIssuesIssueId"),
         codes: z
           .array(z.string())
@@ -234,8 +240,7 @@ export function registerIssueTools(server: ExtendedMcpServer) {
         category: CATEGORY,
       },
     },
-    async (input: IssueToolInput) => {
-      const envId = input.envId?.trim() || (await getEnvId(cloudBaseOptions));
+    (input: IssueToolInput) => withIssueEnv(input.envId, async (envId) => {
 
       if (input.action === "list") {
         const filters = buildIssueFilters(input);
@@ -247,9 +252,20 @@ export function registerIssueTools(server: ExtendedMcpServer) {
         return toolResult(result);
       }
 
+      const detailStep = {
+        tool: "queryIssues",
+        action: "get",
+        required_params: ["issueId"],
+        suggested_args: { action: "get", envId },
+      };
       const requestedId = input.issueId?.trim();
       if (!requestedId) {
-        throw new Error(t("issue.issueIdRequired"));
+        return toolResult({
+          success: false,
+          code: "ISSUE_ID_REQUIRED",
+          message: t("issue.issueIdRequired"),
+          next_step: detailStep,
+        }, { isError: true });
       }
 
       let issueId = requestedId;
@@ -264,7 +280,12 @@ export function registerIssueTools(server: ExtendedMcpServer) {
         const { candidates, affectedCount } = resolveIssueCode(listResult);
         if (affectedCount === 0) {
           return toolResult(
-            { Resolution: "not_found", Code: requestedId, Candidates: [] },
+            {
+              Resolution: "not_found",
+              Code: requestedId,
+              Candidates: [],
+              next_step: { tool: "queryIssues", action: "list", suggested_args: { action: "list", envId, statuses: ["OPEN", "IGNORED"] } },
+            },
             { isError: true },
           );
         }
@@ -273,6 +294,7 @@ export function registerIssueTools(server: ExtendedMcpServer) {
             Resolution: "ambiguous",
             Code: requestedId,
             CandidateCount: affectedCount,
+            next_step: detailStep,
             Candidates: candidates,
           });
         }
@@ -283,6 +305,7 @@ export function registerIssueTools(server: ExtendedMcpServer) {
               Resolution: "preview_missing",
               Code: requestedId,
               Message: t("issue.previewMissing"),
+              next_step: detailStep,
             },
             { isError: true },
           );
@@ -294,7 +317,7 @@ export function registerIssueTools(server: ExtendedMcpServer) {
         EnvIssueId: issueId,
       });
       return toolResult(detail);
-    },
+    }),
   );
 
   server.registerTool?.(
@@ -303,7 +326,6 @@ export function registerIssueTools(server: ExtendedMcpServer) {
       title: "issue.queryIssueRulesTitle",
       description: "issue.queryIssueRulesDescription",
       inputSchema: {
-        envId: z.string().optional().describe("issue.queryIssueRulesEnvId"),
         ...issueFilterSchema,
       },
       annotations: {
@@ -314,13 +336,12 @@ export function registerIssueTools(server: ExtendedMcpServer) {
         category: CATEGORY,
       },
     },
-    async (input: IssueRuleToolInput) => {
-      const envId = input.envId?.trim() || (await getEnvId(cloudBaseOptions));
+    (input: IssueRuleToolInput) => withIssueEnv(input.envId, async (envId) => {
       const filters = buildIssueFilters(input);
       const result = await callIssueApi(envId, "DescribeEnvIssueRuleList", {
         ...(filters.length > 0 ? { Filters: filters } : {}),
       });
       return toolResult(result);
-    },
+    }),
   );
 }

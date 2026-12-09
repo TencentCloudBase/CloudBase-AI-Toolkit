@@ -83,11 +83,17 @@ export function createRemoteCloudBaseData(
     async runReadSql(sql: string): Promise<RowPage> {
       return (await call("runReadSql", { sql })) as RowPage;
     },
-    async listStorage(path?: string): Promise<StorageObject[]> {
-      return (await call("listStorage", { path: path ?? "" })) as StorageObject[];
+    async listStorage(path?: string, opts?: { bucket?: string }): Promise<StorageObject[]> {
+      return (await call("listStorage", {
+        path: path ?? "",
+        ...(opts?.bucket ? { bucket: opts.bucket } : {}),
+      })) as StorageObject[];
     },
-    async storageUrl(cloudPath: string): Promise<{ url: string; expiresInSec: number }> {
-      return (await call("storageUrl", { cloudPath })) as { url: string; expiresInSec: number };
+    async storageUrl(cloudPath: string, opts?: { bucket?: string }): Promise<{ url: string; expiresInSec: number }> {
+      return (await call("storageUrl", {
+        cloudPath,
+        ...(opts?.bucket ? { bucket: opts.bucket } : {}),
+      })) as { url: string; expiresInSec: number };
     },
     async authStatus(): Promise<AuthStatus> {
       return (await call("authStatus")) as AuthStatus;
@@ -371,7 +377,11 @@ export function createRemoteCloudBaseData(
       >;
     },
     async setStorageSecurityRules(rules) {
-      await call("setStorageSecurityRules", rules);
+      await call("setStorageSecurityRules", {
+        aclTag: rules.aclTag,
+        rule: rules.rule,
+        bucket: rules.bucket,
+      });
     },
     async listCdnCacheConfig(bucket) {
       return (await call("listCdnCacheConfig", { bucket })) as Awaited<

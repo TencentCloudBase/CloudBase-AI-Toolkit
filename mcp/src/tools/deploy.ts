@@ -9,7 +9,7 @@ import path from "node:path";
 import { z } from "zod";
 import { getCloudBaseManager, getEnvId } from "../cloudbase-manager.js";
 import { t } from "../i18n/index.js";
-import type { ExtendedMcpServer } from "../server.js";
+import type { ExtendedMcpServer } from "../server-contract.js";
 import { jsonContent } from "../utils/json-content.js";
 import { requireProjectRoot } from "../utils/project-config.js";
 import { findDestructiveStatements } from "../utils/sql-risk.js";
@@ -100,27 +100,121 @@ function buildErrorEnvelope(error: unknown): ToolEnvelope {
 }
 
 /**
- * 解析 cloudbaserc 声明式部署配置。
+ * Same discovery order as @cloudbase/toolbox searchConfig, limited to this directory.
+ * Executable places are listed so deployPlan can reject them before cosmiconfig loads them.
+ */
+const DEPLOY_CONFIG_PLACES = [
+  "package.json",
+  "cloudbaserc",
+  "cloudbaserc.json",
+  "cloudbaserc.yaml",
+  "cloudbaserc.yml",
+  "cloudbaserc.js",
+  "cloudbase.config.js",
+] as const;
+
+const EXECUTABLE_DEPLOY_CONFIGS = new Set([
+  "cloudbaserc.js",
+  "cloudbase.config.js",
+  "cloudbaserc.cjs",
+  "cloudbaserc.mjs",
+  "cloudbaserc.ts",
+  "cloudbaserc.cts",
+  "cloudbaserc.mts",
+  "cloudbase.config.cjs",
+  "cloudbase.config.mjs",
+  "cloudbase.config.ts",
+]);
+
+function isRegularFile(filepath: string): boolean {
+  try {
+    return fs.statSync(filepath).isFile();
+  } catch {
+    return false;
+  }
+}
+
+function packageJsonHasCloudBaseConfig(filepath: string): boolean {
+  try {
+    const parsed = JSON.parse(fs.readFileSync(filepath, "utf8")) as { cloudbase?: unknown };
+    return Boolean(parsed && typeof parsed.cloudbase === "object" && parsed.cloudbase !== null);
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Locate a static cloudbaserc without calling searchConfig.
+ * searchConfig uses cosmiconfig, which executes .js configs while it searches.
+ */
+function findStaticDeployConfig(cwd: string): { filepath: string } | "executable" {
+  const ordered = [
+    ...DEPLOY_CONFIG_PLACES,
+    "cloudbaserc.cjs",
+    "cloudbaserc.mjs",
+    "cloudbaserc.ts",
+    "cloudbaserc.cts",
+    "cloudbaserc.mts",
+    "cloudbase.config.cjs",
+    "cloudbase.config.mjs",
+    "cloudbase.config.ts",
+  ];
+  for (const name of ordered) {
+    const filepath = path.join(cwd, name);
+    if (!isRegularFile(filepath)) {
+      continue;
+    }
+    if (name === "package.json" && !packageJsonHasCloudBaseConfig(filepath)) {
+      continue;
+    }
+    if (EXECUTABLE_DEPLOY_CONFIGS.has(name)) {
+      return "executable";
+    }
+    return { filepath };
+  }
+  return { filepath: "" };
+}
+
+/**
+ * Load a cloudbaserc deployment config.
  *
- * 分两步完成：
- * 1. 定位并读取配置文件：searchConfig 从 cwd 探测 cloudbaserc.*（json/yaml/yml/js），
- *    loadConfig 读取原始内容。读取阶段不强制 envId，
- *    envId 由调用方按优先级单独确定，以支持用登录态环境部署未写死 envId 的配置。
- * 2. ConfigParser.parseRawConfig：按 mode 合并 envOverrides、下发 functionDefaultConfig
- *    到各函数、加载 .env / .env.local / .env.<mode> 并渲染 {{env.*}} / {{tcb.*}} 模板变量。
+ * 1. Find the file. deployPlan (staticOnly) loads JSON/YAML/RC only and rejects
+ *    executable configs before cosmiconfig can run them. deployApply and deployBuild
+ *    still use searchConfig. envId is resolved by the caller.
+ * 2. ConfigParser.parseRawConfig merges envOverrides for the selected mode, applies
+ *    functionDefaultConfig, and renders {{env.*}} / {{tcb.*}} from dotenv files.
  */
 async function resolveDeployConfig(options: {
   cwd: string;
   mode?: string;
+  staticOnly?: boolean;
 }): Promise<Record<string, unknown>> {
-  const found = await searchConfig(options.cwd);
-  if (!found?.filepath) {
+  let configPath: string | undefined;
+  if (options.staticOnly) {
+    const found = findStaticDeployConfig(options.cwd);
+    if (found === "executable") {
+      const executableName = [...EXECUTABLE_DEPLOY_CONFIGS].find((name) =>
+        isRegularFile(path.join(options.cwd, name)),
+      );
+      throw new DeployError(
+        DEPLOY_ERROR_CODES.CONFIG_INVALID,
+        t("deploy.planExecutableConfigRejected", {
+          file: executableName ?? "cloudbaserc.js",
+        }),
+      );
+    }
+    configPath = found.filepath || undefined;
+  } else {
+    const found = await searchConfig(options.cwd);
+    configPath = found?.filepath;
+  }
+  if (!configPath) {
     throw new DeployError(
       DEPLOY_ERROR_CODES.CONFIG_NOT_FOUND,
       t("deploy.configNotFound", { cwd: options.cwd }),
     );
   }
-  const rawConfig = await loadConfig({ configPath: found.filepath });
+  const rawConfig = await loadConfig({ configPath });
   return ConfigParser.parseRawConfig(rawConfig ?? {}, options.cwd, {
     mode: options.mode,
   });
@@ -246,12 +340,33 @@ type DestructiveMigration = {
  * 未配置默认 ./cloudbase/migrations；仅允许相对路径（禁止绝对路径 / 开头）。
  * 非法时返回 undefined（交由引擎在真正执行时抛出一致的错误，这里不抢报错）。
  */
+function isInsideDirectory(root: string, candidate: string): boolean {
+  const relative = path.relative(root, candidate);
+  return relative === "" || (!relative.startsWith("..") && !path.isAbsolute(relative));
+}
+
 function resolveMigrationsDir(cwd: string, migrations?: unknown): string | undefined {
   const raw = typeof migrations === "string" && migrations ? migrations : "./cloudbase/migrations";
-  if (path.isAbsolute(raw) || raw.startsWith("/")) {
+  if (path.isAbsolute(raw) || raw.startsWith("/") || raw.includes("\0")) {
     return undefined;
   }
-  return path.resolve(cwd, raw);
+  const root = path.resolve(cwd);
+  const resolved = path.resolve(root, raw);
+  if (!isInsideDirectory(root, resolved)) {
+    return undefined;
+  }
+  try {
+    if (fs.existsSync(resolved)) {
+      const canonical = fs.realpathSync(resolved);
+      if (!isInsideDirectory(root, canonical)) {
+        return undefined;
+      }
+      return canonical;
+    }
+  } catch {
+    return undefined;
+  }
+  return resolved;
 }
 
 /**
@@ -284,9 +399,8 @@ function extractPendingMigrations(plan: PlanItem[]): string[] {
  * 检测「本次将要执行的数据库迁移」中是否含破坏性语句（DROP/TRUNCATE/DELETE、
  * ALTER ... DROP/RENAME）。
  *
- * 仅扫描 pending 迁移对应的本地 .sql 文件；已 applied 的不扫描，避免误拦。
- * 读文件失败（缺文件/目录非法）视为无法确认破坏性，返回空——真正的存在性/
- * 格式校验交由引擎执行时处理，这里只在能确证破坏性时加门，避免与引擎报错重复。
+ * Only pending migration files are scanned. Applied migrations are ignored.
+ * A path that escapes the project, or a file that cannot be read, fails closed.
  */
 function detectDestructiveMigrations(options: {
   plan: PlanItem[];
@@ -303,18 +417,35 @@ function detectDestructiveMigrations(options: {
       : undefined;
   const migrationsDir = resolveMigrationsDir(options.cwd, dbConfig?.migrations);
   if (!migrationsDir) {
-    return [];
+    throw new DeployError(
+      DEPLOY_ERROR_CODES.CONFIG_INVALID,
+      t("deploy.migrationPathRejected"),
+    );
   }
 
   const hits: DestructiveMigration[] = [];
   for (const migration of pending) {
-    const file = path.join(migrationsDir, `${migration}.sql`);
+    if (migration.includes("/") || migration.includes("\\") || migration.includes("..") || migration.includes("\0")) {
+      throw new DeployError(
+        DEPLOY_ERROR_CODES.CONFIG_INVALID,
+        t("deploy.migrationPathRejected"),
+      );
+    }
+    const file = path.resolve(migrationsDir, `${migration}.sql`);
+    if (!isInsideDirectory(migrationsDir, file)) {
+      throw new DeployError(
+        DEPLOY_ERROR_CODES.CONFIG_INVALID,
+        t("deploy.migrationPathRejected"),
+      );
+    }
     let sqlText: string;
     try {
       sqlText = fs.readFileSync(file, "utf-8");
     } catch {
-      // 文件读不到：不在此处报错，交给引擎执行时给出一致错误
-      continue;
+      throw new DeployError(
+        DEPLOY_ERROR_CODES.CONFIG_INVALID,
+        t("deploy.migrationUnreadable", { file: `${migration}.sql` }),
+      );
     }
     const statements = findDestructiveStatements(sqlText);
     if (statements.length > 0) {
@@ -462,7 +593,7 @@ export function registerDeployTools(server: ExtendedMcpServer) {
     }) => {
       try {
         const projectRoot = requireProjectRoot(cwd);
-        const config = await resolveDeployConfig({ cwd: projectRoot, mode });
+        const config = await resolveDeployConfig({ cwd: projectRoot, mode, staticOnly: true });
         assertConfigValid(config);
         const envId = await resolveDeployEnvId({
           envId: envIdInput,

@@ -1,1 +1,42 @@
-[]
+[
+  {
+    "tool": "manageFunctions",
+    "path": "/properties/wait/default",
+    "reason": "wait is no longer defaulted in the schema. Actions that support wait still treat omission as true, so unsupported actions no longer warn on every call."
+  },
+  {
+    "tool": "queryCloudRun",
+    "path": "/properties/action/enum",
+    "reason": "Add getUploadUrl so callers can obtain a server-issued upload URL as phase A of two-phase CloudRun deployment."
+  },
+  {
+    "tool": "manageCloudRun",
+    "path": "/properties/package",
+    "reason": "Add the package receipt input for phase B of two-phase CloudRun deployment; it carries only the server-issued receipt and no URL-like fields."
+  },
+  {
+    "tool": "manageCloudRun",
+    "path": "/properties/action/enum",
+    "reason": "Remove the AI agent scaffolding action from the CloudRun management action list."
+  },
+  {
+    "tool": "manageCloudRun",
+    "path": "/properties/agentConfig",
+    "reason": "Remove the input that belonged only to the retired AI agent scaffolding action."
+  },
+  {
+    "tool": "manageCloudRun",
+    "path": "/properties/runOptions/properties/runMode",
+    "reason": "Remove the local-run agent mode; local run now has a single mode."
+  },
+  {
+    "tool": "manageCloudRun",
+    "path": "/properties/runOptions/properties/agentId",
+    "reason": "Remove the input that belonged only to the retired local-run agent mode."
+  },
+  {
+    "tool": "searchKnowledgeBase",
+    "path": "/properties/skillName/enum",
+    "reason": "Stop enumerating the retired agent skill: a stale local cache must not bring it back as a selectable skill."
+  }
+]

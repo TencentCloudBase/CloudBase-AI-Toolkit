@@ -22,7 +22,6 @@ import { appAuth } from "./modules/appAuth.js";
 import { permissions } from "./modules/permissions.js";
 import { rag } from "./modules/rag.js";
 import { logs } from "./modules/logs.js";
-import { agents } from "./modules/agents.js";
 import { msgPush } from "./modules/msgPush.js";
 import { setup } from "./modules/setup.js";
 import { interactive } from "./modules/interactive.js";
@@ -33,6 +32,7 @@ import { mcpUi } from "./modules/mcpUi.js";
 import { mcpUiCredits } from "./modules/mcpUiCredits.js";
 import { mcpUiArtifact } from "./modules/mcpUiArtifact.js";
 import { issue } from "./modules/issue.js";
+import { envCapability } from "./modules/envCapability.js";
 
 export const en = {
   env: env.en,
@@ -58,7 +58,6 @@ export const en = {
   permissions: permissions.en,
   rag: rag.en,
   logs: logs.en,
-  agents: agents.en,
   msgPush: msgPush.en,
   setup: setup.en,
   interactive: interactive.en,
@@ -69,4 +68,5 @@ export const en = {
   mcpUiCredits: mcpUiCredits.en,
   mcpUiArtifact: mcpUiArtifact.en,
   issue: issue.en,
+  envCapability: envCapability.en,
 };
