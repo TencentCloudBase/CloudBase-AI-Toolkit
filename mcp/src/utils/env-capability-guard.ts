@@ -393,7 +393,7 @@ export async function guardEnvCapability(
   };
   // unknown 态没有「切换到哪个模式」这回事，文档只在能力不匹配时给。
   if (kind !== "unknown") {
-    payload.docLinks = [docLink];
+    payload.doc_links = [docLink];
   }
 
   if (replacement) {

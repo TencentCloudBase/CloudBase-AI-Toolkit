@@ -813,7 +813,6 @@ export async function getDatabaseInstanceId(options?: {
                 next_step: {
                     tool: "queryEnv",
                     action: "info",
-                    required_params: ["envId"],
                 },
                 doc_links: [CLASSIC_MODE_DOC_URL, PG_MODE_DOC_URL],
             });

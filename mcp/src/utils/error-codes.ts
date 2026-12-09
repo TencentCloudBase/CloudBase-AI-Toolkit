@@ -52,6 +52,7 @@ export const ERROR_CODES = {
   "CONFIRM_REQUIRED": { category: "action_required", origin: "self", since: "legacy", note: "MySQL / PG / 函数/日志 / 消息推送 / 环境/登录 / 部署 · 需要使用者确认、换凭据或开通服务" },
   "CREDENTIAL_EXPIRED": { category: "action_required", origin: "self", since: "legacy", note: "PG · 需要使用者确认、换凭据或开通服务" },
   "CREDENTIAL_SCOPE_LIMITED": { category: "permission", origin: "self", since: "legacy", note: "环境/登录 · 凭据或授权不足，改参数无效" },
+  "DATABASE_INSTANCE_NOT_FOUND": { category: "precondition", origin: "self", since: "next", note: "文档型数据库 · 环境没有可用实例，集合级操作无法执行，需启用 pgdoc 或在控制台开通" },
   "DDL_USE_APPLY_MIGRATION": { category: "invalid_argument", origin: "self", since: "legacy", note: "PG · 参数或输入不符合要求，改参数可重试" },
   "DEPENDENCY_NOT_INSTALLED": { category: "precondition", origin: "self", since: "legacy", note: "部署 · 环境或资源状态不满足" },
   "DEPLOY_FAILED": { category: "internal", origin: "self", since: "legacy", note: "部署 · 服务端执行失败" },
