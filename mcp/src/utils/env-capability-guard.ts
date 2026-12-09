@@ -141,6 +141,15 @@ export const TOOL_ENV_REQUIREMENTS: Record<string, ToolEnvRequirement> = {
 
 const CACHE_TTL_MS = 60_000;
 
+/**
+ * 能力不匹配时给「要求那一侧」的文档：用户要切到哪个模式，就看那个模式的说明页。
+ * 只说「换个工具」而不给模式差异的依据，调用方仍然判不出自己该改环境还是改写法。
+ */
+const ENV_MODE_DOC_LINKS: Record<EnvRequirementCapability, string> = {
+  postgres: "https://docs.cloudbase.net/quick-start/pg-overview",
+  "non-postgres": "https://docs.cloudbase.net/quick-start/classic-overview",
+};
+
 type CapabilityCacheEntry = {
   kind: EnvCapabilityKind;
   checkedAt: number;
@@ -310,7 +319,10 @@ function buildCapabilityMessage(
     capability: t(capabilityKey),
     actual: t(actualKey),
   });
-  return note ? `${base} ${note}` : base;
+  const docLink = t("envCapability.docLink", {
+    url: ENV_MODE_DOC_LINKS[requirement.capability],
+  });
+  return [base, note, docLink].filter(Boolean).join(" ");
 }
 
 export type EnvCapabilityDecision =
@@ -366,6 +378,7 @@ export async function guardEnvCapability(
   }
 
   const replacement = requirement.replacement;
+  const docLink = ENV_MODE_DOC_LINKS[requirement.capability];
   const payload: Record<string, unknown> = {
     success: false,
     errorCode: kind === "unknown" ? "ENV_TYPE_UNKNOWN" : "CAPABILITY_UNAVAILABLE",
@@ -378,6 +391,10 @@ export async function guardEnvCapability(
       replacementCanCompleteTask: replacement?.equivalent ?? false,
     },
   };
+  // unknown 态没有「切换到哪个模式」这回事，文档只在能力不匹配时给。
+  if (kind !== "unknown") {
+    payload.docLinks = [docLink];
+  }
 
   if (replacement) {
     payload.nextActions = [buildNextAction(replacement)];

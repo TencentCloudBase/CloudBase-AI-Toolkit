@@ -10,6 +10,7 @@ export const envCapability = defineModule(
       "无法确认当前环境类型，已放行只读工具 {tool}；结果可能不可用。",
     "capability.postgres": "PostgreSQL 数据库 / PG 存储",
     "capability.non-postgres": "MySQL 数据库 / 传统云存储",
+    docLink: "环境模式说明：{url}",
     pgStorageWriteUnsupported:
       "PG 存储写入请用 SDK 或控制台，MCP 仅提供执行计划。",
     pgStorageReadPlanOnly:
@@ -24,6 +25,7 @@ export const envCapability = defineModule(
       "The environment type could not be determined; the read-only tool {tool} was allowed, but its result may be unavailable.",
     "capability.postgres": "PostgreSQL database / PG storage",
     "capability.non-postgres": "MySQL database / classic cloud storage",
+    docLink: "Environment mode reference: {url}",
     pgStorageWriteUnsupported:
       "PostgreSQL storage writes must use the SDK or the console; MCP only provides an execution plan.",
     pgStorageReadPlanOnly:
