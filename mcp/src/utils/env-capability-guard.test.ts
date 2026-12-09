@@ -123,7 +123,7 @@ describe("guardEnvCapability", () => {
     if (!decision.intercept) return;
     const payload = parseResult(decision.result);
     const classicDoc = "https://docs.cloudbase.net/quick-start/classic-overview";
-    expect(payload.docLinks).toEqual([classicDoc]);
+    expect(payload.doc_links).toEqual([classicDoc]);
     expect(payload.message).toContain(classicDoc);
   });
 
@@ -139,7 +139,7 @@ describe("guardEnvCapability", () => {
     if (!decision.intercept) return;
     const payload = parseResult(decision.result);
     const pgDoc = "https://docs.cloudbase.net/quick-start/pg-overview";
-    expect(payload.docLinks).toEqual([pgDoc]);
+    expect(payload.doc_links).toEqual([pgDoc]);
     expect(payload.message).toContain(pgDoc);
   });
 
