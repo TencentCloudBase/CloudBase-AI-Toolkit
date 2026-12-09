@@ -20,7 +20,26 @@ export function findWindowsGitBash(env, exists = existsSync) {
   for (const dir of installDirs) {
     if (dir && win.isAbsolute(dir)) gitRoots.push(win.join(dir, "Git"));
   }
-  return gitRoots.map((root) => win.join(root, "bin", "bash.exe")).find(exists);
+  // Git for Windows keeps bash in `bin/` on most layouts and `usr/bin/` on
+  // MSYS2-style ones, so both are tried per root before giving up.
+  return gitRoots
+    .flatMap((root) => [win.join(root, "bin", "bash.exe"), win.join(root, "usr", "bin", "bash.exe")])
+    .find(exists);
+}
+
+/**
+ * The Git install root for a resolved bash path. `bin/bash.exe` and
+ * `usr/bin/bash.exe` sit at different depths, so the root cannot be derived by
+ * a fixed number of `dirname` calls. Uses win32 semantics explicitly: this runs
+ * on Windows, but the function is also exercised from POSIX test runners where
+ * the default `path` would not split on backslashes.
+ */
+export function gitRootOf(bashPath) {
+  const win = path.win32;
+  const parent = win.dirname(bashPath);
+  return win.basename(parent) === "bin" && win.basename(win.dirname(parent)) === "usr"
+    ? win.dirname(win.dirname(parent))
+    : win.dirname(parent);
 }
 
 function runHook(name) {
@@ -40,7 +59,7 @@ function runHook(name) {
   const env = { ...process.env };
   if (windows) {
     const pathKey = Object.keys(env).find((key) => key.toUpperCase() === "PATH") ?? "Path";
-    const gitRoot = path.dirname(path.dirname(bash));
+    const gitRoot = gitRootOf(bash);
     env[pathKey] = [path.join(gitRoot, "usr", "bin"), env[pathKey]].filter(Boolean).join(path.delimiter);
   }
 
