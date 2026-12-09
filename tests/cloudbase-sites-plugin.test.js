@@ -110,6 +110,22 @@ describe('CloudBase Sites Codex plugin packaging', () => {
       .toBe(defaultBash);
     expect(findWindowsGitBash({ Path: 'C:\\Windows\\System32' }, exists)).toBeUndefined();
   });
+
+  test('falls back to the MSYS2-style usr/bin layout', async () => {
+    const { findWindowsGitBash } = await import('../plugin/cloudbase-sites/hooks/run-bash-hook.mjs');
+    const msysBash = 'C:\\Program Files\\Git\\usr\\bin\\bash.exe';
+    const files = new Set([msysBash]);
+    const exists = (file) => files.has(file);
+
+    expect(findWindowsGitBash({ ProgramFiles: 'C:\\Program Files' }, exists)).toBe(msysBash);
+  });
+
+  test('derives the Git root from either bash layout', async () => {
+    const { gitRootOf } = await import('../plugin/cloudbase-sites/hooks/run-bash-hook.mjs');
+
+    expect(gitRootOf('C:\\Program Files\\Git\\bin\\bash.exe')).toBe('C:\\Program Files\\Git');
+    expect(gitRootOf('C:\\Program Files\\Git\\usr\\bin\\bash.exe')).toBe('C:\\Program Files\\Git');
+  });
 });
 
 describe('CloudBase Sites runtime state paths', () => {
