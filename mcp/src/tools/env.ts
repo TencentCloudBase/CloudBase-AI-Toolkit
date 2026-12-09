@@ -1047,9 +1047,10 @@ async function prepareAuthEnvironment(params: {
   // 每个来源都过一遍清洗：授权页可能把 undefined 序列化成字符串写进凭证，
   // 项目配置 / 环境变量也可能带进同名字符串。非空即有效会让后续请求带 EnvId="undefined"。
   const currentEnvId =
-    // 必须与派发侧 `resolveEnvIdForCall` 同一顺序，否则 auth 报的环境与实际
-    // 调用的环境会不一致：本会话显式选择（set_env 缓存）> 环境变量 > 项目配置
-    // > 凭证绑定环境 > 登录态。
+    // 前四档与派发侧 `resolveEnvIdForCall` 一致：本会话显式选择（set_env 缓存）
+    // > 环境变量 > 项目配置。随后这里多一档「凭证绑定环境」：解析侧遇到与绑定
+    // 冲突的来源不静默改写，由构造层守卫报错；但 auth 在没有任何线索时仍需报出
+    // 凭据允许的环境，故补这一档并排在登录态之前。
     // 缓存排最前是因为它只由 `auth set_env` 或进程内已发现的项目配置写入，
     // 是「本次显式选择」，不是 CLI 的 `env use` 全局默认（MCP 不读那个存储）。
     normalizeEnvIdValue(getCachedEnvId()) ||

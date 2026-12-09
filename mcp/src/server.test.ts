@@ -192,4 +192,23 @@ describe("server plugin registration", () => {
 
     expect(mockRegisterMsgPushTools).toHaveBeenCalledTimes(1);
   });
+
+  it("snapshots the host's declared env as boundEnvId", async () => {
+    // Call sites copy these options and override envId to target another
+    // environment; the credential boundary must not move with them.
+    const { createCloudBaseMcpServer } = await import("./server.js");
+
+    const server = await createCloudBaseMcpServer({
+      enableTelemetry: false,
+      cloudBaseOptions: {
+        envId: "env-hosted",
+        credentialScope: "env",
+        secretId: "sid",
+        secretKey: "skey",
+      },
+    });
+
+    expect(server.cloudBaseOptions?.envId).toBe("env-hosted");
+    expect(server.cloudBaseOptions?.boundEnvId).toBe("env-hosted");
+  });
 });

@@ -67,18 +67,31 @@ describe("getBoundEnvId", () => {
   });
 
   it("uses the host's declared scope as the pin when the host supplies one", () => {
-    expect(getBoundEnvId({ credentialScope: "env", envId: "env-hosted" })).toBe(
-      "env-hosted",
-    );
+    expect(
+      getBoundEnvId({ credentialScope: "env", boundEnvId: "env-hosted" }),
+    ).toBe("env-hosted");
   });
 
   it("lets the host's declaration outrank a stale local binding", () => {
     // A hosted request must not be judged by whichever API key this process
     // happened to log in with earlier.
     mockBinding.mockReturnValue({ scope: "env", envId: "env-stale" });
-    expect(getBoundEnvId({ credentialScope: "env", envId: "env-hosted" })).toBe(
-      "env-hosted",
-    );
+    expect(
+      getBoundEnvId({ credentialScope: "env", boundEnvId: "env-hosted" }),
+    ).toBe("env-hosted");
+  });
+
+  it("does not take the pin from a per-call envId", () => {
+    // Call sites copy host options and override envId to target another
+    // environment. Reading envId here would move the boundary with the target.
+    const overridden = {
+      credentialScope: "env" as const,
+      boundEnvId: "env-hosted",
+      envId: "env-other",
+    };
+    expect(getBoundEnvId(overridden)).toBe("env-hosted");
+    const declarationOnly = { credentialScope: "env" as const, envId: "env-other" };
+    expect(getBoundEnvId(declarationOnly)).toBeNull();
   });
 
   it("returns no pin when the host brought its own credential", () => {
@@ -136,22 +149,39 @@ describe("assertEnvIdAllowed", () => {
     expect(() => assertEnvIdAllowed("env-any")).not.toThrow();
   });
 
-  it("accepts the host pin when the construction path checks it as the target", () => {
+  it("accepts the construction path when the resolved env matches the host snapshot", () => {
     // Hosted installs own the credential: the file has no binding, so the pin
-    // comes from the hint. The construction path checks the resolved envId
-    // against that same pin, which must agree rather than self-reject.
+    // comes from the host snapshot. The construction path checks the resolved
+    // envId against it; equal values pass.
     mockBinding.mockReturnValue({ scope: "account" });
     expect(() =>
       assertEnvIdAllowed("env-hosted", {
         credentialScope: "env",
-        envId: "env-hosted",
+        boundEnvId: "env-hosted",
       }),
     ).not.toThrow();
   });
 
+  it("rejects the construction path when a call site overrode envId", () => {
+    // Regression: spreading host options with `envId: target` used to make the
+    // pin follow the target, so the guard could never fire. The snapshot keeps
+    // the boundary at the declared environment.
+    mockBinding.mockReturnValue({ scope: "account" });
+    const overridden = {
+      credentialScope: "env" as const,
+      boundEnvId: "env-a",
+      envId: "env-b",
+    };
+    const payload = credentialPayload(
+      captureError(() => assertEnvIdAllowed("env-b", overridden)),
+    );
+    expect(payload.bound_env_id).toBe("env-a");
+    expect(payload.requested_env_id).toBe("env-b");
+  });
+
   it("judges a hosted request by the host's pin, not a stale local one", () => {
     mockBinding.mockReturnValue({ scope: "env", envId: "env-stale" });
-    const host = { credentialScope: "env", envId: "env-hosted" };
+    const host = { credentialScope: "env" as const, boundEnvId: "env-hosted" };
     expect(() => assertEnvIdAllowed("env-hosted", host)).not.toThrow();
     const payload = credentialPayload(
       captureError(() => assertEnvIdAllowed("env-stale", host)),
@@ -185,7 +215,7 @@ describe("assertEnvIdAllowed", () => {
       captureError(() =>
         assertEnvIdAllowed("env-other", {
           credentialScope: "env",
-          envId: "env-hosted",
+          boundEnvId: "env-hosted",
         }),
       ),
     );

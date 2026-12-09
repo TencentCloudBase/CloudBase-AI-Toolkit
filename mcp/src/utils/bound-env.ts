@@ -44,11 +44,13 @@ export type CredentialScopeHint = {
 /**
  * Where the pin may also live when the host owns the credential.
  *
- * `envId` here is the host's *configuration* of the environment, not the value
- * a tool call asked for — that difference is what makes the comparison
- * meaningful for hosted deployments.
+ * `boundEnvId` is the host's declared environment, snapshotted when the host
+ * options enter the server (`createCloudBaseMcpServer`) — never the value a tool
+ * call asked for. Deliberately not `envId`: call sites copy the host options and
+ * override `envId` to target another environment, so taking the pin from the same
+ * object would let a caller move the boundary and the guard would always agree.
  */
-export type BoundEnvHint = CredentialScopeHint & { envId?: string };
+export type BoundEnvHint = CredentialScopeHint & { boundEnvId?: string };
 
 /** Same usable-id test as env-binding(): placeholders are not environments. */
 function isUsableEnvId(value: unknown): value is string {
@@ -102,10 +104,17 @@ export function isSingleEnvCredential(hint?: CredentialScopeHint): boolean {
  * credentials ⇒ no pin), then the credential file's `authSource: api_key`
  * binding, then the host-injected `CLOUDBASE_API_KEY + CLOUDBASE_ENV_ID` pair
  * for installs that never wrote a file.
+ *
+ * The declared-scope pin reads `boundEnvId`, not `envId`: it is the snapshot the
+ * host took when its options entered the server, so a call site that overrides
+ * `envId` to target another environment cannot also move the pin. A hint that
+ * declares the scope but carries no snapshot is treated as having no pin rather
+ * than falling back to `envId` — that fallback is exactly the self-agreeing
+ * comparison this guard exists to prevent.
  */
 export function getBoundEnvId(hint?: BoundEnvHint): string | null {
     if (hint?.credentialScope === "env") {
-        const hosted = normalizeEnvIdValue(hint.envId);
+        const hosted = normalizeEnvIdValue(hint.boundEnvId);
         return isUsableEnvId(hosted) ? hosted : null;
     }
     if (usesHostCredentials(hint)) return null;
@@ -135,10 +144,12 @@ export function getBoundEnvId(hint?: BoundEnvHint): string | null {
  * binding itself so a retry with `set_env` succeeds instead of looping.
  *
  * Pass `hint` with the host's options wherever they are available, including the
- * construction path: it carries the host's declaration and the "host brought its
- * own credential" fact, both of which outrank the local credential file. On the
- * construction path the checked envId *is* the pin when the host declared one,
- * so the comparison agrees instead of rejecting itself.
+ * construction path: it carries the host's declaration (via `boundEnvId`) and the
+ * "host brought its own credential" fact, both of which outrank the local
+ * credential file. The declaration pin is independent of the id being checked, so
+ * the construction guard can fail — it rejects a resolved envId that drifted to
+ * another environment (project file, cache, login state) just as it rejects a
+ * tool argument that named one.
  */
 export function assertEnvIdAllowed(
     envId?: string | null,

@@ -390,9 +390,15 @@ export async function createCloudBaseMcpServer(options?: {
     });
   }
 
-  // Store cloudBaseOptions in server instance for tools to access
+  // Store cloudBaseOptions in server instance for tools to access.
+  // `boundEnvId` snapshots the environment the host declared here: later call
+  // sites copy these options and override `envId` to target another environment,
+  // which must not move the credential boundary (see utils/bound-env.ts).
   if (cloudBaseOptions) {
-    server.cloudBaseOptions = cloudBaseOptions;
+    server.cloudBaseOptions = {
+      ...cloudBaseOptions,
+      boundEnvId: cloudBaseOptions.envId,
+    };
   }
 
   if (authOptions) {
