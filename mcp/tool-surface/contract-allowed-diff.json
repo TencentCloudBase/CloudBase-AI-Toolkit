@@ -38,5 +38,25 @@
     "tool": "searchKnowledgeBase",
     "path": "/properties/skillName/enum",
     "reason": "Stop enumerating the retired agent skill: a stale local cache must not bring it back as a selectable skill."
+  },
+  {
+    "tool": "manageFunctions",
+    "path": "/properties/code/properties/tempCosObjectName",
+    "reason": "Add the server-issued object name required to deploy an uploaded ZIP."
+  },
+  {
+    "tool": "manageFunctions",
+    "path": "/properties/code/required",
+    "reason": "Required fields follow the new upload receipt input."
+  },
+  {
+    "tool": "manageFunctions",
+    "path": "/properties/code/properties/cosBucketName",
+    "reason": "Remove the environment-bucket COS triplet; two-phase ZIP deployment now uses a server-issued upload receipt."
+  },
+  {
+    "tool": "manageFunctions",
+    "path": "/properties/code/properties/cosObjectName",
+    "reason": "Replace the environment bucket object key with the server-issued object name."
   }
 ]
