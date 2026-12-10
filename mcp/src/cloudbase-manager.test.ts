@@ -1004,4 +1004,48 @@ describe("env binding slot", () => {
     expect(mockPeekLoginState).not.toHaveBeenCalled();
     expect(getCachedEnvId()).toBeNull();
   });
+
+  // The id a tool sends in its request body is a boundary in its own right: a
+  // per-call envId may never rebuild the manager, so no construction guard sees it.
+  it("rejects a per-call envId outside the credential boundary", async () => {
+    const { getEnvId } = await import("./cloudbase-manager.js");
+
+    await expect(
+      getEnvId({ envId: "env-other", credentialScope: "env", boundEnvId: "env-pinned" }),
+    ).rejects.toMatchObject({
+      name: "ToolPayloadError",
+      payload: expect.objectContaining({
+        code: "CREDENTIAL_SCOPE_LIMITED",
+        bound_env_id: "env-pinned",
+        requested_env_id: "env-other",
+      }),
+    });
+  });
+
+  it("accepts a per-call envId inside the credential boundary", async () => {
+    const { getEnvId } = await import("./cloudbase-manager.js");
+
+    await expect(
+      getEnvId({ envId: "env-pinned", credentialScope: "env", boundEnvId: "env-pinned" }),
+    ).resolves.toBe("env-pinned");
+  });
+
+  it("cloud mode checks the envId before it reaches the request body", async () => {
+    process.env.CLOUDBASE_MCP_CLOUD_MODE = "true";
+
+    const { getEnvId } = await import("./cloudbase-manager.js");
+
+    await expect(
+      getEnvId({
+        secretId: "sid",
+        secretKey: "skey",
+        envId: "env-other",
+        credentialScope: "env",
+        boundEnvId: "env-pinned",
+      }),
+    ).rejects.toMatchObject({
+      name: "ToolPayloadError",
+      payload: expect.objectContaining({ code: "CREDENTIAL_SCOPE_LIMITED" }),
+    });
+  });
 });

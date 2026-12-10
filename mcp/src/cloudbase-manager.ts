@@ -562,8 +562,20 @@ function throwCloudModeEnvRequired(envCandidates: EnvCandidate[]): never {
 /**
  * Cloud mode only sees this request. No envManager, no CLOUDBASE_ENV_ID, no project file, no auth.json.
  * A single environment is written back onto this request's options and is not cached on the process.
+ *
+ * The result is checked here because this is the id a tool puts in its request
+ * body; the construction guard only sees what built the manager.
  */
 async function resolveCloudModeEnvId(
+    cloudBaseOptions: CloudBaseOptions | undefined,
+    requireEnvId: boolean,
+): Promise<string | undefined> {
+    const envId = await pickCloudModeEnvId(cloudBaseOptions, requireEnvId);
+    assertEnvIdAllowed(envId, cloudBaseOptions);
+    return envId;
+}
+
+async function pickCloudModeEnvId(
     cloudBaseOptions: CloudBaseOptions | undefined,
     requireEnvId: boolean,
 ): Promise<string | undefined> {
@@ -626,7 +638,20 @@ export async function getEnvId(cloudBaseOptions?: CloudBaseOptions): Promise<str
     return resolveEnvIdForCall(cloudBaseOptions);
 }
 
+/**
+ * The envId this call will use, already checked against the credential boundary.
+ *
+ * Every `getEnvId()` consumer puts the returned value straight into a request
+ * body, so the check belongs here: a per-call envId never rebuilds the manager,
+ * and the construction guard therefore cannot see it.
+ */
 async function resolveEnvIdForCall(cloudBaseOptions?: CloudBaseOptions): Promise<string> {
+    const envId = await pickEnvIdForCall(cloudBaseOptions);
+    assertEnvIdAllowed(envId, cloudBaseOptions);
+    return envId;
+}
+
+async function pickEnvIdForCall(cloudBaseOptions?: CloudBaseOptions): Promise<string> {
     const requestedEnvId = readRequestedEnvId();
     if (requestedEnvId) {
         noteEnvBinding({ envId: requestedEnvId, source: "cloudBaseOptions" });
