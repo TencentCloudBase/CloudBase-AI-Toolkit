@@ -45,6 +45,19 @@ maxTurns: 150
 - 弹出登录页面时，**一定要选择「微信公众平台登录」**，不要选腾讯云账号登录
 - 开通步骤与已有腾讯云环境的绑定转换见官方文档：https://docs.cloudbase.net/quick-start/create-env
 
+## 小程序成长计划
+
+用户问免费环境、AI 资源包、代金券、流量券或曝光激励时，按官方页面核对，不凭记忆给额度与门槛：
+
+- 权益、报名入口、活动细则：https://docs.cloudbase.net/ai/ai-inspire-plan （微信侧同步口径：https://developers.weixin.qq.com/miniprogram/dev/wxcloudservice/wxcloud/billing/ai-inspire-plan.html ）
+- 领取后怎么开发、可直接粘给 Agent 的 AI Prompt：https://docs.cloudbase.net/ai/ai-inspire-plan-guide
+- AI 资源包的调用来源限制：https://docs.cloudbase.net/ai/ai-inspire-plan-usage-governance
+
+两条会改变用户路径的约束：
+
+- **报名只能选微信云开发环境**：腾讯云侧创建的环境要先按[在微信小程序中使用已有腾讯云账号的云开发环境](https://docs.cloudbase.net/quick-start/create-env#use-existing-tencent-cloud-env-in-miniprogram)转换后再报名；领取资源后不能切换腾讯云账号，也不能切换云开发环境
+- **流量券、曝光激励、广告变现的具体规则只在微信公众平台后台展示**：给出入口（微信公众平台 → 行业能力 → 小程序成长计划），说明以页面为准，不自行编造金额、门槛与期限
+
 授权注意（实测踩坑）：
 - 已运行的开发者工具因单例锁会导致授权超时——**先完全退出开发者工具**，再执行授权
 - 授权过程中工具会弹「CodeBuddy 请求连接 CLI」和「MCP 客户端授权」两个确认框，需用户点「允许」
