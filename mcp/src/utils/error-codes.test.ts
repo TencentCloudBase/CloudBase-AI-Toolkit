@@ -24,6 +24,10 @@ const NOT_A_CODE = new Set([
   "object", "undefined", "function",
 ]);
 const CODE_LIKE = /^(?:[A-Z][A-Z0-9_]{4,}|[A-Z][A-Za-z0-9]*\.[A-Za-z0-9.]+|InsufficientBalance)$/;
+// 跨行三元：字段名与字面量被换行隔开，逐行正则看不到。
+// 字段名到 `?` 之间不允许 { } ; —— 有它们就说明已跨出该字段的值表达式。
+const TERNARY_FIELD_RE =
+  /(?:errorCode|(?<![A-Za-z])code|(?<![A-Za-z])error|error_code)\s*:\s*(?:[^{};]*?\?\s*)?(?:"([^"]+)"|'([^']+)')\s*(?::\s*(?:"([^"]+)"|'([^']+)'))?/g;
 
 /**
  * 独立扫产品源码，验证「源码里用到的码都登记了」。
@@ -43,10 +47,18 @@ function sourceCodeLiterals(): string[] {
       }
       if (!entry.name.endsWith(".ts") || entry.name.endsWith(".test.ts")) continue;
       if (full.endsWith("error-codes.ts")) continue;
-      for (const line of readFileSync(full, "utf8").split("\n")) {
+      const text = readFileSync(full, "utf8");
+      for (const line of text.split("\n")) {
         for (const match of line.matchAll(re)) {
           const value = match[1] ?? match[2];
           if (CODE_LIKE.test(value) && !NOT_A_CODE.has(value) && !EXTERNAL.has(value)) {
+            out.push(value);
+          }
+        }
+      }
+      for (const match of text.matchAll(TERNARY_FIELD_RE)) {
+        for (const value of [match[1], match[2], match[3], match[4]]) {
+          if (value && CODE_LIKE.test(value) && !NOT_A_CODE.has(value) && !EXTERNAL.has(value)) {
             out.push(value);
           }
         }
@@ -62,6 +74,34 @@ describe("error code registry", () => {
   it("covers every error code literal used in product sources", () => {
     const missing = [...new Set(sourceCodeLiterals())].filter((code) => !registered.has(code));
     expect(missing).toEqual([]);
+  });
+
+  it("reads codes from ternaries split across lines", () => {
+    const source = [
+      "  return {",
+      "    error:",
+      '      reason === "image"',
+      '        ? "SPLIT_TERNARY_FIRST"',
+      '        : "SPLIT_TERNARY_SECOND",',
+      "  };",
+    ].join("\n");
+    const found = [...source.matchAll(TERNARY_FIELD_RE)].flatMap((m) =>
+      [m[1], m[2], m[3], m[4]].filter(Boolean),
+    );
+    expect(found).toContain("SPLIT_TERNARY_FIRST");
+    expect(found).toContain("SPLIT_TERNARY_SECOND");
+  });
+
+  it("stops at statement boundaries instead of reaching into later fields", () => {
+    const source = [
+      "  const a = { error: cond };",
+      '  const verb = ["SELECT", "ALTER"];',
+    ].join("\n");
+    const found = [...source.matchAll(TERNARY_FIELD_RE)].flatMap((m) =>
+      [m[1], m[2], m[3], m[4]].filter(Boolean),
+    );
+    expect(found).not.toContain("SELECT");
+    expect(found).not.toContain("ALTER");
   });
 
   it("keeps every entry inside the declared vocabulary", () => {

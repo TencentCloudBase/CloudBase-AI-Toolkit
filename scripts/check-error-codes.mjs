@@ -108,6 +108,8 @@ function scanSource(text, relPath) {
   const compareRe =
     /(?:"([^"]+)"|'([^']+)')\s*(?:===|!==|==)\s*(?:errorCode|\bcode)|(?:errorCode|\bcode)\s*(?:===|!==|==)\s*(?:"([^"]+)"|'([^']+)')|\.includes\(\s*(?:"([^"]+)"|'([^']+)')\s*\)/g;
   const caseRe = /case\s+(?:"([^"]+)"|'([^']+)')\s*:/g;
+  const TERNARY_FIELD_RE =
+    /(?:errorCode|(?<![A-Za-z])code|(?<![A-Za-z])error|error_code)\s*:\s*(?:[^{};]*?\?\s*)?(?:"([^"]+)"|'([^']+)')\s*(?::\s*(?:"([^"]+)"|'([^']+)'))?/g;
   const categoryRe = /error_category\s*:\s*"([^"]+)"/g;
   const ALLOWED_CATEGORIES = new Set([
     "credential_expired",
@@ -144,6 +146,16 @@ function scanSource(text, relPath) {
       if (isCodeLike(value)) found.push({ code: value, line: index + 1 });
     }
   });
+
+  // 5) 跨行三元：字段名与字面量被换行隔开，逐行正则看不到。
+  //    形如 `error:\n  cond\n    ? "A"\n    : "B"`。字段名到 `?` 之间不允许
+  //    出现 { } ; —— 有它们就说明已经跨出这个字段的值表达式了。
+  for (const m of text.matchAll(TERNARY_FIELD_RE)) {
+    const line = text.slice(0, m.index).split("\n").length;
+    for (const value of [m[1], m[2], m[3], m[4]]) {
+      if (value && isCodeLike(value)) found.push({ code: value, line });
+    }
+  }
 
   const seen = new Set();
   return found
