@@ -266,7 +266,7 @@ export async function createCloudBaseMcpServer(options?: {
     enableTelemetry = true,
     cloudBaseOptions,
     authOptions,
-    cloudMode = false,
+    cloudMode,
     ide,
     client,
     clientInfo,
@@ -279,8 +279,11 @@ export async function createCloudBaseMcpServer(options?: {
   } = options ?? {};
 
   // Host-supplied mode only; never write process.env (shared processes read it).
-  if (cloudMode) {
-    setCloudMode(true);
+  // An explicit value pins this server's mode and clears whatever an earlier
+  // server in the same process left behind; omitting it leaves the process-level
+  // signal (CLI arg / env / a host's enableCloudMode()) in charge.
+  if (cloudMode !== undefined) {
+    setCloudMode(cloudMode);
   }
 
   // Create server instance

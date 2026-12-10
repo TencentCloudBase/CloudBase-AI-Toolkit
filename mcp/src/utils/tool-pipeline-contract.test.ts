@@ -71,6 +71,14 @@ describe("tool pipeline contract", () => {
     expect(names).toContain("manageStorage");
   });
 
+  it("a local server after a cloud server still registers local-file tools", async () => {
+    await listedTools(true, false);
+    // Deliberately no reset: an earlier cloud server must not leak its mode
+    // into the next server created in the same process.
+    const names = await listedTools(false, false);
+    expect(names).toContain("manageStorage");
+  });
+
   it("records the tool set after an earlier cloud server", async () => {
     resetMode();
     await listedTools(true, false);
