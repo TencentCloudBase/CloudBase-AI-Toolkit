@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
+import CloudBase from "@cloudbase/manager-node";
 import {
   analyzeFunctionAvailability,
   buildCreateLayerNameWarning,
@@ -338,6 +339,7 @@ describe("functions tool helpers", () => {
         getFunctionAlias: mockGetFunctionAlias,
       },
       functionDeployer: {
+        prepareMinimalConfig: (config: unknown) => ({ config, missing: [], appliedDefaults: [] }),
         checkConfig: mockCheckDeployConfig,
         deployFunction: mockDeployFunction,
       },
@@ -520,8 +522,8 @@ describe("functions tool helpers", () => {
       expect.objectContaining({
         name: "http-cloud-demo",
         type: "HTTP",
-        buildStrategy: "cloud",
         imageConfig: expect.objectContaining({
+          buildStrategy: "cloud",
           imageType: "personal",
           build: expect.objectContaining({
             cwd: "/workspace/functions/http-cloud-demo",
@@ -531,14 +533,97 @@ describe("functions tool helpers", () => {
     );
     expect(mockDeployFunction).toHaveBeenCalledWith(
       expect.objectContaining({
-        buildStrategy: "cloud",
-        imageConfig: expect.objectContaining({ imageType: "personal" }),
+        imageConfig: expect.objectContaining({
+          buildStrategy: "cloud", imageType: "personal" }),
       }),
       expect.objectContaining({
         dryRun: true,
-        autoGrant: false,
         onProgress: expect.any(Function),
       }),
+    );
+  });
+
+  it.each(["createFunction", "updateFunctionCode"] as const)(
+    "accepts the new nested strategy for %s and applies manager-node defaults",
+    async (action) => {
+      const manager = await mockGetCloudBaseManager();
+      const deployer = new CloudBase({ envId: "envA-test" }).functionDeployer;
+      manager.functionDeployer.prepareMinimalConfig = deployer.prepareMinimalConfig.bind(deployer);
+      mockCheckDeployConfig.mockImplementation(deployer.checkConfig.bind(deployer));
+      const schema = z.object(tools.manageFunctions.meta.inputSchema);
+      const args = schema.parse({
+        action,
+        functionRootPath: "/workspace/functions",
+        func: {
+          name: "nested-image",
+          buildStrategy: "local",
+          imageConfig: {
+            buildStrategy: "cloud",
+            localFallback: "cloud",
+            build: { buildArgs: { FEATURE: "on" }, forceBuild: true, retainedTags: 5 },
+          },
+        },
+      });
+
+      const result = await tools.manageFunctions.handler(args);
+      const response = JSON.parse(result.content[0].text);
+      expect(response.success, response.message).toBe(true);
+      const config = mockDeployFunction.mock.lastCall?.[0];
+      expect(config).not.toHaveProperty("buildStrategy");
+      expect(config.imageConfig).toMatchObject({
+        buildStrategy: "cloud",
+        build: {
+          cwd: "/workspace/functions/nested-image",
+          dockerfile: "Dockerfile",
+          repository: "nested-image",
+          forceBuild: true,
+          buildArgs: { FEATURE: "on" },
+        },
+      });
+      expect(config.imageConfig).not.toHaveProperty("localFallback");
+      expect(config.imageConfig.build).not.toHaveProperty("retainedTags");
+      expect(config.imageConfig.build).not.toHaveProperty("registryCredential");
+    },
+  );
+
+  it("deploys an existing image in Hosted MCP even with a build strategy", async () => {
+    mockIsCloudMode.mockReturnValue(true);
+    const args = z.object(tools.manageFunctions.meta.inputSchema).parse({
+      action: "createFunction",
+      func: {
+        name: "nested-image",
+        imageConfig: {
+          buildStrategy: "local",
+          imageUri: "ccr.ccs.tencentyun.com/demo/image:v1",
+        },
+      },
+    });
+    const result = await tools.manageFunctions.handler(args);
+    expect(JSON.parse(result.content[0].text).success).toBe(true);
+    expect(mockDeployFunction).not.toHaveBeenCalled();
+    expect(mockCreateFunction.mock.lastCall?.[0].func.imageConfig).toEqual({
+      imageUri: "ccr.ccs.tencentyun.com/demo/image:v1",
+      imageType: "personal",
+    });
+  });
+
+  it("keeps a mixed build and existing-image dry run read-only", async () => {
+    const result = await tools.manageFunctions.handler({
+      action: "createFunction",
+      dryRun: true,
+      func: {
+        name: "nested-image",
+        imageConfig: {
+          buildStrategy: "cloud",
+          imageUri: "ccr.ccs.tencentyun.com/demo/image:v1",
+        },
+      },
+    });
+    expect(JSON.parse(result.content[0].text).success).toBe(true);
+    expect(mockCreateFunction).not.toHaveBeenCalled();
+    expect(mockDeployFunction).toHaveBeenCalledWith(
+      { name: "nested-image", type: "HTTP", imageConfig: { imageType: "personal", imageUri: "ccr.ccs.tencentyun.com/demo/image:v1" } },
+      expect.objectContaining({ dryRun: true }),
     );
   });
 
@@ -570,8 +655,8 @@ describe("functions tool helpers", () => {
     expect(payload.data.status).toBe("running");
     expect(payload.message).toContain("异步镜像部署任务");
     expect(mockDeployFunction).toHaveBeenCalledWith(
-      expect.objectContaining({ buildStrategy: "cloud" }),
-      expect.objectContaining({ dryRun: false, autoGrant: false }),
+      expect.objectContaining({ imageConfig: expect.objectContaining({ buildStrategy: "cloud" }) }),
+      expect.objectContaining({ dryRun: false }),
     );
 
     const statusResult = await tools.queryFunctions.handler({
@@ -633,7 +718,7 @@ describe("functions tool helpers", () => {
     expect(mockDeployFunction).not.toHaveBeenCalled();
   });
 
-  it("executes a confirmed cloud deployment with default autoGrant", async () => {
+  it("executes a confirmed cloud deployment without auto-grant", async () => {
     mockDeployFunction.mockResolvedValueOnce({
       functionName: "http-cloud-demo",
       functionType: "HTTP",
@@ -677,12 +762,11 @@ describe("functions tool helpers", () => {
     expect(payload.message).toContain("部署成功");
     expect(mockDeployFunction).toHaveBeenCalledWith(
       expect.objectContaining({
-        buildStrategy: "cloud",
-        imageConfig: expect.objectContaining({ imageType: "personal" }),
+        imageConfig: expect.objectContaining({
+          buildStrategy: "cloud", imageType: "personal" }),
       }),
       expect.objectContaining({
         dryRun: false,
-        autoGrant: false,
         onProgress: expect.any(Function),
       }),
     );
@@ -731,8 +815,8 @@ describe("functions tool helpers", () => {
     expect(payload.success).toBe(true);
     expect(mockDeployFunction).toHaveBeenCalledWith(
       expect.objectContaining({
-        buildStrategy: "local",
         imageConfig: expect.objectContaining({
+          buildStrategy: "local",
           imageType: "personal",
           build: expect.objectContaining({
             cwd: "/workspace/functions/http-local-demo",
@@ -744,7 +828,6 @@ describe("functions tool helpers", () => {
       }),
       expect.objectContaining({
         dryRun: false,
-        autoGrant: false,
         onProgress: expect.any(Function),
       }),
     );
@@ -895,7 +978,7 @@ describe("functions tool helpers", () => {
     expect(payload.message).toContain("不要向用户索要密码明文");
   });
 
-  it("executes a confirmed enterprise cloud deployment with explicit autoGrant", async () => {
+  it("accepts legacy autoGrant without forwarding it to the SDK", async () => {
     mockDeployFunction.mockResolvedValueOnce({
       functionName: "http-cloud-demo",
       functionType: "HTTP",
@@ -936,10 +1019,11 @@ describe("functions tool helpers", () => {
 
     const payload = JSON.parse(result.content[0].text);
     expect(payload.success).toBe(true);
+    expect(mockDeployFunction.mock.lastCall?.[1]).not.toHaveProperty("autoGrant");
     expect(mockDeployFunction).toHaveBeenCalledWith(
       expect.objectContaining({
-        buildStrategy: "cloud",
         imageConfig: expect.objectContaining({
+          buildStrategy: "cloud",
           imageType: "enterprise",
           build: expect.objectContaining({
             cwd: "/workspace/functions/http-cloud-demo",
@@ -950,13 +1034,12 @@ describe("functions tool helpers", () => {
       }),
       expect.objectContaining({
         dryRun: false,
-        autoGrant: true,
         onProgress: expect.any(Function),
       }),
     );
   });
 
-  it("blocks a real enterprise cloud build when the login state has no CAM permission", async () => {
+  it("lets the SDK handle cloud registry authorization", async () => {
     // 环境级 API Key / OAuth STS 不带 CAM 策略，无法铸造企业版 TCR 临时令牌
     mockProbeCamCapabilityForLogin.mockResolvedValue("limited");
 
@@ -977,13 +1060,12 @@ describe("functions tool helpers", () => {
     });
 
     const payload = JSON.parse(result.content[0].text);
-    expect(payload.success).toBe(false);
-    expect(payload.message).toContain("CAM");
-    // 前置拦截的意义就在于根本不发起部署，而不是让它跑到一半再失败
-    expect(mockDeployFunction).not.toHaveBeenCalled();
+    expect(payload.success).toBe(true);
+    expect(mockProbeCamCapabilityForLogin).not.toHaveBeenCalled();
+    expect(mockDeployFunction).toHaveBeenCalled();
   });
 
-  it("infers enterprise from registryId and blocks a CAM-limited local build", async () => {
+  it("lets the SDK handle local enterprise registry authorization", async () => {
     // SDK 契约：省略 imageType 时由 registryId 推断为 enterprise
     mockProbeCamCapabilityForLogin.mockResolvedValue("limited");
 
@@ -1002,8 +1084,9 @@ describe("functions tool helpers", () => {
       },
     });
 
-    expect(JSON.parse(result.content[0].text).success).toBe(false);
-    expect(mockDeployFunction).not.toHaveBeenCalled();
+    expect(JSON.parse(result.content[0].text).success).toBe(true);
+    expect(mockProbeCamCapabilityForLogin).not.toHaveBeenCalled();
+    expect(mockDeployFunction).toHaveBeenCalled();
   });
 
   it("does not run the CAM preflight for a personal-registry build", async () => {
@@ -1125,8 +1208,8 @@ describe("functions tool helpers", () => {
     const payload = JSON.parse(result.content[0].text);
     expect(payload.success).toBe(true);
     expect(mockDeployFunction).toHaveBeenCalledWith(
-      expect.objectContaining({ buildStrategy: "cloud" }),
-      expect.objectContaining({ dryRun: true, autoGrant: false }),
+      expect.objectContaining({ imageConfig: expect.objectContaining({ buildStrategy: "cloud" }) }),
+      expect.objectContaining({ dryRun: true }),
     );
   });
 
@@ -1735,6 +1818,7 @@ describe("functions tool helpers", () => {
           "imageUri",
           "build",
           "localFallback",
+          "buildStrategy",
         ].sort(),
       );
     });
@@ -2902,6 +2986,7 @@ describe("SDK contract regressions", () => {
         getFunctionDetail: mockGetFunctionDetail,
       },
       functionDeployer: {
+        prepareMinimalConfig: (config: unknown) => ({ config, missing: [], appliedDefaults: [] }),
         checkConfig: mockCheckDeployConfig,
         deployFunction: mockDeployFunction,
       },

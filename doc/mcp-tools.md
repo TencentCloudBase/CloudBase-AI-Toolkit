@@ -1394,11 +1394,9 @@ CloudBase 云函数统一只读入口：查询函数列表与详情、执行日�
 ---
 
 ### `manageFunctions`
-CloudBase 云函数统一写入口。支持创建函数、更新代码、更新配置、调用函数、发布版本、配置流量别名、管理定时跑 / 定时任务 / scheduled job 的 timer 触发器和层绑定。部署包体积有硬上限：请勿把静态内容打进包里——媒体文件（视频、大图、字体）、用户上传的文件、以及频繁更新的静态资源都应放云存储按 URL 引用，否则每次改动都要重新部署函数，包还可能超限。如果要创建 cron 定时任务，先用 createFunction 创建函数，再用 createFunctionTrigger 创建 timer 触发器，deleteFunctionTrigger 删除触发器。版本发布用 `publishVersion`，灰度/切流用 `updateFunctionAliasConfig`。HTTP 云函数镜像部署：createFunction / updateFunctionCode 通过 func.buildStrategy 区分（image=已有镜像直接部署，local / cloud=先构建再部署，省略或 zip=传统代码包）。local / cloud 默认仅生成 dry-run 计划；传入 dryRun=false 且 confirm=true 后执行真实部署。真实部署可传 wait=false 立即返回 taskId，再通过 queryFunctions 的 getFunctionDeployStatus 查询进度和结果。wait=false 仅表示当前 Tool 不等待完整部署；调用方不得在 status=running 时结束流程，必须自动轮询到 succeeded/failed 后再向用户汇报，除非达到轮询上限。local 始终要求本地 MCP 模式；cloud 的真实执行需要读取本地构建上下文，也要求本地 MCP 模式；cloud mode 仅支持 cloud dry-run 和 image 策略。危险操作需要显式 confirm=true。
+CloudBase 云函数统一写入口。支持创建函数、更新代码、更新配置、调用函数、发布版本、配置流量别名、管理定时跑 / 定时任务 / scheduled job 的 timer 触发器和层绑定。部署包体积有硬上限：请勿把静态内容打进包里——媒体文件（视频、大图、字体）、用户上传的文件、以及频繁更新的静态资源都应放云存储按 URL 引用，否则每次改动都要重新部署函数，包还可能超限。如果要创建 cron 定时任务，先用 createFunction 创建函数，再用 createFunctionTrigger 创建 timer 触发器，deleteFunctionTrigger 删除触发器。版本发布用 `publishVersion`，灰度/切流用 `updateFunctionAliasConfig`。HTTP 云函数镜像部署：createFunction / updateFunctionCode 使用 func.imageConfig.buildStrategy（local / cloud）；提供 imageUri 时优先直接部署已有镜像；省略 imageConfig 时部署代码包。旧 func.buildStrategy 继续兼容。local / cloud 默认仅生成 dry-run 计划；传入 dryRun=false 且 confirm=true 后执行真实部署。真实部署可传 wait=false 立即返回 taskId，再通过 queryFunctions 的 getFunctionDeployStatus 查询进度和结果。wait=false 仅表示当前 Tool 不等待完整部署；调用方不得在 status=running 时结束流程，必须自动轮询到 succeeded/failed 后再向用户汇报，除非达到轮询上限。local 始终要求本地 MCP 模式；cloud 的真实执行需要读取本地构建上下文，也要求本地 MCP 模式；cloud mode 仅支持 cloud dry-run 和 image 策略。危险操作需要显式 confirm=true。
 
-**个人版 TCR 凭证**：imageType=personal 的 local/cloud 构建需要推送凭证。若 MCP 配置的 env 中已设置 TCB_TCR_USERNAME 与 TCB_TCR_PASSWORD，请求参数里的 registryCredential 留空即可自动读取。不要向用户索要密码明文，也不要把密码写进工具参数。
-注意这条 env 通道只在**本地 stdio MCP、且客户端的 mcp.json 支持自定义 env 块**时可用：部分 GUI 客户端不继承 shell 的 export，IDE 内置型 MCP 的凭据注入通常是硬编码白名单（例如只放行 TENCENTCLOUD_*），这类用户没有配置自定义 env 的通道。面向内置 MCP 用户应改为引导：使用企业版（imageType=enterprise，走实例临时令牌，不需要固定密码），或改用 buildStrategy=image 直接部署已推送的镜像。
-**企业版登录态要求**：enterprise 的 cloud/local 构建要经 CAM 铸造 TCR 临时令牌，环境级 API Key 与 OAuth 换出的临时凭据都不带 CAM 策略，会被前置拦截并提示改用账号级密钥或 image 策略；个人版走静态密码直接 docker login，是 API Key 用户唯一能走通的构建路径。
+**仓库凭证**：云构建默认使用环境绑定的仓库和平台凭证。本地构建可用已有 Docker 登录态或平台临时凭证。本地 MCP 仍支持通过 TCB_TCR_USERNAME 和 TCB_TCR_PASSWORD 提供个人版覆盖凭证。不要向用户索要密码明文，也不要把密码写进工具参数。
 
 **层（Layer）**：层为 SCF 账号级共享命名空间，不同环境创建同名层会共享同一版本序列，删除某版本会影响所有绑定该版本的环境。- 创建层必须用带环境标识的唯一层名，固定格式：`\{layerName\}_\{当前envId\}`（如 `common_cloud1-d9ghadgak3edf6b36`）。不要在不同环境使用相同裸层名，创建前先 `listLayers` 查重
 只读查询见 queryFunctions 的 listLayers / listLayerVersions / getLayerVersionDetail。
@@ -1416,7 +1414,7 @@ CloudBase 云函数统一写入口。支持创建函数、更新代码、更新�
     {
       name: "func",
       type: "object",
-      description: `createFunction / updateFunctionCode 的函数配置。镜像/构建部署通过 func.buildStrategy（zip/cloud/local/image）区分，镜像相关字段收敛在 func.imageConfig 命名空间下。`,
+      description: `createFunction / updateFunctionCode 的函数配置。镜像字段位于 func.imageConfig。`,
       children: [
         {
           name: "name",
@@ -1507,12 +1505,12 @@ CloudBase 云函数统一写入口。支持创建函数、更新代码、更新�
         {
           name: "buildStrategy",
           type: "string",
-          description: `HTTP 函数部署策略：zip=代码包部署（默认，缺省即 zip）；image=使用已有镜像（imageConfig.imageUri 必填）；cloud=云端构建镜像；local=本地 Docker 构建镜像。cloud/local 走镜像构建部署编排，需要 imageConfig；其中 build 非必填：目标仓库坐标（namespace 默认 envId、repository 默认函数名）等缺省可自动补齐，仅在需要指定构建细节或个人版 build.registryCredential 等特定字段时才提供 build。 可填写的值: "zip", "cloud", "local", "image"`,
+          description: `旧版字段。新调用使用 imageConfig.buildStrategy 指定 local/cloud，使用 imageConfig.imageUri 部署已有镜像，代码包省略 imageConfig。 可填写的值: "zip", "cloud", "local", "image"`,
         },
         {
           name: "imageConfig",
           type: "object",
-          description: `镜像配置（buildStrategy=image/cloud/local 或 runtime=CustomImage 时使用），镜像相关字段全部收敛在此命名空间下。image：填 imageUri 使用已有镜像；cloud/local：可填 build 描述如何构建，省略时用默认仓库坐标自动补齐。传入已有镜像（imageUri）即按镜像部署处理，函数无需打包本地代码、scf_bootstrap 或 Handler。`,
+          description: `HTTP 云函数镜像配置。填 imageUri 直接部署已有镜像，或填 buildStrategy 进行构建部署。`,
           children: [
             {
               name: "imageType",
@@ -1562,18 +1560,22 @@ CloudBase 云函数统一写入口。支持创建函数、更新代码、更新�
             {
               name: "imageUri",
               type: "string",
-              description: `完整镜像地址（必须含 tag），格式 {domain}/{namespace}/{image}:{tag}，例如 ccr.ccs.tencentyun.com/your-ns/demo-app:demo-app-001。不要使用 :latest。buildStrategy=image（已有镜像）时必填；buildStrategy=cloud/local 可以不填：镜像地址由构建流程产出并回传；目标仓库由 build.repository/build.namespace 决定，显式提供时优先使用你提供的配置，省略时由 manager-node 用默认值自动补齐并创建/复用（namespace 默认 envId、repository 默认函数名）。`,
+              description: `已有镜像地址。提供时优先直接部署，使用明确的 tag 或 digest。企业版同时传 registryId。`,
+            },
+            {
+              name: "buildStrategy",
+              type: "string",
+              description: `镜像构建策略：local 使用本机 Docker，cloud 使用云端构建。提供 imageUri 时优先部署已有镜像。 可填写的值: "local", "cloud"`,
             },
             {
               name: "build",
               type: "object",
-              description: `镜像构建目标。buildStrategy=cloud（云端构建）或 local（本地 Docker 构建）时使用；buildStrategy=image（已有镜像）不填。cloud/local 下 build 非必填：缺省仓库坐标可自动补齐（namespace 默认 envId、repository 默认函数名），仅需指定构建细节或个人版 build.registryCredential 等字段时才填。`,
+              description: `可选构建配置。可用 build.cwd 指定构建目录，或通过 functionRootPath 提供函数父目录。云构建使用环境绑定的仓库与平台生成的 tag。`,
               children: [
                 {
                   name: "cwd",
                   type: "string",
-                  required: true,
-                  description: `镜像构建上下文的绝对目录。`,
+                  description: `构建上下文的绝对目录。省略时可通过 functionRootPath 指定函数父目录。`,
                 },
                 {
                   name: "dockerfile",
@@ -1598,7 +1600,7 @@ CloudBase 云函数统一写入口。支持创建函数、更新代码、更新�
                 {
                   name: "tag",
                   type: "string",
-                  description: `local 策略的目标镜像 tag；cloud 策略由平台生成，不填。`,
+                  description: `本地构建镜像的标签。云构建由平台生成标签。`,
                 },
                 {
                   name: "platform",
@@ -1613,36 +1615,36 @@ CloudBase 云函数统一写入口。支持创建函数、更新代码、更新�
                 {
                   name: "registryCredential",
                   type: "object",
-                  description: `个人版 TCR 推送凭证（personal local/cloud 需要）。推荐整体省略，改为在 MCP 配置的 env 中设置 TCB_TCR_USERNAME 与 TCB_TCR_PASSWORD，与 TENCENTCLOUD_SECRETID 等密钥的配置方式一致；已设置环境变量时不需要在请求参数中传递凭证。字段级回退：显式传入的字段优先，未传字段读环境变量。`,
+                  description: `可选仓库登录覆盖凭证。个人版本地 MCP 兼容 TCB_TCR_USERNAME 与 TCB_TCR_PASSWORD。`,
                   children: [
                     {
                       name: "username",
                       type: "string",
-                      description: `个人版 CCR 登录用户名，必须为腾讯云账号 UIN。省略时回退读取 MCP 进程的 TCB_TCR_USERNAME 环境变量。`,
+                      description: `仓库登录用户名。个人版为腾讯云账号 UIN，企业版为仓库账号。`,
                     },
                     {
                       name: "password",
                       type: "string",
-                      description: `个人版 CCR 固定密码。**不要在此字段填写明文密码**：请在 MCP 配置的 env 中设置 TCB_TCR_PASSWORD，本字段留空即可自动读取。敏感字段，禁止写入日志或响应。`,
+                      description: `仓库登录密码。请通过受信任的本地凭证配置注入，避免写入工具参数。`,
                     }
                   ],
                 },
                 {
                   name: "forceBuild",
                   type: "boolean",
-                  description: `是否忽略同摘要复用并强制重新构建。`,
+                  description: `是否禁用 Docker 构建缓存（--no-cache）。`,
                 },
                 {
                   name: "retainedTags",
                   type: "integer",
-                  description: `个人版 TCR 构建完成后保留的最新镜像标签数量。`,
+                  description: `仅兼容旧请求；已停用。`,
                 }
               ],
             },
             {
               name: "localFallback",
               type: "string",
-              description: `buildStrategy=local 时本地构建不可用的处理方式，默认 error。 可填写的值: "cloud", "error"`,
+              description: `仅兼容旧请求；已停用，不会切换构建策略。 可填写的值: "cloud", "error"`,
             }
           ],
         },
@@ -1702,6 +1704,147 @@ CloudBase 云函数统一写入口。支持创建函数、更新代码、更新�
               required: true,
             }
           ],
+        }
+      ],
+    },
+    {
+      name: "imageConfig",
+      type: "object",
+      description: `旧版顶层镜像配置。新调用请使用 func.imageConfig。`,
+      children: [
+        {
+          name: "imageType",
+          type: "string",
+          description: `镜像仓库类型：enterprise=企业版 TCR，personal=个人版 CCR；省略时由 SDK 推断——填了 registryId 推断为 enterprise，否则推断为 personal。 可填写的值: "enterprise", "personal"`,
+        },
+        {
+          name: "registryId",
+          type: "string",
+          description: `企业版 TCR 实例 ID，形如 tcr-xxxxxxxx；imageType=enterprise 时必填，个人版镜像不填。`,
+        },
+        {
+          name: "imagePort",
+          type: "number",
+          description: `HTTP 镜像函数监听端口，SDK 仅允许 9000；省略即用该值，不要填其他端口。 可填写的值: const 9000`,
+        },
+        {
+          name: "entryPoint",
+          type: "string",
+          description: `覆盖镜像入口点（ENTRYPOINT），一般不需要单独设置。`,
+        },
+        {
+          name: "command",
+          type: "string",
+          description: `覆盖镜像启动命令，例如 python；不填则使用镜像 Dockerfile 中的默认值。`,
+        },
+        {
+          name: "args",
+          type: "string",
+          description: `覆盖镜像启动参数，空格分隔，例如 -u app.py。`,
+        },
+        {
+          name: "commandList",
+          type: "array of string",
+          description: `镜像启动命令的数组写法，元素已按参数切分，适用于命令本身含空格的场景。`,
+        },
+        {
+          name: "argsList",
+          type: "array of string",
+          description: `镜像启动参数的数组写法，元素已按参数切分，适用于参数本身含空格的场景。`,
+        },
+        {
+          name: "containerImageAccelerate",
+          type: "boolean",
+          description: `是否开启镜像加速；镜像较大时建议开启以缩短冷启动时间。`,
+        },
+        {
+          name: "imageUri",
+          type: "string",
+          description: `已有镜像地址。提供时优先直接部署，使用明确的 tag 或 digest。企业版同时传 registryId。`,
+        },
+        {
+          name: "buildStrategy",
+          type: "string",
+          description: `镜像构建策略：local 使用本机 Docker，cloud 使用云端构建。提供 imageUri 时优先部署已有镜像。 可填写的值: "local", "cloud"`,
+        },
+        {
+          name: "build",
+          type: "object",
+          description: `可选构建配置。可用 build.cwd 指定构建目录，或通过 functionRootPath 提供函数父目录。云构建使用环境绑定的仓库与平台生成的 tag。`,
+          children: [
+            {
+              name: "cwd",
+              type: "string",
+              description: `构建上下文的绝对目录。省略时可通过 functionRootPath 指定函数父目录。`,
+            },
+            {
+              name: "dockerfile",
+              type: "string",
+              description: `Dockerfile 相对 build.cwd 的路径，默认 Dockerfile。`,
+            },
+            {
+              name: "registryId",
+              type: "string",
+              description: `企业版 TCR 实例 ID；personal 镜像构建不填。`,
+            },
+            {
+              name: "namespace",
+              type: "string",
+              description: `目标镜像命名空间；不传时默认使用当前环境 ID（envId）。`,
+            },
+            {
+              name: "repository",
+              type: "string",
+              description: `不含 tag/digest 的目标仓库路径；不传时默认使用函数名。local personal 需填写完整 registry/namespace/repository。`,
+            },
+            {
+              name: "tag",
+              type: "string",
+              description: `本地构建镜像的标签。云构建由平台生成标签。`,
+            },
+            {
+              name: "platform",
+              type: "string",
+              description: `目标镜像平台，当前仅支持 linux/amd64。 可填写的值: const "linux/amd64"`,
+            },
+            {
+              name: "buildArgs",
+              type: "object",
+              description: `Docker 构建参数。禁止传递密钥或凭证。`,
+            },
+            {
+              name: "registryCredential",
+              type: "object",
+              description: `可选仓库登录覆盖凭证。个人版本地 MCP 兼容 TCB_TCR_USERNAME 与 TCB_TCR_PASSWORD。`,
+              children: [
+                {
+                  name: "username",
+                  type: "string",
+                  description: `仓库登录用户名。个人版为腾讯云账号 UIN，企业版为仓库账号。`,
+                },
+                {
+                  name: "password",
+                  type: "string",
+                  description: `仓库登录密码。请通过受信任的本地凭证配置注入，避免写入工具参数。`,
+                }
+              ],
+            },
+            {
+              name: "forceBuild",
+              type: "boolean",
+              description: `是否禁用 Docker 构建缓存（--no-cache）。`,
+            },
+            {
+              name: "retainedTags",
+              type: "integer",
+              description: `仅兼容旧请求；已停用。`,
+            }
+          ],
+        },
+        {
+          name: "localFallback",
+          type: "string",
+          description: `仅兼容旧请求；已停用，不会切换构建策略。 可填写的值: "cloud", "error"`,
         }
       ],
     },
@@ -1884,7 +2027,7 @@ CloudBase 云函数统一写入口。支持创建函数、更新代码、更新�
     {
       name: "dryRun",
       type: "boolean",
-      description: `镜像构建部署（func.buildStrategy=cloud/local）是否只生成部署计划。默认 true；传 false 时必须同时传 confirm=true。`,
+      description: `是否只生成镜像部署计划。构建部署默认 true，真实构建须同时传 confirm=true；已有镜像默认直接部署，显式传 true 可预演。`,
     },
     {
       name: "wait",
@@ -1894,12 +2037,12 @@ CloudBase 云函数统一写入口。支持创建函数、更新代码、更新�
     {
       name: "autoGrant",
       type: "boolean",
-      description: `镜像部署是否允许 manager-node 自动补齐固定白名单 CAM 策略。默认 false；仅在明确确认权限变更时设为 true。`,
+      description: `仅兼容旧请求；已停用，MCP 不会自动授予 CAM 策略。`,
     },
     {
       name: "confirm",
       type: "boolean",
-      description: `危险操作确认开关。deleteFunction、deleteFunctionTrigger、deleteLayerVersion、detachLayer 等删除类操作以及镜像构建部署（func.buildStrategy=cloud/local）真实执行需要显式传入 confirm=true`,
+      description: `危险操作确认开关。deleteFunction、deleteFunctionTrigger、deleteLayerVersion、detachLayer 等删除类操作以及镜像构建部署（func.imageConfig.buildStrategy=cloud/local）真实执行需要显式传入 confirm=true`,
     },
     {
       name: "incrementalFile",

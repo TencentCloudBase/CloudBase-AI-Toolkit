@@ -242,40 +242,39 @@ describe("deployPlan", () => {
     ]);
   });
 
-  it("passes declarative image functions through without flattening", async () => {
+  it.each(["legacy", "nested"])("passes %s declarative image functions to the SDK in the new shape", async (format) => {
     const { tools } = await createDeployTools();
-    const declarativeImageFunction = {
+    const build = { dockerfile: "Dockerfile", repository: "ns/app" };
+    const expected = {
       name: "fn-image",
       type: "HTTP",
-      buildStrategy: "local",
       imageConfig: {
+        buildStrategy: "local",
         imageType: "enterprise",
         registryId: "reg-1",
-        build: { dockerfile: "Dockerfile", repository: "ns/app" },
+        build,
+      },
+    };
+    const { buildStrategy, ...image } = expected.imageConfig;
+    const legacy = {
+      ...expected,
+      buildStrategy,
+      imageConfig: {
+        ...image,
+        localFallback: "cloud",
+        build: { ...build, retainedTags: 5 },
       },
     };
     const cwd = makeProject({
       version: "2.1",
       envId: "env-from-config",
-      functions: [declarativeImageFunction],
+      functions: [format === "legacy" ? legacy : expected],
     });
 
     const result = parseToolResult(await tools.deployPlan.handler({ cwd }));
 
-    // schema 按声明式嵌套形状校验（additionalProperties: false + imageConfig 约束），
-    // 字段摊平由 SDK 侧 normalizeFunctionConfigs 完成，MCP 不做映射。
-    expect(result.success).toBe(true);
-    const fn = deployPlanMock.mock.calls[0][0].config.functions[0];
-    expect(fn).toEqual({
-      name: "fn-image",
-      type: "HTTP",
-      buildStrategy: "local",
-      imageConfig: {
-        imageType: "enterprise",
-        registryId: "reg-1",
-        build: { dockerfile: "Dockerfile", repository: "ns/app" },
-      },
-    });
+    expect(result.success, result.message).toBe(true);
+    expect(deployPlanMock.mock.calls[0][0].config.functions).toEqual([expected]);
   });
 
   it("merges envOverrides when mode matches and strips the overrides key", async () => {

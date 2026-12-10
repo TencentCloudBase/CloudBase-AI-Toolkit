@@ -4,6 +4,8 @@ import type {
   IFunctionDeployConfig,
   IFunctionDeployOptions,
   IFunctionDeployResult,
+  IMinimalDeployConfigContext,
+  IMinimalDeployConfigResult,
 } from "@cloudbase/manager-node/types/deploy/types.js";
 
 import type { FunctionDeployConfigInput } from "./function-deploy-schema.js";
@@ -17,6 +19,10 @@ import type { FunctionDeployConfigInput } from "./function-deploy-schema.js";
 
 export type FunctionDeployManager = {
   functionDeployer: {
+    prepareMinimalConfig: (
+      config: IFunctionDeployConfig,
+      context: IMinimalDeployConfigContext,
+    ) => IMinimalDeployConfigResult;
     checkConfig: (config: IFunctionDeployConfig) => {
       ready: boolean;
       checks: Array<Record<string, unknown>>;
@@ -125,6 +131,8 @@ export type FunctionDeploySummary = Pick<
   | "imageUri"
   | "imageDigest"
   | "buildId"
+  | "versionName"
+  | "logsUrl"
   | "gatewayUrl"
   | "public"
   | "elapsedTime"

@@ -47,16 +47,17 @@ Stage B — deploy to SCF (based on the TCR image)
   ⑥ getFunctionDetail (optional)         -> confirm Status=Active
 ```
 
-## Tooling boundary (read this before acting)
+## Build and deploy with `manageFunctions`
 
-- **Stage B (SCF image deploy) is covered by `manageFunctions`.** Use `manageFunctions(action="createFunction")` with `func.runtime="CustomImage"` + `imageConfig`, and `manageFunctions(action="updateFunctionCode")` + `imageConfig` for later iterations. The Manager SDK auto-fills `ImageType=enterprise` and `ImagePort=9000`, and strips Handler / dependency install for image functions.
-- **Stage A (CloudApp custom build → TCR) is NOT covered by MCP tools.** The `manageApps` / `queryApps` tools only support `static-hosting`. The custom-build pipeline (`DeployType=custom`, `CustomSteps`, `DescribeCloudAppCosInfo` with `DeployType=custom`) is a **raw Tencent Cloud API path**. Treat it as a `callCloudApi` fallback:
-  - Confirm the exact action name, parameters, and `X-TC-Version` from official docs **before** calling — do not guess payloads from memory.
-  - CloudApp build APIs are on `tcb.tencentcloudapi.com` (`X-TC-Version: 2018-06-08`).
-  - SCF APIs are on `scf.tencentcloudapi.com` (`X-TC-Version: 2018-04-16`).
-- **Region must match.** TCR, the CloudApp build, and SCF must be in the same region (e.g. all `ap-shanghai`). Cross-region image pulls time out.
+Set `func.imageConfig.buildStrategy` to `"cloud"` or `"local"`. Supply `func.imageConfig.build.cwd` as an absolute path or use `functionRootPath` to name the parent directory of the function. Cloud builds use the environment-bound registry and a platform-generated tag.
 
-## Stage B with `manageFunctions` (the supported path)
+Use `dryRun: false` and `confirm: true` for a real build. With `wait: false`, poll `queryFunctions(action="getFunctionDeployStatus")` using the returned `taskId`. Deployments using an existing image can run in Hosted MCP. Real builds need local MCP to access the source.
+
+For declarative deployment, use `functions[].imageConfig.buildStrategy` in `cloudbaserc`. MCP translates legacy function-level strategies before validating the configuration.
+
+## Deploy an existing image with `manageFunctions`
+
+Provide `func.imageConfig.imageUri`. It takes precedence over the build strategy. Use `dryRun: true` for a preview. The image registry and function must be in the same region.
 
 ### Create (first deploy)
 
@@ -66,16 +67,16 @@ manageFunctions({
   func: {
     name: "my-scf-func",
     type: "HTTP",
-    runtime: "CustomImage"
-  },
-  imageConfig: {
-    imageType: "enterprise",
-    imageUri: "ccr.ccs.tencentyun.com/your-ns/demo-app:demo-app-001",
-    registryId: "tcr-xxxxxxxx",
-    command: "python",
-    args: "-u app.py",
-    imagePort: 9000,
-    containerImageAccelerate: true
+    runtime: "CustomImage",
+    imageConfig: {
+      imageType: "enterprise",
+      imageUri: "example.tencentcloudcr.com/your-ns/demo-app:demo-app-001",
+      registryId: "tcr-xxxxxxxx",
+      command: "python",
+      args: "-u app.py",
+      imagePort: 9000,
+      containerImageAccelerate: true
+    }
   }
 });
 ```
@@ -87,11 +88,13 @@ Only the tag changes; no local code packaging.
 ```javascript
 manageFunctions({
   action: "updateFunctionCode",
-  functionName: "my-scf-func",
-  imageConfig: {
-    imageType: "enterprise",
-    imageUri: "ccr.ccs.tencentyun.com/your-ns/demo-app:demo-app-002",
-    registryId: "tcr-xxxxxxxx"
+  func: {
+    name: "my-scf-func",
+    imageConfig: {
+      imageType: "enterprise",
+      imageUri: "example.tencentcloudcr.com/your-ns/demo-app:demo-app-002",
+      registryId: "tcr-xxxxxxxx"
+    }
   }
 });
 ```
@@ -101,11 +104,11 @@ manageFunctions({
 | Field | Required | Notes |
 | --- | --- | --- |
 | `imageUri` | yes | Full address **with tag**: `{domain}/{ns}/{image}:{tag}`. Never `:latest`. |
-| `imageType` | — | `"enterprise"` (TCR enterprise) or `"personal"`. Defaults to `enterprise`. |
+| `imageType` | — | `"enterprise"` (TCR enterprise) or `"personal"`. For an existing image, `registryId` implies enterprise. |
 | `registryId` | enterprise only | TCR instance id `tcr-xxxxxxxx`. Required when `imageType=enterprise`. |
 | `command` | — | Overrides `ENTRYPOINT`. Omit to use the Dockerfile default. |
 | `args` | — | Overrides `CMD`, space-separated. |
-| `imagePort` | — | Web Server: `9000` (default). Job-style image: `-1`. |
+| `imagePort` | — | Only `9000` is supported. |
 | `containerImageAccelerate` | — | Image acceleration; enable for large images to cut cold-start time. |
 
 After deploy, confirm readiness with `queryFunctions(action="getFunctionDetail", functionName="my-scf-func")` and look for `Status=Active`. If the tool result already contains `accessUrl` / `accessUrls`, prefer those links directly. If no URL is returned yet, create a Domain/Route explicitly with `manageGateway(action="createRoute", upstreamResourceType="WEB_SCF")` and set the function security rule (anonymous login is disabled by default — see `http-functions.md`).

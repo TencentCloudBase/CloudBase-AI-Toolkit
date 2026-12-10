@@ -112,12 +112,12 @@ If a referenced sibling skill file is missing from this environment, ask the use
 - **Reading an `InsufficientBalance` invoke failure as an account problem.** A cloud function answers HTTP 410 with this code and the code reads as a short account balance, but what runs out is the environment's resource points — drawn down before any account balance and not restored by a top-up. The four causes (trial points exhausted / plan points exhausted / plan expired / account in arrears) need four different answers, only the last of which involves topping up, so diagnose with `manageEnv(action="usage")` plus the account balance before advising. See `../cloud-api-operations/references/recipes/credits-exhaustion.md`.
 - Mismatching the `scf_bootstrap` Node.js binary path with the function runtime (e.g. using `/var/lang/node18/bin/node` but setting `runtime: "Nodejs16.13"`).
 - For Custom Image HTTP Functions: forgetting that TCR, the CloudApp build, and SCF must be in the same region; using `:latest` instead of a unique tag; or confusing the request-driven port-`9000` image model with a long-lived CloudRun container that listens on the injected `PORT`.
-- Assuming MCP covers the whole image pipeline. `manageFunctions` covers SCF image deploy (Stage B) via `runtime: "CustomImage"` + `imageConfig`, but the CloudApp custom build → TCR push (Stage A) is a raw Tencent Cloud API path — confirm action names and parameters from official docs before any `callCloudApi` fallback.
+- For a full CloudApp build and deployment, use `manageFunctions` with `func.imageConfig.buildStrategy="cloud"`. For an already-pushed image, provide `func.imageConfig.imageUri`.
 - Making code or configuration changes without first following the Change Safety Protocol (`cloudbase-platform/references/protocols/change-safety-protocol.md`).
 - Exposing functions publicly or deploying without first completing the checks in `cloudbase-platform/references/protocols/deployment-gate.md`.
 - **Returning `req.headers`, `process.env`, `event`, or `context` wholesale** — gateways may inject `x-cloudbase-context` (base64 temporary credentials). Never echo that header or dump credential env vars to clients. Follow `../cloudbase-platform/references/protocols/sensitive-runtime-data-protection.md`.
 - **Using a bare layer name (e.g. `common`) across environments.** SCF LayerName is an account-scoped shared namespace: same name → shared version sequence. Create new layers with fixed format `{layerName}_{当前envId}` (e.g. `common_cloud1-d9ghadgak3edf6b36`). Pass the full name as `layerName` — do not invent automatic suffixes. Treat MCP layer `warnings` as soft advisories (operation still succeeds). Details: `./references/operations-and-config.md`.
-- **Long-running MCP image deployments must complete the full workflow**: When using `manageFunctions` with `deployFunction` for a real `cloud` or `local` deployment, prefer `wait=false` to avoid blocking a single Tool Call for an extended period. If the tool returns a `taskId`, do not end the workflow, report success, or ask the user to wait while the status is `running`. Automatically call `queryFunctions(action="getFunctionDeployStatus", taskId="...")` and continue polling according to the reported progress until the status becomes `succeeded` or `failed`. Only after reaching a reasonable polling limit may you report that the deployment is still in progress; include the `taskId`, current stage, and latest progress. On success, report the image URI or build ID, function status, and Gateway URL. On failure, report the failed stage, error code, request ID, and diagnostic guidance. If the status is `expired`, explain that the local task record exceeded its retention window; the cloud deployment may still be running, so call `getFunctionDetail` to confirm the actual cloud-side status instead of treating it as a failure.
+- **Long-running MCP image deployments must complete the full workflow**: When using `manageFunctions` with `createFunction` or `updateFunctionCode` for a real `cloud` or `local` deployment, prefer `wait=false` to avoid blocking a single Tool Call for an extended period. If the tool returns a `taskId`, do not end the workflow, report success, or ask the user to wait while the status is `running`. Automatically call `queryFunctions(action="getFunctionDeployStatus", taskId="...")` and continue polling according to the reported progress until the status becomes `succeeded` or `failed`. Only after reaching a reasonable polling limit may you report that the deployment is still in progress; include the `taskId`, current stage, and latest progress. On success, report the image URI or build ID, function status, and Gateway URL. On failure, report the failed stage, error code, request ID, and diagnostic guidance. If the status is `expired`, explain that the local task record exceeded its retention window; the cloud deployment may still be running, so call `getFunctionDetail` to confirm the actual cloud-side status instead of treating it as a failure.
 
 - **Passing a self-managed CAM role as the execution role to "reduce the function's permissions".** A custom role does not make a function read less data — collection security rules do that (`managePermissions` action `updateResourcePermission`, with `permission="CUSTOM"` and a `securityRule`). It also commonly leaves the function **`Active` but with no logs**: delivery to the managed log topic stays empty, and widening the role's log-write resource to `*` does not change it. Always verify with `queryFunctions(action="listFunctionLogs")` after creating; if logs are missing, bind a user-owned CLS topic instead. Only integration / platform-tier multi-tenant isolation justifies a custom role — read `./references/custom-execution-role.md` before taking that path. Creating such a function does force you onto a raw API path that cannot report failure synchronously, but **updating** it does not: `manageFunctions(action="updateFunctionConfig")` reuses the function's existing role, so keep using it for config changes. What that call cannot do on 2.36.2 and earlier is keep the SDK from attaching the environment's log pair — a role without log-write access makes even a plain env-var change fail with the same `InvalidParameter.Cls`.
 - **Reading `InvalidParameter.Cls: ClsLogSetId & ClsTopicId not matched` as "the logset ID is wrong".** That code is a catch-all. It also fires when the execution role lacks CLS permissions, when the environment's stored log pair no longer resolves to live resources, and when the caller passed another environment's IDs. Read `StatusReasons` in full — it can hold several entries at once — and compare `DescribeEnvs` → `LogServices` to see whether `LogsetName` / `TopicName` carry **this** environment's ID. Do not fix only one direction: changing IDs does nothing when the real cause is role permissions, and adding permissions does nothing when the pair is genuinely mismatched.
@@ -135,11 +135,16 @@ For real `cloud` or `local` custom-image deployments, prefer:
 
 ```json
 {
-  "action": "deployFunction",
+  "action": "createFunction",
   "dryRun": false,
   "confirm": true,
   "wait": false,
-  "deployConfig": {}
+  "functionRootPath": "/workspace/functions",
+  "func": {
+    "name": "demo-api",
+    "type": "HTTP",
+    "imageConfig": { "buildStrategy": "cloud" }
+  }
 }
 ```
 
@@ -152,25 +157,20 @@ When `wait=false` returns a `taskId`, the deployment workflow is not complete. A
 
 If a reasonable polling limit is reached, report only that the task is still running, including the `taskId`, current status, current stage, and latest progress. For a terminal result, report the deployment strategy, action, image URI/digest, build ID, function status, Gateway URL, or the failed stage, error code, request ID, and diagnostic next step.
 
-### Personal-tier TCR credentials — never put the password in tool arguments
+### MCP image deployment inputs
 
-Personal-tier image builds (`imageConfig.imageType="personal"` with `local` / `cloud`) need a TCR push credential. Read it from the MCP process environment, not from tool arguments:
+For `manageFunctions` with `createFunction` or `updateFunctionCode`:
 
-- Leave `func.imageConfig.build.registryCredential` **out of the request** when `TCB_TCR_USERNAME` and `TCB_TCR_PASSWORD` are set in the MCP server `env` block — the MCP fills them in automatically, the same way `TENCENTCLOUD_SECRETID` works.
-- **Never ask the user to paste the password into chat, and never write it into tool arguments.** Anything placed in arguments enters the model context and the tool-call history.
-- If deployment fails with `CLOUD_REGISTRY_CREDENTIAL_MISSING` or `CLOUD_REGISTRY_CREDENTIAL_INVALID`, instruct the user to add these two variables to the `env` block of their MCP configuration and restart the MCP server. Do not work around it by passing the credential inline.
-- The username is the Tencent Cloud account UIN and is not itself a secret; it may be passed explicitly if needed. Explicit arguments take precedence per field, so username-in-argument plus password-from-environment is a valid combination.
+- **Build in the cloud:** set `func.imageConfig.buildStrategy="cloud"`. The build uses the environment-bound registry and a platform-generated tag.
+- **Build locally:** set `func.imageConfig.buildStrategy="local"`. Provide an absolute `func.imageConfig.build.cwd` or pass `functionRootPath` as the parent of the named function directory. The same context rule applies to real cloud builds.
+- **Deploy an existing image:** set `func.imageConfig.imageUri` to a tagged image (and pass `registryId` for enterprise TCR). An image URI takes precedence over a build strategy. Pass `dryRun: true` to preview the deployment.
+- **Deploy a code package:** omit `func.imageConfig`.
 
-**Know when that environment channel does not exist.** It works only for a local stdio MCP server whose client configuration exposes a custom `env` block. Some GUI clients do not inherit shell exports, and IDE-embedded MCP servers usually inject credentials from a hard-coded allowlist (often only `TENCENTCLOUD_*`), leaving the user no way to set arbitrary variables. Telling those users to "set it in the MCP `env` block" is an instruction they cannot act on. Route them to an enterprise registry (`imageType="enterprise"`, which mints a short-lived TCR token instead of using a fixed password) or to `buildStrategy="image"` with an already-pushed image.
+Use `func.imageConfig.build.buildArgs` for non-secret Docker build arguments and `forceBuild: true` in the same object to disable the build cache. A real build requires `dryRun: false` and `confirm: true`. Hosted MCP supports existing images and cloud build dry-runs.
 
-### Enterprise-tier builds require a login state with CAM permission
+Cloud builds use platform credentials by default. Local builds can use Docker login or a platform temporary credential. Optional personal-registry overrides can be injected through `TCB_TCR_USERNAME` and `TCB_TCR_PASSWORD` in local MCP. Keep passwords out of chat and tool arguments.
 
-`cloud` / `local` builds against an enterprise registry mint a TCR token through CAM (as does `autoGrant`). Environment-level API Keys and OAuth-issued STS credentials carry no CAM policy, so those calls fail with `UnauthorizedOperation`. The MCP probes the login state before starting a real enterprise build and refuses up front rather than failing midway; treat that error as a routing signal, not a retryable fault:
-
-- Sign in with an account-level `TENCENTCLOUD_SECRETID` / `TENCENTCLOUD_SECRETKEY` pair, **or**
-- Switch to `buildStrategy="image"` and deploy an image that was pushed elsewhere, **or**
-- Use a personal-tier registry — its static password goes straight to `docker login` without touching CAM, which makes it the one build path that does work for API Key users.
-
+Legacy `func.buildStrategy` is accepted. The retired `autoGrant`, `imageConfig.localFallback` and `build.retainedTags` fields are accepted for compatibility and have no effect.
 
 ## Writing mode at a glance
 

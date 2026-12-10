@@ -50,6 +50,7 @@ function createManager(
 ): FunctionDeployManager {
   return {
     functionDeployer: {
+      prepareMinimalConfig: (config) => ({ config, missing: [], appliedDefaults: [] }),
       checkConfig: () => ({ ready, checks: [] }),
       deployFunction: deployFunction as FunctionDeployManager["functionDeployer"]["deployFunction"],
     },
@@ -126,7 +127,6 @@ describe("function deploy task cache", () => {
 
     const task = startFunctionDeployTask(manager, cloudInput, "envA-test", {
       dryRun: false,
-      autoGrant: false,
     });
 
     expect(task.status).toBe("running");
@@ -168,6 +168,25 @@ describe("function deploy task cache", () => {
     expect(task.finishedAt).toEqual(expect.any(String));
   });
 
+  it("settles a cloud publication without a separate deploy event", async () => {
+    const manager = createManager(async (_config, { onProgress }) => {
+      onProgress?.(progress("build", "start"));
+      onProgress?.(progress("build", "success"));
+      return deployResult({ versionName: "build-version", logsUrl: "https://example.com/build-logs" });
+    });
+    const task = startFunctionDeployTask(manager, cloudInput, "envA-test", { dryRun: false });
+
+    await new Promise((resolve) => setImmediate(resolve));
+
+    expect(task.status).toBe("succeeded");
+    expect(task.build.status).toBe("succeeded");
+    expect(task.deploy.status).toBe("succeeded");
+    expect(serializeFunctionDeployTask(task).result).toMatchObject({
+      versionName: "build-version",
+      logsUrl: "https://example.com/build-logs",
+    });
+  });
+
   it("keeps local build in pushing state until push succeeds and never fakes a cloud buildId", async () => {
     let emit: ((event: IDeployProgressEvent) => void) | undefined;
     let resolveDeploy: ((value: unknown) => void) | undefined;
@@ -180,7 +199,6 @@ describe("function deploy task cache", () => {
 
     const task = startFunctionDeployTask(manager, localInput, "envA-test", {
       dryRun: false,
-      autoGrant: false,
     });
     expect(task.build.localBuildId).toMatch(/^local-build-/);
 
@@ -220,7 +238,6 @@ describe("function deploy task cache", () => {
 
     const task = startFunctionDeployTask(manager, imageInput, "envA-test", {
       dryRun: false,
-      autoGrant: false,
     });
     expect(task.build.status).toBe("skipped");
 
@@ -249,7 +266,6 @@ describe("function deploy task cache", () => {
 
     const task = startFunctionDeployTask(manager, cloudInput, "envA-test", {
       dryRun: false,
-      autoGrant: false,
     });
     await new Promise((resolve) => setImmediate(resolve));
 
@@ -269,7 +285,6 @@ describe("function deploy task cache", () => {
 
     const task = startFunctionDeployTask(manager, cloudInput, "envA-test", {
       dryRun: false,
-      autoGrant: false,
     });
     await new Promise((resolve) => setImmediate(resolve));
 
@@ -290,7 +305,6 @@ describe("function deploy task cache", () => {
     );
     const task = startFunctionDeployTask(manager, cloudInput, "envA-test", {
       dryRun: false,
-      autoGrant: false,
     });
     cleanupFunctionDeployTasks(
       Date.parse(task.createdAt) + FUNCTION_DEPLOY_TASK_LIMITS.maxAgeMs + 1_000,
@@ -308,7 +322,6 @@ describe("function deploy task cache", () => {
     const manager = createManager(() => new Promise(() => undefined));
     const task = startFunctionDeployTask(manager, cloudInput, "envA-test", {
       dryRun: false,
-      autoGrant: false,
     });
 
     expect(task.status).toBe("running");
@@ -329,7 +342,6 @@ describe("function deploy task cache", () => {
 
     const task = startFunctionDeployTask(manager, cloudInput, "envA-test", {
       dryRun: false,
-      autoGrant: false,
     });
     await new Promise((resolve) => setImmediate(resolve));
 
@@ -352,7 +364,6 @@ describe("function deploy task cache", () => {
 
     const task = startFunctionDeployTask(manager, cloudInput, "envA-test", {
       dryRun: false,
-      autoGrant: false,
       onProgress: (event) => seen.push(`${event.stage}:${event.status}`),
     });
     await new Promise((resolve) => setImmediate(resolve));

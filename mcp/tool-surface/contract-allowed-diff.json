@@ -58,5 +58,35 @@
     "tool": "manageFunctions",
     "path": "/properties/code/properties/cosObjectName",
     "reason": "Replace the environment bucket object key with the server-issued object name."
+  },
+  {
+    "tool": "manageFunctions",
+    "path": "/properties/func/properties/imageConfig/properties/buildStrategy",
+    "reason": "Add the nested local/cloud build selector in manager-node 5.10.9."
+  },
+  {
+    "tool": "manageFunctions",
+    "path": "/properties/func/properties/imageConfig/properties/build/required",
+    "reason": "Allow SDK defaults and functionRootPath to supply the build context."
+  },
+  {
+    "tool": "manageFunctions",
+    "path": "/properties/func/properties/imageConfig/properties/build/properties/registryCredential/properties/username/pattern",
+    "reason": "Allow enterprise TCR account names as well as personal TCR account IDs."
+  },
+  {
+    "tool": "manageFunctions",
+    "path": "/properties/func/properties/imageConfig/properties/build/properties/registryCredential/properties/username/minLength",
+    "reason": "Require a non-empty explicit registry username."
+  },
+  {
+    "tool": "manageFunctions",
+    "path": "/properties/autoGrant/default",
+    "reason": "Accept the retired autoGrant field for compatibility without supplying a default."
+  },
+  {
+    "tool": "manageFunctions",
+    "path": "/properties/imageConfig",
+    "reason": "Expose the legacy top-level imageConfig alias for existing tool callers."
   }
 ]

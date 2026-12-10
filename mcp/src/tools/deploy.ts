@@ -175,6 +175,46 @@ function findStaticDeployConfig(cwd: string): { filepath: string } | "executable
   return { filepath: "" };
 }
 
+function configObject(value: unknown): Record<string, unknown> | undefined {
+  return value && typeof value === "object" && !Array.isArray(value)
+    ? value as Record<string, unknown>
+    : undefined;
+}
+
+/** Normalize legacy function fields before Toolbox validates the parsed config. */
+function normalizeLegacyFunctionConfigs(config: Record<string, unknown>): void {
+  const functions = Array.isArray(config.functions) ? config.functions : [];
+  for (const entry of [config.functionDefaultConfig, ...functions]) {
+    const fn = configObject(entry);
+    if (!fn) continue;
+
+    const image = configObject(fn.imageConfig);
+    const strategy = fn.buildStrategy;
+    if (strategy === "zip" && fn.imageConfig === undefined) {
+      delete fn.buildStrategy;
+    }
+    if (!image) continue;
+
+    if (strategy === "local" || strategy === "cloud") {
+      if (image.buildStrategy === undefined && image.imageUri === undefined) {
+        image.buildStrategy = strategy;
+      }
+      delete fn.buildStrategy;
+    } else if (strategy === "image" && image.imageUri !== undefined) {
+      delete fn.buildStrategy;
+    }
+
+    delete image.localFallback;
+    const build = configObject(image.build);
+    if (build) delete build.retainedTags;
+  }
+
+  for (const override of Object.values(configObject(config.envOverrides) ?? {})) {
+    const config = configObject(override);
+    if (config) normalizeLegacyFunctionConfigs(config);
+  }
+}
+
 /**
  * Load a cloudbaserc deployment config.
  *
@@ -215,9 +255,11 @@ async function resolveDeployConfig(options: {
     );
   }
   const rawConfig = await loadConfig({ configPath });
-  return ConfigParser.parseRawConfig(rawConfig ?? {}, options.cwd, {
+  const config = await ConfigParser.parseRawConfig(rawConfig ?? {}, options.cwd, {
     mode: options.mode,
   });
+  normalizeLegacyFunctionConfigs(config);
+  return config;
 }
 
 /**
