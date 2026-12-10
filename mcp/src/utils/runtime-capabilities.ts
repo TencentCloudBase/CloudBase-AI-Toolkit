@@ -23,6 +23,9 @@ export const LOCAL_ONLY_CAPABILITIES: readonly LocalOnlyCapability[] = [
   // cloud mode (see handleApplyMigration), so remote history stays the truth.
   // fetchMigration writes remote SQL back to local files and stays local-only.
   { tool: "managePgDatabase", action: "fetchMigration", capability: "local-only" },
+  // Changing remote migration history state needs the same explicit local
+  // session as fetchMigration; cloud sessions must not rewrite history ad hoc.
+  { tool: "managePgDatabase", action: "repairMigration", capability: "local-only" },
 ];
 
 export interface CloudModeDenial {

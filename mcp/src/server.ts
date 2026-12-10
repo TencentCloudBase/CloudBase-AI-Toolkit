@@ -29,7 +29,7 @@ import type { AuthOptions } from "./auth.js";
 import { isMessageKey, resolveInstanceLang, setInstanceLang, t, type Lang } from "./i18n/index.js";
 import { localizeZodSchemaShape } from "./i18n/schema.js";
 import { resolveServerInstructions } from "./prompts/server-instructions.js";
-import { enableCloudMode } from "./utils/cloud-mode.js";
+import { setCloudMode } from "./utils/cloud-mode.js";
 import { hasEnvSlot, runWithEnvSlot, withRequestedEnvId, type EnvSlot } from "./utils/env-binding.js";
 import { normalizeEnvIdValue } from "./utils/env-id.js";
 import { z } from "zod";
@@ -278,9 +278,9 @@ export async function createCloudBaseMcpServer(options?: {
     lang,
   } = options ?? {};
 
-  // Enable cloud mode if specified
+  // Host-supplied mode only; never write process.env (shared processes read it).
   if (cloudMode) {
-    enableCloudMode();
+    setCloudMode(true);
   }
 
   // Create server instance

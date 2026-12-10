@@ -41,10 +41,11 @@ describe("cloud-mode isolation", () => {
     expect(process.env.CLOUDBASE_ENV_ID).toBe("env-server-default");
   });
 
-  it("keeps fetchMigration local-only while applyMigration is cloud-safe", async () => {
+  it("keeps history-writing actions local-only while applyMigration is cloud-safe", async () => {
     expect(isLocalOnlyCapability("managePgDatabase", "execute", "cloud")).toBe(false);
     expect(isLocalOnlyCapability("managePgDatabase", "applyMigration", "cloud")).toBe(false);
     expect(isLocalOnlyCapability("managePgDatabase", "fetchMigration", "cloud")).toBe(true);
+    expect(isLocalOnlyCapability("managePgDatabase", "repairMigration", "cloud")).toBe(true);
     expect(isLocalOnlyCapability("managePgDatabase", "applyMigration", "local")).toBe(false);
 
     enableCloudMode();
@@ -56,15 +57,17 @@ describe("cloud-mode isolation", () => {
       },
     } as any);
 
-    const result = await tools.managePgDatabase({
-      action: "fetchMigration",
-      confirm: true,
-      sql: "select 1",
-      migrationName: "init",
-    });
-    const payload = JSON.parse(result.content[0].text);
-    expect(payload.success).toBe(false);
-    expect(payload.errorCode).toBe("CLOUD_MODE_UNSUPPORTED_ACTION");
+    for (const action of ["fetchMigration", "repairMigration"] as const) {
+      const result = await tools.managePgDatabase({
+        action,
+        confirm: true,
+        sql: "select 1",
+        migrationName: "init",
+      });
+      const payload = JSON.parse(result.content[0].text);
+      expect(payload.success, action).toBe(false);
+      expect(payload.errorCode, action).toBe("CLOUD_MODE_UNSUPPORTED_ACTION");
+    }
   });
 
   it("forwards MCP extra through the server registerTool wrapper", async () => {
