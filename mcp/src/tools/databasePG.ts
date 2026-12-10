@@ -10,6 +10,7 @@ import {
 import { t } from "../i18n/index.js";
 import { requireProjectRoot } from "../utils/project-config.js";
 import { getCloudModeDenial } from "../utils/runtime-capabilities.js";
+import { isCloudMode } from "../utils/cloud-mode.js";
 import { buildJsonToolResult, ToolNextStep } from "../utils/tool-result.js";
 import { isCredentialExpiredError, isCredentialScopeLimitedError } from "../utils/error-guidance.js";
 import {
@@ -2748,10 +2749,15 @@ async function handleApplyMigration(args: ManagePgDatabaseArgs, context: PgDbCon
   }
   const version = versionOrError;
   const localFileHint = buildLocalMigrationFileHint(version, args.migrationName);
+  const cloudMode = isCloudMode();
 
-  // Prefer write-to-workspace (or fail closed) so remote history cannot advance without a Git truth source.
-  const localFile = ensureLocalMigrationSqlFile(version, args.migrationName, args.sql);
-  if (!localFile.ok) {
+  // Cloud mode has no trusted workspace: skip ensureLocalMigrationSqlFile
+  // entirely (neither read nor write may touch the host project directory).
+  // Local mode keeps the fail-closed Git-truth requirement unchanged.
+  const localFile: LocalMigrationFileEnsureResult | null = cloudMode
+    ? null
+    : ensureLocalMigrationSqlFile(version, args.migrationName, args.sql);
+  if (localFile && !localFile.ok) {
     return buildPgToolResult({
       success: false,
       errorCode: localFile.errorCode,
@@ -3044,24 +3050,36 @@ async function handleApplyMigration(args: ManagePgDatabaseArgs, context: PgDbCon
         migrationVersion: version,
         migrationName: args.migrationName,
         localFileHint,
-        localFilePath: localFile.relativePath,
-        localFileAbsolutePath: localFile.absolutePath,
-        localFileAction: localFile.action,
+        ...(cloudMode
+          ? {
+              remoteApply: true,
+              next_step: t("databasePG.applyMigration.saveBackHint", { localFileHint }),
+            }
+          : {
+              localFilePath: localFile?.relativePath ?? null,
+              localFileAbsolutePath: localFile?.absolutePath ?? null,
+              localFileAction: localFile?.action ?? "skipped",
+            }),
         hydratedRemoteCount: hydrated.remoteCount,
         includeAll,
         apiResult: result as Record<string, unknown>,
         taskResult: taskResult as Record<string, unknown> | null,
         verified: true,
       },
-      message: t("databasePG.applyMigration.success", {
-        includeAll: includeAll ? "，includeAll=true" : "",
-        task: taskId ? `TaskId=${taskId} ` : "",
-        localAction:
-          localFile.action === "created"
-            ? t("databasePG.applyMigration.localWritten")
-            : t("databasePG.applyMigration.localMatched"),
-        localPath: localFile.relativePath,
-      }),
+      message: cloudMode
+        ? t("databasePG.applyMigration.successRemote", {
+            includeAll: includeAll ? "，includeAll=true" : "",
+            task: taskId ? `TaskId=${taskId} ` : "",
+          })
+        : t("databasePG.applyMigration.success", {
+            includeAll: includeAll ? "，includeAll=true" : "",
+            task: taskId ? `TaskId=${taskId} ` : "",
+            localAction:
+              localFile?.action === "created"
+                ? t("databasePG.applyMigration.localWritten")
+                : t("databasePG.applyMigration.localMatched"),
+            localPath: localFile?.relativePath ?? localFileHint,
+          }),
     });
   } catch (error) {
     return buildPgToolResult({

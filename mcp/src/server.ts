@@ -29,7 +29,7 @@ import type { AuthOptions } from "./auth.js";
 import { isMessageKey, resolveInstanceLang, setInstanceLang, t, type Lang } from "./i18n/index.js";
 import { localizeZodSchemaShape } from "./i18n/schema.js";
 import { resolveServerInstructions } from "./prompts/server-instructions.js";
-import { enableCloudMode } from "./utils/cloud-mode.js";
+import { setCloudMode } from "./utils/cloud-mode.js";
 import { hasEnvSlot, runWithEnvSlot, withRequestedEnvId, type EnvSlot } from "./utils/env-binding.js";
 import { normalizeEnvIdValue } from "./utils/env-id.js";
 import { z } from "zod";
@@ -266,7 +266,7 @@ export async function createCloudBaseMcpServer(options?: {
     enableTelemetry = true,
     cloudBaseOptions,
     authOptions,
-    cloudMode = false,
+    cloudMode,
     ide,
     client,
     clientInfo,
@@ -278,9 +278,12 @@ export async function createCloudBaseMcpServer(options?: {
     lang,
   } = options ?? {};
 
-  // Enable cloud mode if specified
-  if (cloudMode) {
-    enableCloudMode();
+  // Host-supplied mode only; never write process.env (shared processes read it).
+  // An explicit value pins this server's mode and clears whatever an earlier
+  // server in the same process left behind; omitting it leaves the process-level
+  // signal (CLI arg / env / a host's enableCloudMode()) in charge.
+  if (cloudMode !== undefined) {
+    setCloudMode(cloudMode);
   }
 
   // Create server instance

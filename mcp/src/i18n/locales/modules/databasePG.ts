@@ -261,6 +261,10 @@ export const databasePG = defineModule(
     "applyMigration.manuallyVerify": "请手动验证远端迁移历史是否记录了该 migrationVersion。",
     "applyMigration.success":
       "迁移已通过 PushPGUserMigrations 应用{includeAll}，任务{task}已校验存在于远端迁移历史。本地 SQL 已{localAction}：{localPath}。",
+    "applyMigration.successRemote":
+      "迁移已通过 PushPGUserMigrations 应用{includeAll}，任务{task}已校验存在于远端迁移历史。云端会话未写入本地文件。",
+    "applyMigration.saveBackHint":
+      "请把这段 SQL 存回仓库的 {localFileHint}，让代码库与远端迁移历史一致。",
     "applyMigration.localWritten": "写入",
     "applyMigration.localMatched": "匹配",
     "applyMigration.failed": "PushPGUserMigrations 失败：{reason}",
@@ -597,6 +601,10 @@ export const databasePG = defineModule(
       "Manually verify whether the remote migration history records this migrationVersion.",
     "applyMigration.success":
       "Migrations applied via PushPGUserMigrations{includeAll}, task {task}verified present in the remote migration history. Local SQL {localAction} at {localPath}.",
+    "applyMigration.successRemote":
+      "Migrations applied via PushPGUserMigrations{includeAll}, task {task}verified present in the remote migration history. No local file was written in this cloud session.",
+    "applyMigration.saveBackHint":
+      "Save this SQL back to the repository at {localFileHint} so the codebase matches the remote migration history.",
     "applyMigration.localWritten": "written",
     "applyMigration.localMatched": "matched",
     "applyMigration.failed": "PushPGUserMigrations failed: {reason}",
