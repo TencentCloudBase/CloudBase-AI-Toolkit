@@ -10,7 +10,6 @@ import {
   getAuthConfigValidationError,
   getAuthProgressState,
   getCloudBaseApiKeyFromEnv,
-  getCredentialBinding,
   getCredentialSource,
   isEnvCredentialRemovableByLogout,
   logout,
@@ -45,6 +44,12 @@ import {
 } from "../utils/site-map.js";
 import { readProjectEnvId, writeProjectConfig } from "../utils/project-config.js";
 import { resolveEnvCapability, versionOf } from "../utils/env-capabilities.js";
+import {
+  getBoundEnvId,
+  isSingleEnvCredential,
+  type BoundEnvHint,
+  type CredentialScopeHint,
+} from "../utils/bound-env.js";
 import { buildDescribeEnvsFilter } from "../utils/describe-envs-query.js";
 import { normalizeLang, setPanelLang, t, type Lang } from "../i18n/index.js";
 import {
@@ -797,31 +802,20 @@ async function fetchAccountEnvCandidates(
 export type CredentialScope = "single_env" | "account";
 
 /**
- * 是否环境级凭据。以 `auth.ts` 解析出的凭据文件事实为准：
- * `authSource: "api_key"` 的凭据（全局槽或项目级文件）即使进程里没有
- * CLOUDBASE_API_KEY，也照样是环境级。进程环境变量是老路径，保留兼容。
- * `loginState.envId` 不参与判定——账号级登录态也带这个字段，它只是
- * 「上次绑定的环境」，不是权限边界。
+ * 是否环境级凭据。判定口径已收敛到 `utils/bound-env.ts` 的
+ * `isSingleEnvCredential()`（凭据事实 + 宿主声明 + 进程变量兼容），
+ * 这里只保留调用点语义。入参保留宿主的凭据字段：宿主自带密钥/传输时，
+ * 本地凭据文件说的可能是另一次会话，不能拿它判范围。
  */
-function isApiKeyCredentialMode(cloudBaseOptions?: {
-  credentialScope?: string;
-}): boolean {
-  const binding = getCredentialBinding();
-  if (binding.scope === "env") return true;
-  // 宿主显式声明的环境级凭据（hosted OAuth / requestFn STS）也要进护栏。
-  if (cloudBaseOptions?.credentialScope === "env") return true;
-  // 进程变量只是「用户想用哪个环境」的声明，不是凭据。换证失败时
-  // credentialSource 为 null，此时不能把回执说成已有环境级凭据。
-  return Boolean(
-    getCredentialSource() !== null &&
-      getCloudBaseApiKeyFromEnv() &&
-      process.env.CLOUDBASE_ENV_ID,
-  );
+function isApiKeyCredentialMode(
+  cloudBaseOptions?: CredentialScopeHint,
+): boolean {
+  return isSingleEnvCredential(cloudBaseOptions);
 }
 
-export function getCredentialScope(cloudBaseOptions?: {
-  credentialScope?: string;
-}): CredentialScope {
+export function getCredentialScope(
+  cloudBaseOptions?: CredentialScopeHint,
+): CredentialScope {
   // 只认宿主的显式声明 credentialScope: 'env'（如 tcb-bff hosted OAuth 签发的
   // 环境级 federated STS）。账号级 DescribeEnvs（不带 EnvId）会被后端拒绝（invalid token）。
   // 注意：不能用 token 字段的有无推断范围——sessionToken 本身不携带权限范围语义。
@@ -830,30 +824,15 @@ export function getCredentialScope(cloudBaseOptions?: {
 }
 
 function buildCredentialBoundaryPayload(
-  cloudBaseOptions?: {
-    region?: string;
-    envId?: string;
-    credentialScope?: string;
-  },
+  cloudBaseOptions?: BoundEnvHint & { region?: string },
   lang?: Lang,
 ) {
-  const binding = getCredentialBinding();
   const credentialScope = getCredentialScope(cloudBaseOptions);
   const currentRegion = resolveSiteAndRegion(cloudBaseOptions ?? {}).region;
-  // 凭据边界只认 binding.envId（或宿主显式声明的环境级 envId）：
+  // 绑定环境统一走 utils/bound-env.ts（宿主声明/宿主自带凭据 > 凭据文件 > 进程变量兼容）：
   // 手设 CLOUDBASE_ENV_ID 只说明想查哪个环境，不能盖过凭据真正绑定的环境。
   // 账号级登录态没有这个概念，恒为 null。
-  const hostedEnvId =
-    cloudBaseOptions?.credentialScope === "env" &&
-    typeof cloudBaseOptions.envId === "string" &&
-    cloudBaseOptions.envId.length > 0
-      ? cloudBaseOptions.envId
-      : undefined;
-  // 兼容路径（进程变量里确有 API Key 且凭据已解析成功）没有 binding.envId，
-  // 用声明的环境号兜底；优先级仍在 binding 与宿主声明之后。
-  const compatEnvId =
-    getCredentialSource() !== null ? process.env.CLOUDBASE_ENV_ID : undefined;
-  const boundEnvId = binding.envId ?? hostedEnvId ?? compatEnvId ?? null;
+  const boundEnvId = getBoundEnvId(cloudBaseOptions);
   const credentialEnvId =
     credentialScope === "single_env" ? boundEnvId : null;
   const pinnedEnvId = boundEnvId;
@@ -1068,11 +1047,16 @@ async function prepareAuthEnvironment(params: {
   // 每个来源都过一遍清洗：授权页可能把 undefined 序列化成字符串写进凭证，
   // 项目配置 / 环境变量也可能带进同名字符串。非空即有效会让后续请求带 EnvId="undefined"。
   const currentEnvId =
+    // 前四档与派发侧 `resolveEnvIdForCall` 一致：本会话显式选择（set_env 缓存）
+    // > 环境变量 > 项目配置。随后这里多一档「凭证绑定环境」：解析侧遇到与绑定
+    // 冲突的来源不静默改写，由构造层守卫报错；但 auth 在没有任何线索时仍需报出
+    // 凭据允许的环境，故补这一档并排在登录态之前。
+    // 缓存排最前是因为它只由 `auth set_env` 或进程内已发现的项目配置写入，
+    // 是「本次显式选择」，不是 CLI 的 `env use` 全局默认（MCP 不读那个存储）。
     normalizeEnvIdValue(getCachedEnvId()) ||
     normalizeEnvIdValue(process.env.CLOUDBASE_ENV_ID) ||
-    // 项目级绑定（.cloudbase/project.json 的 envId，回退 cloudbaserc.json）优先于账号级登录态：
-    // 登录态是全局的，可能指向别的仓库绑定的环境。
     normalizeEnvIdValue(readProjectEnvId()) ||
+    normalizeEnvIdValue(getBoundEnvId(cloudBaseOptions)) ||
     normalizeEnvIdValue(loginState?.envId) ||
     null;
 
@@ -3035,13 +3019,9 @@ export function registerEnvTools(server: ExtendedMcpServer) {
           }
 
           if (isApiKeyCredentialMode(cloudBaseOptions)) {
-            // 优先凭据事实；兼容路径没有 binding.envId 时，用「凭据确实已解析」
-            // 前提下声明的环境号兜底，避免护栏变成完全不拦。
-            const pinnedEnvId =
-              getCredentialBinding().envId ||
-              (getCredentialSource() !== null
-                ? process.env.CLOUDBASE_ENV_ID
-                : undefined);
+            // 与构造层共用同一份绑定环境（utils/bound-env.ts）：凭据文件 >
+            // 宿主声明 > 进程变量兼容。只读环境变量会漏掉前两条来源。
+            const pinnedEnvId = getBoundEnvId(cloudBaseOptions);
             if (pinnedEnvId && envId !== pinnedEnvId) {
               return buildJsonToolResult({
                 ok: false,

@@ -41,6 +41,10 @@ vi.mock("../auth.js", () => ({
   getAuthProgressState: mockAuthGetProgressState,
   peekLoginState: mockPeekLoginState,
   getLoginState: mockEnsureLogin,
+  // 契约用例只关心环境来源，凭据按账号级处理：凭据边界守卫不参与。
+  getCredentialBinding: () => ({ scope: "account" }),
+  getCredentialSource: () => null,
+  getCloudBaseApiKeyFromEnv: () => undefined,
 }));
 
 vi.mock("@cloudbase/manager-node", () => ({

@@ -3,6 +3,7 @@ import { getCloudBaseManager, logCloudBaseResult } from "../cloudbase-manager.js
 import { TCB_ACTION_INDEX_MAP } from "../generated/tcb-action-index.js";
 import { t } from "../i18n/index.js";
 import type { ExtendedMcpServer } from "../server-contract.js";
+import { assertEnvIdAllowed } from "../utils/bound-env.js";
 import {
   CAM_AUTH_ERROR_PATTERN,
   classifyCredentialFailure,
@@ -597,6 +598,15 @@ export function registerCapiTools(server: ExtendedMcpServer) {
             const { region: resolvedRegion, params: bodyParams } =
                 resolveCloudApiRegionAndParams({ region, params });
             const cloudbase = await getManager(resolvedRegion);
+            // EnvId rides in params instead of the manager, so the construction
+            // guard never sees it. Comparing here keeps a single-env credential
+            // from reaching another environment through the generic API path.
+            const requestedEnvId = (bodyParams as Record<string, unknown> | undefined)
+                ?.EnvId;
+            assertEnvIdAllowed(
+                typeof requestedEnvId === "string" ? requestedEnvId : null,
+                cloudBaseOptions,
+            );
             if (['1', 'true'].includes(process.env.CLOUDBASE_EVALUATE_MODE ?? '')) {
                 if (service === 'tcb') {
                     const tcbCapiForbidList = [
