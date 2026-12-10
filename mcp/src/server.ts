@@ -279,12 +279,12 @@ export async function createCloudBaseMcpServer(options?: {
   } = options ?? {};
 
   // Host-supplied mode only; never write process.env (shared processes read it).
-  // An explicit value pins this server's mode and clears whatever an earlier
-  // server in the same process left behind; omitting it leaves the process-level
-  // signal (CLI arg / env / a host's enableCloudMode()) in charge.
-  if (cloudMode !== undefined) {
-    setCloudMode(cloudMode);
-  }
+  // `true` pins cloud mode for this server. Anything else only clears what an
+  // earlier server in the same process left behind, so `--cloud-mode` and the
+  // CLOUDBASE_MCP_CLOUD_MODE / MCP_CLOUD_MODE switches keep working: the CLI
+  // always passes a boolean, and pinning `false` there would silently override
+  // both switches.
+  setCloudMode(cloudMode === true ? true : undefined);
 
   // Create server instance
   // 实例语言必须在构造前解析：`instructions` 是 initialize 的返回字段，构造时就得定稿，
