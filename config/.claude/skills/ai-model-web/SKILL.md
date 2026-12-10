@@ -1,7 +1,7 @@
 ---
 name: ai-model-web
 description: "Use this skill when a browser/Web app (React, Vue, Next, Nuxt, static sites, SPAs, dashboards, AI chat UI, 页面, 前端, 网页) needs AI models via @cloudbase/js-sdk. Default routing for Web/frontend AI — call directly from the browser, do NOT propose a Node.js proxy. Covers generateText, streamText, and image generation via ai.createImageModel('cloudbase') with model hy-image-v3.5-preview (messages input; image URL at choices[].delta.image.url, valid 12 hours). Text models via ai.createModel with groups cloudbase, the legacy hunyuan-v3 / hunyuan-exp, or custom-*, model id in the `model` field. MUST run two-step preflight before code — see body. NOT for Node.js backend (use ai-model-nodejs) or Mini Program (use ai-model-wechat). The Node hunyuan-image prompt API stays on ai-model-nodejs."
-version: 2.38.3
+version: 2.38.4
 license: MIT
 alwaysApply: false
 ---
