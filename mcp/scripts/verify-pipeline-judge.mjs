@@ -97,9 +97,20 @@ const MUTANTS = [
     apply: () =>
       replace(
         SERVER,
-        "  if (cloudMode !== undefined) {\n    setCloudMode(cloudMode);\n  }",
+        "  setCloudMode(cloudMode === true ? true : undefined);",
         "  setCloudMode(true);",
         "M4",
+      ),
+  },
+  {
+    id: "M5 environment switches overridden by an explicit false",
+    judge: "contract",
+    apply: () =>
+      replace(
+        SERVER,
+        "  setCloudMode(cloudMode === true ? true : undefined);",
+        "  setCloudMode(cloudMode === true);",
+        "M5",
       ),
   },
 ];
