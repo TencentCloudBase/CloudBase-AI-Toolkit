@@ -4,7 +4,7 @@
  *
  * ⚠️ 请勿手动编辑此文件，由 scripts/generate-actionlist.ts 自动生成
  *
- * Action 数量: 157
+ * Action 数量: 170
  */
 
 const TCB_ALLOWED_ACTIONS: string[] = [
@@ -17,10 +17,12 @@ const TCB_ALLOWED_ACTIONS: string[] = [
   'CreateAIModel',
   'CreateApiKey',
   'CreateAuthDomain',
+  'CreateAuthUser',
   'CreateBillDeal',
   'CreateCloudApp',
   'CreateCloudRunEnv',
   'CreateCloudRunServer',
+  'CreateCustomAuthProvider',
   'CreateCustomLoginKey',
   'CreateEnv',
   'CreateEnvResource',
@@ -36,10 +38,12 @@ const TCB_ALLOWED_ACTIONS: string[] = [
   'DeleteAIModel',
   'DeleteApiKey',
   'DeleteAuthDomain',
+  'DeleteAuthUser',
   'DeleteCloudApp',
   'DeleteCloudAppVersion',
   'DeleteCloudRunServer',
   'DeleteCloudRunVersions',
+  'DeleteCustomAuthProvider',
   'DeleteFunction',
   'DeleteHTTPServiceRoute',
   'DeletePlatformHTTPServiceRoute',
@@ -48,7 +52,10 @@ const TCB_ALLOWED_ACTIONS: string[] = [
   'DeleteUsers',
   'DescribeAIModels',
   'DescribeApiKeyList',
+  'DescribeAuthConfig',
   'DescribeAuthDomains',
+  'DescribeAuthUser',
+  'DescribeAuthUsers',
   'DescribeBaasPackageList',
   'DescribeBillingInfo',
   'DescribeClient',
@@ -70,6 +77,8 @@ const TCB_ALLOWED_ACTIONS: string[] = [
   'DescribeCreditsUsage',
   'DescribeCreditsUsageDetail',
   'DescribeCurveData',
+  'DescribeCustomAuthProvider',
+  'DescribeCustomAuthProviders',
   'DescribeDatabaseACL',
   'DescribeEnvAccessControl',
   'DescribeEnvAccountCircle',
@@ -121,8 +130,12 @@ const TCB_ALLOWED_ACTIONS: string[] = [
   'ListPGUserMigrations',
   'ListTables',
   'ModifyAIModelStatus',
+  'ModifyAuthConfig',
+  'ModifyAuthEmailTemplate',
+  'ModifyAuthUser',
   'ModifyClient',
   'ModifyClsTopic',
+  'ModifyCustomAuthProvider',
   'ModifyDatabaseACL',
   'ModifyEnv',
   'ModifyEnvAccessControl',

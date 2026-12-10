@@ -1,6 +1,6 @@
 # CloudBase API 文档索引
 
-爬取时间: 2026-12-09T14:42:40.452Z
+爬取时间: 2026-12-10T16:47:37.228Z
 
 ## 文档列表
 
@@ -58,6 +58,19 @@
 - [云开发 CloudBase 创建云开发平台的API Key_腾讯](./876-129835-云开发-CloudBase-创建云开发平台的API-Key_腾讯.md)
 - [云开发 CloudBase 删除云开发平台的API Key_腾讯](./876-129834-云开发-CloudBase-删除云开发平台的API-Key_腾讯.md)
 - [云开发 CloudBase 查询云开发平台的API Key列表_](./876-129833-云开发-CloudBase-查询云开发平台的API-Key列表_.md)
+- [云开发 CloudBase 创建认证用户_腾讯云](./876-142140-云开发-CloudBase-创建认证用户_腾讯云.md)
+- [云开发 CloudBase 创建自定义OAuth Provide](./876-142139-云开发-CloudBase-创建自定义OAuth-Provide.md)
+- [云开发 CloudBase 删除认证用户_腾讯云](./876-142138-云开发-CloudBase-删除认证用户_腾讯云.md)
+- [云开发 CloudBase 删除自定义OAuth Provide](./876-142137-云开发-CloudBase-删除自定义OAuth-Provide.md)
+- [云开发 CloudBase 更新认证用户_腾讯云](./876-142129-云开发-CloudBase-更新认证用户_腾讯云.md)
+- [云开发 CloudBase 修改自定义OAuth Provide](./876-142128-云开发-CloudBase-修改自定义OAuth-Provide.md)
+- [云开发 CloudBase 查询Auth配置_腾讯云](./876-142136-云开发-CloudBase-查询Auth配置_腾讯云.md)
+- [云开发 CloudBase 查询认证用户详情_腾讯云](./876-142135-云开发-CloudBase-查询认证用户详情_腾讯云.md)
+- [云开发 CloudBase 查询认证用户列表_腾讯云](./876-142134-云开发-CloudBase-查询认证用户列表_腾讯云.md)
+- [云开发 CloudBase 查询自定义OAuth Provide](./876-142133-云开发-CloudBase-查询自定义OAuth-Provide.md)
+- [云开发 CloudBase 列出自定义OAuth Provide](./876-142132-云开发-CloudBase-列出自定义OAuth-Provide.md)
+- [云开发 CloudBase 修改Auth配置_腾讯云](./876-142131-云开发-CloudBase-修改Auth配置_腾讯云.md)
+- [云开发 CloudBase 恢复默认邮件模板_腾讯云](./876-142130-云开发-CloudBase-恢复默认邮件模板_腾讯云.md)
 - [云开发 CloudBase 创建HTTP访问服务路由_腾讯云](./876-129800-云开发-CloudBase-创建HTTP访问服务路由_腾讯云.md)
 - [云开发 CloudBase 校验HTTP访问服务路由_腾讯云](./876-135630-云开发-CloudBase-校验HTTP访问服务路由_腾讯云.md)
 - [云开发 CloudBase 删除HTTP访问服务路由_腾讯云](./876-129799-云开发-CloudBase-删除HTTP访问服务路由_腾讯云.md)

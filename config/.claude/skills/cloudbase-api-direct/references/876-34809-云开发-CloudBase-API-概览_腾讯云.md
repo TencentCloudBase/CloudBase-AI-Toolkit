@@ -2,7 +2,7 @@
 
 ## API 概览
 
-最近更新时间：2026-12-08 04:29:15
+最近更新时间：2026-12-10 02:47:19
 
 -   微信扫一扫 
 -   QQ
@@ -89,6 +89,19 @@ _我的收藏_
 | [CreateApiKey](/document/api/876/129835) | 创建云开发平台的API Key | 20 |
 | [DeleteApiKey](/document/api/876/129834) | 删除云开发平台的API Key | 20 |
 | [DescribeApiKeyList](/document/api/876/129833) | 查询云开发平台的API Key列表 | 20 |
+| [CreateAuthUser](/document/api/876/142140) | 创建认证用户 | 20 |
+| [CreateCustomAuthProvider](/document/api/876/142139) | 创建自定义OAuth Provider | 20 |
+| [DeleteAuthUser](/document/api/876/142138) | 删除认证用户 | 20 |
+| [DeleteCustomAuthProvider](/document/api/876/142137) | 删除自定义OAuth Provider | 20 |
+| [ModifyAuthUser](/document/api/876/142129) | 更新认证用户 | 20 |
+| [ModifyCustomAuthProvider](/document/api/876/142128) | 修改自定义OAuth Provider | 20 |
+| [DescribeAuthConfig](/document/api/876/142136) | 查询Auth配置 | 20 |
+| [DescribeAuthUser](/document/api/876/142135) | 查询认证用户详情 | 20 |
+| [DescribeAuthUsers](/document/api/876/142134) | 查询认证用户列表 | 20 |
+| [DescribeCustomAuthProvider](/document/api/876/142133) | 查询自定义OAuth Provider | 20 |
+| [DescribeCustomAuthProviders](/document/api/876/142132) | 列出自定义OAuth Providers | 20 |
+| [ModifyAuthConfig](/document/api/876/142131) | 修改Auth配置 | 20 |
+| [ModifyAuthEmailTemplate](/document/api/876/142130) | 恢复默认邮件模板 | 20 |
 
 ## HTTP网关相关接口
 
