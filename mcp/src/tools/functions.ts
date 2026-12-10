@@ -42,9 +42,8 @@ import {
   type FunctionDeployConfigInput,
 } from "./function-deploy-schema.js";
 import {
-  buildFunctionZipUpload,
-  isFunctionZipObjectKey,
-  stripAppIdSuffix,
+  buildFunctionUploadFileName,
+  isTempCosObjectName,
 } from "./function-cos-upload.js";
 import {
   buildFunctionUpdatingPayload,
@@ -90,6 +89,18 @@ import path from "path";
 
 export const FUNCTION_UPLOAD_TARGET_NOT_FOUND_ERROR_CODE =
   "FUNCTION_UPLOAD_TARGET_NOT_FOUND";
+
+/** 服务端签发的上传地址有效期参考值；过期重新取地址即可。 */
+export const FUNCTION_UPLOAD_URL_TTL_SECONDS = 300;
+
+/** manager-node SCF_TEMP_COS 常量：地域到临时桶前缀，以及平台临时桶的 AppId。 */
+const SCF_TEMP_COS_REGION_PREFIX: Record<string, string> = {
+  "ap-shanghai": "sh",
+  "ap-guangzhou": "gz",
+  "ap-beijing": "bj",
+  "ap-singapore": "sg",
+};
+const SCF_TEMP_COS_APP_ID = "1253665819";
 
 /** SCF 日志配对失败的错误码，两个病因共用这一句。 */
 export const CLS_MISMATCH_ERROR_CODE = "InvalidParameter.Cls";
@@ -149,39 +160,18 @@ export function extractRequestIdFromMessage(
 }
 
 /**
- * 阶段 B 校验：code 三元组必须是当前环境自有存储桶里的代码包地址。
+ * 阶段 B 校验：回执必须来自服务端签发的上传地址。
  *
- * 三层判断全是无状态的，基准是服务端自己解析出来的 storage，客户端改不了：
- * - 桶：code.cosBucketName 省略时即 storage.bucket；传了就必须等于它 —— 否则等于
- *   把 SCF 的拉取目标指向别的桶（包括调用方自己的桶）。
- * - 地域：同上，桶与地域必须来自同一个环境。
- * - key 形状：必须是 getFunctionUploadUrl 铸造的 `fnzip-upload/...`，挡住「随手指向
- *   环境桶里某个已有对象」。
- *
- * 刻意不维护「本进程铸造过哪些 key」的登记表：托管形态是每请求无状态、可由多副本
- * 承载，进程内状态会让正常部署随机失败（理由与取值见 function-cos-upload.ts 的形状
- * 常量注释）。代价是「必须是本会话刚取的那一个 key」不再可验证 —— 利用它得能往本
- * 环境自己的桶里写对象，而那正是持环境凭据的调用方本来就能做的事，不构成提权。
+ * 校验是无状态的：托管形态每请求新建 transport、可由多副本承载，进程内
+ * 登记表会让正常部署随机失败。对象是否属于当前环境由平台在阶段 B 校验。
+ * 错误信息不回显被拒的值，避免把 URL 形态的输入带进日志。
  */
-function assertFunctionUploadTarget(input: {
-  storage: { bucket: string; region: string };
-  code: {
-    cosBucketName?: string;
-    cosBucketRegion?: string;
-    cosObjectName: string;
-  };
+function assertFunctionUploadReceipt(input: {
+  code: { tempCosObjectName?: string };
   action: string;
 }): void {
-  const expectedBucket = stripAppIdSuffix(input.storage.bucket);
-  const expectedRegion = input.storage.region;
-  const bucketOk =
-    stripAppIdSuffix(input.code.cosBucketName || input.storage.bucket) ===
-    expectedBucket;
-  const regionOk =
-    (input.code.cosBucketRegion || input.storage.region) === expectedRegion;
-  const objectKeyOk = isFunctionZipObjectKey(input.code.cosObjectName);
-
-  if (bucketOk && regionOk && objectKeyOk) {
+  const objectName = input.code.tempCosObjectName ?? "";
+  if (isTempCosObjectName(objectName)) {
     return;
   }
 
@@ -190,15 +180,9 @@ function assertFunctionUploadTarget(input: {
     errorCode: FUNCTION_UPLOAD_TARGET_NOT_FOUND_ERROR_CODE,
     data: {
       action: input.action,
-      expectedCosBucketName: expectedBucket,
-      expectedCosBucketRegion: expectedRegion,
-      cosBucketName: input.code.cosBucketName ?? expectedBucket,
-      cosBucketRegion: input.code.cosBucketRegion ?? expectedRegion,
-      cosObjectName: input.code.cosObjectName,
+      reason: "invalid tempCosObjectName",
     },
-    message: t("functions.uploadTargetNotFound", {
-      objectName: input.code.cosObjectName,
-    }),
+    message: t("functions.uploadTargetNotFound"),
   });
 }
 
@@ -628,12 +612,11 @@ type ManageFunctionsInput = {
   routingConfig?: FunctionRoutingConfig;
   /**
    * ZIP 两段式部署阶段 B：代码包已通过 queryFunctions getFunctionUploadUrl
-   * 上传到环境 COS 桶。传入后 createFunction/updateFunctionCode 不再读取
-   * 本地目录（functionRootPath / zipFile 均不需要）。
+   * 上传。传入后 createFunction/updateFunctionCode 不再读取本地目录
+   *（functionRootPath / zipFile 均不需要）。
    */
   code?: {
-    cosBucketName: string;
-    cosObjectName: string;
+    tempCosObjectName: string;
     cosBucketRegion?: string;
   };
 };
@@ -804,18 +787,15 @@ const MANAGE_LAYER_SCHEMA = z.object({
 });
 
 /**
- * ZIP 两段式部署阶段 B 的 code 入参（camelCase，映射为 SDK 的 PascalCase code 三元组）。
- * 三件套均来自 queryFunctions getFunctionUploadUrl 的返回体，原样透传即可。
+ * ZIP 两段式部署阶段 B 的 code 入参（camelCase，映射为 SDK 的 PascalCase code 参数）。
+ * 两个值都来自 queryFunctions getFunctionUploadUrl 的返回体，原样透传即可。
  * strict：拼错字段名直接报错，而不是被静默丢弃后按本地目录语义执行。
  */
 const FUNCTION_CODE_SCHEMA = z
   .object({
-    cosBucketName: z
+    tempCosObjectName: z
       .string()
-      .describe("functions.schema.code.cosBucketName"),
-    cosObjectName: z
-      .string()
-      .describe("functions.schema.code.cosObjectName"),
+      .describe("functions.schema.code.tempCosObjectName"),
     cosBucketRegion: z
       .string()
       .optional()
@@ -1488,7 +1468,7 @@ export function registerFunctionTools(server: ExtendedMcpServer) {
     if (!bucket || !region) {
       throw new Error(t("functions.storageMissing"));
     }
-    // envId 一并返回：阶段 A 的上传目标登记与阶段 B 的校验都按环境隔离
+    // envId 一并返回：阶段 A 的签发请求与阶段 B 的地域解析都按环境隔离
     return { bucket, region, envId };
   };
 
@@ -1509,7 +1489,7 @@ export function registerFunctionTools(server: ExtendedMcpServer) {
       if (hasImageDeploy) {
         return;
       }
-      // 两段式部署阶段 B：代码包已上传到环境 COS 桶，全程不依赖本地目录，
+      // 两段式部署阶段 B：代码包已由服务端签发地址上传，全程不依赖本地目录，
       // 与镜像部署同属可在 cloud mode 下真实执行的路径。
       if (Boolean(input.code)) {
         return;
@@ -2336,47 +2316,143 @@ export function registerFunctionTools(server: ExtendedMcpServer) {
       );
     }
     case "getFunctionUploadUrl": {
-      // ZIP 两段式部署阶段 A：环境自有存储桶 + 用户凭据本地铸 COS 预签名 PUT URL。
-      // functionName 可选，仅用于生成可读的对象 key。
-      const cloudbase = await getManager();
-      const authConfig = cloudbase.currentEnvironment().getAuthConfig();
-      if (!authConfig?.secretId || !authConfig?.secretKey) {
-        throw new Error(t("functions.credentialMissing"));
-      }
+      // ZIP 两段式部署阶段 A：按统一环境信息里的函数底座选上传通道。
+      // functionName 可选，仅用于生成可读的文件名 / 对象 key。
       const storage = await resolveEnvFunctionCosStorage();
-      const upload = buildFunctionZipUpload({
-        storage,
-        credential: {
-          secretId: authConfig.secretId,
-          secretKey: authConfig.secretKey,
-          // 永久密钥时 token 为空串，转 undefined 才不签入 token 头
-          token: authConfig.token || undefined,
+      const cloudbase = await getManager();
+      const backend = await detectFunctionBackend(
+        cloudbase as any,
+        storage.envId,
+      );
+      const nextActions = [
+        {
+          tool: "manageFunctions",
+          action: "createFunction",
+          reason: t("functions.reason.cosCreate"),
         },
-        functionName: input.functionName,
-      });
-      // uploadUrl 内含凭据绑定的签名（临时凭据还绑定 token），禁止落日志
+      ];
+
+      if (backend === "function_v2") {
+        // CBF：服务端签发 PutUrl，调用方直接 PUT，不需要本地 CAM 密钥。
+        const fileName = buildFunctionUploadFileName(input.functionName);
+        const tcbService = cloudbase.commonService("tcb", "2018-06-08");
+        let response:
+          | {
+              PutUrl?: unknown;
+              ObjectKey?: unknown;
+              Response?: { PutUrl?: unknown; ObjectKey?: unknown };
+            }
+          | undefined;
+        try {
+          response = (await tcbService.call({
+            Action: "GetTempCosInfo",
+            Param: { EnvId: storage.envId, FileName: fileName },
+          })) as typeof response;
+        } catch {
+          throw new Error(t("functions.uploadUrlIssueFailed"));
+        }
+        // commonService().call() 可能已拆掉 Response，两种形状都读。
+        const info = response?.Response ?? response;
+        const putUrl = typeof info?.PutUrl === "string" ? info.PutUrl : "";
+        const objectKey =
+          typeof info?.ObjectKey === "string" ? info.ObjectKey : "";
+        if (!putUrl || !isTempCosObjectName(objectKey)) {
+          throw new Error(t("functions.uploadUrlIssueFailed"));
+        }
+        // uploadUrl 是一次性上传凭据，禁止落日志；日志只记服务端对象名
+        debug(
+          `[getFunctionUploadUrl] envId=${storage.envId}, tempCosObjectName=${objectKey}, fileName=${fileName}`,
+        );
+        return buildEnvelope(
+          {
+            action: input.action,
+            ...(input.functionName ? { functionName: input.functionName } : {}),
+            uploadUrl: putUrl,
+            uploadHeaders: [],
+            tempCosObjectName: objectKey,
+            cosBucketRegion: storage.region,
+            expiresInSeconds: FUNCTION_UPLOAD_URL_TTL_SECONDS,
+          },
+          t("functions.gotUploadUrl", {
+            seconds: FUNCTION_UPLOAD_URL_TTL_SECONDS,
+          }),
+          nextActions,
+        );
+      }
+
+      // SCF：服务端用 scf.GetTempCosInfo 签发一次性 COS 授权串，调用方直接 PUT。
+      // 与 manager-node 的 `new COS({getAuthorization: cb => cb(Sign)})` 等价，
+      // 只是把 COS SDK 的分片上传换成调用方自己的 PUT；不需要本地 CAM 密钥。
+      const fileName = buildFunctionUploadFileName(input.functionName);
+      const tcbService = cloudbase.commonService("tcb", "2018-06-08");
+      let envInfo: { EnvInfo?: { UserInfo?: { AppId?: unknown } } } | undefined;
+      try {
+        envInfo = (await tcbService.call({
+          Action: "DescribeEnvInfo",
+          Param: { EnvId: storage.envId },
+        })) as typeof envInfo;
+      } catch {
+        throw new Error(t("functions.uploadUrlIssueFailed"));
+      }
+      const appId = envInfo?.EnvInfo?.UserInfo?.AppId;
+      const appIdText =
+        typeof appId === "number" || typeof appId === "string"
+          ? String(appId)
+          : "";
+      if (!/^\d+$/.test(appIdText)) {
+        throw new Error(t("functions.uploadUrlIssueFailed"));
+      }
+      const objectPath = `${appIdText}/${storage.envId}/${fileName}`;
+      const scfService = cloudbase.commonService("scf", "2018-04-16");
+      let signed:
+        | {
+            Date?: unknown;
+            Sign?: unknown;
+            Response?: { Date?: unknown; Sign?: unknown };
+          }
+        | undefined;
+      try {
+        signed = (await scfService.call({
+          Action: "GetTempCosInfo",
+          Param: { ObjectPath: objectPath },
+        })) as typeof signed;
+      } catch {
+        throw new Error(t("functions.uploadUrlIssueFailed"));
+      }
+      const signedInfo = signed?.Response ?? signed;
+      const sign = typeof signedInfo?.Sign === "string" ? signedInfo.Sign : "";
+      const date = typeof signedInfo?.Date === "string" ? signedInfo.Date : "";
+      if (
+        !sign ||
+        !/^\d{4}-\d{2}-\d{2}$/.test(date) ||
+        /[\x00-\x1f\x7f]/.test(sign)
+      ) {
+        throw new Error(t("functions.uploadUrlIssueFailed"));
+      }
+      const tempCosObjectName = `/${date}/${objectPath}`;
+      if (!isTempCosObjectName(tempCosObjectName)) {
+        throw new Error(t("functions.uploadUrlIssueFailed"));
+      }
+      const prefix = SCF_TEMP_COS_REGION_PREFIX[storage.region] ?? "sh";
+      const uploadUrl = `https://${prefix}tempcos-${SCF_TEMP_COS_APP_ID}.cos.${storage.region}.myqcloud.com${tempCosObjectName}`;
+      // Sign 是一次性上传凭据，禁止落日志；日志只记服务端对象名
       debug(
-        `[getFunctionUploadUrl] envId=${authConfig.envId ?? "n/a"}, cosObjectName=${upload.cosObjectName}, expiresIn=${upload.expiresInSeconds}s`,
+        `[getFunctionUploadUrl] envId=${storage.envId}, tempCosObjectName=${tempCosObjectName}, mode=scf-temp-cos`,
       );
       return buildEnvelope(
         {
           action: input.action,
           ...(input.functionName ? { functionName: input.functionName } : {}),
-          uploadUrl: upload.uploadUrl,
-          uploadHeaders: upload.uploadHeaders,
-          cosBucketName: upload.cosBucketName,
-          cosBucketRegion: upload.cosBucketRegion,
-          cosObjectName: upload.cosObjectName,
-          expiresInSeconds: upload.expiresInSeconds,
+          uploadUrl,
+          uploadHeaders: [{ Key: "Authorization", Value: sign }],
+          tempCosObjectName,
+          cosBucketRegion: storage.region,
+          expiresInSeconds: FUNCTION_UPLOAD_URL_TTL_SECONDS,
         },
-        t("functions.gotUploadUrl", { seconds: upload.expiresInSeconds }),
-        [
-          {
-            tool: "manageFunctions",
-            action: "createFunction",
-            reason: t("functions.reason.cosCreate"),
-          },
-        ],
+        t("functions.gotUploadUrl", {
+          seconds: FUNCTION_UPLOAD_URL_TTL_SECONDS,
+        }),
+        nextActions,
       );
     }
     default:
@@ -2747,19 +2823,20 @@ export function registerFunctionTools(server: ExtendedMcpServer) {
         );
       }
 
-      // code 入参（ZIP 两段式部署阶段 B）：代码包已由 getFunctionUploadUrl 上传到
-      // 环境 COS 桶，直接 deployMode=cos 提交，跳过本地目录 / 依赖安装逻辑。
+      // code 入参（ZIP 两段式部署阶段 B）：代码包已由服务端签发的地址上传，
+      // 直接 deployMode=cos 提交，跳过本地目录 / 依赖安装逻辑。
       if (input.code) {
-        const storage = await resolveEnvFunctionCosStorage();
-        const cosBucketName = stripAppIdSuffix(
-          input.code.cosBucketName || storage.bucket,
-        );
-        const cosBucketRegion = input.code.cosBucketRegion ?? storage.region;
-        assertFunctionUploadTarget({
-          storage,
+        // 回执形状先在本地判掉，避免为非法输入发起任何云 API 调用。
+        assertFunctionUploadReceipt({
           code: input.code,
           action: input.action,
         });
+        const storage = await resolveEnvFunctionCosStorage();
+        const cosBucketRegion = input.code.cosBucketRegion ?? storage.region;
+        const codeParams = {
+          CosBucketRegion: cosBucketRegion,
+          TempCosObjectName: input.code.tempCosObjectName,
+        };
         const codeFunc: Record<string, unknown> = { ...func };
         // 用户 zip 自带依赖语义（装没装由上传方决定），默认不触发云端依赖安装
         delete (codeFunc as { installDependency?: unknown }).installDependency;
@@ -2789,11 +2866,7 @@ export function registerFunctionTools(server: ExtendedMcpServer) {
         try {
           cosCreateResult = await cloudbase.functions.createFunction({
             func: codeFunc,
-            code: {
-              CosBucketName: cosBucketName,
-              CosBucketRegion: cosBucketRegion,
-              CosObjectName: input.code.cosObjectName,
-            },
+            code: codeParams,
             deployMode: "cos",
             force: Boolean(input.force),
           } as any);
@@ -2811,9 +2884,8 @@ export function registerFunctionTools(server: ExtendedMcpServer) {
             action: input.action,
             functionName,
             deployMode: "cos",
-            cosBucketName,
             cosBucketRegion,
-            cosObjectName: input.code.cosObjectName,
+            tempCosObjectName: input.code.tempCosObjectName,
             raw: cosCreateResult as Record<string, unknown>,
           },
           t("functions.cosCreatedMessage", { fnName: functionName }),
@@ -3121,19 +3193,20 @@ export function registerFunctionTools(server: ExtendedMcpServer) {
         );
       }
 
-      // code 入参（ZIP 两段式部署阶段 B）：zip 已在环境 COS 桶，直接 deployMode=cos
-      // 更新代码包，跳过 functionRootPath / zipFile 本地语义。
+      // code 入参（ZIP 两段式部署阶段 B）：代码包已由服务端签发的地址上传，
+      // 直接 deployMode=cos 更新代码包，跳过 functionRootPath / zipFile 本地语义。
       if (input.code) {
-        const storage = await resolveEnvFunctionCosStorage();
-        const cosBucketName = stripAppIdSuffix(
-          input.code.cosBucketName || storage.bucket,
-        );
-        const cosBucketRegion = input.code.cosBucketRegion ?? storage.region;
-        assertFunctionUploadTarget({
-          storage,
+        // 回执形状先在本地判掉，避免为非法输入发起任何云 API 调用。
+        assertFunctionUploadReceipt({
           code: input.code,
           action: input.action,
         });
+        const storage = await resolveEnvFunctionCosStorage();
+        const cosBucketRegion = input.code.cosBucketRegion ?? storage.region;
+        const codeParams = {
+          CosBucketRegion: cosBucketRegion,
+          TempCosObjectName: input.code.tempCosObjectName,
+        };
         let cosUpdateResult: unknown;
         try {
           cosUpdateResult = await cloudbase.functions.updateFunctionCode({
@@ -3145,11 +3218,7 @@ export function registerFunctionTools(server: ExtendedMcpServer) {
                 : {}),
               ...(input.handler ? { handler: input.handler } : {}),
             },
-            code: {
-              CosBucketName: cosBucketName,
-              CosBucketRegion: cosBucketRegion,
-              CosObjectName: input.code.cosObjectName,
-            },
+            code: codeParams,
             deployMode: "cos",
           } as any);
         } catch (error) {
@@ -3187,9 +3256,8 @@ export function registerFunctionTools(server: ExtendedMcpServer) {
             functionName: input.functionName,
             status: cosOutcome.status,
             deployMode: "cos",
-            cosBucketName,
             cosBucketRegion,
-            cosObjectName: input.code.cosObjectName,
+            tempCosObjectName: input.code.tempCosObjectName,
             raw: cosUpdateResult as Record<string, unknown>,
           },
           codeUpdateProgressMessage(

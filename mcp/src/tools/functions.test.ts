@@ -1883,19 +1883,50 @@ describe("functions tool helpers", () => {
 });
 
 /**
- * 云函数 ZIP 两段式部署：阶段 A（getFunctionUploadUrl 预签名上传）与
- * 阶段 B（code 三元组 → deployMode=cos）。真实上传链路已由 R1 探针在
- * 真实环境验证，这里守住 MCP 侧的接线契约。
+ * 云函数 ZIP 两段式部署：阶段 A（服务端签发上传地址）与阶段 B
+ *（tempCosObjectName 回执 → deployMode=cos）。这里守住 MCP 侧的接线契约。
  */
 describe("function zip two-phase deployment", () => {
   let tools: ReturnType<typeof createMockServer>["tools"];
   const originalSleep = functionUpdatingRuntime.sleep;
 
-  const mockManagerWith = (storages: unknown[]) => {
+  const ISSUED_PUT_URL = "https://upload.example.invalid/issued";
+  const ISSUED_OBJECT_KEY = "2026-12-10/12345/env-test/zipDemo.zip";
+
+  const mockManagerWith = (
+    storages: unknown[],
+    issued?: Record<string, unknown> | Error,
+    backend: "cbf" | "scf" = "cbf",
+  ) => {
     mockCheckLogServiceEnabled.mockResolvedValue(true);
     mockSearchClsLog.mockResolvedValue({
       LogResults: { Results: [], Context: "", ListOver: true },
       RequestId: "req-search-cls",
+    });
+    const call = vi.fn(async (args: { Action: string; Param?: unknown }) => {
+      if (args.Action === "GetTempCosInfo") {
+        if (issued instanceof Error) throw issued;
+        return (
+          issued ?? {
+            PutUrl: ISSUED_PUT_URL,
+            ObjectKey: ISSUED_OBJECT_KEY,
+            Date: "2026-12-10",
+            Sign: "FIXTURE_SIGN_PLACEHOLDER",
+          }
+        );
+      }
+      // DescribeEnvs 是账号级动作（API Key 等环境级凭据会被拒），
+      // 真实现会回退到环境级 DescribeEnvInfo（EnvBaseInfo.Storages 同构）
+      if (args.Action === "DescribeEnvs") {
+        return { EnvList: [{ Storages: storages }] };
+      }
+      expect(args.Action).toBe("DescribeEnvInfo");
+      return {
+        EnvInfo: {
+          EnvBaseInfo: { Storages: storages, Functions: [{ Backend: backend }] },
+          UserInfo: { AppId: 1251119057 },
+        },
+      };
     });
     mockGetCloudBaseManager.mockResolvedValue({
       functions: {
@@ -1903,22 +1934,13 @@ describe("function zip two-phase deployment", () => {
         updateFunctionCode: mockUpdateFunctionCode,
         getFunctionDetail: mockGetFunctionDetail,
       },
-      commonService: (service: string) => ({
-        call: async (args: { Action: string }) => {
-          expect(service).toBe("tcb");
-          // DescribeEnvs 是账号级动作（API Key 等环境级凭据会被拒），
-          // 真实现会回退到环境级 DescribeEnvInfo（EnvBaseInfo.Storages 同构）
-          if (args.Action === "DescribeEnvs") {
-            return { EnvList: [{ Storages: storages }] };
-          }
-          expect(args.Action).toBe("DescribeEnvInfo");
-          return { EnvInfo: { EnvBaseInfo: { Storages: storages } } };
-        },
-      }),
+      commonService: (service: string) => {
+        expect(service === "tcb" || service === "scf").toBe(true);
+        return { call };
+      },
       currentEnvironment: () => ({
         getAuthConfig: () => ({
           envId: "env-test",
-          // 非 AKID 前缀占位符，避免 GitHub Push Protection 误判为真实 SecretId
           secretId: "FIXTURE_COS_SECRET_ID_PLACEHOLDER_000002",
           secretKey: "FIXTURE_COS_SECRET_KEY_PLACEHOLDER_000002",
           token: "two-phase-token",
@@ -1927,8 +1949,12 @@ describe("function zip two-phase deployment", () => {
         }),
       }),
     });
-    return mockGetCloudBaseManager;
+    return call;
   };
+
+  const storages = [
+    { Bucket: "envtest-bucket-1258016615", Region: "ap-guangzhou" },
+  ];
 
   beforeEach(() => {
     vi.clearAllMocks();
@@ -1943,70 +1969,37 @@ describe("function zip two-phase deployment", () => {
     functionUpdatingRuntime.sleep = originalSleep;
   });
 
-  it("getFunctionUploadUrl returns presigned URL, token headers, and stage-B triplet", async () => {
-    mockManagerWith([
-      { Bucket: "envtest-bucket-1258016615", Region: "ap-guangzhou" },
-    ]);
+  it("getFunctionUploadUrl returns a server-issued URL and the phase-B receipt", async () => {
+    const call = mockManagerWith(storages);
 
     const result = await tools.queryFunctions.handler({
       action: "getFunctionUploadUrl",
-      functionName: "helloWorld",
+      functionName: "zipDemo",
     });
     const payload = JSON.parse(result.content[0].text);
 
     expect(payload.success).toBe(true);
-    expect(payload.data.uploadUrl).toMatch(
-      /^https:\/\/envtest-bucket-1258016615\.cos\.ap-guangzhou\.myqcloud\.com\/fnzip-upload\/\d+-[0-9a-f]+\/helloWorld\.zip\?q-sign-algorithm=sha1&/,
+    expect(call).toHaveBeenCalledWith(
+      expect.objectContaining({
+        Action: "GetTempCosInfo",
+        Param: expect.objectContaining({ FileName: "zipDemo.zip" }),
+      }),
     );
-    // 阶段 B 直接回传的三元组：短桶名 + 地域 + 对象 key
-    expect(payload.data.cosBucketName).toBe("envtest-bucket");
+    expect(payload.data.uploadUrl).toBe(ISSUED_PUT_URL);
+    expect(payload.data.uploadHeaders).toEqual([]);
+    expect(payload.data.tempCosObjectName).toBe(ISSUED_OBJECT_KEY);
     expect(payload.data.cosBucketRegion).toBe("ap-guangzhou");
-    expect(payload.data.cosObjectName).toMatch(
-      /^fnzip-upload\/\d+-[0-9a-f]+\/helloWorld\.zip$/,
-    );
-    // CloudBase 临时凭据：token 头必须暴露给调用方（否则 PUT 会 InvalidAccessKeyId）
-    expect(payload.data.uploadHeaders).toEqual([
-      { Key: "x-cos-security-token", Value: "two-phase-token" },
-    ]);
-    // 引导语必须说清阶段 B 怎么走
+    expect(payload.data.expiresInSeconds).toBe(300);
     expect(payload.message).toContain("manageFunctions");
     expect(payload.message).toContain("code");
   });
 
-  it("getFunctionUploadUrl errors with storage guidance when env has no bucket", async () => {
-    mockManagerWith([]);
-
-    const result = await tools.queryFunctions.handler({
-      action: "getFunctionUploadUrl",
+  it("reads a Response-wrapped GetTempCosInfo result", async () => {
+    mockManagerWith(storages, {
+      Response: { PutUrl: ISSUED_PUT_URL, ObjectKey: ISSUED_OBJECT_KEY },
     });
-    const payload = JSON.parse(result.content[0].text);
 
-    expect(payload.success).toBe(false);
-    expect(payload.message).toContain("Storages");
-  });
-
-  it("code schema is strict and rejects unknown fields", () => {
-    const schema = tools.manageFunctions.meta.inputSchema.code;
-    const ok = schema.safeParse({
-      cosBucketName: "envtest-bucket",
-      cosObjectName: "fnzip-upload/1/x.zip",
-    });
-    expect(ok.success).toBe(true);
-    const bad = schema.safeParse({
-      cosBucketName: "envtest-bucket",
-      cosObjectName: "fnzip-upload/1/x.zip",
-      cosObjectKey: "typo-field",
-    });
-    expect(bad.success).toBe(false);
-  });
-
-  it("cloud mode does not block createFunction when code triplet is provided", async () => {
-    mockManagerWith([
-      { Bucket: "envtest-bucket-1258016615", Region: "ap-guangzhou" },
-    ]);
-    // 先走阶段 A 取上传地址，再打开 cloud mode：
-    // cloud mode 放行的是「本环境自有桶里的合法三元组」，不是「任意三元组」
-    const upload = JSON.parse(
+    const payload = JSON.parse(
       (
         await tools.queryFunctions.handler({
           action: "getFunctionUploadUrl",
@@ -2014,36 +2007,99 @@ describe("function zip two-phase deployment", () => {
         })
       ).content[0].text,
     );
+    expect(payload.data.tempCosObjectName).toBe(ISSUED_OBJECT_KEY);
+  });
+
+  it("gives an actionable error when the service returns no upload address", async () => {
+    mockManagerWith(storages, { ObjectKey: ISSUED_OBJECT_KEY });
+
+    const payload = JSON.parse(
+      (
+        await tools.queryFunctions.handler({ action: "getFunctionUploadUrl" })
+      ).content[0].text,
+    );
+    expect(payload.success).toBe(false);
+    expect(payload.message).toContain("getFunctionUploadUrl");
+  });
+
+  it("gives an actionable error when the signing request fails", async () => {
+    mockManagerWith(storages, new Error("gateway unavailable"));
+
+    const payload = JSON.parse(
+      (
+        await tools.queryFunctions.handler({ action: "getFunctionUploadUrl" })
+      ).content[0].text,
+    );
+    expect(payload.success).toBe(false);
+    expect(payload.message).not.toContain("gateway unavailable");
+  });
+
+  it("getFunctionUploadUrl errors with storage guidance when env has no bucket", async () => {
+    mockManagerWith([]);
+
+    const payload = JSON.parse(
+      (
+        await tools.queryFunctions.handler({ action: "getFunctionUploadUrl" })
+      ).content[0].text,
+    );
+    expect(payload.success).toBe(false);
+    expect(payload.message).toContain("Storages");
+  });
+
+  it("code schema requires the server-issued receipt and rejects unknown fields", () => {
+    const schema = tools.manageFunctions.meta.inputSchema.code;
+    expect(schema.safeParse({ tempCosObjectName: ISSUED_OBJECT_KEY }).success).toBe(
+      true,
+    );
+    expect(schema.safeParse({ cosBucketRegion: "ap-guangzhou" }).success).toBe(false);
+    expect(
+      schema.safeParse({
+        tempCosObjectName: ISSUED_OBJECT_KEY,
+        cosObjectKey: "typo-field",
+      }).success,
+    ).toBe(false);
+  });
+
+  it("cloud mode does not block createFunction when the receipt is provided", async () => {
+    mockManagerWith(storages);
     mockIsCloudMode.mockReturnValue(true);
 
-    const result = await tools.manageFunctions.handler({
-      action: "createFunction",
-      func: { name: "zipDemo" },
-      code: {
-        cosBucketName: upload.data.cosBucketName,
-        cosObjectName: upload.data.cosObjectName,
-      },
-      force: false,
-    });
-    const payload = JSON.parse(result.content[0].text);
+    const payload = JSON.parse(
+      (
+        await tools.manageFunctions.handler({
+          action: "createFunction",
+          func: { name: "zipDemo" },
+          code: { tempCosObjectName: ISSUED_OBJECT_KEY },
+          force: false,
+        })
+      ).content[0].text,
+    );
 
-    // 关键：不能命中 cloudMode.localOnly
     expect(payload.message).not.toContain("cloud mode");
     expect(mockCreateFunction).toHaveBeenCalledTimes(1);
-    const args = mockCreateFunction.mock.calls[0][0];
-    expect(args.deployMode).toBe("cos");
-    expect(args.code).toEqual({
-      CosBucketName: "envtest-bucket",
-      CosBucketRegion: "ap-guangzhou",
-      CosObjectName: upload.data.cosObjectName,
-    });
     expect(payload.data.deployMode).toBe("cos");
   });
 
-  it("updateFunctionCode with code triplet passes deployMode=cos through", async () => {
-    mockManagerWith([
-      { Bucket: "envtest-bucket-1258016615", Region: "ap-guangzhou" },
-    ]);
+  it("createFunction passes TempCosObjectName to the SDK", async () => {
+    mockManagerWith(storages);
+
+    await tools.manageFunctions.handler({
+      action: "createFunction",
+      func: { name: "zipDemo" },
+      code: { tempCosObjectName: ISSUED_OBJECT_KEY },
+      force: false,
+    });
+
+    const args = mockCreateFunction.mock.calls[0][0];
+    expect(args.deployMode).toBe("cos");
+    expect(args.code).toEqual({
+      CosBucketRegion: "ap-guangzhou",
+      TempCosObjectName: ISSUED_OBJECT_KEY,
+    });
+  });
+
+  it("updateFunctionCode passes TempCosObjectName to the SDK", async () => {
+    mockManagerWith(storages);
     mockUpdateFunctionCode.mockReset().mockResolvedValue({
       RequestId: "req-update-code",
     });
@@ -2052,154 +2108,134 @@ describe("function zip two-phase deployment", () => {
       Environment: { Variables: [] },
     });
 
-    const upload = JSON.parse(
+    const payload = JSON.parse(
       (
-        await tools.queryFunctions.handler({
-          action: "getFunctionUploadUrl",
+        await tools.manageFunctions.handler({
+          action: "updateFunctionCode",
           functionName: "zipDemo",
+          code: { tempCosObjectName: ISSUED_OBJECT_KEY },
         })
       ).content[0].text,
     );
-
-    const result = await tools.manageFunctions.handler({
-      action: "updateFunctionCode",
-      functionName: "zipDemo",
-      code: {
-        cosBucketName: upload.data.cosBucketName,
-        cosObjectName: upload.data.cosObjectName,
-      },
-    });
-    const payload = JSON.parse(result.content[0].text);
 
     expect(payload.success).toBe(true);
     expect(mockUpdateFunctionCode).toHaveBeenCalledTimes(1);
     const args = mockUpdateFunctionCode.mock.calls[0][0];
     expect(args.deployMode).toBe("cos");
-    expect(args.code.CosObjectName).toBe(upload.data.cosObjectName);
+    expect(args.code).toEqual({
+      CosBucketRegion: "ap-guangzhou",
+      TempCosObjectName: ISSUED_OBJECT_KEY,
+    });
     expect(args.func.name).toBe("zipDemo");
   });
 
-  it("rejects a hand-built code object key", async () => {
-    mockManagerWith([
-      { Bucket: "envtest-bucket-1258016615", Region: "ap-guangzhou" },
-    ]);
+  it("accepts a well-shaped receipt without any in-process registration", async () => {
+    // 校验刻意不依赖「本进程签过」：托管形态可多副本，跨进程的登记必然丢。
+    mockManagerWith(storages);
 
-    const result = await tools.manageFunctions.handler({
-      action: "createFunction",
-      func: { name: "zipDemo" },
-      code: {
-        cosBucketName: "envtest-bucket",
-        cosObjectName: "fnzip-upload/1/zipDemo.zip",
-      },
-      force: false,
-    });
-    const payload = JSON.parse(result.content[0].text);
-
-    expect(payload.success).toBe(false);
-    expect(payload.errorCode).toBe("FUNCTION_UPLOAD_TARGET_NOT_FOUND");
-    expect(payload.message).toContain("getFunctionUploadUrl");
-    // 被拒的调用不该落到云端
-    expect(mockCreateFunction).not.toHaveBeenCalled();
-  });
-
-  it("rejects a code object key outside the environment bucket even when it is well shaped", async () => {
-    mockManagerWith([
-      { Bucket: "envtest-bucket-1258016615", Region: "ap-guangzhou" },
-    ]);
-
-    const result = await tools.manageFunctions.handler({
-      action: "createFunction",
-      func: { name: "zipDemo" },
-      code: {
-        cosBucketName: "attacker-bucket",
-        cosBucketRegion: "ap-guangzhou",
-        cosObjectName: "fnzip-upload/1759200000-0123456789abcdef/zipDemo.zip",
-      },
-      force: false,
-    });
-    const payload = JSON.parse(result.content[0].text);
-
-    expect(payload.success).toBe(false);
-    expect(payload.errorCode).toBe("FUNCTION_UPLOAD_TARGET_NOT_FOUND");
-    expect(payload.data.expectedCosBucketName).toBe("envtest-bucket");
-    expect(mockCreateFunction).not.toHaveBeenCalled();
-  });
-
-  it("rejects a code object key from another region", async () => {
-    mockManagerWith([
-      { Bucket: "envtest-bucket-1258016615", Region: "ap-guangzhou" },
-    ]);
-
-    const result = await tools.manageFunctions.handler({
-      action: "createFunction",
-      func: { name: "zipDemo" },
-      code: {
-        cosBucketName: "envtest-bucket",
-        cosBucketRegion: "ap-shanghai",
-        cosObjectName: "fnzip-upload/1759200000-0123456789abcdef/zipDemo.zip",
-      },
-      force: false,
-    });
-    const payload = JSON.parse(result.content[0].text);
-
-    expect(payload.success).toBe(false);
-    expect(payload.errorCode).toBe("FUNCTION_UPLOAD_TARGET_NOT_FOUND");
-    expect(payload.data.expectedCosBucketRegion).toBe("ap-guangzhou");
-    expect(mockCreateFunction).not.toHaveBeenCalled();
-  });
-
-  it("accepts a well-shaped key in the environment bucket without any in-process registration", async () => {
-    // 校验刻意不依赖「本进程铸造过」：托管形态可多副本，跨进程的登记必然丢。
-    // 这条用例把这个取舍写死在测试里 —— 形状 + 环境自有桶就是通过条件。
-    mockManagerWith([
-      { Bucket: "envtest-bucket-1258016615", Region: "ap-guangzhou" },
-    ]);
-
-    const result = await tools.manageFunctions.handler({
-      action: "createFunction",
-      func: { name: "zipDemo" },
-      code: {
-        cosBucketName: "envtest-bucket-1258016615",
-        cosBucketRegion: "ap-guangzhou",
-        cosObjectName: "fnzip-upload/1759200000-0123456789abcdef/zipDemo.zip",
-      },
-      force: false,
-    });
-    const payload = JSON.parse(result.content[0].text);
-
-    expect(payload.success).toBe(true);
-    expect(mockCreateFunction).toHaveBeenCalledTimes(1);
-    expect(mockCreateFunction.mock.calls[0][0].code.CosObjectName).toBe(
-      "fnzip-upload/1759200000-0123456789abcdef/zipDemo.zip",
-    );
-  });
-
-  it("rejects a minted object key pointed at a different bucket", async () => {
-    mockManagerWith([
-      { Bucket: "envtest-bucket-1258016615", Region: "ap-guangzhou" },
-    ]);
-    const upload = JSON.parse(
+    const payload = JSON.parse(
       (
-        await tools.queryFunctions.handler({
-          action: "getFunctionUploadUrl",
-          functionName: "zipDemo",
+        await tools.manageFunctions.handler({
+          action: "createFunction",
+          func: { name: "zipDemo" },
+          code: { tempCosObjectName: `/${ISSUED_OBJECT_KEY}` },
+          force: false,
         })
       ).content[0].text,
     );
 
-    const result = await tools.manageFunctions.handler({
-      action: "updateFunctionCode",
-      functionName: "zipDemo",
-      code: {
-        cosBucketName: "attacker-bucket",
-        cosObjectName: upload.data.cosObjectName,
-      },
-    });
-    const payload = JSON.parse(result.content[0].text);
+    expect(payload.success).toBe(true);
+    expect(mockCreateFunction.mock.calls[0][0].code.TempCosObjectName).toBe(
+      `/${ISSUED_OBJECT_KEY}`,
+    );
+  });
+
+  it.each([
+    ["URL", "https://example.com/x.zip"],
+    ["path traversal", "/tmp/../x.zip"],
+    ["control character", "/tmp/x\u0000.zip"],
+    ["empty", ""],
+  ])("rejects an invalid receipt (%s) before calling the cloud", async (_label, value) => {
+    mockManagerWith(storages);
+
+    const payload = JSON.parse(
+      (
+        await tools.manageFunctions.handler({
+          action: "createFunction",
+          func: { name: "zipDemo" },
+          code: { tempCosObjectName: value },
+          force: false,
+        })
+      ).content[0].text,
+    );
 
     expect(payload.success).toBe(false);
     expect(payload.errorCode).toBe("FUNCTION_UPLOAD_TARGET_NOT_FOUND");
-    expect(mockUpdateFunctionCode).not.toHaveBeenCalled();
+    expect(payload.message).toContain("getFunctionUploadUrl");
+    expect(mockCreateFunction).not.toHaveBeenCalled();
+  });
+
+  it("SCF environments use a server-issued COS authorization", async () => {
+    const call = mockManagerWith(storages, undefined, "scf");
+    const payload = JSON.parse(
+      (
+        await tools.queryFunctions.handler({
+          action: "getFunctionUploadUrl",
+          functionName: "helloWorld",
+        })
+      ).content[0].text,
+    );
+    expect(payload.success).toBe(true);
+    expect(call).toHaveBeenCalledWith(
+      expect.objectContaining({
+        Action: "GetTempCosInfo",
+        Param: expect.objectContaining({
+          ObjectPath: "1251119057/env-test/helloWorld.zip",
+        }),
+      }),
+    );
+    expect(payload.data.uploadUrl).toMatch(
+      /^https:\/\/gztempcos-1253665819\.cos\.ap-guangzhou\.myqcloud\.com\//,
+    );
+    expect(payload.data.tempCosObjectName).toBe(
+      "/2026-12-10/1251119057/env-test/helloWorld.zip",
+    );
+    expect(payload.data.cosObjectName).toBeUndefined();
+    expect(payload.data.uploadHeaders.map((h: { Key: string }) => h.Key)).toEqual([
+      "Authorization",
+    ]);
+    expect(payload.data.cosBucketRegion).toBe("ap-guangzhou");
+  });
+
+  it("SCF phase B passes the server-issued receipt to the SDK", async () => {
+    mockManagerWith(storages, undefined, "scf");
+    await tools.manageFunctions.handler({
+      action: "createFunction",
+      func: { name: "zipDemo" },
+      code: { tempCosObjectName: ISSUED_OBJECT_KEY },
+      force: false,
+    });
+    expect(mockCreateFunction.mock.calls[0][0].code).toEqual({
+      CosBucketRegion: "ap-guangzhou",
+      TempCosObjectName: ISSUED_OBJECT_KEY,
+    });
+  });
+
+  it("rejects a legacy bucket triplet before any cloud call", async () => {
+    mockManagerWith(storages);
+    const result = await tools.manageFunctions.handler({
+      action: "createFunction",
+      func: { name: "zipDemo" },
+      code: {
+        cosBucketName: "envtest-bucket",
+        cosObjectName: "fnzip-upload/1759200000-0123456789abcdef/zipDemo.zip",
+      },
+      force: false,
+    } as never);
+    const payload = JSON.parse(result.content[0].text);
+    expect(payload.success).toBe(false);
+    expect(payload.errorCode).toBe("FUNCTION_UPLOAD_TARGET_NOT_FOUND");
+    expect(mockCreateFunction).not.toHaveBeenCalled();
   });
 });
 
@@ -2647,9 +2683,7 @@ describe("function_v2 vs SCF function backend detection and runtime lists", () =
       action: "createFunction",
       func: { name: "v2CosMem", type: "Event", memorySize: 3072 },
       code: {
-        cosBucketName: "envtest-bucket",
-        cosBucketRegion: "ap-guangzhou",
-        cosObjectName: "fnzip-upload/1790000000-0123456789abcdef/v2CosMem.zip",
+        tempCosObjectName: "2026-12-10/12345/env-test/v2CosMem.zip",
       },
     });
     expect(JSON.parse(cosResult.content[0].text).success).toBe(true);

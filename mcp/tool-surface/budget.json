@@ -1,9 +1,9 @@
 {
   "zh": {
     "tools": 40,
-    "wireBytes": 201309,
-    "toolDescriptionChars": 28880,
-    "paramDescriptionChars": 45396,
+    "wireBytes": 201160,
+    "toolDescriptionChars": 28987,
+    "paramDescriptionChars": 45237,
     "perTool": {
       "auth": {
         "bytes": 4566,
@@ -81,14 +81,14 @@
         "paramDescriptionChars": 390
       },
       "queryFunctions": {
-        "bytes": 7014,
-        "toolDescriptionChars": 1464,
-        "paramDescriptionChars": 1528
+        "bytes": 7197,
+        "toolDescriptionChars": 1571,
+        "paramDescriptionChars": 1524
       },
       "manageFunctions": {
-        "bytes": 23490,
+        "bytes": 23158,
         "toolDescriptionChars": 1721,
-        "paramDescriptionChars": 7110
+        "paramDescriptionChars": 6955
       },
       "queryHosting": {
         "bytes": 2084,
@@ -209,9 +209,9 @@
   },
   "en": {
     "tools": 40,
-    "wireBytes": 214213,
-    "toolDescriptionChars": 54804,
-    "paramDescriptionChars": 91272,
+    "wireBytes": 214064,
+    "toolDescriptionChars": 55082,
+    "paramDescriptionChars": 90904,
     "perTool": {
       "auth": {
         "bytes": 5130,
@@ -289,14 +289,14 @@
         "paramDescriptionChars": 692
       },
       "queryFunctions": {
-        "bytes": 7457,
-        "toolDescriptionChars": 2768,
-        "paramDescriptionChars": 2986
+        "bytes": 7732,
+        "toolDescriptionChars": 3046,
+        "paramDescriptionChars": 2983
       },
       "manageFunctions": {
-        "bytes": 25111,
+        "bytes": 24687,
         "toolDescriptionChars": 3704,
-        "paramDescriptionChars": 13857
+        "paramDescriptionChars": 13492
       },
       "queryHosting": {
         "bytes": 2128,

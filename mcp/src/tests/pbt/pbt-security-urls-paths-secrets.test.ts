@@ -1,6 +1,6 @@
 /**
  * Historical-bug Property-Based Tests: SSRF & Remote URL Safety, RAG Doc URL Guard,
- * Path Containment & Host Directory Denylist, Stateless COS Upload Key Binding,
+ * Path Containment & Host Directory Denylist, Server-Issued Upload Receipt Shapes,
  * Environment Variable Masking, and Panel Raw-Guard TS/JS Parity.
  *
  * Historical commits covered:
@@ -38,10 +38,8 @@ import {
   validateAndNormalizePath,
 } from "../../tools/cloudrun.js";
 import {
-  buildFunctionZipObjectKey,
-  camSafeUrlEncode,
-  isFunctionZipObjectKey,
-  stripAppIdSuffix,
+  buildFunctionUploadFileName,
+  isTempCosObjectName,
 } from "../../tools/function-cos-upload.js";
 import { MASKED_ENV_VALUE, maskFunctionDetailEnvValues } from "../../tools/functions.js";
 import { ProjectRootError, resolveProjectRoot } from "../../utils/project-config.js";
@@ -201,7 +199,7 @@ describe("PBT: RAG readDoc URL Guard & Markdown Path Normalization (commits be2e
   });
 });
 
-describe("PBT: Path Containment, Host Denylist & COS Upload Key Binding (commits 1934aaf6, 7fcce781, f5e4eac1, 4a0e6a41, 1d071665, 48d78b75)", () => {
+describe("PBT: Path Containment, Host Denylist & Upload Receipt Shapes (commits 1934aaf6, 7fcce781, f5e4eac1, 4a0e6a41)", () => {
   /**
    * Property P16 (commits f5e4eac1, 1934aaf6, 7fcce781, 4a0e6a41):
    * 1. `resolveCloudRunProjectDir(base, serverName)` MUST reject every traversal,
@@ -283,45 +281,47 @@ describe("PBT: Path Containment, Host Denylist & COS Upload Key Binding (commits
   });
 
   /**
-   * Property P17 (commits 1d071665, 48d78b75):
-   * `buildFunctionZipObjectKey` MUST sanitize arbitrary/hostile `functionName` inputs
-   * so the resulting key ALWAYS satisfies `isFunctionZipObjectKey`, NEVER contains `..`
-   * or extra slashes, and ALWAYS starts with `fnzip-upload/`.
-   * `stripAppIdSuffix` strips only trailing `-<digits>` and `camSafeUrlEncode` leaves
-   * none of `!'()*` unencoded.
+   * Property P17:
+   * `buildFunctionUploadFileName` 对任意 functionName 都产出 ≤64 字符、无路径分隔符
+   * 的 .zip 文件名；`isTempCosObjectName` 接受服务端形状的 key，拒绝 URL、路径穿越、
+   * 控制字符、空白与超长输入。
    */
-  it("P17: stateless COS upload key binding always yields safe matching keys", () => {
-    const uploadArb = arb.record({
-      ts: arb.int(1_000_000_000, 9_999_999_999),
-      rand: arb.hexString({ minLength: 16, maxLength: 16 }),
-      functionName: arb.option(arb.oneOf(arb.path(), arb.ascii({ minLength: 0, maxLength: 90 }))),
+  it("P17: server-issued upload names and receipts stay within their safe shapes", () => {
+    const nameArb = arb.oneOf(arb.path(), arb.ascii({ minLength: 0, maxLength: 90 }));
+    assertProperty("upload-file-name-safety-invariant", nameArb, (functionName) => {
+      const fileName = buildFunctionUploadFileName(functionName);
+      expect(fileName.endsWith(".zip")).toBe(true);
+      expect(fileName.length).toBeLessThanOrEqual(64);
+      expect(fileName).not.toContain("/");
+      expect(fileName).not.toContain("\\");
+      expect(fileName).not.toContain("..");
     });
 
-    assertProperty("cos-upload-key-safety-invariant", uploadArb, ({ ts, rand, functionName }) => {
-      const key = buildFunctionZipObjectKey({ ts, rand, functionName });
-      expect(isFunctionZipObjectKey(key)).toBe(true);
-      expect(key.startsWith("fnzip-upload/")).toBe(true);
-      expect(key).not.toContain("..");
-      expect(key.split("/").length).toBe(3);
-    });
-
-    assertProperty(
-      "strip-appid-suffix-and-cam-encode",
-      arb.record({
-        base: arb.stringFromCharset("abcdefghijklmnopqrstuvwxyz0123456789", {
-          minLength: 1,
-          maxLength: 16,
-        }),
-        appId: arb.int(100_000, 9_999_999_999),
-        rawStr: arb.ascii({ minLength: 0, maxLength: 40 }),
+    const keyArb = arb.record({
+      date: arb.stringFromCharset("0123456789-", { minLength: 8, maxLength: 10 }),
+      appId: arb.stringFromCharset("0123456789", { minLength: 4, maxLength: 12 }),
+      env: arb.stringFromCharset("abcdefghijklmnopqrstuvwxyz0123456789-", {
+        minLength: 4,
+        maxLength: 20,
       }),
-      ({ base, appId, rawStr }) => {
-        expect(stripAppIdSuffix(`${base}-${appId}`)).toBe(base);
-        expect(stripAppIdSuffix(base)).toBe(base);
-        const encoded = camSafeUrlEncode(rawStr);
-        expect(/[!'()*]/.test(encoded)).toBe(false);
-      },
+    });
+    assertProperty("temp-cos-object-name-accepts-server-shape", keyArb, ({ date, appId, env }) => {
+      const key = `${date}/${appId}/${env}/code.zip`;
+      expect(isTempCosObjectName(key)).toBe(true);
+      expect(isTempCosObjectName(`/${key}`)).toBe(true);
+    });
+
+    const hostileArb = arb.oneOf(
+      arb.constant("https://example.com/x.zip"),
+      arb.constant("/tmp/../x.zip"),
+      arb.constant("..\\x.zip"),
+      arb.constant(" /tmp/x.zip"),
+      arb.constant("x\u0000.zip"),
+      arb.ascii({ minLength: 513, maxLength: 600 }),
     );
+    assertProperty("temp-cos-object-name-rejects-hostile-shapes", hostileArb, (value) => {
+      expect(isTempCosObjectName(value)).toBe(false);
+    });
   });
 });
 
