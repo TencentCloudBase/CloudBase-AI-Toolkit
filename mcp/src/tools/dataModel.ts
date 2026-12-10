@@ -1010,7 +1010,6 @@ export function registerDataModelTools(server: ExtendedMcpServer) {
         dbInstanceType: z
           .enum(["MYSQL", "FLEXDB"])
           .optional()
-          .default("MYSQL")
           .describe("dataModel.schema.modify.dbInstanceType"),
       },
       annotations: {
@@ -1025,7 +1024,7 @@ export function registerDataModelTools(server: ExtendedMcpServer) {
       mermaidDiagram,
       action = "create",
       publish = false,
-      dbInstanceType = "MYSQL",
+      dbInstanceType,
     }: {
       mermaidDiagram: string;
       action?: "create";
@@ -1084,7 +1083,9 @@ export function registerDataModelTools(server: ExtendedMcpServer) {
             Param: {
               CreateDataModelList: createDataModelList,
               Creator: null,
-              DbInstanceType: dbInstanceType,
+              // 不填空等于「用环境已绑定的数据库」，写死 MYSQL 会把 FlexDB 环境
+              // 的请求打到 MySQL 实例上。未传时整条键省略，交给服务端判定。
+              ...(dbInstanceType ? { DbInstanceType: dbInstanceType } : {}),
               EnvId: currentEnvId,
             },
           });

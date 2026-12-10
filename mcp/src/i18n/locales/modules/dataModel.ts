@@ -4,7 +4,7 @@ export const dataModel = defineModule(
   {
     "manageDataModel.title": "数据模型管理",
     "manageDataModel.description":
-      "数据模型查询工具，支持查询和列表数据模型（只读操作）。通过 action 参数区分操作类型：list=获取模型列表（不含Schema，可选 names 参数过滤），get=查询单个模型详情（含Schema字段列表、格式、关联关系等，需要提供 name 参数），docs=生成SDK使用文档（需要提供 name 参数）",
+      "数据模型查询工具，支持查询和列表数据模型（只读操作）。通过 action 参数区分操作类型：list=获取模型列表（不含Schema，可选 names 参数过滤），get=查询单个模型详情（含Schema字段列表、格式、关联关系等，需要提供 name 参数），docs=生成SDK使用文档（需要提供 name 参数）。\n\n📌 仅传统模式环境可用：数据模型是传统模式（NoSQL / MySQL 后端）的能力。PostgreSQL 环境没有数据模型，调用会返回 PG_HAS_NO_DATA_MODEL，请改用 queryPgDatabase(action=\"sql\") 查询表结构、managePgDatabase(action=\"execute\") 执行 DDL。",
     "schema.manage.action":
       "操作类型：get=查询单个模型（含Schema字段列表、格式、关联关系，需要提供 name 参数），list=获取模型列表（不含Schema，可选 names 参数过滤），docs=生成SDK使用文档（需要提供 name 参数）",
     "schema.manage.name": "要查询的数据模型名称。当 action='get' 或 action='docs' 时，此参数为必填项，必须提供已存在的数据模型名称。可通过 action='list' 操作获取可用的模型名称列表",
@@ -20,7 +20,7 @@ export const dataModel = defineModule(
     "manageDataModel.docsSuccess": "SDK使用文档生成成功",
     "modifyDataModel.title": "修改数据模型（当前仅支持创建）",
     "modifyDataModel.description":
-      "基于Mermaid classDiagram创建数据模型。为保持兼容性，工具名仍为 modifyDataModel；当前仅支持创建新模型，不支持更新现有模型结构。内置异步任务监控，自动轮询直至完成或超时。",
+      "基于Mermaid classDiagram创建数据模型。为保持兼容性，工具名仍为 modifyDataModel；当前仅支持创建新模型，不支持更新现有模型结构。内置异步任务监控，自动轮询直至完成或超时。\n\n📌 仅传统模式环境可用：PostgreSQL 环境没有数据模型，调用会返回 PG_HAS_NO_DATA_MODEL，请改用 managePgDatabase(action=\"execute\") 执行 CREATE TABLE 等 DDL。dbInstanceType 可选：只有环境同时绑定了 MySQL 与 FlexDB 时才需要显式指定，不传则使用环境已绑定的数据库。",
     "schema.modify.mermaidDiagram": `Mermaid classDiagram代码，描述数据模型结构。
 示例：
 classDiagram
@@ -63,7 +63,7 @@ classDiagram
 `,
     "schema.modify.action": "操作类型：create=创建新模型",
     "schema.modify.publish": "是否立即发布模型",
-    "schema.modify.dbInstanceType": "数据库实例类型：MySQL 数据库或文档型数据库（NoSQL）",
+    "schema.modify.dbInstanceType": "数据库实例类型（可选）：MYSQL 或 FLEXDB。不传则使用环境已绑定的数据库，只有同时绑定 MySQL 与 FlexDB 时才需要显式指定",
     "modifyDataModel.noSchemas": "无法从Mermaid图表生成数据模型Schema",
     "modifyDataModel.defaultModelDescription": "{name}数据模型",
     "modifyDataModel.noTaskId": "创建任务失败，未返回任务ID",
@@ -83,7 +83,7 @@ classDiagram
   {
     "manageDataModel.title": "Data model management",
     "manageDataModel.description":
-      "Data model query tool that supports querying and listing data models (read-only). Distinguish operations via the action parameter: list=get the model list (without Schema, optional names parameter for filtering), get=query a single model's details (including Schema field list, formats, relations, etc.; requires the name parameter), docs=generate SDK usage documentation (requires the name parameter)",
+      "Data model query tool that supports querying and listing data models (read-only). Distinguish operations via the action parameter: list=get the model list (without Schema, optional names parameter for filtering), get=query a single model's details (including Schema field list, formats, relations, etc.; requires the name parameter), docs=generate SDK usage documentation (requires the name parameter)\n\n📌 Classic-mode environments only: data models are a classic-mode (NoSQL / MySQL backend) capability. A PostgreSQL environment has none — the call returns PG_HAS_NO_DATA_MODEL; use queryPgDatabase(action=\"sql\") to inspect tables and managePgDatabase(action=\"execute\") to run DDL instead.",
     "schema.manage.action":
       "Operation type: get=query a single model (including its Schema field list, formats, and relations; requires the name parameter), list=get the model list (without Schema; optional names parameter for filtering), docs=generate SDK usage documentation (requires the name parameter)",
     "schema.manage.name": "Name of the data model to query. This parameter is required when action='get' or action='docs' and must identify an existing data model. Use action='list' to obtain available model names",
@@ -103,7 +103,7 @@ classDiagram
       "SDK usage documentation generated successfully",
     "modifyDataModel.title": "Modify data model (create only)",
     "modifyDataModel.description":
-      "Create data models from a Mermaid classDiagram. For compatibility, the tool name remains modifyDataModel; currently only creating new models is supported, not updating existing model structures. Includes async task monitoring that polls automatically until completion or timeout.",
+      "Create data models from a Mermaid classDiagram. For compatibility, the tool name remains modifyDataModel; currently only creating new models is supported, not updating existing model structures. Includes async task monitoring that polls automatically until completion or timeout.\n\n📌 Classic-mode environments only: a PostgreSQL environment has no data models — the call returns PG_HAS_NO_DATA_MODEL; run CREATE TABLE and other DDL through managePgDatabase(action=\"execute\") instead. dbInstanceType is optional: pass it only when the environment binds both MySQL and FlexDB; omitting it uses the bound database.",
     "schema.modify.mermaidDiagram": `Mermaid classDiagram code describing the data model structure.
 Example:
 classDiagram
@@ -146,7 +146,7 @@ classDiagram
 `,
     "schema.modify.action": "Operation type: create=create a new model",
     "schema.modify.publish": "Whether to publish the model immediately",
-    "schema.modify.dbInstanceType": "Database instance type: MySQL database or document database (NoSQL)",
+    "schema.modify.dbInstanceType": "Database instance type (optional): MYSQL or FLEXDB. Omit to use the database bound to the environment; set it explicitly only when both MySQL and FlexDB are bound",
     "modifyDataModel.noSchemas":
       "Cannot generate data model Schema from the Mermaid diagram",
     "modifyDataModel.defaultModelDescription": "{name} data model",

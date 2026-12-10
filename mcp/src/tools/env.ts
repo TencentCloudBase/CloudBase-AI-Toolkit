@@ -1484,6 +1484,8 @@ async function enrichEnvInfoWithRuntimeMode(result: any, manager?: any) {
         CoexistingNoSQL: hasNoSql
           ? "This env also has a usable NoSQL (flexdb) InstanceId in EnvInfo.Databases[] (FlexDB Tag, typically tnt-...). Existing collections and `managePermissions(resourceType=\"noSqlDatabase\")` rules remain valid for that data."
           : "No usable NoSQL (flexdb) InstanceId in EnvInfo.Databases[] — do not assume app.database() / NoSQL MCP tools work. Cloud storage does not imply flexdb.",
+        DataModel:
+          "There is no data model (lowcode) capability on PG: `manageDataModel` / `modifyDataModel` are rejected with PG_HAS_NO_DATA_MODEL. Create tables by running DDL through `managePgDatabase(action=\"execute\")`.",
         MysqlNotAvailable: hasMysql
           ? "MySQL instance(s) detected — see EnvInfo.MysqlInstances."
           : "No MySQL instance is provisioned for this env. Do NOT use `manageMysqlDatabase` / `queryMysqlDatabase` (those are MySQL-specific) and do NOT read the `relational-database-mcp-cloudbase` skill — that family targets MySQL, not CloudBase PG.",
@@ -1502,6 +1504,8 @@ async function enrichEnvInfoWithRuntimeMode(result: any, manager?: any) {
         MysqlNotAvailable: hasMysql
           ? "MySQL instance(s) detected — see EnvInfo.MysqlInstances."
           : "No MySQL instance in this env. `manageMysqlDatabase` / `queryMysqlDatabase` and the `relational-database-mcp-cloudbase` skill are not applicable.",
+        DataModel:
+          "Data models are available here: `manageDataModel` (get / list / docs) and `modifyDataModel` (create). Pass `dbInstanceType` only when the env binds both MySQL and FlexDB; omitting it uses the bound instance.",
         RecommendedSkills:
           "Read `cloudbase-document-database-web-sdk` (and `cloud-storage-web` for uploads). `postgresql-development-cloudbase` and `relational-database-mcp-cloudbase` are not applicable to this env.",
       };

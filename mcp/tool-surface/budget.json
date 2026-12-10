@@ -1,9 +1,9 @@
 {
   "zh": {
     "tools": 40,
-    "wireBytes": 201160,
-    "toolDescriptionChars": 28987,
-    "paramDescriptionChars": 45237,
+    "wireBytes": 202063,
+    "toolDescriptionChars": 29477,
+    "paramDescriptionChars": 45278,
     "perTool": {
       "auth": {
         "bytes": 4566,
@@ -46,14 +46,14 @@
         "paramDescriptionChars": 602
       },
       "manageDataModel": {
-        "bytes": 1563,
-        "toolDescriptionChars": 158,
+        "bytes": 1857,
+        "toolDescriptionChars": 334,
         "paramDescriptionChars": 261
       },
       "modifyDataModel": {
-        "bytes": 2433,
-        "toolDescriptionChars": 102,
-        "paramDescriptionChars": 1090
+        "bytes": 2838,
+        "toolDescriptionChars": 292,
+        "paramDescriptionChars": 1131
       },
       "queryPgDatabase": {
         "bytes": 1947,
@@ -106,8 +106,8 @@
         "paramDescriptionChars": 172
       },
       "manageStorage": {
-        "bytes": 3281,
-        "toolDescriptionChars": 1185,
+        "bytes": 3288,
+        "toolDescriptionChars": 1198,
         "paramDescriptionChars": 252
       },
       "downloadTemplate": {
@@ -176,8 +176,8 @@
         "paramDescriptionChars": 1511
       },
       "queryPermissions": {
-        "bytes": 3317,
-        "toolDescriptionChars": 1103,
+        "bytes": 3385,
+        "toolDescriptionChars": 1135,
         "paramDescriptionChars": 256
       },
       "managePermissions": {
@@ -196,8 +196,8 @@
         "paramDescriptionChars": 139
       },
       "callCloudApi": {
-        "bytes": 5085,
-        "toolDescriptionChars": 1443,
+        "bytes": 5214,
+        "toolDescriptionChars": 1522,
         "paramDescriptionChars": 959
       },
       "prepareFeedback": {
@@ -209,9 +209,9 @@
   },
   "en": {
     "tools": 40,
-    "wireBytes": 214064,
-    "toolDescriptionChars": 55082,
-    "paramDescriptionChars": 90904,
+    "wireBytes": 215063,
+    "toolDescriptionChars": 55990,
+    "paramDescriptionChars": 90999,
     "perTool": {
       "auth": {
         "bytes": 5130,
@@ -254,14 +254,14 @@
         "paramDescriptionChars": 1273
       },
       "manageDataModel": {
-        "bytes": 1599,
-        "toolDescriptionChars": 401,
+        "bytes": 1898,
+        "toolDescriptionChars": 690,
         "paramDescriptionChars": 585
       },
       "modifyDataModel": {
-        "bytes": 2467,
-        "toolDescriptionChars": 279,
-        "paramDescriptionChars": 1359
+        "bytes": 2884,
+        "toolDescriptionChars": 611,
+        "paramDescriptionChars": 1454
       },
       "queryPgDatabase": {
         "bytes": 1966,
@@ -314,8 +314,8 @@
         "paramDescriptionChars": 351
       },
       "manageStorage": {
-        "bytes": 3418,
-        "toolDescriptionChars": 2100,
+        "bytes": 3423,
+        "toolDescriptionChars": 2105,
         "paramDescriptionChars": 521
       },
       "downloadTemplate": {
@@ -384,13 +384,13 @@
         "paramDescriptionChars": 3330
       },
       "queryPermissions": {
-        "bytes": 3520,
-        "toolDescriptionChars": 1895,
+        "bytes": 3597,
+        "toolDescriptionChars": 1974,
         "paramDescriptionChars": 464
       },
       "managePermissions": {
-        "bytes": 7672,
-        "toolDescriptionChars": 3789,
+        "bytes": 7749,
+        "toolDescriptionChars": 3868,
         "paramDescriptionChars": 2001
       },
       "queryLogs": {
@@ -404,8 +404,8 @@
         "paramDescriptionChars": 263
       },
       "callCloudApi": {
-        "bytes": 5445,
-        "toolDescriptionChars": 2180,
+        "bytes": 5569,
+        "toolDescriptionChars": 2304,
         "paramDescriptionChars": 2016
       },
       "prepareFeedback": {
