@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it } from "vitest";
 import {
   enableCloudMode,
+  setCloudMode,
   getCloudModeStatus,
   isCloudMode,
   shouldRegisterTool,
@@ -10,6 +11,7 @@ const ORIGINAL_ARGV = [...process.argv];
 const ENV_KEYS = ["CLOUDBASE_MCP_CLOUD_MODE", "MCP_CLOUD_MODE"] as const;
 
 function clearCloudModeSignals() {
+  setCloudMode(undefined);
   process.argv = ORIGINAL_ARGV.filter((arg) => arg !== "--cloud-mode");
   for (const key of ENV_KEYS) {
     delete process.env[key];
@@ -35,11 +37,13 @@ describe("cloud-mode", () => {
     expect(getCloudModeStatus().source).toBe("CLOUDBASE_MCP_CLOUD_MODE");
   });
 
-  it("enableCloudMode sets env flag", () => {
+  it("enableCloudMode turns cloud mode on without writing process.env", () => {
     clearCloudModeSignals();
     expect(isCloudMode()).toBe(false);
     enableCloudMode();
     expect(isCloudMode()).toBe(true);
+    expect(process.env.CLOUDBASE_MCP_CLOUD_MODE).toBeUndefined();
+    expect(getCloudModeStatus()).toEqual({ enabled: true, source: "SERVER_OPTION" });
   });
 
   it("skips local-file tools in cloud mode", () => {

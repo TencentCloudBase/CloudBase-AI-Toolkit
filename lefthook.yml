@@ -38,6 +38,12 @@ pre-commit:
     # 逻辑只在这一个脚本里，本文件与 husky 只各占一行接线。
     - name: i18n-coverage
       run: node mcp/scripts/check-i18n-coverage.mjs
+    # 错误码登记表守卫（零依赖、约 80ms）。挂在本地而不只靠 CI：首次贡献者的
+    # fork PR 需要维护者批准才会调度 CI，批准前 CI 静默不跑，作者本地提交时
+    # 就能先看到未登记的码，不必等批准。逻辑同样只在 scripts/check-error-codes.mjs，
+    # 本文件与 .husky/pre-commit 各占一行接线。
+    - name: error-codes
+      run: node scripts/check-error-codes.mjs
 
 # 同上，切分支 / merge 后立刻恢复。注意：本机 post-checkout / post-merge
 # 被 git-lfs 的 other-* 链接接管，不会走到 lefthook，所以这两个 job 在这里

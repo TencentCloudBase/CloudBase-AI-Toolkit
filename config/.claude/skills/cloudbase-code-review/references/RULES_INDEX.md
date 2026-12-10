@@ -187,12 +187,12 @@ Only add rules that are backed by stable SDK/API documentation, repeated evaluat
 | Rule ID | Severity | Check | Description |
 |---------|----------|-------|-------------|
 | STO-001 | error | lint | 上传前必须配置安全域名（精确 host:port）|
-| STO-002 | error | lint | 禁止拼接 URL 伪造公开链接；必须用 getTempFileURL() |
+| STO-002 | error | lint | 禁止拼接 URL 伪造公开链接；用 from().createSignedUrl() / getPublicUrl()，文件内容用 from().download() |
 | STO-003 | warning | LLM | 临时 URL 有有效期，非永久 |
 | STO-004 | warning | lint | 删除后逐项检查 fileList 结果 |
 | STO-005 | warning | LLM | 特权管理操作走后端/MCP |
 | STO-006 | info | LLM | 安全域名传播需数分钟 |
-| STO-007 | info | LLM | 预览用 getTempFileURL，下载用 downloadFile |
+| STO-007 | info | LLM | 预览用 createSignedUrl / getPublicUrl；取文件字节用 from().download()，得到 Blob |
 
 ---
 

@@ -45,4 +45,4 @@ CREATE POLICY "authenticated_read" ON storage.objects
 
 ## 根因
 
-PG / pgstore 模式下，存储权限通过 PostgreSQL RLS 在 `storage.objects` 表上控制（类似 Supabase Storage），**不是** CloudBase 传统 NoSQL 安全规则。默认 RLS 为 deny all，上传前必须配置允许策略，否则浏览器端 `app.uploadFile()` 会返回 `STORAGE_PERMISSION_DENIED`。Agent 通常只配置了数据库业务表（articles/user_roles）的 RLS，不知道存储桶也需要配置。
+PG / pgstore 模式下，存储权限通过 PostgreSQL RLS 在 `storage.objects` 表上控制（类似 Supabase Storage），**不是** CloudBase 传统 NoSQL 安全规则。默认 RLS 为 deny all，上传前必须配置允许策略，否则浏览器端 `app.storage.from("bucket").upload()` 会返回 `STORAGE_PERMISSION_DENIED`。Agent 通常只配置了数据库业务表（articles/user_roles）的 RLS，不知道存储桶也需要配置。

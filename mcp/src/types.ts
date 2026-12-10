@@ -95,6 +95,15 @@ export type CloudBaseOptions = CloudBaseConfigBase & {
    */
   credentialScope?: 'env' | 'account'
   /**
+   * 宿主声明的凭证绑定环境（快照，不要在调用点重写）。
+   *
+   * 由宿主选项进入 `createCloudBaseMcpServer` 时一次性写入，之后每次工具调用
+   * 拷贝 options 只会改 `envId`（目标环境），不会改这里。凭证边界守卫读这个值，
+   * 因此「调用方覆盖 envId」无法把边界一起搬走 —— 读 `envId` 做 pin 会让被检查的
+   * 值同时充当标准答案，守卫永远通过。
+   */
+  boundEnvId?: string
+  /**
    * 环境归属账号（主账号）uin（可选，由宿主显式注入）。
    * 用于遥测的账号级归因：hosted 宿主从 OAuth 授权信息取 ownerUin 传入
    * （调用方可能是协作者/子账号，其 uin 不等于环境归属账号），

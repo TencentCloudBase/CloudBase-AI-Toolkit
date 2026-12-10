@@ -21,7 +21,14 @@ if git diff --cached --name-only | grep -qE '^mcp/(src/|scripts/check-i18n-cover
   node mcp/scripts/check-i18n-coverage.mjs
 fi
 
-# --- Step 2: Sync mirrors if config/source/** was modified ---
+# --- Step 2: 错误码登记表守卫（未登记的 code: 字面量）---
+# 零依赖、约 80ms，全量扫 mcp/src，不过滤文件。CI 侧是
+# .github/workflows/check-error-codes.yml；首次贡献者的 fork PR 需维护者批准
+# 才会调度 CI，所以本地这一道不能省。逻辑在 scripts/check-error-codes.mjs。
+echo "[husky] Running error code registry check..."
+node scripts/check-error-codes.mjs
+
+# --- Step 3: Sync mirrors if config/source/** was modified ---
 if git diff --cached --name-only | grep -q "^config/source/"; then
   echo "[husky] config/source/ modified, running sync:config..."
   node scripts/sync-config.mjs
@@ -53,7 +60,7 @@ else
   echo "[husky] Skipping sync:config (config/source/ not modified)."
 fi
 
-# --- Step 3: Build check (MUST pass) ---
+# --- Step 4: Build check (MUST pass) ---
 echo "[husky] Running npm run build..."
 npm run build
 if [ $? -ne 0 ]; then

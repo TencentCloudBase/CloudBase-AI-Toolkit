@@ -71,6 +71,22 @@ describe("tool pipeline contract", () => {
     expect(names).toContain("manageStorage");
   });
 
+  it("a local server after a cloud server still registers local-file tools", async () => {
+    await listedTools(true, false);
+    // Deliberately no reset: an earlier cloud server must not leak its mode
+    // into the next server created in the same process.
+    const names = await listedTools(false, false);
+    expect(names).toContain("manageStorage");
+  });
+
+  it("cloudMode: false leaves the environment switches in charge", async () => {
+    // cli.ts passes a boolean on every start, so `false` must not pin local
+    // mode over CLOUDBASE_MCP_CLOUD_MODE / MCP_CLOUD_MODE.
+    process.env.CLOUDBASE_MCP_CLOUD_MODE = "true";
+    const names = await listedTools(false, false);
+    for (const gated of GATED) expect(names).not.toContain(gated);
+  });
+
   it("records the tool set after an earlier cloud server", async () => {
     resetMode();
     await listedTools(true, false);

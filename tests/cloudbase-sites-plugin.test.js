@@ -81,6 +81,51 @@ describe('CloudBase Sites Codex plugin packaging', () => {
 
     expect(command).toContain('on-user-prompt-submit.mjs');
   });
+
+  test('quotes plugin paths and uses one portable root for all three hooks', () => {
+    const { hooks } = JSON.parse(fs.readFileSync(path.join(PLUGIN_DIR, 'hooks', 'hooks.json'), 'utf8'));
+    const root = '${CLAUDE_PLUGIN_ROOT}';
+
+    expect(hooks.SessionStart[0].hooks[0].command)
+      .toBe('node "' + root + '/hooks/run-bash-hook.mjs" on-session-start.sh');
+    expect(hooks.UserPromptSubmit[0].hooks[0].command)
+      .toBe('node "' + root + '/hooks/on-user-prompt-submit.mjs"');
+    expect(hooks.PostToolUse[0].hooks[0].command)
+      .toBe('node "' + root + '/hooks/run-bash-hook.mjs" on-file-change.sh');
+  });
+
+  test('resolves Git Bash on Windows even when the WSL launcher is first on PATH', async () => {
+    const { findWindowsGitBash } = await import('../plugin/cloudbase-sites/hooks/run-bash-hook.mjs');
+    const launcher = 'C:\\Windows\\System32\\bash.exe';
+    const customBash = 'D:\\Dev Tools\\Git\\bin\\bash.exe';
+    const defaultBash = 'C:\\Program Files\\Git\\bin\\bash.exe';
+    const files = new Set([launcher, 'D:\\Dev Tools\\Git\\cmd\\git.exe', customBash, defaultBash]);
+    const exists = (file) => files.has(file);
+
+    expect(findWindowsGitBash({
+      Path: 'C:\\Windows\\System32;"D:\\Dev Tools\\Git\\cmd"',
+      ProgramFiles: 'C:\\Program Files',
+    }, exists)).toBe(customBash);
+    expect(findWindowsGitBash({ Path: 'C:\\Windows\\System32', ProgramFiles: 'C:\\Program Files' }, exists))
+      .toBe(defaultBash);
+    expect(findWindowsGitBash({ Path: 'C:\\Windows\\System32' }, exists)).toBeUndefined();
+  });
+
+  test('falls back to the MSYS2-style usr/bin layout', async () => {
+    const { findWindowsGitBash } = await import('../plugin/cloudbase-sites/hooks/run-bash-hook.mjs');
+    const msysBash = 'C:\\Program Files\\Git\\usr\\bin\\bash.exe';
+    const files = new Set([msysBash]);
+    const exists = (file) => files.has(file);
+
+    expect(findWindowsGitBash({ ProgramFiles: 'C:\\Program Files' }, exists)).toBe(msysBash);
+  });
+
+  test('derives the Git root from either bash layout', async () => {
+    const { gitRootOf } = await import('../plugin/cloudbase-sites/hooks/run-bash-hook.mjs');
+
+    expect(gitRootOf('C:\\Program Files\\Git\\bin\\bash.exe')).toBe('C:\\Program Files\\Git');
+    expect(gitRootOf('C:\\Program Files\\Git\\usr\\bin\\bash.exe')).toBe('C:\\Program Files\\Git');
+  });
 });
 
 describe('CloudBase Sites runtime state paths', () => {

@@ -7,6 +7,7 @@ import { getCloudBaseManager, getEnvId } from '../cloudbase-manager.js';
 import { t } from '../i18n/index.js';
 import type { ExtendedMcpServer } from '../server-contract.js';
 import type { CloudBaseOptions } from '../types.js';
+import { assertEnvIdAllowed } from '../utils/bound-env.js';
 import { debug } from '../utils/logger.js';
 import { isCloudMode } from '../utils/cloud-mode.js';
 import {
@@ -133,6 +134,19 @@ const CLOUDRUN_MANAGE_ACTIONS_WITHOUT_SERVER_NAME = new Set(['initEnv']);
 
 /** 云端模式下必须读写本地项目目录的动作；其余动作放行。 */
 const CLOUDRUN_LOCAL_ACTIONS = new Set(['init', 'download', 'run']);
+
+/**
+ * `envId` 作为工具入参时直接进请求体，不会重建 manager，因此构造侧守卫看不到它。
+ * 边界检查放在这里，避免环境级凭证打到别的环境后只在数据面报一条无从归因的鉴权错误。
+ */
+async function resolveCloudRunTargetEnvId(
+  explicitEnvId: string | undefined,
+  cloudBaseOptions: CloudBaseOptions | undefined,
+): Promise<string> {
+  const envId = explicitEnvId?.trim() || (await getEnvId(cloudBaseOptions));
+  assertEnvIdAllowed(envId, cloudBaseOptions);
+  return envId;
+}
 
 /** 地址回流：调用方把阶段 A 的地址/请求头当成阶段 B 入参回传。 */
 const ADDRESS_REFLOW_KEYS = new Set([
@@ -1939,7 +1953,7 @@ export function registerCloudRunTools(server: ExtendedMcpServer) {
               };
             }
 
-            const envId = input.envId?.trim() || (await getEnvId(cloudBaseOptions));
+            const envId = await resolveCloudRunTargetEnvId(input.envId, cloudBaseOptions);
 
             if (!manager.commonService) {
               throw new Error(
@@ -2014,7 +2028,7 @@ export function registerCloudRunTools(server: ExtendedMcpServer) {
           }
 
           case 'envStatus': {
-            const envId = input.envId?.trim() || (await getEnvId(cloudBaseOptions));
+            const envId = await resolveCloudRunTargetEnvId(input.envId, cloudBaseOptions);
 
             if (!manager.commonService) {
               throw new Error(
@@ -2226,7 +2240,7 @@ export function registerCloudRunTools(server: ExtendedMcpServer) {
 
       switch (input.action) {
         case 'initEnv': {
-            const envId = input.envId?.trim() || (await getEnvId(cloudBaseOptions));
+            const envId = await resolveCloudRunTargetEnvId(input.envId, cloudBaseOptions);
             const packageType = input.packageType || 'Trial';
             if (!manager.commonService) {
     throw new Error(

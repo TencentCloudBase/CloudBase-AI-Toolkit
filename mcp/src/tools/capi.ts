@@ -3,6 +3,7 @@ import { getCloudBaseManager, logCloudBaseResult } from "../cloudbase-manager.js
 import { TCB_ACTION_INDEX_MAP } from "../generated/tcb-action-index.js";
 import { t } from "../i18n/index.js";
 import type { ExtendedMcpServer } from "../server-contract.js";
+import { assertEnvIdAllowed } from "../utils/bound-env.js";
 import {
   CAM_AUTH_ERROR_PATTERN,
   classifyCredentialFailure,
@@ -10,7 +11,7 @@ import {
   resolveRequestId,
 } from "../utils/error-guidance.js";
 import { buildAuthNextStep, buildJsonToolResult } from "../utils/tool-result.js";
-import { getActiveCredentialScope, getCredentialScope, type CredentialScope } from "./env.js";
+import { getCredentialScope, type CredentialScope } from "./env.js";
 
 const CATEGORY = "cloud-api";
 const CLOUDBASE_CONTROL_PLANE_DOC_URL = "https://cloud.tencent.com/document/product/876/34809";
@@ -602,9 +603,18 @@ export function registerCapiTools(server: ExtendedMcpServer) {
             const { region: resolvedRegion, params: bodyParams } =
                 resolveCloudApiRegionAndParams({ region, params });
             const cloudbase = await getManager(resolvedRegion);
-            if (isScfInvoke && getActiveCredentialScope(cloudBaseOptions) === "single_env") {
+            if (isScfInvoke && getCredentialScope(cloudBaseOptions) === "single_env") {
                 throw new Error(t("functions.invokeSingleEnvUnsupported"));
             }
+            // EnvId rides in params instead of the manager, so the construction
+            // guard never sees it. Comparing here keeps a single-env credential
+            // from reaching another environment through the generic API path.
+            const requestedEnvId = (bodyParams as Record<string, unknown> | undefined)
+                ?.EnvId;
+            assertEnvIdAllowed(
+                typeof requestedEnvId === "string" ? requestedEnvId : null,
+                cloudBaseOptions,
+            );
             if (['1', 'true'].includes(process.env.CLOUDBASE_EVALUATE_MODE ?? '')) {
                 if (service === 'tcb') {
                     const tcbCapiForbidList = [

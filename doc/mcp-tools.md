@@ -1278,7 +1278,7 @@ CloudBase 云函数统一只读入口：查询函数列表与详情、执行日�
 
 **异步部署状态**：`getFunctionDeployStatus` 返回 data.build（构建子状态）、data.deploy（部署子状态）、data.progress（阶段事件）；status=running 时 data.result 与 data.error 一律为 null，不得报告部署完成。调用方必须持续轮询直到 status=succeeded/failed；status=expired 表示任务超过最长保留时间（2 小时）被终结，云端可能仍在部署，需用 getFunctionDetail 确认。任务只保存在 MCP 进程内存中、按环境隔离，过期或 MCP Server 重启后返回 errorCode=DEPLOY_TASK_NOT_FOUND。cloud mode 下本 action 不可用：异步任务只由 buildStrategy=cloud/local 的真实部署创建，image 策略走同步部署不产生 taskId。
 
-**代码包上传**：`getFunctionUploadUrl` 获取 COS 预签名上传地址（ZIP 两段式部署阶段 A）：PUT 代码 zip 到 uploadUrl（uploadHeaders 非空时须随请求携带对应请求头），再调用 manageFunctions 的 createFunction/updateFunctionCode 并传 code 三元组（阶段 B）。返回的 uploadUrl 含凭据签名，不得写入日志或持久化；只能用于取到它的那个环境，默认 300 秒内有效。
+**代码包上传**：`getFunctionUploadUrl` 返回代码包上传地址（ZIP 两段式部署阶段 A）：PUT 代码 zip 到 uploadUrl（uploadHeaders 非空时须随请求携带对应请求头），再调用 manageFunctions 的 createFunction/updateFunctionCode 并传 code 完成部署（阶段 B）。function_v2 与 SCF 环境都由服务端签发上传地址并返回 tempCosObjectName；SCF 环境的 uploadHeaders 会带一次性 Authorization 头，PUT 时必须随请求携带。uploadUrl 是一次性上传凭据，不要外传或写进日志；仅当前环境可用，默认 300 秒内有效，过期重新取地址。
 
 **层（Layer）**：层为 SCF 账号级共享命名空间，`listLayers` / `listLayerVersions` / `getLayerVersionDetail` 返回账号级视图，可能含其他环境创建的层。
 - 创建层必须用带环境标识的唯一层名，固定格式：`\{layerName\}_\{当前envId\}`（如 `common_cloud1-d9ghadgak3edf6b36`）。不要在不同环境使用相同裸层名，创建前先 `listLayers` 查重
@@ -1296,7 +1296,7 @@ CloudBase 云函数统一只读入口：查询函数列表与详情、执行日�
     {
       name: "functionName",
       type: "string",
-      description: `CloudBase 云函数名称。\`getFunctionDetail\`、\`listFunctionLogs\`、\`listFunctionLayers\`、\`listFunctionTriggers\`、\`getFunctionDownloadUrl\`、\`listVersionByFunction\`、\`getFunctionAlias\` 时必填；\`getFunctionUploadUrl\` 可选（仅用于生成上传对象 key）`,
+      description: `CloudBase 云函数名称。\`getFunctionDetail\`、\`listFunctionLogs\`、\`listFunctionLayers\`、\`listFunctionTriggers\`、\`getFunctionDownloadUrl\`、\`listVersionByFunction\`、\`getFunctionAlias\` 时必填；\`getFunctionUploadUrl\` 可选（仅用于生成上传地址）`,
     },
     {
       name: "limit",
@@ -1728,24 +1728,18 @@ CloudBase 云函数统一写入口。支持创建函数、更新代码、更新�
     {
       name: "code",
       type: "object",
-      description: `ZIP 两段式部署阶段 B：代码包已通过 queryFunctions action=getFunctionUploadUrl 上传到环境 COS 桶。三元组（cosBucketName/cosObjectName/cosBucketRegion）直接使用 getFunctionUploadUrl 返回值原样透传。传入 code 后 createFunction/updateFunctionCode 不再读取本地目录（functionRootPath/zipFile 均不需要），默认不触发云端依赖安装（可用 func.installDependency 覆盖）。code 三元组的桶与地域必须是本环境自有存储桶，对象 key 必须是 getFunctionUploadUrl 返回的 fnzip-upload/... 形式；自行拼装、指向其它存储桶或跨环境复用会被拒绝并要求重新取地址。`,
+      description: `ZIP 两段式部署阶段 B：代码包已通过 queryFunctions action=getFunctionUploadUrl 上传。按该 action 返回值原样透传 code：服务端签发的 tempCosObjectName 直接使用该 action 返回值原样透传，cosBucketRegion 可省略。传入 code 后 createFunction/updateFunctionCode 不再读取本地目录（functionRootPath/zipFile 均不需要），默认不触发云端依赖安装（可用 func.installDependency 覆盖）。`,
       children: [
         {
-          name: "cosBucketName",
+          name: "tempCosObjectName",
           type: "string",
           required: true,
-          description: `环境存储桶短名（不含 -appid 后缀），直接使用 getFunctionUploadUrl 返回的 cosBucketName，不要自填`,
-        },
-        {
-          name: "cosObjectName",
-          type: "string",
-          required: true,
-          description: `上传对象 key，直接使用 getFunctionUploadUrl 返回的 cosObjectName`,
+          description: `function_v2 环境由服务端签发上传地址时返回的对象名；直接使用 getFunctionUploadUrl 返回的 tempCosObjectName，不要自填`,
         },
         {
           name: "cosBucketRegion",
           type: "string",
-          description: `存储桶地域，省略时自动使用当前环境存储桶地域`,
+          description: `代码包地域，省略时自动使用当前环境地域`,
         }
       ],
     },

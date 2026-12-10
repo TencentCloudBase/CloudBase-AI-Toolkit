@@ -92,14 +92,25 @@ const MUTANTS = [
       ),
   },
   {
-    id: "M4 cloud mode written to process state unconditionally",
+    id: "M4 cloud mode pinned unconditionally in module state",
     judge: "contract",
     apply: () =>
       replace(
         SERVER,
-        "  if (cloudMode) {\n    enableCloudMode();\n  }",
-        "  enableCloudMode();",
+        "  setCloudMode(cloudMode === true ? true : undefined);",
+        "  setCloudMode(true);",
         "M4",
+      ),
+  },
+  {
+    id: "M5 environment switches overridden by an explicit false",
+    judge: "contract",
+    apply: () =>
+      replace(
+        SERVER,
+        "  setCloudMode(cloudMode === true ? true : undefined);",
+        "  setCloudMode(cloudMode === true);",
+        "M5",
       ),
   },
 ];

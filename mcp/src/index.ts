@@ -42,7 +42,7 @@ export type {
   EnsureLoginOptions,
 } from "./auth.js";
 
-export { isCloudMode, enableCloudMode, getCloudModeStatus, shouldRegisterTool } from "./utils/cloud-mode.js";
+export { isCloudMode, setCloudMode, enableCloudMode, getCloudModeStatus, shouldRegisterTool } from "./utils/cloud-mode.js";
 
 /**
  * 环境绑定槽。外部宿主（自己起 transport 的那种）要上报真实的 envId，

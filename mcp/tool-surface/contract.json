@@ -1677,10 +1677,7 @@
         "code": {
           "type": "object",
           "properties": {
-            "cosBucketName": {
-              "type": "string"
-            },
-            "cosObjectName": {
+            "tempCosObjectName": {
               "type": "string"
             },
             "cosBucketRegion": {
@@ -1688,8 +1685,7 @@
             }
           },
           "required": [
-            "cosBucketName",
-            "cosObjectName"
+            "tempCosObjectName"
           ],
           "additionalProperties": false
         },

@@ -268,7 +268,7 @@ export const env = defineModule(
     "auth.apiKeyException": "API Key 认证异常: {message}",
     "auth.setEnvIdRequired": "action=set_env 时必须提供 envId",
     "auth.credentialScopeLimited":
-      "当前为环境级 API Key 登录，只能绑定已授权环境 {pinnedEnvId}，不能切换到 {envId}。这是凭据权限边界，不是目标环境不存在。",
+      "当前凭据是环境级凭据（环境 API Key，或托管 OAuth 为单一环境签发的令牌），只能绑定已授权环境 {pinnedEnvId}，不能切换到 {envId}。这是凭据权限边界，不是目标环境不存在。",
     "auth.envReady": "环境设置成功，当前环境: {envId}",
     "auth.envReadyWithHint": "环境设置成功，当前环境: {envId}{regionHint}",
     "auth.regionHint": "，地域: {region}",
@@ -660,7 +660,7 @@ export const env = defineModule(
     "auth.apiKeyException": "API Key authentication error: {message}",
     "auth.setEnvIdRequired": "envId must be provided when action=set_env",
     "auth.credentialScopeLimited":
-      "Currently logged in with an env-level API Key, which can only bind the authorized environment {pinnedEnvId} and cannot switch to {envId}. This is a credential permission boundary, not a missing target environment.",
+      "The current credential is environment-scoped (an environment API Key, or a hosted OAuth token issued for a single environment), so it can only bind the authorized environment {pinnedEnvId} and cannot switch to {envId}. This is a credential permission boundary, not a missing target environment.",
     "auth.envReady": "Environment bound successfully. Current env: {envId}",
     "auth.envReadyWithHint": "Environment bound successfully. Current env: {envId}{regionHint}",
     "auth.regionHint": ", region: {region}",
