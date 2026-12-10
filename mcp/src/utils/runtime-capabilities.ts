@@ -19,7 +19,9 @@ export interface LocalOnlyCapability {
 }
 
 export const LOCAL_ONLY_CAPABILITIES: readonly LocalOnlyCapability[] = [
-  { tool: "managePgDatabase", action: "applyMigration", capability: "local-only" },
+  // applyMigration is cloud-safe: the handler skips every local file branch in
+  // cloud mode (see handleApplyMigration), so remote history stays the truth.
+  // fetchMigration writes remote SQL back to local files and stays local-only.
   { tool: "managePgDatabase", action: "fetchMigration", capability: "local-only" },
 ];
 
