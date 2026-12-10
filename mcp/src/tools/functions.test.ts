@@ -2221,6 +2221,31 @@ describe("function zip two-phase deployment", () => {
     });
   });
 
+  it("refuses to issue an SCF upload URL for a region with no known temp bucket", async () => {
+    const call = mockManagerWith(
+      [{ Bucket: "envtest-bucket-1258016615", Region: "ap-nanjing" }],
+      undefined,
+      "scf",
+    );
+
+    const payload = JSON.parse(
+      (
+        await tools.queryFunctions.handler({
+          action: "getFunctionUploadUrl",
+          functionName: "helloWorld",
+        })
+      ).content[0].text,
+    );
+
+    expect(payload.success).toBe(false);
+    expect(payload.message).toContain("ap-nanjing");
+    // 签发前就失败：不能先拿一次性凭据再告诉调用方这个地域走不通
+    expect(call).not.toHaveBeenCalledWith(
+      expect.objectContaining({ Action: "GetTempCosInfo" }),
+    );
+    expect(payload.data?.uploadUrl).toBeUndefined();
+  });
+
   it("rejects a legacy bucket triplet before any cloud call", async () => {
     mockManagerWith(storages);
     const result = await tools.manageFunctions.handler({

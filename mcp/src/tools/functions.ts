@@ -44,6 +44,8 @@ import {
 import {
   buildFunctionUploadFileName,
   isTempCosObjectName,
+  resolveScfTempCosRegionPrefix,
+  SCF_TEMP_COS_APP_ID,
 } from "./function-cos-upload.js";
 import {
   buildFunctionUpdatingPayload,
@@ -92,15 +94,6 @@ export const FUNCTION_UPLOAD_TARGET_NOT_FOUND_ERROR_CODE =
 
 /** 服务端签发的上传地址有效期参考值；过期重新取地址即可。 */
 export const FUNCTION_UPLOAD_URL_TTL_SECONDS = 300;
-
-/** manager-node SCF_TEMP_COS 常量：地域到临时桶前缀，以及平台临时桶的 AppId。 */
-const SCF_TEMP_COS_REGION_PREFIX: Record<string, string> = {
-  "ap-shanghai": "sh",
-  "ap-guangzhou": "gz",
-  "ap-beijing": "bj",
-  "ap-singapore": "sg",
-};
-const SCF_TEMP_COS_APP_ID = "1253665819";
 
 /** SCF 日志配对失败的错误码，两个病因共用这一句。 */
 export const CLS_MISMATCH_ERROR_CODE = "InvalidParameter.Cls";
@@ -2383,6 +2376,16 @@ export function registerFunctionTools(server: ExtendedMcpServer) {
       // SCF：服务端用 scf.GetTempCosInfo 签发一次性 COS 授权串，调用方直接 PUT。
       // 与 manager-node 的 `new COS({getAuthorization: cb => cb(Sign)})` 等价，
       // 只是把 COS SDK 的分片上传换成调用方自己的 PUT；不需要本地 CAM 密钥。
+      //
+      // 地域前缀查不到就在签发前失败，不落任何默认前缀：拼错的桶名只会让调用方的
+      // PUT 拿到一个指向别处的 403/404，MCP 这侧看不到也解释不了。宁可直接报
+      // 「这个地域没有已知的临时桶」，也不要发一个我们自己都不确定存在的地址。
+      const prefix = resolveScfTempCosRegionPrefix(storage.region);
+      if (prefix === undefined) {
+        throw new Error(
+          t("functions.uploadRegionUnsupported", { region: storage.region }),
+        );
+      }
       const fileName = buildFunctionUploadFileName(input.functionName);
       const tcbService = cloudbase.commonService("tcb", "2018-06-08");
       let envInfo: { EnvInfo?: { UserInfo?: { AppId?: unknown } } } | undefined;
@@ -2433,7 +2436,6 @@ export function registerFunctionTools(server: ExtendedMcpServer) {
       if (!isTempCosObjectName(tempCosObjectName)) {
         throw new Error(t("functions.uploadUrlIssueFailed"));
       }
-      const prefix = SCF_TEMP_COS_REGION_PREFIX[storage.region] ?? "sh";
       const uploadUrl = `https://${prefix}tempcos-${SCF_TEMP_COS_APP_ID}.cos.${storage.region}.myqcloud.com${tempCosObjectName}`;
       // Sign 是一次性上传凭据，禁止落日志；日志只记服务端对象名
       debug(

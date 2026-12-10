@@ -64,6 +64,7 @@ export const functions = defineModule(
     unsupportedAction: "不支持的操作类型: {action}",
     storageMissing: "当前环境没有可用的对象存储桶（DescribeEnvs 未返回 Storages），无法使用 COS 两段式部署。请检查环境存储配置，或改用本地模式部署。共享存储桶（ExternalStorage）环境同样不支持该通道。",
     uploadUrlIssueFailed: "无法获取代码包上传地址。请重试 getFunctionUploadUrl；若持续失败，确认当前环境的云函数服务可用。",
+    uploadRegionUnsupported: "当前环境所在地域 {region} 没有已知的 SCF 代码包临时上传桶，无法签发上传地址。请改用本地模式部署，或改用镜像部署（buildStrategy=image）。",
     uploadTargetNotFound: "代码包回执不被接受。ZIP 两段式部署的 code 必须直接使用 queryFunctions action=getFunctionUploadUrl 的返回值：function_v2 与 SCF 底座都给 tempCosObjectName；自行拼装或指向其它存储桶都会被拒绝。请重新取地址，按返回值上传代码包，再用该回执调用本 action。",
 
     // ---- nextActions reasons ----
@@ -356,7 +357,8 @@ export const functions = defineModule(
     unsupportedAction: "Unsupported action: {action}",
     storageMissing: "The current environment has no usable object storage bucket (DescribeEnvs returned no Storages), so COS two-phase deployment is unavailable. Check the environment storage configuration, or deploy in local mode. Environments with a shared bucket (ExternalStorage) are not supported either.",
     uploadUrlIssueFailed: "Could not obtain a code package upload URL. Retry getFunctionUploadUrl; if it keeps failing, check that the cloud function service is available in this environment.",
-    uploadTargetNotFound: "The code package receipt is not accepted. Two-phase ZIP deployment requires code to come from queryFunctions action=getFunctionUploadUrl: both function_v2 and SCF environments return tempCosObjectName; hand-built values are rejected. Hand-built values or another environment's bucket are rejected. Fetch a fresh address, upload the package to it, then call this action with that receipt.",
+    uploadRegionUnsupported: "No known SCF temporary code package bucket exists for region {region}, so no upload URL can be issued. Deploy in local mode instead, or use image deployment (buildStrategy=image).",
+    uploadTargetNotFound: "The code package receipt is not accepted. Two-phase ZIP deployment requires code to come from queryFunctions action=getFunctionUploadUrl: both function_v2 and SCF environments return tempCosObjectName; hand-built values or another environment's bucket are rejected. Fetch a fresh address, upload the package to it, then call this action with that receipt.",
 
     // ---- nextActions reasons ----
     "reason.continuePolling": "Keep polling the cloud function deployment status",
