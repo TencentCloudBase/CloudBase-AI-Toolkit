@@ -58,5 +58,15 @@
     "tool": "manageFunctions",
     "path": "/properties/code/properties/cosObjectName",
     "reason": "Replace the environment bucket object key with the server-issued object name."
+  },
+  {
+    "tool": "queryEnv",
+    "path": "/properties/type/items/enum",
+    "reason": "Add StableIP (fixed IP) to the usage module enum so its resource-point usage is no longer dropped from action=usage."
+  },
+  {
+    "tool": "queryEnv",
+    "path": "/properties/type/maxItems",
+    "reason": "The usage module enum grows from 19 to 20 entries, and maxItems follows its length."
   }
 ]
