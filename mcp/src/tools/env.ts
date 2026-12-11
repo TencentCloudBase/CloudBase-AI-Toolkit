@@ -150,71 +150,7 @@ export const LISTABLE_PACKAGE_IDS = [
 
 const LISTABLE_PACKAGE_ID_SET: ReadonlySet<string> = new Set(LISTABLE_PACKAGE_IDS);
 
-/**
- * Resource-usage modules accepted by `DescribeCreditsUsageDetail.Modules`.
- *
- * `Modules` 是必传参数且没有「全部」取值（省略报 `MissingParameter`），没点名的模块连行都不返回，
- * 所以这份清单少一项，那一项的用量就**整块消失**、而且不报错。
- *
- * 取值口径：与云开发控制台「功能用量概览」实际请求的 Modules 一致（19 项），
- * 这样同一个环境的合计与控制台显示的是同一个数。
- *
- * 几个容易踩的点：
- *   - 云 API 文档《获取资源点用量明细》`product/876/132934` 的枚举只有 15 项，是这份清单的**子集**；
- *     照文档抄会少 `CBF` / `Gateway` / `CLS` / `EO` / `STORAGE_EO` / `CI` 六项。
- *   - 别把 `Gateway` 拆成 `APIInvocation` + `HTTPInvocation` 一起传：后两个是 `Gateway` 的拆分子类，
- *     同传会让「环境调用」这笔钱算两遍（实测正好翻倍）。`COS` 与 `COS_SIA`/`COS_ARC` 同理。
- *   - `EO` 与 `STORAGE_EO` 是两项独立计费，一起传不会重复。
- *   - 未开通的模块一律返回 0、不报错，所以清单不需要按环境裁剪。
- */
-export const ENV_USAGE_MODULE_VALUES = [
-  "FLEXDB",
-  "TDSQL",
-  "PostgreSQL",
-  "SCF",
-  "CBF",
-  "EKS",
-  "COS",
-  "AI",
-  "Token",
-  "HOSTING",
-  "Auth",
-  "Gateway",
-  "Workflow",
-  "CLS",
-  "EO",
-  "STORAGE_EO",
-  "CI",
-  "VM",
-  "Other",
-] as const;
-
-export type EnvUsageModule = (typeof ENV_USAGE_MODULE_VALUES)[number];
-
-const ENV_USAGE_MODULE_SET = new Set<string>(ENV_USAGE_MODULE_VALUES);
-
 const ENV_USAGE_DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
-
-export function resolveEnvUsageModules(
-  type: readonly string[] | undefined,
-): EnvUsageModule[] {
-  if (!Array.isArray(type) || type.length === 0) {
-    return [...ENV_USAGE_MODULE_VALUES];
-  }
-  const normalized = type
-    .map((item) => (typeof item === "string" ? item.trim() : ""))
-    .filter(Boolean);
-  const invalid = normalized.filter((item) => !ENV_USAGE_MODULE_SET.has(item));
-  if (invalid.length > 0) {
-    throw new Error(
-      t("env.usage.invalidModules", {
-        invalid: invalid.join(", "),
-        allowed: ENV_USAGE_MODULE_VALUES.join(", "),
-      }),
-    );
-  }
-  return normalized as EnvUsageModule[];
-}
 
 export function extractAccountCircleDate(
   rawTime: unknown,
@@ -1792,9 +1728,7 @@ function buildEnvQueryErrorMessage(
     suggestions.push(t("env.queryError.usageHeader"));
     suggestions.push(t("env.queryError.stepAuthStatus"));
     suggestions.push(t("env.queryError.stepListEnv"));
-    suggestions.push(
-      t("env.queryError.usageStep3", { modules: ENV_USAGE_MODULE_VALUES.join(", ") }),
-    );
+    suggestions.push(t("env.queryError.usageStep3"));
   }
 
   if (action === "metrics" && suggestions.length === 0) {
@@ -3248,7 +3182,7 @@ export function registerEnvTools(server: ExtendedMcpServer) {
       limit?: number;
       offset?: number;
       fields?: EnvFieldName[];
-      type?: EnvUsageModule[];
+      type?: string[];
       startDate?: string;
       endDate?: string;
       needUsageDetails?: boolean;
@@ -3505,7 +3439,7 @@ export function registerEnvTools(server: ExtendedMcpServer) {
             if (!usageEnvId) {
               throw new Error(t("env.usage.envIdRequired"));
             }
-            const modules = resolveEnvUsageModules(type);
+            const selectedModules = new Set(type?.map((module) => module.trim()).filter(Boolean));
             // 默认不展开四层明细：4 个环境实测，一次全模块查询的原始明细 4.5 万–5.4 万字符，
             // 而默认该给的是「模块合计」+ 近 7 天合计（裁剪后 163–661 字符）。
             // 要指标 / 资源类型 / 逐日传 needUsageDetails: true。
@@ -3521,16 +3455,14 @@ export function registerEnvTools(server: ExtendedMcpServer) {
               endDate,
               accountCircle,
             });
-            const modulesFiltered = Array.isArray(type) && type.length > 0;
-            // 账单聚合（`DescribeCreditsUsage`）只认"整周期 + 全模块"：它没有模块参数，
-            // 传入非周期范围实测会返回全零。所以这里先判能不能用，不能用就回退到分项求和。
+            // 账单聚合只接受完整计费周期，模块筛选只影响明细展示。
             const cycleStart = extractAccountCircleDate(accountCircle?.StartTime);
             const cycleEnd = extractAccountCircleDate(accountCircle?.EndTime);
             const cycleAligned =
               dateRange.dateSource === "accountCircle" ||
               (cycleStart === dateRange.startDate && cycleEnd === dateRange.endDate);
             let billing: CreditsBillingLike | null = null;
-            if (!modulesFiltered && cycleAligned) {
+            if (cycleAligned) {
               try {
                 const billingRaw = await cloudbaseUsage.commonService("tcb", "2018-06-08").call({
                   Action: "DescribeCreditsUsage",
@@ -3552,24 +3484,38 @@ export function registerEnvTools(server: ExtendedMcpServer) {
             }
             // 上游**总是**要明细：面板的柱子、卡片的指标/资源类型两层、回执的 DailyTotals 都靠它。
             // 「省 token」省的是回执（下面裁剪），不是这一次请求——多花的只是这次响应本身的字节。
-            const usageDetail = await cloudbaseUsage.env.describeCreditsUsageDetail({
+            type DetailParams = Parameters<typeof cloudbaseUsage.env.describeCreditsUsageDetail>[0];
+            const detailParams: Omit<DetailParams, "Modules"> = {
               EnvId: usageEnvId,
-              Modules: modules,
               StartDate: dateRange.startDate,
               EndDate: dateRange.endDate,
               NeedUsageDetails: true,
+            };
+            // 当前 manager-node 版本已透传请求，但类型仍要求 Modules。
+            const usageDetail = await cloudbaseUsage.env.describeCreditsUsageDetail(detailParams as DetailParams).catch((error: unknown) => {
+              const apiError = error as { code?: string; message?: string; requestId?: string } | undefined;
+              const code = apiError?.code;
+              if (
+                code === "MissingParameter.Modules" ||
+                (code === "MissingParameter" && /\bModules\b/i.test(apiError?.message ?? ""))
+              ) {
+                const requestId = apiError?.requestId ? ` (RequestId: ${apiError.requestId})` : "";
+                throw new Error(`${code}${requestId}: ${t("env.usage.missingModules")}`, { cause: error });
+              }
+              throw error;
             });
             logCloudBaseResult(server.logger, usageDetail);
-            // 回执裁剪与面板载荷分开做：面板要逐日数据画柱子、要指标与资源类型两层，回执只给模块合计。
-            // 两份数据同源，所以人和模型看到的是同一组数，不是一个多一个少。
+            const allUsages = usageDetail?.Usages;
+            const visibleUsages = selectedModules.size
+              ? (allUsages ?? []).filter((usage) => selectedModules.has(usage.Module?.trim() ?? ""))
+              : (allUsages ?? []);
             const receiptUsages = includeDetails
-              ? (usageDetail?.Usages ?? [])
-              : (trimUsageForReceipt(usageDetail?.Usages) ?? []);
-            const receiptDaily = includeDetails ? undefined : buildReceiptDailyTotals(usageDetail?.Usages);
+              ? visibleUsages
+              : (trimUsageForReceipt(visibleUsages) ?? []);
+            const receiptDaily = includeDetails ? undefined : buildReceiptDailyTotals(visibleUsages);
             // Record 而非字面类型：`Credits` 要等面板载荷算完（套餐码在后面才取到）再挂上去。
             const usageResult: Record<string, unknown> = {
               EnvId: usageEnvId,
-              Modules: modules,
               StartDate: dateRange.startDate,
               EndDate: dateRange.endDate,
               DateSource: dateRange.dateSource,
@@ -3581,13 +3527,14 @@ export function registerEnvTools(server: ExtendedMcpServer) {
                 RequestId: accountCircle?.RequestId,
               },
               Usages: receiptUsages,
+              ...(selectedModules.size && !visibleUsages.length ? { Message: t("env.usage.noMatchingModules") } : {}),
               ...(receiptDaily && receiptDaily.length ? { DailyTotals: receiptDaily } : {}),
               RequestId: usageDetail?.RequestId,
             };
             result = usageResult;
             // 深度信号按**上游**这次真拿到了几层来数，不按裁剪后的回执数：回执默认只到模块层，
             // 用它数会得出「这工具最多给模块」，正是这条信号要防的误判。
-            usageDetailSignal = summarizeUsageDetail(usageDetail?.Usages);
+            usageDetailSignal = summarizeUsageDetail(visibleUsages);
 
             // 面板载荷：套餐码与环境别名只能从环境信息里取（DescribeEnvInfo），
             // 这是本 action 为面板多付的一次只读调用；失败就降级，不影响回执。
@@ -3620,22 +3567,27 @@ export function registerEnvTools(server: ExtendedMcpServer) {
               envId: usageEnvId,
               envAlias: typeof creditsBaseInfo?.Alias === "string" ? creditsBaseInfo.Alias : null,
               planRaw: creditsPlanRaw,
-              usages: usageDetail?.Usages ?? null,
+              usages: allUsages,
+              visibleUsages: selectedModules.size ? visibleUsages : undefined,
               site: creditsPlace.site,
               region: creditsPlace.region,
               expired: isBillingExpired(creditsBilling),
               isolatedDaysLeft: resolveIsolatedDaysLeft(creditsBilling),
               // 余额没有只读来源（仓里没有对应调用路径）→ 传 null，面板隐藏该行。
               balance: null,
-              // 显式告知"本次查询被 type 过滤过"：此时 Usages 只是被选模块的子集，
-              // 配全量配额会得出错误结论（详见 env-credits-payload.ts）。
-              modulesFiltered,
               billing,
             });
             // 同一份汇总也给到模型：分模块行是明细、加起来不等于总额（账单侧还有未归到
             // 模块的部分，且配额耗尽时会封顶），所以头部数字直接给，别让调用方自己加。
             if (creditsPayload?.credits) {
               usageResult.Credits = creditsPayload.credits;
+              usageResult.CreditsNote = t(
+                creditsPayload.credits.source === "billing"
+                  ? "env.usage.billingScope"
+                  : creditsPayload.credits.source === "detail"
+                    ? "env.usage.detailScope"
+                    : "env.usage.totalScope",
+              );
             }
             break;
           }
@@ -3815,7 +3767,7 @@ export function registerEnvTools(server: ExtendedMcpServer) {
         .optional()
         .describe("env.schema.query.fields"),
       type: z
-        .array(z.enum(ENV_USAGE_MODULE_VALUES)).max(ENV_USAGE_MODULE_VALUES.length)
+        .array(z.string())
         .optional()
         .describe("env.schema.query.type"),
       startDate: z

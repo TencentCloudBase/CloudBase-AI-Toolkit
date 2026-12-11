@@ -403,43 +403,25 @@ describe("env-credits 面板脚本运行时", () => {
     expect(normal.el("k-expired").hidden).toBe(true);
   });
 
-  it("模块行：同一规范键聚合成一行并累加，且绝不出现云 API 原始码", () => {
+  it("已知模块用显示名称，新模块保留标识并以文本渲染", () => {
     const payload = buildEnvCreditsPayload({
       ...BASE,
-      planRaw: "baas_free",
-      usages: [
-        usage("FLEXDB", 2),
-        usage("TDSQL", 3),
-        usage("SCF", 12),
-        usage("EKS", 5),
-        usage("VM", 7),
-        usage("ZZZ-UNKNOWN", 1),
-      ],
-      expired: false,
+      usages: [usage("FLEXDB", 2), usage("SCF", 12), usage("<new-module>", 1), usage("<new-module>", 2), usage("small-module", 0.04)],
     });
-
-    // 载荷层已聚合：database 5 / functions 12 / other 13
     expect(payload.modules).toEqual([
-      { module: "database", credits_value: 5 },
-      { module: "functions", credits_value: 12 },
-      { module: "other", credits_value: 13 },
+      { module: "FLEXDB", credits_value: 2 },
+      { module: "SCF", credits_value: 12 },
+      { module: "<new-module>", credits_value: 3 },
+      { module: "small-module", credits_value: 0.04 },
     ]);
-
-    const panel = render(payload);
-    // 一个模块一块标签：「名字 + 数值」，拼起来读最接近屏幕上看到的东西
-    const row = panel
-      .el("k-mods")
-      .children.map((tag) => tag.children.map((part) => part.textContent).join(" "))
-      .join(" | ");
-    expect(row).toContain(`${L("mcpUiCredits.module.database")} 5`);
-    expect(row).toContain(`${L("mcpUiCredits.module.functions")} 12`);
-    expect(row).toContain(`${L("mcpUiCredits.module.other")} 13`);
-    // 「其它」只应出现一次（聚合过），不能是 其它 5 · 其它 7 · 其它 1
-    expect(row.split(L("mcpUiCredits.module.other")).length - 1).toBe(1);
-    for (const raw of ["FLEXDB", "TDSQL", "SCF", "EKS", "VM", "ZZZ-UNKNOWN"]) {
-      expect(row, `正文不应出现原始模块码 ${raw}`).not.toContain(raw);
-    }
-    expect(panel.el("f-mods").hidden).toBe(false);
+    const tags = render(payload).el("k-mods").children
+      .map((tag) => tag.children.map((part) => part.textContent).join(" "));
+    expect(tags).toEqual([
+      `${L("mcpUiCredits.module.database")} 2`,
+      `${L("mcpUiCredits.module.functions")} 12`,
+      "<new-module> 3",
+      "small-module 0.04",
+    ]);
   });
 
   it("每个规范键都能被渲染成标签（没有键静默消失）", () => {
@@ -1478,10 +1460,10 @@ describe("筛选视图：范围用模块标签说，清除入口就在同一行"
     buildEnvCreditsPayload({
       envId: "env-filtered",
       planRaw: "baas_personal",
-      usages,
+      usages: [...usages, { Module: "Hidden", CreditsValue: 30, DeductValue: 30 }],
       site: "domestic",
       region: "ap-shanghai",
-      modulesFiltered: true,
+      visibleUsages: usages,
     });
 
   // 一个标签是两块：模块名 + 数值。拼成「名字 数字」便于断言，也贴合屏幕上的样子。
@@ -1490,16 +1472,11 @@ describe("筛选视图：范围用模块标签说，清除入口就在同一行"
       tag.children.map((part) => part.textContent).join(" "),
     );
 
-  it("标签就是这次返回的模块，状态词只描述事实，说明句整条不渲染", () => {
+  it("模块标签按筛选展示，顶部保持环境口径并说明范围", () => {
     const panel = render(filtered());
-
     expect(tags(panel)).toEqual([`${L("mcpUiCredits.module.functions")} 12`]);
-    // 这一栏在别的分支里是结论；筛选视图给不出结论，就不假装给结论
-    expect(panel.el("st-text").textContent).toBe(L("mcpUiCredits.state.filtered"));
-    expect(panel.el("st-text").textContent).not.toContain("套餐");
-    expect(panel.el("c-hint").textContent).toBe("");
-    expect(panel.el("c-hint").hidden).toBe(true);
-    // 套餐本身照实展示——它一直都在，缺的只是可比较的总量
+    expect(panel.el("k-credits").textContent).toBe("42 / 40,000");
+    expect(panel.el("k-mods-sum").textContent).toBe(L("mcpUiCredits.modules.filtered"));
     expect(panel.el("k-plan").textContent).toBe(L("mcpUiCredits.plan.personal"));
   });
 
@@ -1642,7 +1619,7 @@ describe("卡片只到模块合计：指标层不进卡片", () => {
 
     expect(panel.el("k-mods-sum").hidden).toBe(false);
     expect(panel.el("k-mods-sum").textContent).toBe(
-      L("mcpUiCredits.modules.inPlan", { n: "80,962", m: "39,552" }),
+      L("mcpUiCredits.modules.inPlanEstimate", { n: "80,962", m: "39,552" }),
     );
   });
 
