@@ -1401,7 +1401,7 @@ CloudBase 云函数统一写入口。支持创建函数、更新代码、更新�
 **企业版登录态要求**：enterprise 的 cloud/local 构建要经 CAM 铸造 TCR 临时令牌，环境级 API Key 与 OAuth 换出的临时凭据都不带 CAM 策略，会被前置拦截并提示改用账号级密钥或 image 策略；个人版走静态密码直接 docker login，是 API Key 用户唯一能走通的构建路径。
 
 **层（Layer）**：层为 SCF 账号级共享命名空间，不同环境创建同名层会共享同一版本序列，删除某版本会影响所有绑定该版本的环境。- 创建层必须用带环境标识的唯一层名，固定格式：`\{layerName\}_\{当前envId\}`（如 `common_cloud1-d9ghadgak3edf6b36`）。不要在不同环境使用相同裸层名，创建前先 `listLayers` 查重
-只读查询见 queryFunctions 的 listLayers / listLayerVersions / getLayerVersionDetail。
+只读查询见 queryFunctions 的 listLayers / listLayerVersions / getLayerVersionDetail。单环境凭据无法调用函数，请在本地 MCP 使用账号级凭据。
 
 #### 参数
 

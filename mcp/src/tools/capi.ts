@@ -594,10 +594,18 @@ export function registerCapiTools(server: ExtendedMcpServer) {
             const resolvedVersion = resolveServiceVersion(service, version);
 
             assertTcbCloudRunActionAllowed(service, action);
+            const isScfInvoke =
+                service === "scf" && ["invoke", "invokefunction"].includes(action.toLowerCase());
+            if (isScfInvoke && cloudBaseOptions?.credentialScope === "env") {
+                throw new Error(t("functions.invokeSingleEnvUnsupported"));
+            }
 
             const { region: resolvedRegion, params: bodyParams } =
                 resolveCloudApiRegionAndParams({ region, params });
             const cloudbase = await getManager(resolvedRegion);
+            if (isScfInvoke && getCredentialScope(cloudBaseOptions) === "single_env") {
+                throw new Error(t("functions.invokeSingleEnvUnsupported"));
+            }
             // EnvId rides in params instead of the manager, so the construction
             // guard never sees it. Comparing here keeps a single-env credential
             // from reaching another environment through the generic API path.

@@ -166,6 +166,19 @@ describe("function invocation routing", () => {
     return { invoke, invokeFunction, getFunctionDetail, fetch };
   }
 
+  it.each(["scf", "cbf"] as const)("blocks single-env invocation before contacting %s", async (backend) => {
+    const { invoke, invokeFunction, getFunctionDetail, fetch } = setup(backend, {
+      cloudBaseOptionsOverride: { credentialScope: "env" },
+    });
+    const result = JSON.parse((await invoke()).content[0].text);
+    expect(result.success).toBe(false);
+    expect(result.message).toMatch(/单环境凭据|single-env credential/);
+    expect(result.message).not.toMatch(/Cam authentication|auth\(action="status"\)/);
+    expect(invokeFunction).not.toHaveBeenCalled();
+    expect(getFunctionDetail).not.toHaveBeenCalled();
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
   it("invokes a function_v2 Event function through the signed gateway and returns its request ID", async () => {
     const { invoke, invokeFunction, fetch } = setup("cbf");
     fetch.mockResolvedValue(new Response(JSON.stringify({ code: 0, result: { message: "Hello MCP!" } }), {
