@@ -772,65 +772,18 @@ describe("functions tool helpers", () => {
     );
   });
 
-  it("executes a confirmed personal local deployment in local mode", async () => {
-    mockDeployFunction.mockResolvedValueOnce({
-      functionName: "http-local-demo",
-      functionType: "HTTP",
-      requestedStrategy: "local",
-      effectiveStrategy: "local",
-      action: "create",
-      operations: ["create-function"],
-      dryRun: false,
-      imageUri: "ccr.ccs.tencentyun.com/demo/http-local-demo:v1",
-      steps: [
-        { stage: "login", status: "success" },
-        { stage: "build", status: "success" },
-        { stage: "push", status: "success" },
-        { stage: "deploy-function", status: "success" },
-      ],
-      warnings: [],
-    });
-
+  it("directs local function builds to deployBuild before deployment", async () => {
     const result = await tools.manageFunctions.handler({
       action: "createFunction",
       dryRun: false,
       confirm: true,
-      func: {
-        name: "http-local-demo",
-        type: "HTTP",
-        buildStrategy: "local",
-        imageConfig: {
-          imageType: "personal",
-          build: {
-            cwd: "/workspace/functions/http-local-demo",
-            repository: "ccr.ccs.tencentyun.com/demo/http-local-demo",
-            tag: "v1",
-            registryCredential: personalCredential,
-          },
-        },
-      },
+      func: { name: "http-local-demo", type: "HTTP", imageConfig: { buildStrategy: "local" } },
     });
 
     const payload = JSON.parse(result.content[0].text);
-    expect(payload.success).toBe(true);
-    expect(mockDeployFunction).toHaveBeenCalledWith(
-      expect.objectContaining({
-        imageConfig: expect.objectContaining({
-          buildStrategy: "local",
-          imageType: "personal",
-          build: expect.objectContaining({
-            cwd: "/workspace/functions/http-local-demo",
-            repository: "ccr.ccs.tencentyun.com/demo/http-local-demo",
-            tag: "v1",
-            registryCredential: personalCredential,
-          }),
-        }),
-      }),
-      expect.objectContaining({
-        dryRun: false,
-        onProgress: expect.any(Function),
-      }),
-    );
+    expect(payload.success).toBe(false);
+    expect(payload.message).toContain("deployBuild");
+    expect(mockDeployFunction).not.toHaveBeenCalled();
   });
 
   it("fills personal registry credential from TCB_TCR_* env when omitted from args", async () => {
@@ -1065,29 +1018,6 @@ describe("functions tool helpers", () => {
     expect(mockDeployFunction).toHaveBeenCalled();
   });
 
-  it("lets the SDK handle local enterprise registry authorization", async () => {
-    // SDK 契约：省略 imageType 时由 registryId 推断为 enterprise
-    mockProbeCamCapabilityForLogin.mockResolvedValue("limited");
-
-    const result = await tools.manageFunctions.handler({
-      action: "createFunction",
-      dryRun: false,
-      confirm: true,
-      func: {
-        name: "http-local-demo",
-        type: "HTTP",
-        buildStrategy: "local",
-        imageConfig: {
-          registryId: "tcr-12345678",
-          build: { cwd: "/workspace/functions/http-local-demo" },
-        },
-      },
-    });
-
-    expect(JSON.parse(result.content[0].text).success).toBe(true);
-    expect(mockProbeCamCapabilityForLogin).not.toHaveBeenCalled();
-    expect(mockDeployFunction).toHaveBeenCalled();
-  });
 
   it("does not run the CAM preflight for a personal-registry build", async () => {
     // 个人版走静态密码直接 docker login，不经过 CAM，不该被拦
@@ -1726,7 +1656,7 @@ describe("functions tool helpers", () => {
 
   describe("getFunctionDeployStatus availability", () => {
     it("explains why the action cannot work in cloud mode", async () => {
-      // 异步任务只由 buildStrategy=cloud/local 的真实部署创建，两者在 cloud mode 下都被拦；
+      // 异步任务只由真实云构建部署创建，该路径在 cloud mode 下不可用；
       // image 策略走同步 createFunction(deployMode="image")，也不产生 taskId。
       // 因此这里必然查不到任务，要给出原因而不是通用的「任务不存在」。
       mockIsCloudMode.mockReturnValue(true);
@@ -1740,7 +1670,7 @@ describe("functions tool helpers", () => {
       expect(payload.success).toBe(false);
       expect(payload.errorCode).toBe("DEPLOY_TASK_NOT_FOUND");
       expect(payload.message).toContain("cloud mode");
-      expect(payload.message).toContain("buildStrategy=cloud/local");
+      expect(payload.message).toContain("buildStrategy=cloud");
       // 明确拒绝，不该再去翻任务表
       expect(payload.data.cloudMode).toBe(true);
     });

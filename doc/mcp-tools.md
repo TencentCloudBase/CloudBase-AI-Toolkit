@@ -1276,7 +1276,7 @@ CloudBase 云函数统一只读入口：查询函数列表与详情、执行日�
 
 **定时任务 / cron / 定时跑**：使用 `listFunctionTriggers` 查询函数的 timer 触发器配置。
 
-**异步部署状态**：`getFunctionDeployStatus` 返回 data.build（构建子状态）、data.deploy（部署子状态）、data.progress（阶段事件）；status=running 时 data.result 与 data.error 一律为 null，不得报告部署完成。调用方必须持续轮询直到 status=succeeded/failed；status=expired 表示任务超过最长保留时间（2 小时）被终结，云端可能仍在部署，需用 getFunctionDetail 确认。任务只保存在 MCP 进程内存中、按环境隔离，过期或 MCP Server 重启后返回 errorCode=DEPLOY_TASK_NOT_FOUND。cloud mode 下本 action 不可用：异步任务只由 buildStrategy=cloud/local 的真实部署创建，image 策略走同步部署不产生 taskId。
+**异步部署状态**：`getFunctionDeployStatus` 返回 data.build（构建子状态）、data.deploy（部署子状态）、data.progress（阶段事件）；status=running 时 data.result 与 data.error 一律为 null，不得报告部署完成。调用方必须持续轮询直到 status=succeeded/failed；status=expired 表示任务超过最长保留时间（2 小时）被终结，云端可能仍在部署，需用 getFunctionDetail 确认。任务只保存在 MCP 进程内存中、按环境隔离，过期或 MCP Server 重启后返回 errorCode=DEPLOY_TASK_NOT_FOUND。cloud mode 下本 action 不可用：异步任务只由 imageConfig.buildStrategy=cloud 的真实部署创建，image 策略走同步部署不产生 taskId。
 
 **代码包上传**：`getFunctionUploadUrl` 返回代码包上传地址（ZIP 两段式部署阶段 A）：PUT 代码 zip 到 uploadUrl（uploadHeaders 非空时须随请求携带对应请求头），再调用 manageFunctions 的 createFunction/updateFunctionCode 并传 code 完成部署（阶段 B）。function_v2 与 SCF 环境都由服务端签发上传地址并返回 tempCosObjectName；SCF 环境的 uploadHeaders 会带一次性 Authorization 头，PUT 时必须随请求携带。uploadUrl 是一次性上传凭据，不要外传或写进日志；仅当前环境可用，默认 300 秒内有效，过期重新取地址。
 
@@ -1394,7 +1394,7 @@ CloudBase 云函数统一只读入口：查询函数列表与详情、执行日�
 ---
 
 ### `manageFunctions`
-CloudBase 云函数统一写入口。支持创建函数、更新代码、更新配置、调用函数、发布版本、配置流量别名、管理定时跑 / 定时任务 / scheduled job 的 timer 触发器和层绑定。部署包体积有硬上限：请勿把静态内容打进包里——媒体文件（视频、大图、字体）、用户上传的文件、以及频繁更新的静态资源都应放云存储按 URL 引用，否则每次改动都要重新部署函数，包还可能超限。如果要创建 cron 定时任务，先用 createFunction 创建函数，再用 createFunctionTrigger 创建 timer 触发器，deleteFunctionTrigger 删除触发器。版本发布用 `publishVersion`，灰度/切流用 `updateFunctionAliasConfig`。HTTP 云函数镜像部署：createFunction / updateFunctionCode 使用 func.imageConfig.buildStrategy（local / cloud）；提供 imageUri 时优先直接部署已有镜像；省略 imageConfig 时部署代码包。旧 func.buildStrategy 继续兼容。local / cloud 默认仅生成 dry-run 计划；传入 dryRun=false 且 confirm=true 后执行真实部署。真实部署可传 wait=false 立即返回 taskId，再通过 queryFunctions 的 getFunctionDeployStatus 查询进度和结果。wait=false 仅表示当前 Tool 不等待完整部署；调用方不得在 status=running 时结束流程，必须自动轮询到 succeeded/failed 后再向用户汇报，除非达到轮询上限。local 始终要求本地 MCP 模式；cloud 的真实执行需要读取本地构建上下文，也要求本地 MCP 模式；cloud mode 仅支持 cloud dry-run 和 image 策略。危险操作需要显式 confirm=true。
+CloudBase 云函数统一写入口。支持创建函数、更新代码、更新配置、调用函数、发布版本、配置流量别名、管理定时跑 / 定时任务 / scheduled job 的 timer 触发器和层绑定。部署包体积有硬上限：请勿把静态内容打进包里——媒体文件（视频、大图、字体）、用户上传的文件、以及频繁更新的静态资源都应放云存储按 URL 引用，否则每次改动都要重新部署函数，包还可能超限。如果要创建 cron 定时任务，先用 createFunction 创建函数，再用 createFunctionTrigger 创建 timer 触发器，deleteFunctionTrigger 删除触发器。版本发布用 `publishVersion`，灰度/切流用 `updateFunctionAliasConfig`。HTTP 云函数镜像部署：createFunction / updateFunctionCode 使用 func.imageConfig.buildStrategy（local / cloud）；提供 imageUri 时优先直接部署已有镜像；省略 imageConfig 时部署代码包。旧 func.buildStrategy 继续兼容。本地 Docker 构建请先用 deployBuild，再传 imageUri 部署。cloud 默认仅生成 dry-run 计划；传入 dryRun=false 且 confirm=true 后执行真实部署。真实部署可传 wait=false 立即返回 taskId，再通过 queryFunctions 的 getFunctionDeployStatus 查询进度和结果。wait=false 仅表示当前 Tool 不等待完整部署；调用方不得在 status=running 时结束流程，必须自动轮询到 succeeded/failed 后再向用户汇报，除非达到轮询上限。本地构建需要本地 MCP 模式；cloud 的真实执行需要读取本地构建上下文，也要求本地 MCP 模式；cloud mode 仅支持 cloud dry-run 和 image 策略。危险操作需要显式 confirm=true。
 
 **仓库凭证**：云构建默认使用环境绑定的仓库和平台凭证。本地构建可用已有 Docker 登录态或平台临时凭证。本地 MCP 仍支持通过 TCB_TCR_USERNAME 和 TCB_TCR_PASSWORD 提供个人版覆盖凭证。不要向用户索要密码明文，也不要把密码写进工具参数。
 
@@ -2032,7 +2032,7 @@ CloudBase 云函数统一写入口。支持创建函数、更新代码、更新�
     {
       name: "wait",
       type: "boolean",
-      description: `真实镜像部署是否等待完整部署；设为 false 立即返回 taskId 并后台执行。默认 true，但同步等待最长约 15 分钟，容易先撞上 MCP Client 请求超时且拿不到 taskId，因此真实构建部署（buildStrategy=cloud/local，dryRun=false）建议显式传 wait=false。`,
+      description: `真实镜像部署是否等待完整部署；设为 false 立即返回 taskId 并后台执行。默认 true，但同步等待最长约 15 分钟，容易先撞上 MCP Client 请求超时且拿不到 taskId，因此真实构建部署（buildStrategy=cloud，dryRun=false）建议显式传 wait=false。`,
     },
     {
       name: "autoGrant",
@@ -2042,7 +2042,7 @@ CloudBase 云函数统一写入口。支持创建函数、更新代码、更新�
     {
       name: "confirm",
       type: "boolean",
-      description: `危险操作确认开关。deleteFunction、deleteFunctionTrigger、deleteLayerVersion、detachLayer 等删除类操作以及镜像构建部署（func.imageConfig.buildStrategy=cloud/local）真实执行需要显式传入 confirm=true`,
+      description: `危险操作确认开关。deleteFunction、deleteFunctionTrigger、deleteLayerVersion、detachLayer 等删除类操作以及镜像构建部署（func.imageConfig.buildStrategy=cloud）真实执行需要显式传入 confirm=true`,
     },
     {
       name: "incrementalFile",
@@ -3061,9 +3061,7 @@ skill 返回 SKILL.md 全文，以及它在远端聚合仓（CNB raw）中全部
 ---
 
 ### `deployBuild`
-解析 cloudbaserc 并对 hosting[] 中配置了 buildCommand 的项目执行本地构建（仅执行 buildCommand，不安装依赖、不上传）。只处理 hosting[]，不处理 cloudbaserc 的 app 资源 —— app 的产物需要你自己在项目目录构建（产物目录与构建命令可从 deployPlan 的 buildHint 读取），或改用 CLI `tcb app deploy` 走云端构建。声明式 hosting 部署拆分为「build → plan → apply」三步，本工具是第一步：先本地构建产物，再 deployPlan 预演，最后 deployApply 上传产物。deployApply 对 app 与 hosting 都不构建 —— 产物缺失时报 BUILD_OUTPUT_NOT_FOUND，hosting 可用本工具补齐，app 需你自行构建。纯静态托管（未配置 buildCommand 且无法探测框架）自动跳过。构建为纯本地操作：不解析环境、不要求登录，也不需要 confirm。
-- cwd：项目根目录，默认当前工作目录
-- mode：环境名，命中 envOverrides.&lt;mode&gt; 时合并对应的多环境覆盖配置
+解析 cloudbaserc，构建 hosting[] 的本地产物，以及 functions[] 中 imageConfig.buildStrategy=local 且没有 imageUri 的镜像。只有镜像构建会推送到 TCR，必须显式传 confirm=true。用返回的 functionImages 将 imageUri 和 registryId（如有）填入函数的 imageConfig，再调用 deployApply 或 manageFunctions。工具不部署函数，也不回写配置。cloud 策略在部署时构建。仅构建 hosting 时无需登录或确认。app 的构建命令可从 deployPlan 的 buildHint 读取。
 
 #### 参数
 
@@ -3082,7 +3080,12 @@ skill 返回 SKILL.md 全文，以及它在远端聚合仓（CNB raw）中全部
     {
       name: "envId",
       type: "string",
-      description: `本次调用指定环境，优先于已绑定的环境，只对本次调用生效`,
+      description: `目标环境 ID，优先级高于 cloudbaserc 中的 envId；不传则用配置值或当前绑定环境`,
+    },
+    {
+      name: "confirm",
+      type: "boolean",
+      description: `确认构建后推送本地函数镜像到 TCR。仅构建 hosting 时可省略。`,
     }
   ]}
 />

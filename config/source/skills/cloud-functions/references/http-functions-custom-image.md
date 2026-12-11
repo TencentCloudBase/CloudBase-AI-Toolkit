@@ -49,11 +49,11 @@ Stage B — deploy to SCF (based on the TCR image)
 
 ## Build and deploy with `manageFunctions`
 
-Set `func.imageConfig.buildStrategy` to `"cloud"` or `"local"`. Supply `func.imageConfig.build.cwd` as an absolute path or use `functionRootPath` to name the parent directory of the function. Cloud builds use the environment-bound registry and a platform-generated tag.
+Set `func.imageConfig.buildStrategy` to `"cloud"`. Supply `func.imageConfig.build.cwd` as an absolute path or use `functionRootPath` to name the parent directory of the function. Cloud builds use the environment-bound registry and a platform-generated tag.
 
 Use `dryRun: false` and `confirm: true` for a real build. With `wait: false`, poll `queryFunctions(action="getFunctionDeployStatus")` using the returned `taskId`. Deployments using an existing image can run in Hosted MCP. Real builds need local MCP to access the source.
 
-For declarative deployment, use `functions[].imageConfig.buildStrategy` in `cloudbaserc`. MCP translates legacy function-level strategies before validating the configuration.
+For a local Docker build, set `functions[].imageConfig.buildStrategy="local"` in `cloudbaserc` and call `deployBuild` with `confirm: true`. Copy `imageUri` and `registryId` (when returned) from `functionImages` into the function's image config. Then call `deployApply` or `manageFunctions`. MCP translates legacy function-level strategies before validating the configuration.
 
 ## Deploy an existing image with `manageFunctions`
 

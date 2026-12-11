@@ -88,5 +88,10 @@
     "tool": "manageFunctions",
     "path": "/properties/imageConfig",
     "reason": "Expose the legacy top-level imageConfig alias for existing tool callers."
+  },
+  {
+    "tool": "deployBuild",
+    "path": "/properties/confirm",
+    "reason": "Explicit confirmation for publishing a locally built function image to TCR."
   }
 ]

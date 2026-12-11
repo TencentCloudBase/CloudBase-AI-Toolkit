@@ -1633,7 +1633,7 @@ export function registerFunctionTools(server: ExtendedMcpServer) {
       if (!input.taskId) {
         throw new Error(t("functions.paramRequired", { action: "getFunctionDeployStatus", param: "taskId" }));
       }
-      // cloud mode 下这个 action 不可能命中任何任务：异步任务只由 buildStrategy=cloud/local
+      // cloud mode 下这个 action 不可能命中任何任务：异步任务只由 buildStrategy=cloud
       // 的真实部署创建，而这两条路径在 cloud mode 下都被拦（image 策略走同步的
       // createFunction(deployMode="image")，根本不产生 taskId）。给出明确原因，
       // 而不是让 hosted 用户对着通用的「任务不存在」反复重试。
@@ -2523,10 +2523,10 @@ export function registerFunctionTools(server: ExtendedMcpServer) {
           t("functions.imageDeployConfirmRequired", { action: input.action }),
         );
       }
-      if (strategy === "local" && isCloudMode()) {
-        throw new Error(
-          t("functions.imageDeployLocalCloudMode", { action: input.action }),
-        );
+      if (strategy === "local") {
+        throw new Error(t(isCloudMode() ? "functions.imageDeployLocalCloudMode" : "functions.imageDeployLocalBuildRequired", {
+          action: input.action,
+        }));
       }
       // The SDK plans dry runs before any local filesystem preflight.
       if (

@@ -116,7 +116,7 @@ If a referenced sibling skill file is missing from this environment, ask the use
 - Exposing functions publicly or deploying without first completing the checks in `cloudbase-platform/references/protocols/deployment-gate.md`.
 - **Returning `req.headers`, `process.env`, `event`, or `context` wholesale** — gateways may inject `x-cloudbase-context` (base64 temporary credentials). Never echo that header or dump credential env vars to clients. Follow `../cloudbase-platform/references/protocols/sensitive-runtime-data-protection.md`.
 - **Using a bare layer name (e.g. `common`) across environments.** SCF LayerName is an account-scoped shared namespace: same name → shared version sequence. Create new layers with fixed format `{layerName}_{当前envId}` (e.g. `common_cloud1-d9ghadgak3edf6b36`). Pass the full name as `layerName` — do not invent automatic suffixes. Treat MCP layer `warnings` as soft advisories (operation still succeeds). Details: `./references/operations-and-config.md`.
-- **Long-running MCP image deployments must complete the full workflow**: When using `manageFunctions` with `createFunction` or `updateFunctionCode` for a real `cloud` or `local` deployment, prefer `wait=false` to avoid blocking a single Tool Call for an extended period. If the tool returns a `taskId`, do not end the workflow, report success, or ask the user to wait while the status is `running`. Automatically call `queryFunctions(action="getFunctionDeployStatus", taskId="...")` and continue polling according to the reported progress until the status becomes `succeeded` or `failed`. Only after reaching a reasonable polling limit may you report that the deployment is still in progress; include the `taskId`, current stage, and latest progress. On success, report the image URI or build ID, function status, and Gateway URL. On failure, report the failed stage, error code, request ID, and diagnostic guidance. If the status is `expired`, explain that the local task record exceeded its retention window; the cloud deployment may still be running, so call `getFunctionDetail` to confirm the actual cloud-side status instead of treating it as a failure.
+- **Long-running MCP image deployments must complete the full workflow**: When using `manageFunctions` with `createFunction` or `updateFunctionCode` for a real `cloud` deployment, prefer `wait=false` to avoid blocking a single Tool Call for an extended period. If the tool returns a `taskId`, do not end the workflow, report success, or ask the user to wait while the status is `running`. Automatically call `queryFunctions(action="getFunctionDeployStatus", taskId="...")` and continue polling according to the reported progress until the status becomes `succeeded` or `failed`. Only after reaching a reasonable polling limit may you report that the deployment is still in progress; include the `taskId`, current stage, and latest progress. On success, report the image URI or build ID, function status, and Gateway URL. On failure, report the failed stage, error code, request ID, and diagnostic guidance. If the status is `expired`, explain that the local task record exceeded its retention window; the cloud deployment may still be running, so call `getFunctionDetail` to confirm the actual cloud-side status instead of treating it as a failure.
 
 ### Minimal checklist
 
@@ -127,7 +127,7 @@ If a referenced sibling skill file is missing from this environment, ask the use
 
 ## MCP image deployment with polling
 
-For real `cloud` or `local` custom-image deployments, prefer:
+For real `cloud` custom-image deployments, prefer:
 
 ```json
 {
@@ -158,7 +158,8 @@ If a reasonable polling limit is reached, report only that the task is still run
 For `manageFunctions` with `createFunction` or `updateFunctionCode`:
 
 - **Build in the cloud:** set `func.imageConfig.buildStrategy="cloud"`. The build uses the environment-bound registry and a platform-generated tag.
-- **Build locally:** set `func.imageConfig.buildStrategy="local"`. Provide an absolute `func.imageConfig.build.cwd` or pass `functionRootPath` as the parent of the named function directory. The same context rule applies to real cloud builds.
+- **Build locally:** set `functions[].imageConfig.buildStrategy="local"` in `cloudbaserc` and call `deployBuild` with `confirm: true` to build and push the image. Copy `imageUri` and `registryId` (when returned) from `functionImages` into the function's image config, then deploy.
+- **Cloud build context:** provide an absolute `func.imageConfig.build.cwd` or pass `functionRootPath` as the parent of the named function directory.
 - **Deploy an existing image:** set `func.imageConfig.imageUri` to a tagged image (and pass `registryId` for enterprise TCR). An image URI takes precedence over a build strategy. Pass `dryRun: true` to preview the deployment.
 - **Deploy a code package:** omit `func.imageConfig`.
 

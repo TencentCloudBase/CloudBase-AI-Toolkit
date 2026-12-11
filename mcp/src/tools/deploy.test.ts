@@ -94,10 +94,10 @@ describe("deploy tools registration", () => {
 
     expect(Object.keys(tools).sort()).toEqual(["deployApply", "deployBuild", "deployPlan"]);
 
-    // deployBuild is a local-only build step: not read-only (executes the build command
-    // and writes artifacts locally) but not destructive on cloud resources either.
+    // Local image builds push artifacts to TCR without deploying a function.
     expect(tools.deployBuild.meta.annotations).toMatchObject({
       readOnlyHint: false,
+      openWorldHint: true,
       category: "deploy",
     });
     expect(tools.deployBuild.meta.annotations.destructiveHint).not.toBe(true);
@@ -112,12 +112,9 @@ describe("deploy tools registration", () => {
     });
   });
 
-  it("deployBuild only exposes cwd/mode (no envId / confirm / destructive gates)", async () => {
+  it("exposes the environment and confirmation options for image builds", async () => {
     const { tools } = await createDeployTools();
-
-    expect(Object.keys(tools.deployBuild.meta.inputSchema).sort()).toEqual(["cwd", "mode"]);
-    // No confirm gate: deployBuild only builds locally, never mutates cloud resources.
-    expect(tools.deployBuild.meta.description).not.toContain("confirm=true");
+    expect(Object.keys(tools.deployBuild.meta.inputSchema).sort()).toEqual(["confirm", "cwd", "envId", "mode"]);
   });
 
   it("declares only/skip as enums matching orchestration order in both tools", async () => {
@@ -831,6 +828,64 @@ describe("deployBuild", () => {
 
     expect(mockGetCloudBaseManager).not.toHaveBeenCalled();
     expect(mockGetEnvId).not.toHaveBeenCalled();
+  });
+
+  it("builds and pushes only local function images and returns deployment coordinates", async () => {
+    const { tools } = await createDeployTools();
+    const imageUri = "example.tencentcloudcr.com/team/demo:v1";
+    const buildLocalFunction = vi.fn().mockResolvedValue({ imageUri, registryId: "reg-1" });
+    mockGetCloudBaseManager.mockResolvedValue({ functionDeployer: { buildLocalFunction } });
+    const cwd = makeProject({
+      version: "2.1",
+      envId: "configured-env",
+      functionRoot: "services",
+      functions: [
+        { name: "demo", type: "HTTP", imageConfig: { buildStrategy: "local", build: { cwd: "./custom", forceBuild: true } } },
+        { name: "cloud-demo", type: "HTTP", imageConfig: { buildStrategy: "cloud" } },
+        { name: "existing", type: "HTTP", imageConfig: { imageUri, registryId: "reg-1" } },
+      ],
+    });
+    const configPath = path.join(cwd, "cloudbaserc.json");
+    const before = fs.readFileSync(configPath, "utf8");
+
+    const result = parseToolResult(await tools.deployBuild.handler({ cwd, envId: "target-env", confirm: true }));
+
+    expect(result.success, result.message).toBe(true);
+    expect(mockGetCloudBaseManager).toHaveBeenCalledWith({ cloudBaseOptions: { envId: "target-env" } });
+    expect(buildLocalFunction).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+      name: "demo",
+      imageConfig: { buildStrategy: "local", build: { cwd: path.join(cwd, "custom"), forceBuild: true } },
+    }));
+    expect(result.data).toMatchObject({ built: 1, functionImages: [{ name: "demo", imageUri, registryId: "reg-1" }] });
+    expect(mockBuildHostingItem).not.toHaveBeenCalled();
+    expect(fs.readFileSync(configPath, "utf8")).toBe(before);
+
+    const config = JSON.parse(before);
+    Object.assign(config.functions[0].imageConfig, { imageUri, registryId: "reg-1" });
+    fs.writeFileSync(configPath, JSON.stringify(config));
+    mockOrchestrator();
+    deployMock.mockResolvedValue({ plan: [], results: [] });
+
+    const applied = parseToolResult(await tools.deployApply.handler({ cwd, only: ["functions"], confirm: true }));
+
+    expect(applied.success, applied.message).toBe(true);
+    expect(deployMock.mock.lastCall?.[0].config.functions[0].imageConfig).toMatchObject({
+      imageUri,
+      registryId: "reg-1",
+    });
+  });
+
+  it("requires confirmation before pushing a local function image", async () => {
+    const { tools } = await createDeployTools();
+    const cwd = makeProject({
+      version: "2.1",
+      functions: [{ name: "demo", type: "HTTP", imageConfig: { buildStrategy: "local" } }],
+    });
+
+    const result = parseToolResult(await tools.deployBuild.handler({ cwd }));
+
+    expect(result.errorCode).toBe("CONFIRM_REQUIRED");
+    expect(mockGetCloudBaseManager).not.toHaveBeenCalled();
   });
 
   it("surfaces strategy-layer errors with a stable errorCode", async () => {

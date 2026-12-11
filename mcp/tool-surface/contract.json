@@ -3059,7 +3059,7 @@
     "annotations": {
       "readOnlyHint": false,
       "destructiveHint": false,
-      "openWorldHint": false,
+      "openWorldHint": true,
       "category": "deploy"
     },
     "inputSchema": {
@@ -3074,6 +3074,9 @@
         },
         "envId": {
           "type": "string"
+        },
+        "confirm": {
+          "type": "boolean"
         }
       }
     }

@@ -620,9 +620,9 @@ Unified read-only entry for CloudBase Functions. It queries function lists, func
 ---
 
 ### `manageFunctions`
-Unified write entry for CloudBase Functions. It supports creating functions, updating code and configuration, invoking functions, publishing versions, configuring traffic aliases, and managing timer triggers and layer bindings. The deployment package has a hard size limit: do not bundle static content into it — media files (video, large images, fonts), user uploads, and frequently updated static assets belong in cloud storage, referenced by URL. Otherwise every change needs a redeploy and the package may exceed the limit. To create a scheduled job, first create the function, then call createFunctionTrigger with a seven-field cron expression; delete it with deleteFunctionTrigger. `publishVersion` aligns with `tcb fn publish-version` / SDK publishVersion; `updateFunctionAliasConfig` aligns with `tcb fn config-route` / SDK updateFunctionAliasConfig and defaults `aliasName` to `$DEFAULT`. For image builds, set `func.imageConfig.buildStrategy` to `local` or `cloud`. An `imageUri` takes precedence and deploys an existing image. Omit `func.imageConfig` for code packages. Legacy `func.buildStrategy` and top-level `imageConfig` remain accepted.
+Unified write entry for CloudBase Functions. It supports creating functions, updating code and configuration, invoking functions, publishing versions, configuring traffic aliases, and managing timer triggers and layer bindings. The deployment package has a hard size limit: do not bundle static content into it — media files (video, large images, fonts), user uploads, and frequently updated static assets belong in cloud storage, referenced by URL. Otherwise every change needs a redeploy and the package may exceed the limit. To create a scheduled job, first create the function, then call createFunctionTrigger with a seven-field cron expression; delete it with deleteFunctionTrigger. `publishVersion` aligns with `tcb fn publish-version` / SDK publishVersion; `updateFunctionAliasConfig` aligns with `tcb fn config-route` / SDK updateFunctionAliasConfig and defaults `aliasName` to `$DEFAULT`. For cloud image builds, set `func.imageConfig.buildStrategy` to `cloud`. For local builds, use `deployBuild` and then deploy the returned image. An `imageUri` takes precedence and deploys an existing image. Omit `func.imageConfig` for code packages. Legacy `func.buildStrategy` and top-level `imageConfig` remain accepted.
 
-Real builds require `dryRun=false`, `confirm=true`, and a source directory supplied through `func.imageConfig.build.cwd` or `functionRootPath`. Use `wait=false` to get a task ID and poll `queryFunctions` with `getFunctionDeployStatus` until completion. Hosted MCP supports cloud build dry-runs and existing images. To preview an existing image deployment, set `dryRun=true`.
+Real cloud builds require `dryRun=false`, `confirm=true`, and a source directory supplied through `func.imageConfig.build.cwd` or `functionRootPath`. Use `wait=false` to get a task ID and poll `queryFunctions` with `getFunctionDeployStatus` until completion. Hosted MCP supports cloud build dry-runs and existing images. To preview an existing image deployment, set `dryRun=true`.
 
 Cloud builds use the environment-bound registry, platform-generated tag, and platform credentials by default. Local builds can use Docker login or a platform temporary credential. Local MCP supports `TCB_TCR_USERNAME` and `TCB_TCR_PASSWORD` as optional personal-registry overrides. Keep passwords out of tool parameters. The legacy `autoGrant`, `localFallback`, and `retainedTags` fields are accepted with no effect.
 
@@ -651,7 +651,7 @@ Cloud builds use the environment-bound registry, platform-generated tag, and pla
 <tr><td><code>func.vpc.subnetId</code></td><td>string</td><td>Yes</td><td></td></tr>
 <tr><td><code>func.runtime</code></td><td>string</td><td></td><td>Runtime environment. Event functions support multiple runtimes:<br/>  Nodejs: Nodejs24.11(Beta), Nodejs22.21(Beta), Nodejs20.19, Nodejs18.15, Nodejs16.13<br/>  Python: Python3.11, Python3.10, Python3.9, Python3.7<br/>  Php: Php8.0, Php7.4<br/>  Java: Java11<br/>  Golang: Golang1<br/>Image deployment (create HTTP function from TCR image) use "CustomImage", also provide imageConfig; no functionRootPath/zipFile needed.<br/>Recommended runtimes:<br/>  Node.js: Nodejs20.19<br/>  Python: Python3.11<br/>  PHP: Php7.4<br/>  Java: Java11<br/>  Go: Golang1</td></tr>
 <tr><td><code>func.imageConfig</code></td><td>object</td><td></td><td>Image configuration for building or deploying a CustomImage HTTP function.</td></tr>
-<tr><td><code>func.imageConfig.buildStrategy</code></td><td>string</td><td></td><td>Allowed values: "local", "cloud". Used when imageUri is absent.</td></tr>
+<tr><td><code>func.imageConfig.buildStrategy</code></td><td>string</td><td></td><td>Allowed values: "local", "cloud". For local builds, use deployBuild and deploy the resulting imageUri.</td></tr>
 <tr><td><code>func.imageConfig.build.cwd</code></td><td>string</td><td></td><td>Absolute build context directory. You can supply functionRootPath instead.</td></tr>
 <tr><td><code>func.imageConfig.build.buildArgs</code></td><td>object</td><td></td><td>Non-secret Docker build arguments.</td></tr>
 <tr><td><code>func.imageConfig.build.forceBuild</code></td><td>boolean</td><td></td><td>Disable the Docker build cache.</td></tr>
@@ -954,9 +954,7 @@ Manage CloudBase Run services in development order: enable CloudBase Run for the
 ---
 
 ### `deployBuild`
-Parses cloudbaserc and runs a local build for projects that declare `buildCommand` in `hosting[]` (it only executes `buildCommand` — it does not install dependencies and does not upload). Equivalent to the CLI's `tcb app build`, but it only handles `hosting[]` static hosting entries and is unrelated to the cloudbaserc `app` resource type (cloud build pipeline). Declarative hosting deployment is split into three steps — build → plan → apply — and this tool is the first step: build artifacts locally, then dry-run with deployPlan, and finally upload the artifacts with deployApply. deployApply no longer builds locally implicitly — hosting entries with a build command error out when artifacts are missing and point you here first. Pure static hosting (no `buildCommand` configured and no detectable framework) is skipped automatically. The build is a purely local operation: it does not resolve an environment, does not require login, and does not need `confirm`.
-- cwd: Project root directory; cloudbaserc is searched downward from here. Defaults to the current working directory
-- mode: Environment name; merges the corresponding override config when it matches `envOverrides.<mode>`
+Builds static hosting artifacts and local Docker images declared in cloudbaserc. A function with `imageConfig.buildStrategy="local"` and no `imageUri` is built and pushed to TCR when `confirm=true`. Copy the returned `functionImages` coordinates into the function's image configuration, then use `deployApply` or `manageFunctions`. Hosting-only builds require no confirmation. This tool does not deploy functions or write changes back to cloudbaserc.
 
 #### Parameters
 
@@ -965,6 +963,8 @@ Parses cloudbaserc and runs a local build for projects that declare `buildComman
 <tbody>
 <tr><td><code>cwd</code></td><td>string</td><td></td><td>Project root directory; cloudbaserc is searched downward from here. Defaults to the current working directory</td></tr>
 <tr><td><code>mode</code></td><td>string</td><td></td><td>Environment name (e.g. production/staging); merges overrides when it matches envOverrides.&lt;mode&gt;</td></tr>
+<tr><td><code>envId</code></td><td>string</td><td></td><td>Target environment for function image builds. Defaults to the configured or bound environment.</td></tr>
+<tr><td><code>confirm</code></td><td>boolean</td><td></td><td>Required for pushing a local function image to TCR.</td></tr>
 </tbody>
 </table>
 
