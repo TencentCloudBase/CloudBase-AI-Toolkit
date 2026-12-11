@@ -58,5 +58,15 @@
     "tool": "manageFunctions",
     "path": "/properties/code/properties/cosObjectName",
     "reason": "Replace the environment bucket object key with the server-issued object name."
+  },
+  {
+    "tool": "queryEnv",
+    "path": "/properties/type/items/enum",
+    "reason": "Accept module identifiers returned by the service, including newly introduced modules."
+  },
+  {
+    "tool": "queryEnv",
+    "path": "/properties/type/maxItems",
+    "reason": "Remove the limit tied to the retired client module list."
   }
 ]

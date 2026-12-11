@@ -1,3 +1,4 @@
+import type { ERROR_CODES } from "../utils/error-codes.js";
 import { AuthSupervisor } from "@cloudbase/toolbox";
 import { z } from "zod";
 import {
@@ -151,6 +152,8 @@ export const LISTABLE_PACKAGE_IDS = [
 const LISTABLE_PACKAGE_ID_SET: ReadonlySet<string> = new Set(LISTABLE_PACKAGE_IDS);
 
 const ENV_USAGE_DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+const MISSING_PARAMETER = "MissingParameter" satisfies keyof typeof ERROR_CODES;
+const MISSING_USAGE_MODULES = "MissingParameter.Modules" satisfies keyof typeof ERROR_CODES;
 
 export function extractAccountCircleDate(
   rawTime: unknown,
@@ -3496,8 +3499,8 @@ export function registerEnvTools(server: ExtendedMcpServer) {
               const apiError = error as { code?: string; message?: string; requestId?: string } | undefined;
               const code = apiError?.code;
               if (
-                code === "MissingParameter.Modules" ||
-                (code === "MissingParameter" && /\bModules\b/i.test(apiError?.message ?? ""))
+                code === MISSING_USAGE_MODULES ||
+                (code === MISSING_PARAMETER && /\bModules\b/i.test(apiError?.message ?? ""))
               ) {
                 const requestId = apiError?.requestId ? ` (RequestId: ${apiError.requestId})` : "";
                 throw new Error(`${code}${requestId}: ${t("env.usage.missingModules")}`, { cause: error });
