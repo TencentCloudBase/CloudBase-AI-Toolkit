@@ -154,6 +154,45 @@ describe("guardEnvCapability", () => {
     expect(decision.intercept).toBe(true);
   });
 
+  it("blocks modifyDataModel on PG with PG_HAS_NO_DATA_MODEL", async () => {
+    mockEnvInfo({ PostgreSQL: [{ InstanceName: "pg-1" }], Meta: [] });
+
+    const decision = await guardEnvCapability(createServer(), {
+      toolName: "modifyDataModel",
+      args: { action: "create" },
+    });
+
+    expect(decision.intercept).toBe(true);
+    if (!decision.intercept) return;
+    const payload = parseResult(decision.result);
+    expect(payload.errorCode).toBe("PG_HAS_NO_DATA_MODEL");
+    expect(payload.data).toMatchObject({
+      detectedCapability: "postgres",
+      requiredCapability: "non-postgres",
+    });
+    expect(payload.nextActions[0]).toMatchObject({
+      tool: "queryPgDatabase",
+      action: "sql",
+      required_params: ["sql"],
+    });
+    // 传统模式说明页：数据模型只在传统模式存在。
+    expect(payload.doc_links).toEqual([
+      "https://docs.cloudbase.net/quick-start/classic-overview",
+    ]);
+  });
+
+  it("lets both data model tools through on a classic environment", async () => {
+    mockEnvInfo({ PostgreSQL: [], Meta: [] });
+
+    for (const toolName of ["manageDataModel", "modifyDataModel"]) {
+      const decision = await guardEnvCapability(createServer(), {
+        toolName,
+        args: { action: "create" },
+      });
+      expect(decision.intercept).toBe(false);
+    }
+  });
+
   it("blocks a write tool when the environment type is unknown", async () => {
     mockGetEnvInfo.mockRejectedValue(new Error("network down"));
 
@@ -305,9 +344,11 @@ describe("guardEnvCapability", () => {
 
   it("covers every environment-dependent tool with a requirement", () => {
     const toolNames = [
+      "manageDataModel",
       "manageMysqlDatabase",
       "managePgDatabase",
       "manageStorage",
+      "modifyDataModel",
       "queryMysqlDatabase",
       "queryPgDatabase",
       "queryPgStorage",

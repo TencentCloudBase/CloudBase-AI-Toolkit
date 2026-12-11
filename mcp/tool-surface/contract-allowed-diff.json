@@ -60,6 +60,11 @@
     "reason": "Replace the environment bucket object key with the server-issued object name."
   },
   {
+    "tool": "modifyDataModel",
+    "path": "/properties/dbInstanceType/default",
+    "reason": "dbInstanceType is no longer defaulted to MYSQL. The default sent FlexDB environments to a MySQL instance; omission now means the database bound to the environment."
+  },
+  {
     "tool": "queryEnv",
     "path": "/properties/type/items/enum",
     "reason": "Add StableIP (fixed IP) to the usage module enum so its resource-point usage is no longer dropped from action=usage."

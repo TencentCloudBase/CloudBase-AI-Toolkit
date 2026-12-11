@@ -738,7 +738,6 @@
           "type": "boolean"
         },
         "dbInstanceType": {
-          "default": "MYSQL",
           "type": "string",
           "enum": [
             "MYSQL",

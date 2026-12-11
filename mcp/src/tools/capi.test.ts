@@ -3,6 +3,7 @@ import {
   ALLOWED_SERVICES,
   SERVICE_VERSIONS,
   assertTcbCloudRunActionAllowed,
+  assertTcbMysqlProvisionActionAllowed,
   buildCapiErrorMessage,
   buildCapiFailureResult,
   classifyCapiError,
@@ -208,6 +209,42 @@ describe("assertTcbCloudRunActionAllowed", () => {
     ).not.toThrow();
     expect(() =>
       assertTcbCloudRunActionAllowed("scf", "CreateCloudBaseRunResource"),
+    ).not.toThrow();
+  });
+});
+
+describe("assertTcbMysqlProvisionActionAllowed", () => {
+  function capturePayload(fn: () => void) {
+    try {
+      fn();
+    } catch (error) {
+      return (error as { payload?: Record<string, unknown> }).payload;
+    }
+    return undefined;
+  }
+
+  it("rejects the tcb MySQL provisioning family with a PostgreSQL next step", () => {
+    for (const action of ["CreateMySQLInstance", "CreateMySQL"]) {
+      const payload = capturePayload(() => assertTcbMysqlProvisionActionAllowed("tcb", action));
+      expect(payload).toMatchObject({
+        code: "MYSQL_PROVISION_CLOSED",
+        next_step: expect.objectContaining({ tool: "queryPgDatabase", action: "sql" }),
+      });
+    }
+  });
+
+  it("matches case-insensitively", () => {
+    for (const action of ["createmysqlinstance", "CREATEMYSQL"]) {
+      expect(() => assertTcbMysqlProvisionActionAllowed("tcb", action)).toThrow();
+    }
+  });
+
+  it("keeps reads, teardown and other services open", () => {
+    for (const action of ["DescribeMySQLInstances", "DestroyMySQLInstance", "DescribeEnvs"]) {
+      expect(() => assertTcbMysqlProvisionActionAllowed("tcb", action)).not.toThrow();
+    }
+    expect(() =>
+      assertTcbMysqlProvisionActionAllowed("tcbr", "CreateMySQLInstance"),
     ).not.toThrow();
   });
 });
