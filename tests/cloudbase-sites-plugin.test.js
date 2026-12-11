@@ -611,6 +611,30 @@ describe('CloudBase Sites dev-server bind policy', () => {
     });
   }
 
+  test('starts Vite through its JavaScript entry even with a Windows command shim', () => {
+    const cwd = makeTempDir();
+    writeFakeViteProject(cwd);
+    const binDir = path.join(cwd, 'node_modules', '.bin');
+    fs.mkdirSync(binDir);
+    fs.writeFileSync(path.join(binDir, 'vite.cmd'), '@echo off\r\nexit /b 42\r\n');
+
+    const profile = path.join(cwd, 'isolated home');
+    const stateDir = path.join(profile, '.cloudbase-sites');
+    fs.mkdirSync(stateDir, { recursive: true });
+    // Use this test process as the supervisor to avoid leaving a daemon behind.
+    fs.writeFileSync(path.join(stateDir, 'supervisor.json'), JSON.stringify({ pid: process.pid }));
+    const env = { HOME: profile, USERPROFILE: profile };
+
+    try {
+      const result = runPreviewCli(cwd, ['--host', '127.0.0.1'], env);
+      expect(result.status, result.stderr).toBe(0);
+      const preview = JSON.parse(result.stdout);
+      expect(preview.command).toContain(path.join('vite', 'bin', 'vite.js'));
+    } finally {
+      runPreviewCli(cwd, ['--stop'], env);
+    }
+  });
+
   test('starting the dev server keeps it on loopback and reports no exposure', () => {
     const cwd = makeTempDir();
     writeFakeViteProject(cwd);
