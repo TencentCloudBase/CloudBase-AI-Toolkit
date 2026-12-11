@@ -29,6 +29,7 @@ import { randomBytes } from "node:crypto";
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { emitOk, withCode } from "../emit.mjs";
+import { spawnCommandSync } from "../spawn-cli.mjs";
 import { ERR } from "../preview-state.mjs";
 import {
   appendDeployment,
@@ -235,7 +236,7 @@ function pickRunner(cwd) {
 
 function runBuild(cwd) {
   const [cmd, ...rest] = pickRunner(cwd);
-  const r = spawnSync(cmd, rest, { cwd, stdio: ["ignore", "inherit", "inherit"], env: process.env });
+  const r = spawnCommandSync(cmd, rest, { cwd, stdio: ["ignore", "inherit", "inherit"], env: process.env });
   if (r.status !== 0) {
     throw withCode(ERR.BUILD_FAILED, `build exited with code ${r.status} (cmd: ${cmd} ${rest.join(" ")})`);
   }
