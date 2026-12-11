@@ -883,6 +883,51 @@ describe('CloudBase Sites Windows portability', () => {
     expect(context).toContain('could not start');
     expect(context).not.toContain('started in background');
   });
+
+  test('entry points are classified by what Windows can actually start', async () => {
+    const { resolveEntryPointKind } = await import(pathToFileURL(path.join(PLUGIN_DIR, 'lib', 'spawn-cli.mjs')).href);
+
+    // CreateProcess starts these on its own.
+    expect(resolveEntryPointKind('C:\\tools\\git.exe')).toBe('native');
+    expect(resolveEntryPointKind('C:\\tools\\thing.COM')).toBe('native');
+    // Node refuses these without a shell (EINVAL, CVE-2024-27980).
+    expect(resolveEntryPointKind('C:\\project\\node_modules\\.bin\\vite.cmd')).toBe('shell');
+    expect(resolveEntryPointKind('C:\\project\\node_modules\\.bin\\vite.BAT')).toBe('shell');
+    // Extension-less scripts have to run through the Node binary.
+    expect(resolveEntryPointKind('/plugin/bin/cloudbase-sites')).toBe('node');
+    expect(resolveEntryPointKind('C:\\plugin\\bin\\cloudbase-sites')).toBe('node');
+    expect(resolveEntryPointKind('C:\\plugin\\lib\\emit.mjs')).toBe('node');
+  });
+
+  test('a bare command name needs a shell only on Windows', async () => {
+    const { bareCommandNeedsShell } = await import(pathToFileURL(path.join(PLUGIN_DIR, 'lib', 'spawn-cli.mjs')).href);
+
+    // spawn() resolves names through libuv, which tries the exact name, .com
+    // and .exe — never PATHEXT. `npm` on Windows is `npm.cmd`, so a bare
+    // spawn("npm") fails with ENOENT even though `where npm` finds it.
+    expect(bareCommandNeedsShell('win32')).toBe(true);
+    expect(bareCommandNeedsShell('linux')).toBe(false);
+    expect(bareCommandNeedsShell('darwin')).toBe(false);
+  });
+
+  test('package-manager steps go through the shell-aware launcher', () => {
+    // `which`/`where` resolves PATHEXT, spawn() does not — so a guard that
+    // says "pnpm exists" and a launch that cannot find pnpm disagree on
+    // Windows. Both files must launch through spawnCommandSync.
+    for (const verb of ['init', 'deploy']) {
+      const source = fs.readFileSync(path.join(PLUGIN_DIR, 'lib', 'verbs', `${verb}.mjs`), 'utf8');
+      expect(source).toContain('spawnCommandSync');
+      expect(source).not.toMatch(/spawnSync\(\s*cmd\s*,/);
+    }
+  });
+
+  test('the preview subprocess is not looked up on PATH', () => {
+    // A `.cmd` shim on PATH would need a shell to start, and that shell would
+    // also parse the caller-supplied --host.
+    const source = fs.readFileSync(path.join(PLUGIN_DIR, 'lib', 'verbs', 'init.mjs'), 'utf8');
+    expect(source).not.toContain('which("cloudbase-sites")');
+    expect(source).toContain('join(__dirname, "..", "..", "bin", "cloudbase-sites")');
+  });
 });
 
 describe('CloudBase Sites PostToolUse restart hook', () => {
