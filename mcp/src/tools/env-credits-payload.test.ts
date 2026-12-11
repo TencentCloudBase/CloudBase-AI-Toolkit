@@ -192,7 +192,7 @@ describe("用量换算", () => {
     expect(mapCreditsModules(null)).toBeUndefined();
   });
 
-  it("点数为 0 的模块不占一行：19 个模块里大部分是 0 时，卡片只画花钱的那几个", () => {
+  it("点数为 0 的模块不占一行：20 个模块里大部分是 0 时，卡片只画花钱的那几个", () => {
     // 实测环境 ai-eval 就是这样：只有存储真的扣了点数，其余模块全是 0。
     // 全画出来是一排「数据库 0 · 云函数 0 · AI 0 …」，把真正花钱的挤成噪声。
     expect(
@@ -222,7 +222,7 @@ describe("用量换算", () => {
     ]);
   });
 
-  // 镜像 ENV_USAGE_MODULE_VALUES（env.ts）的全部 19 个码
+  // 镜像 ENV_USAGE_MODULE_VALUES（env.ts）的全部 20 个码
   const codes = [
     "FLEXDB",
     "TDSQL",
@@ -242,6 +242,7 @@ describe("用量换算", () => {
     "STORAGE_EO",
     "CI",
     "VM",
+    "StableIP",
     "Other",
   ];
 
