@@ -17,13 +17,13 @@
  *   - explicitly deploy the rolled-back version via `cloudbase-sites deploy`
  */
 
-import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
 import { emitOk, withCode } from "../emit.mjs";
 import { ERR } from "../preview-state.mjs";
 import { findVersion, markVersionRolledBack, readApp } from "../app-store.mjs";
 import { gitResetHard, gitStashIncludeUntracked, isGitRepo } from "../git-utils.mjs";
+import { spawnCli } from "../spawn-cli.mjs";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const SITES_BIN = join(__dirname, "..", "..", "bin", "cloudbase-sites");
@@ -74,7 +74,7 @@ export async function runRollback(args) {
   // 4. Restart preview unless --no-restart.
   let preview = null;
   if (!args.noRestart) {
-    spawn(SITES_BIN, ["preview", "--restart"], {
+    spawnCli(SITES_BIN, ["preview", "--restart"], {
       cwd: CWD,
       detached: true,
       stdio: "ignore",
