@@ -2,7 +2,7 @@
 
 > - 数据源：[API 概览](https://cloud.tencent.com/document/api/876/34809) · [依赖产品接口指引](https://cloud.tencent.com/document/api/876/34808)
 > - 所有接口均为腾讯云 API 3.0 管控面接口，支持各语言官方 SDK 调用；也可通过 CloudBase MCP 的 `callCloudApi` 工具或 [API Explorer](https://console.cloud.tencent.com/api/explorer) 直接调用
-> - 最近同步：2026-12-09
+> - 最近同步：2026-12-10
 
 ## API 概览
 
@@ -67,6 +67,19 @@
 | [CreateApiKey](https://cloud.tencent.com/document/api/876/129835) | 创建云开发平台的API Key | 20 |
 | [DeleteApiKey](https://cloud.tencent.com/document/api/876/129834) | 删除云开发平台的API Key | 20 |
 | [DescribeApiKeyList](https://cloud.tencent.com/document/api/876/129833) | 查询云开发平台的API Key列表 | 20 |
+| [CreateAuthUser](https://cloud.tencent.com/document/api/876/142140) | 创建认证用户 | 20 |
+| [CreateCustomAuthProvider](https://cloud.tencent.com/document/api/876/142139) | 创建自定义OAuth Provider | 20 |
+| [DeleteAuthUser](https://cloud.tencent.com/document/api/876/142138) | 删除认证用户 | 20 |
+| [DeleteCustomAuthProvider](https://cloud.tencent.com/document/api/876/142137) | 删除自定义OAuth Provider | 20 |
+| [ModifyAuthUser](https://cloud.tencent.com/document/api/876/142129) | 更新认证用户 | 20 |
+| [ModifyCustomAuthProvider](https://cloud.tencent.com/document/api/876/142128) | 修改自定义OAuth Provider | 20 |
+| [DescribeAuthConfig](https://cloud.tencent.com/document/api/876/142136) | 查询Auth配置 | 20 |
+| [DescribeAuthUser](https://cloud.tencent.com/document/api/876/142135) | 查询认证用户详情 | 20 |
+| [DescribeAuthUsers](https://cloud.tencent.com/document/api/876/142134) | 查询认证用户列表 | 20 |
+| [DescribeCustomAuthProvider](https://cloud.tencent.com/document/api/876/142133) | 查询自定义OAuth Provider | 20 |
+| [DescribeCustomAuthProviders](https://cloud.tencent.com/document/api/876/142132) | 列出自定义OAuth Providers | 20 |
+| [ModifyAuthConfig](https://cloud.tencent.com/document/api/876/142131) | 修改Auth配置 | 20 |
+| [ModifyAuthEmailTemplate](https://cloud.tencent.com/document/api/876/142130) | 恢复默认邮件模板 | 20 |
 
 ### HTTP网关相关接口
 

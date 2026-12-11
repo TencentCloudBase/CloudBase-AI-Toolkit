@@ -60,6 +60,7 @@
     "type=STORAGE_EO": true,
     "type=CI": true,
     "type=VM": true,
+    "type=StableIP": true,
     "type=Other": true,
     "type=<outside allowed>": false,
     "needUsageDetails=<string>": false,

@@ -9,7 +9,6 @@
  * preview.json, restarts dead vites via the binary's own `preview` verb.
  */
 
-import { spawn } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
@@ -32,6 +31,7 @@ import {
   writeSupervisorState,
 } from "../supervisor-ctl.mjs";
 import { emitOk, emitErr } from "../emit.mjs";
+import { spawnCli } from "../spawn-cli.mjs";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const SITES_BIN = join(__dirname, "..", "..", "bin", "cloudbase-sites");
@@ -156,7 +156,7 @@ function httpHealthy(host, port) {
 
 function triggerRestart(cwd) {
   try {
-    const child = spawn(SITES_BIN, ["preview", "--restart"], {
+    const child = spawnCli(SITES_BIN, ["preview", "--restart"], {
       cwd,
       detached: true,
       stdio: "ignore",

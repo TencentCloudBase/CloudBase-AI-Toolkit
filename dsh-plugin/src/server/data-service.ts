@@ -955,6 +955,7 @@ export function createCloudBaseDataService(
             "CLS",
             "EO",
             "STORAGE_EO",
+            "StableIP",
             "VM",
             "Other",
           ].includes(key),

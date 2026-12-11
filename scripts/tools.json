@@ -156,7 +156,7 @@
           },
           "type": {
             "description": "用量模块过滤（与控制台用量页一致）。仅 action=usage 时有效；不传则查询全部模块。⚠️ 传入后只统计所选模块：`credits.total` 不下发，面板不再判断是否充足；套餐仍照实返回。要对比全量配额就别传本参数。",
-            "maxItems": 19,
+            "maxItems": 20,
             "type": "array",
             "items": {
               "type": "string",
@@ -179,6 +179,7 @@
                 "STORAGE_EO",
                 "CI",
                 "VM",
+                "StableIP",
                 "Other"
               ]
             }

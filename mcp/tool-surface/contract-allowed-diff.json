@@ -63,5 +63,15 @@
     "tool": "modifyDataModel",
     "path": "/properties/dbInstanceType/default",
     "reason": "dbInstanceType is no longer defaulted to MYSQL. The default sent FlexDB environments to a MySQL instance; omission now means the database bound to the environment."
+  },
+  {
+    "tool": "queryEnv",
+    "path": "/properties/type/items/enum",
+    "reason": "Add StableIP (fixed IP) to the usage module enum so its resource-point usage is no longer dropped from action=usage."
+  },
+  {
+    "tool": "queryEnv",
+    "path": "/properties/type/maxItems",
+    "reason": "The usage module enum grows from 19 to 20 entries, and maxItems follows its length."
   }
 ]

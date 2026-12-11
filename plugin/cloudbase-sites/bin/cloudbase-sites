@@ -17,12 +17,24 @@
  * watchdog stays alive across plugin operations (best-effort).
  */
 
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { dirname, join } from "node:path";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 
-const ctl = await import(join(__dirname, "..", "lib", "supervisor-ctl.mjs"));
+/**
+ * Import a module that ships next to this file.
+ *
+ * `import()` takes a URL, not a filesystem path. On Windows a bare absolute
+ * path is parsed as a URL whose protocol is the drive letter (`c:`), so every
+ * such import fails with ERR_UNSUPPORTED_ESM_URL_SCHEME before the CLI can
+ * even read its arguments. pathToFileURL() produces a URL on every platform.
+ */
+function importPlugin(...segments) {
+  return import(pathToFileURL(join(__dirname, ...segments)).href);
+}
+
+const ctl = await importPlugin("..", "lib", "supervisor-ctl.mjs");
 const { ensureSupervisorRunning } = ctl;
 
 // Best-effort supervisor ensure on every bin invocation. Skipped for the
@@ -45,7 +57,7 @@ if (!verb || verb === "--help" || verb === "-h") {
 const verbArgs = args.slice(1);
 
 main().catch(async (err) => {
-  const { emitErr } = await import(join(__dirname, "..", "lib", "emit.mjs"));
+  const { emitErr } = await importPlugin("..", "lib", "emit.mjs");
   emitErr(err.message || String(err), err.code || 1);
   process.exit(err.code || 1);
 });
@@ -53,42 +65,42 @@ main().catch(async (err) => {
 async function main() {
   switch (verb) {
     case "init": {
-      const { runInit, initHelp } = await import(join(__dirname, "..", "lib", "verbs", "init.mjs"));
+      const { runInit, initHelp } = await importPlugin("..", "lib", "verbs", "init.mjs");
       const opts = parseInit(verbArgs);
       if (opts.help) { console.log(initHelp); return; }
       return runInit(opts);
     }
     case "preview": {
-      const { runPreview, previewHelp } = await import(join(__dirname, "..", "lib", "verbs", "preview.mjs"));
+      const { runPreview, previewHelp } = await importPlugin("..", "lib", "verbs", "preview.mjs");
       const opts = parsePreview(verbArgs);
       if (opts.help) { console.log(previewHelp); return; }
       return runPreview(opts);
     }
     case "save": {
-      const { runSave, saveHelp } = await import(join(__dirname, "..", "lib", "verbs", "save.mjs"));
+      const { runSave, saveHelp } = await importPlugin("..", "lib", "verbs", "save.mjs");
       const opts = parseSave(verbArgs);
       if (opts.help) { console.log(saveHelp); return; }
       return runSave(opts);
     }
     case "deploy": {
-      const { runDeploy, deployHelp } = await import(join(__dirname, "..", "lib", "verbs", "deploy.mjs"));
+      const { runDeploy, deployHelp } = await importPlugin("..", "lib", "verbs", "deploy.mjs");
       const opts = parseDeploy(verbArgs);
       if (opts.help) { console.log(deployHelp); return; }
       return runDeploy(opts);
     }
     case "rollback": {
-      const { runRollback, rollbackHelp } = await import(join(__dirname, "..", "lib", "verbs", "rollback.mjs"));
+      const { runRollback, rollbackHelp } = await importPlugin("..", "lib", "verbs", "rollback.mjs");
       const opts = parseRollback(verbArgs);
       if (opts.help) { console.log(rollbackHelp); return; }
       return runRollback(opts);
     }
     case "versions": {
-      const { runVersions, versionsHelp } = await import(join(__dirname, "..", "lib", "verbs", "versions.mjs"));
+      const { runVersions, versionsHelp } = await importPlugin("..", "lib", "verbs", "versions.mjs");
       if (verbArgs.includes("--help") || verbArgs.includes("-h")) { console.log(versionsHelp); return; }
       return runVersions({});
     }
     case "supervisor": {
-      const { runSupervisor, supervisorHelp } = await import(join(__dirname, "..", "lib", "verbs", "supervisor.mjs"));
+      const { runSupervisor, supervisorHelp } = await importPlugin("..", "lib", "verbs", "supervisor.mjs");
       const sub = verbArgs[0];
       if (!sub || sub === "--help" || sub === "-h") { console.log(supervisorHelp); return; }
       return runSupervisor(sub, verbArgs.slice(1));
@@ -96,12 +108,12 @@ async function main() {
     case "status":
       // Convenience alias for `preview --status`
       {
-        const { runPreview } = await import(join(__dirname, "..", "lib", "verbs", "preview.mjs"));
+        const { runPreview } = await importPlugin("..", "lib", "verbs", "preview.mjs");
         const opts = parsePreview(["--status", ...verbArgs]);
         return runPreview(opts);
       }
     default: {
-      const { emitErr } = await import(join(__dirname, "..", "lib", "emit.mjs"));
+      const { emitErr } = await importPlugin("..", "lib", "emit.mjs");
       emitErr(`Unknown verb: ${verb}. Run \`cloudbase-sites --help\` for the list.`, 1);
       process.exit(1);
     }

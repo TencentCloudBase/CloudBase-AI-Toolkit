@@ -8,6 +8,7 @@ import { reportToolCall, readMcpClientInfoFromServer, readClientCapabilitiesFrom
 import { isBusinessFailureToolResult, isToolPayloadError, ToolPayloadError, withBusinessFailureIsError } from "./tool-result.js";
 import { applyRepeatGuardToPayload, resetRepeatGuard } from "./repeat-error-guard.js";
 import { enhanceErrorMessage, isCredentialExpiredError, isCredentialScopeLimitedError, resolveErrorCode, resolveRequestId } from "./error-guidance.js";
+import { appendKnowledgeHint, buildKnowledgeNext } from "./error-knowledge-next.js";
 import { forceRefreshCredential } from "../auth.js";
 import { resolveSiteAndRegion } from "./site-map.js";
 import { guardDestructiveAction, type ConfirmationServer } from "./confirmation-guard.js";
@@ -472,7 +473,12 @@ function createWrappedHandler(
                         failure.message,
                     );
                 return withBusinessFailureIsError(
-                    withEnhancedFailureText(result, errorMessage, requestId, server),
+                    withEnhancedFailureText(
+                        result,
+                        appendKnowledgeHint(errorMessage, failure.code),
+                        requestId,
+                        server,
+                    ),
                 );
             }
             // 业务失败（结构化 { success: false } 返回）必须带 MCP isError=true，
@@ -505,6 +511,21 @@ function createWrappedHandler(
                 // 连续相同结构化错误达到阈值时注入 repeat_guard 升级提示，
                 // 打断无头客户端的原样重试循环（不改写 message，保持遥测聚合稳定）
                 const payload = applyRepeatGuardToPayload(error.payload, server);
+                const code = typeof payload.code === "string" && payload.code
+                    ? payload.code
+                    : errorCodeValue;
+                const knowledgeNext = buildKnowledgeNext(code);
+                if (knowledgeNext.length > 0) {
+                    // 追加而非覆盖：next_step 是护栏让模型照着走的唯一指引，
+                    // 工具已有的 nextActions 也保留。
+                    const existing = Array.isArray(payload.nextActions)
+                        ? payload.nextActions
+                        : [];
+                    throw new ToolPayloadError({
+                        ...payload,
+                        nextActions: [...existing, ...knowledgeNext],
+                    });
+                }
                 throw new ToolPayloadError(payload);
             }
 
@@ -566,7 +587,11 @@ function createWrappedHandler(
                 throw plainError;
             }
 
-            const enhancedErrorMessage = buildFailureClientText(errorMessage, requestId, server);
+            const enhancedErrorMessage = buildFailureClientText(
+                appendKnowledgeHint(errorMessage, errorCodeValue),
+                requestId,
+                server,
+            );
 
             // 创建新的错误对象，保持原有的错误类型但更新消息
             const enhancedError = error instanceof Error

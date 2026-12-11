@@ -9,7 +9,21 @@
  * first log write, so importing logger here can still cycle while this module
  * is initializing and crash `node dist/cli.cjs --cloud-mode`.
  */
+/**
+ * Host-supplied mode. Kept in this module instead of `process.env` so creating
+ * a server never mutates the process environment (shared hosted processes and
+ * tests both read those variables afterwards).
+ */
+let configuredCloudMode: boolean | undefined;
+
+export function setCloudMode(enabled?: boolean): void {
+  configuredCloudMode = enabled;
+}
+
 export function isCloudMode(): boolean {
+  if (configuredCloudMode !== undefined) {
+    return configuredCloudMode;
+  }
   // Check for CLI argument first
   const hasCloudModeArg = process.argv.includes('--cloud-mode');
 
@@ -21,10 +35,11 @@ export function isCloudMode(): boolean {
 }
 
 /**
- * Enable cloud mode by setting environment variable
+ * Enable cloud mode for this process without mutating process.env.
+ * Kept for hosts that import the entry package directly.
  */
 export function enableCloudMode(): void {
-  process.env.CLOUDBASE_MCP_CLOUD_MODE = 'true';
+  setCloudMode(true);
 }
 
 /**
@@ -34,6 +49,9 @@ export function getCloudModeStatus(): {
   enabled: boolean;
   source: string | null;
 } {
+  if (configuredCloudMode !== undefined) {
+    return { enabled: configuredCloudMode, source: 'SERVER_OPTION' };
+  }
   // Check CLI argument first
   if (process.argv.includes('--cloud-mode')) {
     return { enabled: true, source: 'CLI_ARG' };

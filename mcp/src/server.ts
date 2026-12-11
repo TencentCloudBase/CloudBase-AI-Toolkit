@@ -29,7 +29,7 @@ import type { AuthOptions } from "./auth.js";
 import { isMessageKey, resolveInstanceLang, setInstanceLang, t, type Lang } from "./i18n/index.js";
 import { localizeZodSchemaShape } from "./i18n/schema.js";
 import { resolveServerInstructions } from "./prompts/server-instructions.js";
-import { enableCloudMode } from "./utils/cloud-mode.js";
+import { setCloudMode } from "./utils/cloud-mode.js";
 import { hasEnvSlot, runWithEnvSlot, withRequestedEnvId, type EnvSlot } from "./utils/env-binding.js";
 import { normalizeEnvIdValue } from "./utils/env-id.js";
 import { z } from "zod";
@@ -266,7 +266,7 @@ export async function createCloudBaseMcpServer(options?: {
     enableTelemetry = true,
     cloudBaseOptions,
     authOptions,
-    cloudMode = false,
+    cloudMode,
     ide,
     client,
     clientInfo,
@@ -278,10 +278,13 @@ export async function createCloudBaseMcpServer(options?: {
     lang,
   } = options ?? {};
 
-  // Enable cloud mode if specified
-  if (cloudMode) {
-    enableCloudMode();
-  }
+  // Host-supplied mode only; never write process.env (shared processes read it).
+  // `true` pins cloud mode for this server. Anything else only clears what an
+  // earlier server in the same process left behind, so `--cloud-mode` and the
+  // CLOUDBASE_MCP_CLOUD_MODE / MCP_CLOUD_MODE switches keep working: the CLI
+  // always passes a boolean, and pinning `false` there would silently override
+  // both switches.
+  setCloudMode(cloudMode === true ? true : undefined);
 
   // Create server instance
   // 实例语言必须在构造前解析：`instructions` 是 initialize 的返回字段，构造时就得定稿，

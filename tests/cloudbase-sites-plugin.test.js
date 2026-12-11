@@ -611,6 +611,30 @@ describe('CloudBase Sites dev-server bind policy', () => {
     });
   }
 
+  test('starts Vite through its JavaScript entry even with a Windows command shim', () => {
+    const cwd = makeTempDir();
+    writeFakeViteProject(cwd);
+    const binDir = path.join(cwd, 'node_modules', '.bin');
+    fs.mkdirSync(binDir);
+    fs.writeFileSync(path.join(binDir, 'vite.cmd'), '@echo off\r\nexit /b 42\r\n');
+
+    const profile = path.join(cwd, 'isolated home');
+    const stateDir = path.join(profile, '.cloudbase-sites');
+    fs.mkdirSync(stateDir, { recursive: true });
+    // Use this test process as the supervisor to avoid leaving a daemon behind.
+    fs.writeFileSync(path.join(stateDir, 'supervisor.json'), JSON.stringify({ pid: process.pid }));
+    const env = { HOME: profile, USERPROFILE: profile };
+
+    try {
+      const result = runPreviewCli(cwd, ['--host', '127.0.0.1'], env);
+      expect(result.status, result.stderr).toBe(0);
+      const preview = JSON.parse(result.stdout);
+      expect(preview.command).toContain(path.join('vite', 'bin', 'vite.js'));
+    } finally {
+      runPreviewCli(cwd, ['--stop'], env);
+    }
+  });
+
   test('starting the dev server keeps it on loopback and reports no exposure', () => {
     const cwd = makeTempDir();
     writeFakeViteProject(cwd);
@@ -792,6 +816,184 @@ describe('CloudBase Sites dependency install policy', () => {
     const marker = path.join(cwd, 'install-ran.txt');
     for (let i = 0; i < 20 && !fs.existsSync(marker); i += 1) await wait(100);
     expect(fs.existsSync(marker)).toBe(true);
+  });
+});
+
+describe('CloudBase Sites Windows portability', () => {
+  test('the CLI never hands a filesystem path to import()', () => {
+    const source = fs.readFileSync(BIN, 'utf8');
+
+    // import() resolves a URL. A Windows absolute path is parsed as a URL whose
+    // protocol is the drive letter (`c:`), so every such import fails with
+    // ERR_UNSUPPORTED_ESM_URL_SCHEME before the CLI reads its arguments.
+    expect(source).not.toMatch(/import\(\s*join\(/);
+    expect(source).toContain('pathToFileURL');
+  });
+
+  test.each(['init', 'preview', 'save', 'deploy', 'rollback', 'versions', 'supervisor'])(
+    'loads the %s verb module',
+    (verb) => {
+      const result = spawnSync(process.execPath, [BIN, verb, '--help'], {
+        cwd: makeTempDir(),
+        encoding: 'utf8',
+        timeout: 15000,
+      });
+
+      expect(result.status).toBe(0);
+      expect(result.stdout).toContain(`cloudbase-sites ${verb}`);
+    },
+  );
+
+  test('spawnCli runs the extension-less CLI through Node', async () => {
+    const { spawnCli } = await import(pathToFileURL(path.join(PLUGIN_DIR, 'lib', 'spawn-cli.mjs')).href);
+    const child = spawnCli(BIN, ['status'], {
+      cwd: makeTempDir(),
+      stdio: ['ignore', 'pipe', 'ignore'],
+    });
+    const stdout = await new Promise((resolve) => {
+      let buffer = '';
+      child.stdout.on('data', (chunk) => { buffer += chunk.toString(); });
+      child.on('exit', () => resolve(buffer));
+    });
+
+    expect(JSON.parse(stdout.trim().split('\n')[0]).ok).toBe(true);
+  });
+
+  test('spawnCliAndWait reports a CLI that could not start', async () => {
+    const { spawnCliAndWait } = await import(pathToFileURL(path.join(PLUGIN_DIR, 'lib', 'spawn-cli.mjs')).href);
+    const result = await spawnCliAndWait(path.join(makeTempDir(), 'no-such-cli'), ['status'], { stdio: 'ignore' });
+
+    expect(result.started).toBe(false);
+    expect(result.reason).toBe('ENOENT');
+  });
+
+  test('spawnCliAndWait reports a CLI that dies on startup', async () => {
+    const cwd = makeTempDir();
+    const broken = path.join(cwd, 'broken-cli');
+    fs.writeFileSync(broken, '#!/usr/bin/env node\nprocess.exit(1);\n');
+
+    const { spawnCliAndWait } = await import(pathToFileURL(path.join(PLUGIN_DIR, 'lib', 'spawn-cli.mjs')).href);
+    const result = await spawnCliAndWait(broken, [], { stdio: 'ignore' });
+
+    expect(result.started).toBe(false);
+    expect(result.reason).toContain('exited with code 1');
+  });
+
+  test('spawnCliAndWait confirms a CLI that ran', async () => {
+    const { spawnCliAndWait } = await import(pathToFileURL(path.join(PLUGIN_DIR, 'lib', 'spawn-cli.mjs')).href);
+    const result = await spawnCliAndWait(BIN, ['--help'], { cwd: makeTempDir(), stdio: 'ignore' });
+
+    expect(result.started).toBe(true);
+  });
+
+  test('the prompt hook does not claim a background start that never happened', () => {
+    const root = makeTempDir();
+    const plugin = path.join(root, 'plugin');
+    fs.cpSync(PLUGIN_DIR, plugin, { recursive: true });
+    fs.rmSync(path.join(plugin, 'bin', 'cloudbase-sites'));
+
+    const cwd = path.join(root, 'project');
+    fs.mkdirSync(cwd);
+    const result = spawnSync(process.execPath, [path.join(plugin, 'hooks', 'on-user-prompt-submit.mjs')], {
+      cwd,
+      encoding: 'utf8',
+      timeout: 15000,
+      env: { ...process.env, CLOUDBASE_SITES_INTENT_DRY_RUN: '' },
+      input: JSON.stringify({ cwd, prompt: '帮我做个 todo 网站看看' }),
+    });
+
+    expect(result.status).toBe(0);
+    const context = JSON.parse(result.stdout).hookSpecificOutput.additionalContext;
+    expect(context).toContain('could not start');
+    expect(context).not.toContain('started in background');
+  });
+});
+
+describe('CloudBase Sites PostToolUse restart hook', () => {
+  const FILE_CHANGE_HOOK = path.join(PLUGIN_DIR, 'hooks', 'on-file-change.sh');
+
+  function makePreviewProject() {
+    const cwd = makeTempDir();
+    fs.mkdirSync(path.join(cwd, '.cloudbase-sites'), { recursive: true });
+    fs.writeFileSync(
+      path.join(cwd, '.cloudbase-sites', 'preview.json'),
+      JSON.stringify({ internalUrl: 'http://127.0.0.1:17173/' }, null, 2),
+    );
+    return cwd;
+  }
+
+  function runFileChangeHook(cwd, payload) {
+    return spawnSync('bash', [FILE_CHANGE_HOOK], {
+      cwd,
+      encoding: 'utf8',
+      timeout: 15000,
+      env: { ...process.env, HOME: makeTempDir() },
+      input: JSON.stringify(payload),
+    });
+  }
+
+  function restartRequested(cwd) {
+    return fs.existsSync(path.join(cwd, '.cloudbase-sites', 'restart.lock'));
+  }
+
+  test('does not depend on jq', () => {
+    // jq is missing from most Windows Git Bash installs; the hook used to exit
+    // silently there, so no edit ever reached the dev server.
+    const source = fs.readFileSync(FILE_CHANGE_HOOK, 'utf8');
+
+    expect(source).not.toMatch(/command -v jq/);
+    expect(source).not.toMatch(/\bjq\s+-/);
+  });
+
+  test('restarts for a config file reported as tool_input.file_path', () => {
+    const cwd = makePreviewProject();
+    const result = runFileChangeHook(cwd, {
+      cwd,
+      tool_name: 'Edit',
+      tool_input: { file_path: path.join(cwd, 'vite.config.ts') },
+    });
+
+    expect(result.status).toBe(0);
+    expect(restartRequested(cwd)).toBe(true);
+  });
+
+  test('restarts for a Codex apply_patch that edits a config file', () => {
+    const cwd = makePreviewProject();
+    const result = runFileChangeHook(cwd, {
+      cwd,
+      tool_name: 'apply_patch',
+      tool_input: {
+        command: [
+          '*** Begin Patch',
+          '*** Update File: src/App.tsx',
+          '@@',
+          '-const a = 1;',
+          '+const a = 2;',
+          '*** Update File: vite.config.ts',
+          '@@',
+          '-export default {};',
+          '+export default { server: {} };',
+          '*** End Patch',
+        ].join('\n'),
+      },
+    });
+
+    expect(result.status).toBe(0);
+    expect(restartRequested(cwd)).toBe(true);
+  });
+
+  test('leaves ordinary source edits to Vite HMR', () => {
+    const cwd = makePreviewProject();
+    const result = runFileChangeHook(cwd, {
+      cwd,
+      tool_name: 'apply_patch',
+      tool_input: {
+        command: ['*** Begin Patch', '*** Update File: src/App.tsx', '@@', '-const a = 1;', '+const a = 2;', '*** End Patch'].join('\n'),
+      },
+    });
+
+    expect(result.status).toBe(0);
+    expect(restartRequested(cwd)).toBe(false);
   });
 });
 
