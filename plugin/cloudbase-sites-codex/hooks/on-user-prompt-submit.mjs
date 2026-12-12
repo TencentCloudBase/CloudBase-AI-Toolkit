@@ -1,9 +1,9 @@
 #!/usr/bin/env node
 
-import { spawn } from "node:child_process";
 import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { spawnCliAndWait } from "../lib/spawn-cli.mjs";
 
 const HOOK_DIR = dirname(fileURLToPath(import.meta.url));
 const PLUGIN_ROOT = dirname(HOOK_DIR);
@@ -92,9 +92,10 @@ const NEGATIVE_PATTERNS = [
   /\b(readme|docs|documentation)\b/,
 ];
 
-main();
+// The hook must never fail a prompt: an unexpected throw exits 0 silently.
+await main().catch(() => process.exit(0));
 
-function main() {
+async function main() {
   const payload = readPayload();
   const cwd = payload.cwd || payload.project_dir || payload.projectDir || process.cwd();
   const prompt = String(
@@ -120,30 +121,26 @@ function main() {
   if (intent.kind === "create" && state.kind === "empty") {
     const command = `${SITES_BIN} init --start`;
     log(cwd, `prompt intent=create confidence=${intent.confidence} cwdState=empty action=init`);
-    if (process.env.CLOUDBASE_SITES_INTENT_DRY_RUN !== "1") {
-      runDetached(cwd, ["init", "--start"]);
-    }
+    const result = await startCli(cwd, ["init", "--start"]);
     emitContext(`### CloudBase Sites intent hook
 
 - **detected intent:** create a Sites web app from this prompt
 - **cwd state:** empty enough
-- **action:** ${process.env.CLOUDBASE_SITES_INTENT_DRY_RUN === "1" ? "dry-run, would run" : "started in background"} \`${command}\`
-- **next step:** wait a few seconds, then run \`${SITES_BIN} preview --status\` to get the preview URL. If the user asks to see it, offer to open the URL in the host Browser / in-app browser.`);
+- **action:** ${actionLine(command, result)}
+- **next step:** ${nextStep(result, `wait a few seconds, then run \`${SITES_BIN} preview --status\` to get the preview URL. If the user asks to see it, offer to open the URL in the host Browser / in-app browser.`)}`);
     process.exit(0);
   }
 
   if ((intent.kind === "create" || intent.kind === "preview") && state.kind === "vite") {
     const command = `${SITES_BIN} preview`;
     log(cwd, `prompt intent=${intent.kind} confidence=${intent.confidence} cwdState=vite action=preview`);
-    if (process.env.CLOUDBASE_SITES_INTENT_DRY_RUN !== "1") {
-      runDetached(cwd, ["preview"]);
-    }
+    const result = await startCli(cwd, ["preview"]);
     emitContext(`### CloudBase Sites intent hook
 
 - **detected intent:** ${intent.kind === "preview" ? "preview/run this Vite app" : "work on an existing Vite Sites app"}
 - **cwd state:** Vite React/Vue project
-- **action:** ${process.env.CLOUDBASE_SITES_INTENT_DRY_RUN === "1" ? "dry-run, would run" : "started in background"} \`${command}\`
-- **next step:** run \`${SITES_BIN} preview --status\` before quoting a URL, then offer to open it in the host Browser / in-app browser.`);
+- **action:** ${actionLine(command, result)}
+- **next step:** ${nextStep(result, `run \`${SITES_BIN} preview --status\` before quoting a URL, then offer to open it in the host Browser / in-app browser.`)}`);
     process.exit(0);
   }
 
@@ -225,16 +222,39 @@ function isBlacklisted(cwd) {
   ].includes(cwd) || cwd.startsWith(`${HOME_DIR}/.`);
 }
 
-function runDetached(cwd, args) {
+/**
+ * Start the CLI in the background and report whether it actually started.
+ *
+ * The host injects this hook's context into the model, so "started in
+ * background" must not be printed for a process that never ran.
+ */
+async function startCli(cwd, args) {
+  if (process.env.CLOUDBASE_SITES_INTENT_DRY_RUN === "1") {
+    return { dryRun: true, started: false, reason: null };
+  }
   mkdirSync(join(cwd, ".cloudbase-sites", "logs"), { recursive: true });
-  const child = spawn(SITES_BIN, args, {
+  const result = await spawnCliAndWait(SITES_BIN, args, {
     cwd,
     detached: true,
     stdio: "ignore",
+    windowsHide: true,
     env: process.env,
   });
-  child.unref();
+  if (!result.started) log(cwd, `cli did not start: ${result.reason}`);
+  return { dryRun: false, ...result };
 }
+
+function actionLine(command, result) {
+  if (result.dryRun) return `dry-run, would run \`${command}\``;
+  if (result.started) return `started in background \`${command}\``;
+  return `could not start \`${command}\` (${result.reason}) — nothing ran`;
+}
+
+function nextStep(result, whenStarted) {
+  if (result.dryRun || result.started) return whenStarted;
+  return `nothing is running and no file was changed. Tell the user the CLI did not start (${result.reason}) and that Node.js must be on PATH; do not report a preview URL.`;
+}
+
 
 function emitContext(additionalContext) {
   process.stdout.write(JSON.stringify({

@@ -10,7 +10,7 @@ import {
   resolveErrorCode,
   resolveRequestId,
 } from "../utils/error-guidance.js";
-import { buildAuthNextStep, buildJsonToolResult } from "../utils/tool-result.js";
+import { buildAuthNextStep, buildJsonToolResult, throwToolPayloadError } from "../utils/tool-result.js";
 import { getCredentialScope, type CredentialScope } from "./env.js";
 
 const CATEGORY = "cloud-api";
@@ -157,6 +157,48 @@ export function assertTcbCloudRunActionAllowed(service: string, action: string):
             }),
         );
     }
+}
+
+/**
+ * MySQL provisioning Actions — blocked.
+ *
+ * MCP no longer offers a MySQL provisioning tool: new relational work belongs to
+ * PostgreSQL. Banning the tools while leaving the generic cloud API open only
+ * moved the same call one parameter away, so the create family is rejected here
+ * too. Read (Describe*) and teardown (Destroy*) stay allowed — they are how an
+ * existing MySQL instance is inspected or removed.
+ */
+const TCB_MYSQL_PROVISION_FORBIDDEN_ACTIONS = [
+    "CreateMySQL",
+    "CreateMySQLInstance",
+] as const;
+
+const TCB_MYSQL_PROVISION_FORBIDDEN_ACTIONS_LOWER = new Set(
+    TCB_MYSQL_PROVISION_FORBIDDEN_ACTIONS.map((name) => name.toLowerCase()),
+);
+
+/**
+ * Reject MySQL provisioning through the generic API; point at PostgreSQL instead.
+ */
+export function assertTcbMysqlProvisionActionAllowed(service: string, action: string): void {
+    if (
+        service !== "tcb" ||
+        !TCB_MYSQL_PROVISION_FORBIDDEN_ACTIONS_LOWER.has(action.toLowerCase())
+    ) {
+        return;
+    }
+    throwToolPayloadError({
+        ok: false,
+        code: "MYSQL_PROVISION_CLOSED",
+        message: t("capi.tcbMysqlProvisionForbidden", { action }),
+        data: { service, action },
+        next_step: {
+            tool: "queryPgDatabase",
+            action: "sql",
+            required_params: ["sql"],
+            suggested_args: { action: "sql" },
+        },
+    });
 }
 
 /**
@@ -594,6 +636,7 @@ export function registerCapiTools(server: ExtendedMcpServer) {
             const resolvedVersion = resolveServiceVersion(service, version);
 
             assertTcbCloudRunActionAllowed(service, action);
+            assertTcbMysqlProvisionActionAllowed(service, action);
 
             const { region: resolvedRegion, params: bodyParams } =
                 resolveCloudApiRegionAndParams({ region, params });

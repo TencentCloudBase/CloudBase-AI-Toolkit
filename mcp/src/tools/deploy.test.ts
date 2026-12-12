@@ -103,11 +103,13 @@ describe("deploy tools registration", () => {
     expect(tools.deployBuild.meta.annotations.destructiveHint).not.toBe(true);
     expect(tools.deployPlan.meta.annotations).toMatchObject({
       readOnlyHint: true,
+      openWorldHint: false,
       category: "deploy",
     });
     expect(tools.deployApply.meta.annotations).toMatchObject({
       readOnlyHint: false,
       destructiveHint: true,
+      openWorldHint: false,
       category: "deploy",
     });
   });

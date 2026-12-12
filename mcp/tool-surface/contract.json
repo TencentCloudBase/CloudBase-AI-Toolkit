@@ -142,7 +142,7 @@
           }
         },
         "type": {
-          "maxItems": 19,
+          "maxItems": 20,
           "type": "array",
           "items": {
             "type": "string",
@@ -165,6 +165,7 @@
               "STORAGE_EO",
               "CI",
               "VM",
+              "StableIP",
               "Other"
             ]
           }
@@ -737,7 +738,6 @@
           "type": "boolean"
         },
         "dbInstanceType": {
-          "default": "MYSQL",
           "type": "string",
           "enum": [
             "MYSQL",
