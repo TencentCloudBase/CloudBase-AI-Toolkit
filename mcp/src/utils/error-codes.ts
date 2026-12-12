@@ -114,6 +114,8 @@ export const ERROR_CODES = {
   "MYSQL_NOT_READY": { category: "precondition", origin: "self", since: "legacy", note: "MySQL · 环境或资源状态不满足" },
   "MYSQL_PROVISION_FAILED": { category: "internal", origin: "self", since: "legacy", note: "MySQL · 服务端执行失败" },
   "MYSQL_TASK_FAILED": { category: "internal", origin: "self", since: "legacy", note: "MySQL · 服务端执行失败" },
+  "MissingParameter": { category: "invalid_argument", origin: "cloud_api", since: "next", note: "云 API · 请求缺少必填参数" },
+  "MissingParameter.Modules": { category: "invalid_argument", origin: "cloud_api", since: "next", note: "资源点用量 · 旧版服务端要求显式提供 Modules" },
   "NOT_SUPPORTED": { category: "precondition", origin: "self", since: "legacy", note: "环境/登录 · 环境或资源状态不满足" },
   "NO_CODING_BUILD_FOR_IMAGE_DEPLOY": { category: "precondition", origin: "self", since: "legacy", note: "云托管 · 镜像部署没有编码构建产物，资源状态不满足" },
   "OBJECT_NOT_FOUND": { category: "not_found", origin: "self", since: "legacy", note: "PG · 目标资源不存在" },

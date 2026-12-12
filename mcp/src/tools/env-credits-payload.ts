@@ -32,90 +32,6 @@ const PAID_PLAN_CODES: readonly PlanCode[] = [
 ];
 
 /**
- * 面板模块的**规范键**集合（固定 10 个；云 API 的模块码一律不出现在载荷里）。
- *
- * 每一项都必须**真的可能有码映射过来**：`functions` / `database` / `storage` 是既有三项，
- * `ai` / `auth` / `api` / `http` / `hosting` / `workflow` 是有官方依据的六项，加兜底 `other`。
- * 曾经留过的 `cdn` 已移除——`ENV_USAGE_MODULE_VALUES` 里没有任何码指向它，留着就是个永不产出的死键。
- *
- * **只有含义明确才给具体键**：`VM`（找不到能确认它指什么的出处）与 `EKS`（无对应类目）
- * 以及任何未列出的码一律落 `other`——宁可少说，也不编一个不准的名字。
- */
-export type CreditsModuleKey =
-  | "functions"
-  | "database"
-  | "storage"
-  | "ai"
-  | "auth"
-  | "api"
-  | "http"
-  | "hosting"
-  | "workflow"
-  | "other";
-
-/** 规范键集合的数组形式（测试用来断言"结果一定落在集合内、绝无原始码"）。 */
-export const CREDITS_MODULE_KEYS: readonly CreditsModuleKey[] = [
-  "functions",
-  "database",
-  "storage",
-  "ai",
-  "auth",
-  "api",
-  "http",
-  "hosting",
-  "workflow",
-  "other",
-];
-
-/**
- * 云 API 模块码 → 规范键。按 `ENV_USAGE_MODULE_VALUES`（`env.ts`）逐项映射，
- * **只有含义明确（有官方依据）的才给具体键**：
- *   FLEXDB(文档型数据库) / TDSQL(关系型数据库) / PostgreSQL(云开发 PG) → database；SCF / CBF(云函数) → functions
- *   COS(对象存储) / CI(数据万象) / STORAGE_EO(边缘存储) → storage；AI → ai；Auth(身份认证) → auth
- *   Token：模块下的指标是 `InputToken./OutputToken.<model>`、单位 tokens（实测 2026-11-04），
- *     即大模型 token 消耗 → ai
- *   Gateway(环境调用，含小程序 / 云开发 API 调用与 HTTP 网关) → api
- *   HOSTING(托管) → hosting；Workflow(工作流，独立计费项) → workflow
- *   EKS（无对应类目）/ StableIP(固定 IP，云托管出口，无对应类目) / VM（找不到能确认它指什么的出处）/ CLS(日志) / EO(边缘加速) / Other → other
- *     —— 不是"没看懂"，而是没有把握，按口径落 `other`（"其它"）而不是编一个不准的名字。
- *
- * `APIInvocation` / `HTTPInvocation` 是 `Gateway` 的拆分子类，不在 `ENV_USAGE_MODULE_VALUES` 里
- * （同传会重复计费）。这里保留它们的映射，只是为了万一某条响应仍然带回旧码时不至于落到 `other`。
- *
- * 默认查询（不传 `type`）是**全模块**，所以这张表必须覆盖全部 20 个模块码；漏掉任何一个都会被
- * `?? "other"` 兜底，不会再原样透传给用户。
- */
-const MODULE_KEY_MAP: Record<string, CreditsModuleKey> = {
-  FLEXDB: "database",
-  TDSQL: "database",
-  POSTGRESQL: "database",
-  SCF: "functions",
-  CBF: "functions",
-  COS: "storage",
-  CI: "storage",
-  STORAGE_EO: "storage",
-  AI: "ai",
-  TOKEN: "ai",
-  AUTH: "auth",
-  GATEWAY: "api",
-  APIINVOCATION: "api",
-  HTTPINVOCATION: "http",
-  HOSTING: "hosting",
-  WORKFLOW: "workflow",
-  EKS: "other",
-  CLS: "other",
-  EO: "other",
-  VM: "other",
-  STABLEIP: "other",
-  OTHER: "other",
-};
-
-/** 模块码 → 规范键；认不出的一律 `other`（**绝不透传原始码**）。 */
-export function moduleKeyOf(raw: string): CreditsModuleKey {
-  return MODULE_KEY_MAP[raw.trim().toUpperCase()] ?? "other";
-}
-
-/**
  * 取条目的资源点用量：**必须是有限数**才可用。
  *
  * 为什么严格：`CreditsValue` 缺失时把它当 0 是**编数**——面板会显示「0 / 3000 用量正常」，
@@ -360,76 +276,37 @@ export function sumDeductValue(
 }
 
 type ModuleRow = {
-  module: CreditsModuleKey;
+  module: string;
   credits_value: number;
 };
 
-/**
- * 分模块用量：模块码一律映射成**规范键**（认不出的落 `other`，绝不透传原始码），
- * 并且**按规范键聚合**——同一键的多条累加。
- *
- * 为什么必须聚合：默认查询（不传 `type`）是全模块，而 `EKS` / `HOSTING` / `VM` / `Workflow`
- * 等多个码都会落 `other`；不聚合的话面板会渲染成「其它 5 · 其它 3 · 其它 1」这种重复行。
- * 聚合只影响**展示行**。注意展示行与 `used` 的**口径不同、因此不必相等**：
- * 行用 `CreditsValue`（该模块总消耗，含按量计费与免费额度抵扣），`used` 用 `DeductValue`
- * （套餐内用量，与配额同口径）。控制台同样把这两者分开展示（「功能用量概览」vs「套餐资源点」）。
- *
- * 缺 `CreditsValue` 的条目跳过（不按 0 计）；一个模块都出不来则不传。行的顺序 = 各规范键
- * 首次出现的顺序。
- *
- * **只到模块合计一层，不往指标钻**。指标名是云 API 的原始码（`Capacity` / `Flux` /
- * `CU` / `InputToken.<model>`），资源类型是产品缩写（`TDSQL` / `PG` / `NAT`），官方没有
- * 中文名表。卡片是给人一眼看的：印一串读不懂的码，读者要多花力气才知道「数据库 1,680」
- * 才是重点，等于负信息。指标明细交给 Agent 用中文说（需要数据就传 `needUsageDetails`）。
- */
+/** 按服务端模块标识聚合总消耗，保留首次出现的顺序。 */
 export function mapCreditsModules(
   usages?: ReadonlyArray<CreditsUsageLike> | null,
 ): ModuleRow[] | undefined {
   if (!Array.isArray(usages)) {
     return undefined;
   }
-  const totals = new Map<CreditsModuleKey, number>();
+  const totals = new Map<string, number>();
   for (const item of usages) {
     const raw = typeof item?.Module === "string" ? item.Module.trim() : "";
     const value = finiteCreditsValue(item);
-    // 0 的模块不占一行：实测一个 15 模块的环境里有 10 个是 0，全画出来就是
-    // 「数据库 0 · 云函数 0 · AI 0 …」，把真正花钱的那两三个挤成了噪声。
+    // 面板只展示有消耗的模块，零用量保留在回执。
     if (!raw || value === null || value === 0) {
       continue;
     }
-    const key = moduleKeyOf(raw);
-    totals.set(key, (totals.get(key) ?? 0) + value);
+    totals.set(raw, (totals.get(raw) ?? 0) + value);
   }
   if (totals.size === 0) {
     return undefined;
   }
-  const rows = [...totals.entries()].map(([module, credits_value]) => ({ module, credits_value }));
-  // 不到半点的模块不占一行：卡片上没有小数位，0.13 会印成「云函数 0」，看着像根本没用量。
-  // 但如果这个环境本来就只用了零点几，全滤掉就成了一片空白 —— 那时保留原样，宁可显示 0。
-  const worthShowing = rows.filter((row) => row.credits_value >= 0.5);
-  return worthShowing.length > 0 ? worthShowing : rows;
+  return [...totals.entries()].map(([module, credits_value]) => ({ module, credits_value }));
 }
 
 /** 回执里要保留的天数（与面板柱子的点数同一个数）。 */
 export const RECEIPT_DAILY_DAYS = 7;
 
-/**
- * 默认回执裁剪：**只到模块合计一层**。
- *
- * 为什么（4 个环境实测，2026-11-05）：一次全模块查询的四层原始明细 4.5 万–5.4 万字符，
- * 其中绝大部分是「指标 × 资源类型 × 天」的行；而"哪个模块花得多"这一层裁剪后只剩几百字符
- * （163–661）。同一批数据里 178 行指标只有 3–13 行非零，其余全是 0。
- * 默认回执只回答这一层，指标 / 资源类型 / 逐日三层都不带 —— 要它们传 `needUsageDetails: true`。
- *
- * 逐日这一层例外：`DailyTotals`（近 7 天合计）仍然给一次。它是模块层的聚合（7 个数），
- * 不是明细；砍掉它，卡片上明明画着柱子，模型却答不了"最近几天怎么样"。
- *
- * 三条规矩：
- *   1. **全 0 模块整条不要**（这次周期确实没用量）；`CreditsValue` 读不到的同样不留 —— 没有数就没有可说的；
- *   2. `MetricUsageDetail` 置为**空数组而不是删键**：按 `Module` / `MetricUsageDetail` 读的地方不会缺键，
- *      而空数组本身就是"这层没给你"的信号，比悄悄消失好；
- *   3. 其余键一律原样保留（键名与云 API 同形），不做重命名。
- */
+/** 默认回执保留模块标识与模块合计，指标及逐日原始明细按需展开。 */
 export function trimUsageForReceipt(
   usages?: ReadonlyArray<CreditsUsageLike> | null,
 ): CreditsUsageLike[] | undefined {
@@ -444,11 +321,6 @@ export function trimUsageForReceipt(
     }
     const moduleCredits = finiteCreditsValue(item);
     const moduleDeduct = finiteDeductValue(item);
-    const noCredits = moduleCredits === null || moduleCredits === 0;
-    const noDeduct = moduleDeduct === null || moduleDeduct === 0;
-    if (noCredits && noDeduct) {
-      continue;
-    }
     out.push({
       Module: module,
       ...(moduleCredits !== null ? { CreditsValue: moduleCredits } : {}),
@@ -613,18 +485,7 @@ export function resolveIsolatedDaysLeft(
   return Math.min(ISOLATION_WINDOW_DAYS, Math.max(0, days));
 }
 
-/**
- * 组装面板载荷。只放"确实拿到"的字段；拿不到的一律省略（`balance` 例外，见下）。
- *
- * 两种"数字不可比"的情形都会**省掉 `total` 并把结论压成 `unknown`**（"这份数据不足以判断"），
- * 因为拿一个不完整的用量去对全量配额，会得出错误的"用量正常"：
- *   1. **按 `type` 过滤过**（`modulesFiltered`，由调用方显式传入、不靠模块数量猜）：
- *      `used` 只是被选模块的子集；
- *   2. **求和本身不完整**（任一 `Usages[]` 条目缺有限数 `DeductValue`，见 `sumDeductValue`）：
- *      部分和。
- * 两种情形下 `credits` 只带 `used`（面板 `pct === null` 时不画进度条），`modules` / `spark`
- * 照常如实展示——曲线尤其不该因为条目级聚合值缺失而整条消失。
- */
+/** 用全量明细和整周期账单计算顶部读数，用展示子集生成模块行及趋势。 */
 export function buildEnvCreditsPayload(input: {
   envId: string;
   envAlias?: string | null;
@@ -635,32 +496,22 @@ export function buildEnvCreditsPayload(input: {
   expired?: boolean;
   isolatedDaysLeft?: number | null;
   balance?: number | null;
-  modulesFiltered?: boolean;
-  /**
-   * 账单聚合（`DescribeCreditsUsage`）的读数。**只有"整周期 + 未按模块过滤"才允许传**：
-   * 那个接口只认计费周期、没有模块参数，用在别的场合会返回 0 或错口径的数。
-   * 传了就优先于分项求和（见 `pickCreditsBilling` 的注释）。
-   */
+  /** 存在时表示已应用本地展示筛选，空数组表示无匹配。 */
+  visibleUsages?: ReadonlyArray<CreditsUsageLike>;
   billing?: CreditsBillingLike | null;
 }): EnvCreditsPayload {
-  const filtered = input.modulesFiltered === true;
-  // 头部数字的来源优先级：账单聚合 → 分项 `DeductValue` 求和 → 总消耗（不可比，只展示）。
-  // 被 type 过滤过时**不看账单**：账单是整周期的全模块数，拿它当"所选模块的用量"是另一种错。
-  const billedInPlan = filtered ? null : finiteBillingValue(input.billing?.DeductValue);
-  const detailInPlan = filtered ? null : sumDeductValue(input.usages);
+  const billedInPlan = finiteBillingValue(input.billing?.DeductValue);
+  const detailInPlan = sumDeductValue(input.usages);
   const inPlan = billedInPlan ?? detailInPlan;
   const used = inPlan ?? sumCreditsValue(input.usages);
   const creditsSource: "billing" | "detail" | null =
     billedInPlan !== null ? "billing" : detailInPlan !== null ? "detail" : null;
-  // 两种情形都"不可下结论"：被 type 过滤过（只是子集），或套餐口径一条都读不到。
-  const comparable = !filtered && inPlan !== null;
+  const comparable = inPlan !== null;
   const { plan, plan_raw } = resolvePlanCode(input.planRaw);
   // 配额查表；数字不可比时不给 total，套餐码认不出也不给（见 PLAN_CREDITS_TOTAL，不拿默认值兜底）。
   const total = comparable && plan ? PLAN_CREDITS_TOTAL[plan] : null;
-  // 资源包 / 按量来自同一次账单调用；为 0 或读不到就不带（面板不画空行）。
-  // 与 `used` 同理，被过滤过时这几项是整周期数，不能挂在子集查询下。
-  const payg = filtered ? null : finiteBillingValue(input.billing?.ReportValue);
-  const packageCredits = filtered ? null : finiteBillingValue(input.billing?.PackageDeductValue);
+  const payg = finiteBillingValue(input.billing?.ReportValue);
+  const packageCredits = finiteBillingValue(input.billing?.PackageDeductValue);
   const credits =
     used === null
       ? null
@@ -671,19 +522,12 @@ export function buildEnvCreditsPayload(input: {
           ...(payg !== null && payg > 0 ? { payg } : {}),
           ...(packageCredits !== null && packageCredits > 0 ? { package: packageCredits } : {}),
         };
-  const modules = mapCreditsModules(input.usages);
-  const spark = buildCreditsSpark(input.usages);
+  const displayed = input.visibleUsages ?? input.usages;
+  const modules = mapCreditsModules(displayed);
+  const spark = buildCreditsSpark(displayed);
   // 余额没有只读来源（仓里没有对应调用路径）→ 如实传 null，面板隐藏该行；不为它新增请求。
   const balance = typeof input.balance === "number" ? input.balance : null;
-  // `unknown` 的成因必须分开报：被 `type` 过滤过的子集 ≠ 读不到数据。两者都被压成 unknown 时，
-  // 面板只能说"缺少套餐状态"，而套餐（`plan`）其实一直都在——文案与排障路径都指错了地方。
-  const scope: EnvCreditsPayload["scope"] = comparable
-    ? "full"
-    : filtered
-      ? "filtered"
-      : used === null
-        ? "none"
-        : "partial";
+  const scope: EnvCreditsPayload["scope"] = comparable ? "full" : used === null ? "none" : "partial";
 
   return {
     branch: comparable
@@ -696,6 +540,7 @@ export function buildEnvCreditsPayload(input: {
         })
       : "unknown",
     scope,
+    ...(input.visibleUsages ? { modules_filtered: true } : {}),
     env_alias: typeof input.envAlias === "string" && input.envAlias !== "" ? input.envAlias : null,
     env_id: input.envId,
     plan,

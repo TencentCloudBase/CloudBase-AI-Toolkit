@@ -142,32 +142,9 @@
           }
         },
         "type": {
-          "maxItems": 20,
           "type": "array",
           "items": {
-            "type": "string",
-            "enum": [
-              "FLEXDB",
-              "TDSQL",
-              "PostgreSQL",
-              "SCF",
-              "CBF",
-              "EKS",
-              "COS",
-              "AI",
-              "Token",
-              "HOSTING",
-              "Auth",
-              "Gateway",
-              "Workflow",
-              "CLS",
-              "EO",
-              "STORAGE_EO",
-              "CI",
-              "VM",
-              "StableIP",
-              "Other"
-            ]
+            "type": "string"
           }
         },
         "startDate": {

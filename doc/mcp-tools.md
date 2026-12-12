@@ -226,7 +226,7 @@ CloudBase（腾讯云开发）开发阶段登录与环境绑定。不确定该�
 ### `queryEnv`
 查询 CloudBase 环境相关信息，支持查询环境列表、指定环境详情、安全域名、资源用量与监控指标。action=list 只返回摘要（即使传入 envId），不含完整资源明细与 expiry。环境级凭证（API Key / 托管授权 token）只能看到绑定的 envId，返回 credential_scope=single_env，此时 region 不参与查询会在 ignored_params 中如实说明（AppliedFilters.region 为 null），不要误判为环境不存在或地域过滤失效。如需查询某个已知 EnvId 对应环境的详细信息（包括资源字段和计费信息），必须使用 action=info 并传入目标环境的 envId 参数。action=info 会在可用时补充 BillingInfo（如 ExpireTime、PayMode、IsAutoRenew 等计费字段）。
 
-📊 action=usage 返回计费周期与各模块的资源点用量（按模块分组）。
+📊 action=usage 对齐 tcb env usage/info：透传 Manager SDK describeEnvAccountCircle + describeCreditsUsageDetail，返回计费周期和服务端提供的资源点用量。envId 必填；type 仅用于本地筛选展示，省略则展示全部模块；未传 startDate/endDate 时自动使用当前计费周期。
 
 📈 action=metrics 查询环境/网关 QPS、云函数调用与错误、数据库 CPU/内存/磁盘、云托管 CPU/QPS 等时序（云开发自带监控，不是云监控 GetMonitorData）。云托管 Tke* 指标必须传服务名 resourceID。禁止用 callCloudApi 猜测监控 Action。
 
@@ -289,7 +289,7 @@ AI 在写业务/权限/存储代码前必须先看这三项：PG 模式下新业
     {
       name: "type",
       type: "array of string",
-      description: `用量模块过滤（与控制台用量页一致）。仅 action=usage 时有效；不传则查询全部模块。⚠️ 传入后只统计所选模块：\`credits.total\` 不下发，面板不再判断是否充足；套餐仍照实返回。要对比全量配额就别传本参数。`,
+      description: `可选。仅用于 action=usage 的本地展示筛选，填写响应中的模块标识。省略则展示全部模块。`,
     },
     {
       name: "startDate",
