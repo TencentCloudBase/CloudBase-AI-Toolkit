@@ -87,13 +87,17 @@ EOF
 TARGET_CWD="${CWD:-$(dirname "$FILE_PATH")}"
 
 find_preview_root() {
-  local d="$1"
+  local d="$1" parent
   while [ "$d" != "/" ] && [ -n "$d" ]; do
     if [ -f "$d/.cloudbase-sites/preview.json" ]; then
       printf '%s' "$d"
       return 0
     fi
-    d="$(dirname "$d")"
+    # Git Bash returns the drive prefix itself at a Windows root. Relative
+    # paths also stop making progress at "." when the host omits cwd.
+    parent="$(dirname -- "$d")" || return 1
+    [ "$parent" != "$d" ] || return 1
+    d="$parent"
   done
   return 1
 }
