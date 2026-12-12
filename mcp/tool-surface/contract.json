@@ -1515,6 +1515,13 @@
                 "imageUri": {
                   "type": "string"
                 },
+                "buildStrategy": {
+                  "type": "string",
+                  "enum": [
+                    "local",
+                    "cloud"
+                  ]
+                },
                 "build": {
                   "type": "object",
                   "properties": {
@@ -1558,7 +1565,7 @@
                       "properties": {
                         "username": {
                           "type": "string",
-                          "pattern": "^\\d{5,20}$"
+                          "minLength": 1
                         },
                         "password": {
                           "type": "string",
@@ -1577,9 +1584,6 @@
                       "maximum": 9007199254740991
                     }
                   },
-                  "required": [
-                    "cwd"
-                  ],
                   "additionalProperties": false
                 },
                 "localFallback": {
@@ -1661,6 +1665,135 @@
           "required": [
             "name"
           ]
+        },
+        "imageConfig": {
+          "type": "object",
+          "properties": {
+            "imageType": {
+              "type": "string",
+              "enum": [
+                "enterprise",
+                "personal"
+              ]
+            },
+            "registryId": {
+              "type": "string",
+              "minLength": 1
+            },
+            "imagePort": {
+              "type": "number",
+              "const": 9000
+            },
+            "entryPoint": {
+              "type": "string",
+              "minLength": 1
+            },
+            "command": {
+              "type": "string"
+            },
+            "args": {
+              "type": "string"
+            },
+            "commandList": {
+              "maxItems": 100,
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "argsList": {
+              "maxItems": 100,
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "containerImageAccelerate": {
+              "type": "boolean"
+            },
+            "imageUri": {
+              "type": "string"
+            },
+            "buildStrategy": {
+              "type": "string",
+              "enum": [
+                "local",
+                "cloud"
+              ]
+            },
+            "build": {
+              "type": "object",
+              "properties": {
+                "cwd": {
+                  "type": "string"
+                },
+                "dockerfile": {
+                  "type": "string"
+                },
+                "registryId": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "namespace": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "repository": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "tag": {
+                  "type": "string",
+                  "pattern": "^[A-Za-z0-9_][A-Za-z0-9._-]{0,127}$"
+                },
+                "platform": {
+                  "type": "string",
+                  "const": "linux/amd64"
+                },
+                "buildArgs": {
+                  "type": "object",
+                  "propertyNames": {
+                    "type": "string"
+                  },
+                  "additionalProperties": {
+                    "type": "string"
+                  }
+                },
+                "registryCredential": {
+                  "type": "object",
+                  "properties": {
+                    "username": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "password": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 16384
+                    }
+                  },
+                  "additionalProperties": false
+                },
+                "forceBuild": {
+                  "type": "boolean"
+                },
+                "retainedTags": {
+                  "type": "integer",
+                  "exclusiveMinimum": 0,
+                  "maximum": 9007199254740991
+                }
+              },
+              "additionalProperties": false
+            },
+            "localFallback": {
+              "type": "string",
+              "enum": [
+                "cloud",
+                "error"
+              ]
+            }
+          },
+          "additionalProperties": false
         },
         "functionRootPath": {
           "type": "string"
@@ -1817,7 +1950,6 @@
           "type": "boolean"
         },
         "autoGrant": {
-          "default": false,
           "type": "boolean"
         },
         "confirm": {
@@ -2927,7 +3059,7 @@
     "annotations": {
       "readOnlyHint": false,
       "destructiveHint": false,
-      "openWorldHint": false,
+      "openWorldHint": true,
       "category": "deploy"
     },
     "inputSchema": {
@@ -2942,6 +3074,9 @@
         },
         "envId": {
           "type": "string"
+        },
+        "confirm": {
+          "type": "boolean"
         }
       }
     }

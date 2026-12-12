@@ -459,7 +459,8 @@
     "waitRegistration=<string>": false
   },
   "deployBuild": {
-    "required": true
+    "required": true,
+    "confirm=<string>": false
   },
   "deployPlan": {
     "required": true,

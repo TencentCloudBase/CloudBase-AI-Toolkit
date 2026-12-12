@@ -1,9 +1,9 @@
 {
   "zh": {
     "tools": 40,
-    "wireBytes": 202074,
-    "toolDescriptionChars": 29477,
-    "paramDescriptionChars": 45278,
+    "wireBytes": 203622,
+    "toolDescriptionChars": 28880,
+    "paramDescriptionChars": 45452,
     "perTool": {
       "auth": {
         "bytes": 4566,
@@ -81,14 +81,14 @@
         "paramDescriptionChars": 390
       },
       "queryFunctions": {
-        "bytes": 7197,
-        "toolDescriptionChars": 1571,
+        "bytes": 7203,
+        "toolDescriptionChars": 1577,
         "paramDescriptionChars": 1524
       },
       "manageFunctions": {
-        "bytes": 23158,
-        "toolDescriptionChars": 1721,
-        "paramDescriptionChars": 6955
+        "bytes": 25058,
+        "toolDescriptionChars": 1338,
+        "paramDescriptionChars": 7071
       },
       "queryHosting": {
         "bytes": 2084,
@@ -131,9 +131,9 @@
         "paramDescriptionChars": 5855
       },
       "deployBuild": {
-        "bytes": 1781,
-        "toolDescriptionChars": 542,
-        "paramDescriptionChars": 116
+        "bytes": 1423,
+        "toolDescriptionChars": 322,
+        "paramDescriptionChars": 174
       },
       "deployPlan": {
         "bytes": 3257,
@@ -209,9 +209,9 @@
   },
   "en": {
     "tools": 40,
-    "wireBytes": 215074,
-    "toolDescriptionChars": 55990,
-    "paramDescriptionChars": 90999,
+    "wireBytes": 216321,
+    "toolDescriptionChars": 54500,
+    "paramDescriptionChars": 91782,
     "perTool": {
       "auth": {
         "bytes": 5130,
@@ -289,14 +289,14 @@
         "paramDescriptionChars": 692
       },
       "queryFunctions": {
-        "bytes": 7732,
-        "toolDescriptionChars": 3046,
+        "bytes": 7727,
+        "toolDescriptionChars": 3041,
         "paramDescriptionChars": 2983
       },
       "manageFunctions": {
-        "bytes": 24687,
-        "toolDescriptionChars": 3704,
-        "paramDescriptionChars": 13492
+        "bytes": 26404,
+        "toolDescriptionChars": 2869,
+        "paramDescriptionChars": 14109
       },
       "queryHosting": {
         "bytes": 2128,
@@ -339,9 +339,9 @@
         "paramDescriptionChars": 14118
       },
       "deployBuild": {
-        "bytes": 1940,
-        "toolDescriptionChars": 1162,
-        "paramDescriptionChars": 248
+        "bytes": 1475,
+        "toolDescriptionChars": 512,
+        "paramDescriptionChars": 414
       },
       "deployPlan": {
         "bytes": 3646,

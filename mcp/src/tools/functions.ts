@@ -4,7 +4,6 @@ import {
   getCloudBaseManager,
   getEnvId,
   logCloudBaseResult,
-  probeCamCapabilityForLogin,
 } from "../cloudbase-manager.js";
 import type { ExtendedMcpServer } from "../server-contract.js";
 import { isCloudMode } from "../utils/cloud-mode.js";
@@ -39,7 +38,6 @@ import {
   FUNCTION_IMAGE_CONFIG_COMMON_FIELDS,
   FUNCTION_IMAGE_LOCAL_FALLBACKS,
   resolveEffectiveImageType,
-  type FunctionDeployConfigInput,
 } from "./function-deploy-schema.js";
 import {
   buildFunctionUploadFileName,
@@ -457,16 +455,7 @@ type FunctionLayerInput = {
   LayerVersion: number;
 };
 
-type FunctionImageConfigInput = {
-  imageType?: "enterprise" | "personal";
-  imageUri: string;
-  registryId?: string;
-  command?: string;
-  args?: string;
-  entryPoint?: string;
-  imagePort?: number;
-  containerImageAccelerate?: boolean;
-};
+type FunctionImageConfigInput = z.infer<typeof IMAGE_CONFIG_SCHEMA>;
 
 type FunctionToolEnvelope = {
   success: boolean;
@@ -676,6 +665,7 @@ const IMAGE_CONFIG_SCHEMA = z
       .string()
       .optional()
       .describe("functions.schema.image.imageUri"),
+    buildStrategy: z.enum(["local", "cloud"]).optional().describe("functions.schema.image.buildStrategy"),
     build: FUNCTION_IMAGE_BUILD_SCHEMA.optional().describe("functions.schema.image.build"),
     localFallback: z
       .enum(FUNCTION_IMAGE_LOCAL_FALLBACKS)
@@ -1465,20 +1455,30 @@ export function registerFunctionTools(server: ExtendedMcpServer) {
     return { bucket, region, envId };
   };
 
+  const getImageConfig = (input: ManageFunctionsInput) =>
+    input.imageConfig ?? (input.func?.imageConfig as FunctionImageConfigInput | undefined);
+
+  const getImageDeployStrategy = (input: ManageFunctionsInput) => {
+    const imageConfig = getImageConfig(input);
+    if (imageConfig?.imageUri !== undefined) return "image";
+    return imageConfig?.buildStrategy ?? input.func?.buildStrategy;
+  };
+
+  const getExistingImageConfig = (input: ManageFunctionsInput) => {
+    const config = getImageConfig(input);
+    if (!config) return undefined;
+    const { buildStrategy: _strategy, build: _build, localFallback: _fallback, ...image } = config;
+    return { ...image, imageType: resolveEffectiveImageType(image) };
+  };
+
   const ensureActionAllowedInCloudMode = (input: ManageFunctionsInput) => {
     if (!isCloudMode()) {
       return;
     }
 
     if (input.action === "createFunction" || input.action === "updateFunctionCode") {
-      // 镜像部署不依赖本地代码目录（image 已在 TCR；cloud 云端构建）；
-      // local 构建虽依赖本地，其 cloud mode 拦截在 runFunctionImageDeploy 内按 buildStrategy 处理。
-      const buildStrategy = input.func?.buildStrategy as string | undefined;
-      const hasImageDeploy = Boolean(
-        input.imageConfig ??
-          input.func?.imageConfig ??
-          (buildStrategy && buildStrategy !== "zip"),
-      );
+      const strategy = getImageDeployStrategy(input);
+      const hasImageDeploy = getImageConfig(input) || (strategy && strategy !== "zip");
       if (hasImageDeploy) {
         return;
       }
@@ -1633,7 +1633,7 @@ export function registerFunctionTools(server: ExtendedMcpServer) {
       if (!input.taskId) {
         throw new Error(t("functions.paramRequired", { action: "getFunctionDeployStatus", param: "taskId" }));
       }
-      // cloud mode 下这个 action 不可能命中任何任务：异步任务只由 buildStrategy=cloud/local
+      // cloud mode 下这个 action 不可能命中任何任务：异步任务只由 buildStrategy=cloud
       // 的真实部署创建，而这两条路径在 cloud mode 下都被拦（image 策略走同步的
       // createFunction(deployMode="image")，根本不产生 taskId）。给出明确原因，
       // 而不是让 hosted 用户对着通用的「任务不存在」反复重试。
@@ -2473,72 +2473,18 @@ export function registerFunctionTools(server: ExtendedMcpServer) {
         : rawInput;
     ensureActionAllowedInCloudMode(input);
 
-    /**
-     * 用 TCB_TCR_USERNAME / TCB_TCR_PASSWORD 补齐个人版 TCR 推送凭证。
-     *
-     * 目的是让调用方不必把密码写进 Tool 入参（入参会进入模型上下文与调用历史）。
-     * 只在 imageType=personal 时生效：enterprise 用实例临时令牌，不需要固定密码。
-     *
-     * cloud mode 下不读进程环境变量：Hosted 是多租户共享进程，
-     * 读到的会是部署方的凭证而非调用方的，属于越权。
-     */
-    const applyRegistryCredentialFromEnv = (
-      imageConfig: unknown,
-    ): unknown => {
-      if (!imageConfig || typeof imageConfig !== "object") {
-        return imageConfig;
+    const applyRegistryCredentialFromEnv = (config: FunctionImageConfigInput): FunctionImageConfigInput => {
+      const { build } = config;
+      if (!build || isCloudMode() || resolveEffectiveImageType(config) !== "personal") {
+        return config;
       }
-      const config = imageConfig as Record<string, unknown>;
-      const build = config.build;
-      // 只有 local/cloud 才有 build；image 策略无需推送凭证
-      if (!build || typeof build !== "object") {
-        return imageConfig;
-      }
-      // Omitted imageType follows the SDK: registryId means enterprise, otherwise personal.
-      const declaredType = config.imageType === "personal" || config.imageType === "enterprise"
-        ? config.imageType
-        : undefined;
-      const registryId = typeof config.registryId === "string" && config.registryId.length > 0
-        ? config.registryId
-        : undefined;
-      const effectiveType = resolveEffectiveImageType({
-        name: "fn",
-        type: "HTTP",
-        buildStrategy: "cloud",
-        imageConfig: {
-          ...(declaredType ? { imageType: declaredType } : {}),
-          ...(registryId ? { registryId } : {}),
-        },
-      } as FunctionDeployConfigInput);
-      if (effectiveType !== "personal") {
-        return imageConfig;
-      }
-
-      const buildConfig = build as Record<string, unknown>;
-      const { credential } = resolveRegistryCredential(
-        buildConfig.registryCredential as
-          | { username?: string; password?: string }
-          | undefined,
-        { allowEnv: !isCloudMode() },
-      );
-
-      if (!credential) {
-        return imageConfig;
-      }
-
-      return {
-        ...config,
-        build: { ...buildConfig, registryCredential: credential },
-      };
+      const { credential } = resolveRegistryCredential(build.registryCredential, { allowEnv: true });
+      return credential ? { ...config, build: { ...build, registryCredential: credential } } : config;
     };
 
-    // HTTP 云函数镜像构建部署（func.buildStrategy=cloud/local）走 manager-node functionDeployer 编排。
-    // 由 createFunction / updateFunctionCode 在 func.buildStrategy=cloud/local 时复用：
-    // local=本地 Docker 构建推送，cloud=CloudApp 云端构建。image=已有镜像走扁平分支，不进入此函数。
-    // 部署配置对齐 toolbox：从 func 组装（buildStrategy 与 imageConfig 均为函数级字段）。
-    const runFunctionImageDeploy = async (): Promise<FunctionToolEnvelope> => {
-      const func = (input.func ?? {}) as Record<string, unknown>;
-      const strategy = func.buildStrategy as "cloud" | "local" | undefined;
+    const runFunctionImageDeploy = async (strategy: "cloud" | "local" | "image"): Promise<FunctionToolEnvelope> => {
+      const func = input.func ?? {};
+      const { buildStrategy: _strategy, localFallback: _fallback, ...imageConfig } = getImageConfig(input) ?? {};
       const functionName = String(input.functionName ?? func.name ?? "");
       if (!functionName) {
         throw new Error(
@@ -2549,7 +2495,7 @@ export function registerFunctionTools(server: ExtendedMcpServer) {
         name: functionName,
         type: "HTTP",
         buildStrategy: strategy,
-        imageConfig: applyRegistryCredentialFromEnv(func.imageConfig),
+        imageConfig: strategy === "image" ? getExistingImageConfig(input) : applyRegistryCredentialFromEnv(imageConfig),
       };
       for (const key of [
         "runtime",
@@ -2577,20 +2523,12 @@ export function registerFunctionTools(server: ExtendedMcpServer) {
           t("functions.imageDeployConfirmRequired", { action: input.action }),
         );
       }
-      if (strategy === "local" && isCloudMode()) {
-        throw new Error(
-          t("functions.imageDeployLocalCloudMode", { action: input.action }),
-        );
+      if (strategy === "local") {
+        throw new Error(t(isCloudMode() ? "functions.imageDeployLocalCloudMode" : "functions.imageDeployLocalBuildRequired", {
+          action: input.action,
+        }));
       }
-      // 只拦真实执行；cloud dry-run 在 cloud mode 下放行。
-      //
-      // 放行的前提是 dry-run 全程不碰本地文件系统——hosted 环境里 build.cwd 是调用方
-      // 本机的绝对路径，一旦 SDK 在这条路径上 stat 或读取 Dockerfile / 构建上下文，
-      // 用户就会收到难以理解的 ENOENT。已按 @cloudbase/manager-node 5.8.3 源码逐段核对：
-      // deployFunction 的 dry-run 分支在 validate（config-guard）+ plan（planner）之后
-      // 直接 buildResult 返回，两个模块都没有任何 fs 调用；唯一读文件的 preflight 位于
-      // 该 return 之后，dry-run 到不了。MCP 这侧同样只做字符串校验：isAbsolutePath 就是
-      // path.isAbsolute，不做 stat。升级 manager-node 时需要重新确认这个前提。
+      // The SDK plans dry runs before any local filesystem preflight.
       if (
         strategy === "cloud" &&
         input.dryRun === false &&
@@ -2613,26 +2551,18 @@ export function registerFunctionTools(server: ExtendedMcpServer) {
         );
       }
 
-      // 企业版 TCR 的云端/本地构建要靠 CAM 铸造临时令牌（autoGrant 授权同理）。
-      // 环境级 API Key 与 OAuth 换出的 STS 都不带 CAM 策略，会在构建跑到一半时抛
-      // UnauthorizedOperation；这里前置探测，把中途失败提前成开始前的明确报错。
-      // 个人版走静态密码直接 docker login，不经过 CAM，因此不做拦截。
-      if (
-        input.dryRun === false &&
-        (strategy === "cloud" || strategy === "local") &&
-        resolveEffectiveImageType(parsedDeployConfig.data) === "enterprise"
-      ) {
-        // unknown（超时/网络/拿不到登录态）一律放行，只拦 CAM 明确拒绝的情况
-        if ((await probeCamCapabilityForLogin(cloudBaseOptions)) === "limited") {
-          throw new Error(
-            t("functions.imageDeployCamLimited", { action: input.action, strategy }),
-          );
-        }
+      if (input.dryRun === false && !imageConfig.build?.cwd && !input.functionRootPath?.trim()) {
+        throw new Error(t("functions.imageDeployBuildContextRequired"));
       }
-
       const cloudbase = await getManager();
       const deployEnvId =
         cloudBaseOptions?.envId ?? (await getEnvId(cloudBaseOptions));
+      const context = {
+        envId: deployEnvId,
+        functionPath: input.functionRootPath?.trim()
+          ? path.resolve(input.functionRootPath, functionName)
+          : undefined,
+      };
       // Schema no longer defaults wait to true. Omission still waits, but
       // actions that do not support wait must not see an implicit true.
       const shouldWait = input.wait ?? true;
@@ -2643,8 +2573,8 @@ export function registerFunctionTools(server: ExtendedMcpServer) {
           deployEnvId,
           {
             dryRun: false,
-            autoGrant: input.autoGrant === true,
           },
+          context,
         );
         return buildEnvelope(
           {
@@ -2676,8 +2606,8 @@ export function registerFunctionTools(server: ExtendedMcpServer) {
         parsedDeployConfig.data,
         {
           dryRun: input.dryRun !== false,
-          autoGrant: input.autoGrant === true,
         },
+        context,
       );
       // wait 默认 true 是为兼容既有调用方保留的，但同步等待最长可达约 15 分钟，
       // 很容易先撞上 MCP Client 的请求超时——超时只断开这次请求，云端部署仍在继续，
@@ -2707,16 +2637,9 @@ export function registerFunctionTools(server: ExtendedMcpServer) {
         return buildEnvelope({ action: input.action, result }, t("functions.overrideDeployOk"));
       }
 
-      // func.buildStrategy=cloud/local 的 HTTP 镜像构建部署走 functionDeployer 编排；
-      // image=已有镜像与代码包（zip/缺省）保持既有分支。
-      const createStrategy = input.func?.buildStrategy as
-        | "zip"
-        | "cloud"
-        | "local"
-        | "image"
-        | undefined;
-      if (createStrategy === "cloud" || createStrategy === "local") {
-        return runFunctionImageDeploy();
+      const createStrategy = getImageDeployStrategy(input);
+      if (createStrategy === "cloud" || createStrategy === "local" || (createStrategy === "image" && input.dryRun === true)) {
+        return runFunctionImageDeploy(createStrategy);
       }
 
       if (!input.func?.name || typeof input.func.name !== "string") {
@@ -2730,11 +2653,9 @@ export function registerFunctionTools(server: ExtendedMcpServer) {
         `[createFunction] name=${functionName}, type=${String(func.type || "Event")}`,
       );
 
-      // 镜像部署分支（buildStrategy=image / Runtime=CustomImage / 传入 imageConfig）：
+      // 已有镜像的真实部署保留 createFunction 的覆盖选项和返回结构。
       // 基于已推送到 TCR 的镜像创建 HTTP 函数，对应 zip→COS→CloudApp custom 构建→TCR→SCF 链路的「阶段 B」。
-      const createImageConfig =
-        input.imageConfig ??
-        (func.imageConfig as FunctionImageConfigInput | undefined);
+      const createImageConfig = getExistingImageConfig(input);
       const isImageRuntime =
         typeof func.runtime === "string" &&
         func.runtime.replace(/\s+/g, "").toLowerCase() ===
@@ -3106,22 +3027,13 @@ export function registerFunctionTools(server: ExtendedMcpServer) {
         }
       }
 
-      // func.buildStrategy=cloud/local 的 HTTP 镜像构建部署走 functionDeployer 编排；
-      // 函数存在性与「更新中」忙碌检测已在上方完成，保持 updateFunctionCode 既有语义。
-      const updateStrategy = input.func?.buildStrategy as
-        | "zip"
-        | "cloud"
-        | "local"
-        | "image"
-        | undefined;
-      if (updateStrategy === "cloud" || updateStrategy === "local") {
-        return runFunctionImageDeploy();
+      const updateStrategy = getImageDeployStrategy(input);
+      if (updateStrategy === "cloud" || updateStrategy === "local" || (updateStrategy === "image" && input.dryRun === true)) {
+        return runFunctionImageDeploy(updateStrategy);
       }
 
-      // 镜像更新分支（buildStrategy=image / 传入 imageConfig）：后续迭代只需用新镜像 tag 更新函数。
-      const updateImageConfig =
-        input.imageConfig ??
-        (input.func?.imageConfig as FunctionImageConfigInput | undefined);
+      // 已有镜像的真实更新保留 updateFunctionCode 的忙碌状态提示和返回结构。
+      const updateImageConfig = getExistingImageConfig(input);
       if (updateStrategy === "image" || updateImageConfig) {
         if (!updateImageConfig?.imageUri) {
           throw new Error(t("functions.imageUpdateUriRequired"));
@@ -4285,6 +4197,7 @@ export function registerFunctionTools(server: ExtendedMcpServer) {
           .enum(MANAGE_FUNCTION_ACTIONS)
           .describe("functions.schema.manage.action"),
         func: CREATE_FUNCTION_SCHEMA.optional().describe("functions.schema.manage.func"),
+        imageConfig: IMAGE_CONFIG_SCHEMA.optional().describe("functions.schema.manage.legacyImageConfig"),
         functionRootPath: z.string().optional().describe("functions.schema.manage.functionRootPath"),
         force: z.boolean().optional().describe("functions.schema.manage.force"),
         functionName: z
@@ -4340,7 +4253,6 @@ export function registerFunctionTools(server: ExtendedMcpServer) {
         autoGrant: z
           .boolean()
           .optional()
-          .default(false)
           .describe("functions.schema.manage.autoGrant"),
         confirm: z.boolean().optional().describe("functions.schema.manage.confirm"),
         incrementalFile: z.string().optional().describe("functions.schema.manage.incrementalFile"),

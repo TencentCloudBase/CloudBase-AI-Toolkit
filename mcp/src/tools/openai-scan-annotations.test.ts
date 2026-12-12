@@ -4,7 +4,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 const TOOLS_DIR = path.dirname(fileURLToPath(import.meta.url));
-const OPEN_WORLD_FILES = new Set(["rag.ts", "setup.ts"]);
+const OPEN_WORLD_FILES = new Set(["rag.ts", "setup.ts", "deploy.ts"]);
 
 function toolSources(): Array<{ file: string; source: string }> {
   return fs
@@ -23,11 +23,11 @@ function annotationBlocks(source: string): string[] {
 describe("OpenAI hosted Scan tool annotations", () => {
   const sources = toolSources();
 
-  it("openWorldHint: true 只出现在知识库检索和模板下载", () => {
+  it("openWorldHint: true 只出现在知识库检索、模板下载和函数镜像构建推送", () => {
     const offenders: string[] = [];
     for (const { file, source } of sources) {
       if (OPEN_WORLD_FILES.has(file)) {
-        expect(source).toMatch(/openWorldHint:\s*true/);
+        expect(source.match(/openWorldHint:\s*true/g)).toHaveLength(1);
         continue;
       }
       if (/openWorldHint:\s*true/.test(source)) {

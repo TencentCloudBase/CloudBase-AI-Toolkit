@@ -1,3 +1,4 @@
+import type { IHttpLocalDeployConfig } from "@cloudbase/manager-node/types/deploy/types.js";
 import {
     ConfigParser,
     loadConfig,
@@ -175,6 +176,46 @@ function findStaticDeployConfig(cwd: string): { filepath: string } | "executable
   return { filepath: "" };
 }
 
+function configObject(value: unknown): Record<string, unknown> | undefined {
+  return value && typeof value === "object" && !Array.isArray(value)
+    ? value as Record<string, unknown>
+    : undefined;
+}
+
+/** Normalize legacy function fields before Toolbox validates the parsed config. */
+function normalizeLegacyFunctionConfigs(config: Record<string, unknown>): void {
+  const functions = Array.isArray(config.functions) ? config.functions : [];
+  for (const entry of [config.functionDefaultConfig, ...functions]) {
+    const fn = configObject(entry);
+    if (!fn) continue;
+
+    const image = configObject(fn.imageConfig);
+    const strategy = fn.buildStrategy;
+    if (strategy === "zip" && fn.imageConfig === undefined) {
+      delete fn.buildStrategy;
+    }
+    if (!image) continue;
+
+    if (strategy === "local" || strategy === "cloud") {
+      if (image.buildStrategy === undefined && image.imageUri === undefined) {
+        image.buildStrategy = strategy;
+      }
+      delete fn.buildStrategy;
+    } else if (strategy === "image" && image.imageUri !== undefined) {
+      delete fn.buildStrategy;
+    }
+
+    delete image.localFallback;
+    const build = configObject(image.build);
+    if (build) delete build.retainedTags;
+  }
+
+  for (const override of Object.values(configObject(config.envOverrides) ?? {})) {
+    const config = configObject(override);
+    if (config) normalizeLegacyFunctionConfigs(config);
+  }
+}
+
 /**
  * Load a cloudbaserc deployment config.
  *
@@ -215,9 +256,11 @@ async function resolveDeployConfig(options: {
     );
   }
   const rawConfig = await loadConfig({ configPath });
-  return ConfigParser.parseRawConfig(rawConfig ?? {}, options.cwd, {
+  const config = await ConfigParser.parseRawConfig(rawConfig ?? {}, options.cwd, {
     mode: options.mode,
   });
+  normalizeLegacyFunctionConfigs(config);
+  return config;
 }
 
 /**
@@ -455,11 +498,32 @@ function detectDestructiveMigrations(options: {
   return hits;
 }
 
+function localFunctionBuilds(config: Record<string, unknown>, cwd: string): IHttpLocalDeployConfig[] {
+  if (!Array.isArray(config.functions)) return [];
+  const root = typeof config.functionRoot === "string" ? config.functionRoot : "functions";
+  return config.functions.flatMap((entry) => {
+    const fn = configObject(entry);
+    const image = configObject(fn?.imageConfig);
+    if (!fn || image?.buildStrategy !== "local" || image.imageUri !== undefined) return [];
+    const input = fn as unknown as IHttpLocalDeployConfig & { dir?: string };
+    const functionPath = path.resolve(cwd, input.dir ?? path.join(root, input.name));
+    const build = input.imageConfig.build;
+    return [{
+      ...input,
+      functionPath,
+      imageConfig: {
+        ...input.imageConfig,
+        build: { ...build, cwd: build?.cwd ? path.resolve(cwd, build.cwd) : functionPath },
+      },
+    }];
+  });
+}
+
 export function registerDeployTools(server: ExtendedMcpServer) {
   const cloudBaseOptions = server.cloudBaseOptions;
   const getManager = () => getCloudBaseManager({ cloudBaseOptions });
 
-  // 工具一：deployBuild —— 本地构建 hosting[] 产物（build → plan → apply 的第一步，与 tcb app build 对齐）
+  // 构建 hosting 产物和 local 函数镜像，交给后续部署步骤。
   server.registerTool?.(
     "deployBuild",
     {
@@ -474,16 +538,17 @@ export function registerDeployTools(server: ExtendedMcpServer) {
           .string()
           .optional()
           .describe("deploy.schema.build.mode"),
+        envId: z.string().optional().describe("deploy.schema.apply.envId"),
+        confirm: z.boolean().optional().describe("deploy.schema.build.confirm"),
       },
       annotations: {
-        // 本地构建会执行 buildCommand 并写产物文件，不是 read-only；但不变更云端资源，非 destructive。
         readOnlyHint: false,
         destructiveHint: false,
-        openWorldHint: false,
+        openWorldHint: true,
         category: "deploy",
       },
     },
-    async ({ cwd, mode }: { cwd?: string; mode?: string }) => {
+    async ({ cwd, mode, envId, confirm }: { cwd?: string; mode?: string; envId?: string; confirm?: boolean }) => {
       try {
         const projectRoot = requireProjectRoot(cwd);
         const config = await resolveDeployConfig({ cwd: projectRoot, mode });
@@ -492,11 +557,17 @@ export function registerDeployTools(server: ExtendedMcpServer) {
         const hostingItems = Array.isArray(config.hosting)
           ? (config.hosting as HostingItem[])
           : [];
-        if (hostingItems.length === 0) {
+        const functions = localFunctionBuilds(config, projectRoot);
+        if (functions.length && confirm !== true) {
+          throw new DeployError(DEPLOY_ERROR_CODES.CONFIRM_REQUIRED, t("deploy.buildImageConfirmRequired"));
+        }
+        const targetEnv = functions.length ? await resolveDeployEnvId({ envId, config, cloudBaseOptions }) : undefined;
+
+        if (hostingItems.length === 0 && functions.length === 0) {
           return jsonContent(
             buildEnvelope(
               { cwd: projectRoot, mode: mode ?? null, built: 0, skipped: 0, items: [] },
-              "配置中无 hosting 项，无需构建",
+              t("deploy.nothingToBuild"),
             ),
           );
         }
@@ -525,10 +596,22 @@ export function registerDeployTools(server: ExtendedMcpServer) {
           }
         }
 
+        const functionImages: Array<{ name: string; imageUri: string; registryId?: string; imageDigest?: string }> = [];
+        if (targetEnv) {
+          const manager = await getCloudBaseManager({ cloudBaseOptions: { ...cloudBaseOptions, envId: targetEnv } });
+          for (const func of functions) {
+            const { imageUri, registryId, imageDigest } = await manager.functionDeployer.buildLocalFunction(func);
+            functionImages.push({ name: func.name, imageUri, registryId, imageDigest });
+          }
+        }
+
         return jsonContent(
           buildEnvelope(
-            { cwd: projectRoot, mode: mode ?? null, built, skipped, items },
-            `构建完成：共 ${hostingItems.length} 项，产物已生成，可执行 deployApply 完成部署`,
+            { cwd: projectRoot, mode: mode ?? null, built: built + functionImages.length, skipped, items,
+              ...(targetEnv ? { envId: targetEnv, functionImages } : {}) },
+            functionImages.length
+              ? t("deploy.functionImagesBuilt")
+              : `构建完成：共 ${hostingItems.length} 项，产物已生成，可执行 deployApply 完成部署`,
           ),
         );
       } catch (error) {
