@@ -22,6 +22,8 @@ function readPayload() {
 
 function classifyIntent(input) {
   const text = normalize(input);
+  if (hasAny(text, NON_ACTION_PATTERNS)) return { kind: "none", confidence: 0 };
+
   const explicitSites = hasAny(text, EXPLICIT_SITES_PATTERNS);
   const createVerb = hasAny(text, CREATE_VERB_PATTERNS);
   const webObject = hasAny(text, WEB_OBJECT_PATTERNS);
@@ -78,6 +80,17 @@ const PREVIEW_PATTERNS = [
 
 const SAVE_DEPLOY_PATTERNS = [
   /(保存|save|部署|deploy|发布|publish|回滚|rollback|上线)/,
+];
+
+// Explicit refusals and requests for guidance take precedence over action
+// keywords. Keep the broader filters below out of this early check: phrases
+// like "帮我做个数据分析网站看看" and "build a review site" request real work.
+const NON_ACTION_PATTERNS = [
+  /(?:不要|不用|不必|不需要|无需|别|请勿|暂不|先不|禁止)\s*(?:实际|自动|直接|真的|帮我|给我)?\s*(?:做|写|建|搭|创建|新建|开发|生成|实现|初始化|启动|运行|预览|打开|动手|执行)/,
+  /\b(?:do not|don['’]t|never|no need to)\s+(?:(?:actually|automatically)\s+)?(?:build|create|make|scaffold|generate|bootstrap|spin up|set up|develop|implement|init|initialize|start|run|preview|open)\b/,
+  /^(?:请|帮我|给我|麻烦|你|先|只需|仅需|只|仅|\s)*(?:解释|分析|说明|调研|研究|看看|检查|审查|如何|怎么|怎样)/,
+  /(?:我想知道|我想了解|告诉我|教我)\s*(?:如何|怎么|怎样)/,
+  /^(?:(?:please|just|only|first|can you|could you|would you)\s+)*(?:explain|analy[sz]e|review|investigate|research|inspect|how (?:to|do|can|should|would)|(?:show|tell) me how)\b/,
 ];
 
 const NEGATIVE_PATTERNS = [
