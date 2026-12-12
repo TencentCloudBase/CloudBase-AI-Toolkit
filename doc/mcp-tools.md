@@ -2,7 +2,7 @@ import ParameterTable from '../../api-reference/components/ApiContainer';
 
 # MCP 工具
 
-当前包含 42 个工具，按功能分组如下。
+当前包含 44 个工具，按功能分组如下。
 
 源数据: [tools.json](https://github.com/TencentCloudBase/CloudBase-AI-ToolKit/blob/main/scripts/tools.json)
 
@@ -111,6 +111,11 @@ import ParameterTable from '../../api-reference/components/ApiContainer';
 
 - [`queryMessagePush`](#querymessagepush)
 - [`manageMessagePush`](#managemessagepush)
+
+### 环境 Issue
+
+- [`queryIssues`](#queryissues)
+- [`queryIssueRules`](#queryissuerules)
 
 ---
 
@@ -4668,6 +4673,101 @@ CloudBase 日志域写入入口。用于开通 CLS 日志服务（对齐 Manager
       name: "envId",
       type: "string",
       description: `本次调用指定环境，优先于已绑定的环境，只对本次调用生效`,
+    }
+  ]}
+/>
+
+---
+
+### `queryIssues`
+只读查询环境里平台检测出的 Issue。action=list 返回按规则聚合的 EnvIssueGroups、每组最多 20 条 Affected 预览和整个环境的 Summary；action=get 只按资源级 EnvIssueId 查详情，传入规则 Code 时先用列表解析：唯一命中才取详情，多条命中返回 Candidates 由调用方选择。Summary 描述整个环境，不受筛选和分页影响：Healthy 只有在扫描成功、Undetectable=0、全部规则都有成功覆盖且没有 OPEN/IGNORED Issue 时才为 true；Undetectable 表示本轮无法判定的规则，不等于健康。状态只有 OPEN/IGNORED；扫描和忽略不暴露给 MCP。
+
+#### 参数
+
+<ParameterTable
+  parameters={[
+    {
+      name: "action",
+      type: "string",
+      required: true,
+      description: `list 查询规则组列表和摘要，get 查询单条资源级 Issue 详情 可填写的值: "list", "get"`,
+    },
+    {
+      name: "issueId",
+      type: "string",
+      description: `action=get 必填；资源级 EnvIssueId。传规则 Code 时会先按 Code 筛选列表解析`,
+    },
+    {
+      name: "codes",
+      type: "array of string",
+      description: `按对外规则编码筛选，例：PG_RLS_NOT_ENABLED`,
+    },
+    {
+      name: "envId",
+      type: "string",
+      description: `本次调用指定环境，优先于已绑定的环境，只对本次调用生效`,
+    },
+    {
+      name: "categories",
+      type: "array of string",
+      description: `按问题分类筛选`,
+    },
+    {
+      name: "levels",
+      type: "array of string",
+      description: `按严重等级筛选`,
+    },
+    {
+      name: "sources",
+      type: "array of string",
+      description: `按检测来源筛选`,
+    },
+    {
+      name: "statuses",
+      type: "array of string",
+      description: `按处理状态筛选；不传时只返回 OPEN`,
+    },
+    {
+      name: "limit",
+      type: "integer",
+      description: `分页条数，按规则组计；默认 20，上限 200`,
+    },
+    {
+      name: "offset",
+      type: "integer",
+      description: `分页偏移，不可为负`,
+    }
+  ]}
+/>
+
+---
+
+### `queryIssueRules`
+只读查询已启用的 Issue 展示规则目录，回答平台会检查什么；不依赖某个环境已经产生 Issue。envId 只用于校验当前用户对该环境的访问权限；不传时使用当前绑定环境。每条规则包含 RuleId、对外 Code、分类、等级、来源、标题、判定说明、文档链接和是否可忽略。
+
+#### 参数
+
+<ParameterTable
+  parameters={[
+    {
+      name: "envId",
+      type: "string",
+      description: `本次调用指定环境，优先于已绑定的环境，只对本次调用生效`,
+    },
+    {
+      name: "categories",
+      type: "array of string",
+      description: `按问题分类筛选`,
+    },
+    {
+      name: "levels",
+      type: "array of string",
+      description: `按严重等级筛选`,
+    },
+    {
+      name: "sources",
+      type: "array of string",
+      description: `按检测来源筛选`,
     }
   ]}
 />
