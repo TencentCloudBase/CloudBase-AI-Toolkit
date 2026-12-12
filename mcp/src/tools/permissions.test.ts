@@ -891,4 +891,84 @@ describe("permission tools", () => {
     expect(payload.message).toContain("package authz.user");
     expect(mockModifyEnvAuthzConfig).not.toHaveBeenCalled();
   });
+
+  // PG 没有传统资源权限与角色体系：这些 action 必然被平台拒绝，
+  // 就地短路并给出环境类型 + 下一步，而不是把平台英文原文透传出去。
+  function usePostgresEnv() {
+    mockGetCloudBaseManager.mockResolvedValue({
+      env: {
+        getEnvInfo: vi.fn().mockResolvedValue({
+          EnvInfo: { PostgreSQL: [{ InstanceName: "pg-1" }], Meta: [] },
+        }),
+      },
+      permission: {
+        describeResourcePermission: mockDescribeResourcePermission,
+        describeRoleList: mockDescribeRoleList,
+        modifyResourcePermission: mockModifyResourcePermission,
+      },
+    });
+  }
+
+  it("queryPermissions short-circuits role actions on a PostgreSQL environment", async () => {
+    usePostgresEnv();
+
+    const payload = JSON.parse(
+      (await tools.queryPermissions.handler({ action: "listRoles" })).content[0].text,
+    );
+
+    expect(payload).toMatchObject({
+      success: false,
+      data: { action: "listRoles", detectedCapability: "postgres" },
+    });
+    expect(payload.nextActions[0]).toMatchObject({
+      tool: "queryPermissions",
+      action: "getPolicy",
+    });
+    expect(mockDescribeRoleList).not.toHaveBeenCalled();
+  });
+
+  it("managePermissions short-circuits sqlDatabase on a PostgreSQL environment", async () => {
+    usePostgresEnv();
+
+    const payload = JSON.parse(
+      (
+        await tools.managePermissions.handler({
+          action: "updateResourcePermission",
+          resourceType: "sqlDatabase",
+          resourceId: "t1",
+          permission: "READONLY",
+          confirm: true,
+        })
+      ).content[0].text,
+    );
+
+    expect(payload).toMatchObject({
+      success: false,
+      data: { resourceType: "sqlDatabase", detectedCapability: "postgres" },
+    });
+    expect(payload.nextActions[0]).toMatchObject({
+      tool: "managePermissions",
+      action: "setPolicy",
+    });
+    expect(mockModifyResourcePermission).not.toHaveBeenCalled();
+  });
+
+  it("keeps collection permissions working on a PostgreSQL environment", async () => {
+    usePostgresEnv();
+
+    const payload = JSON.parse(
+      (
+        await tools.managePermissions.handler({
+          action: "updateResourcePermission",
+          resourceType: "noSqlDatabase",
+          resourceId: "todos",
+          permission: "READONLY",
+          confirm: true,
+        })
+      ).content[0].text,
+    );
+
+    expect(payload.success).toBe(true);
+    expect(mockModifyResourcePermission).toHaveBeenCalled();
+  });
 });

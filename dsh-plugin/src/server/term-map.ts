@@ -31,6 +31,7 @@ const USAGE_MODULE_LABEL: Record<string, string> = {
   CLS: "日志",
   EO: "边缘加速",
   STORAGE_EO: "边缘存储",
+  StableIP: "固定 IP",
   // 旧码：Gateway 的拆分子类，已不再请求，留着免得历史数据露出原始码
   APIInvocation: "API 调用",
   HTTPInvocation: "HTTP 调用",

@@ -32,17 +32,40 @@ function createMockServer() {
 }
 
 describe("data model tools", () => {
-  it("modifyDataModel schema should expose dbInstanceType as supported enum values", () => {
+  it("modifyDataModel schema should expose dbInstanceType as an optional enum without a default", () => {
     const { tools } = createMockServer();
     const dbInstanceTypeSchema = tools.modifyDataModel.meta.inputSchema.dbInstanceType;
 
     expect(dbInstanceTypeSchema.safeParse("MYSQL").success).toBe(true);
     expect(dbInstanceTypeSchema.safeParse("FLEXDB").success).toBe(true);
     expect(dbInstanceTypeSchema.safeParse("postgres").success).toBe(false);
-    expect(dbInstanceTypeSchema._def.innerType._def.innerType.options).toEqual([
-      "MYSQL",
-      "FLEXDB",
-    ]);
+    // No default: the environment's bound database decides. Defaulting to MYSQL
+    // sent FlexDB environments to a MySQL instance.
+    expect(dbInstanceTypeSchema.safeParse(undefined).success).toBe(true);
+    expect(dbInstanceTypeSchema.parse(undefined)).toBeUndefined();
+  });
+
+  it("create omits DbInstanceType when the caller names none", async () => {
+    const { tools } = createMockServer();
+    const lowcodeCall = vi.fn(async ({ Action }: { Action: string }) =>
+      Action === "BatchCreateDataModelList"
+        ? { RequestId: "req-1", Data: { TaskId: "task-1" } }
+        : { RequestId: "req-poll", Data: { Status: "success", SuccessResourceIdList: ["todo"] } },
+    );
+    mockGetCloudBaseManager.mockResolvedValue({
+      commonService: () => ({ call: lowcodeCall }),
+    });
+    mockGetEnvId.mockResolvedValue("env-test");
+
+    await tools.modifyDataModel.handler({
+      mermaidDiagram: "classDiagram\n    class Todo {\n        title: string <<Title>>\n    }",
+      action: "create",
+    });
+
+    const createCall = lowcodeCall.mock.calls.find(
+      ([a]) => (a as any).Action === "BatchCreateDataModelList",
+    )?.[0] as any;
+    expect(createCall.Param).not.toHaveProperty("DbInstanceType");
   });
 
   it("create polls QueryModelTaskStatus until terminal status instead of failing on intermediate states", async () => {

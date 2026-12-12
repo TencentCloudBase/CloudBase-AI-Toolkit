@@ -54,6 +54,13 @@ export type ToolEnvRequirement = {
   capability: EnvRequirementCapability;
   access: "read" | "write";
   replacement?: CapabilityReplacement;
+  /**
+   * Domain-specific code for "this capability does not exist here", used instead
+   * of the generic `CAPABILITY_UNAVAILABLE`. Only applies when the environment
+   * type is known — `ENV_TYPE_UNKNOWN` always wins, because the caller has to
+   * settle the environment before a narrower code means anything.
+   */
+  errorCode?: string;
 };
 
 /**
@@ -135,6 +142,36 @@ export const TOOL_ENV_REQUIREMENTS: Record<string, ToolEnvRequirement> = {
       suggested_args: { action: "uploadPlan" },
       equivalent: false,
       noteKey: "envCapability.pgStorageWriteUnsupported",
+    },
+  },
+  // Data models only exist in classic ("traditional") environments. On PG the
+  // lowcode data-model API has no backend, so both tools fail with a platform
+  // error that never mentions the environment type. Gate them instead: 58 PG
+  // environments called them in 30 days.
+  manageDataModel: {
+    capability: "non-postgres",
+    access: "read",
+    errorCode: "PG_HAS_NO_DATA_MODEL",
+    replacement: {
+      tool: "queryPgDatabase",
+      action: "sql",
+      required_params: ["sql"],
+      suggested_args: { action: "sql" },
+      equivalent: false,
+      noteKey: "envCapability.pgNoDataModel",
+    },
+  },
+  modifyDataModel: {
+    capability: "non-postgres",
+    access: "write",
+    errorCode: "PG_HAS_NO_DATA_MODEL",
+    replacement: {
+      tool: "queryPgDatabase",
+      action: "sql",
+      required_params: ["sql"],
+      suggested_args: { action: "sql" },
+      equivalent: false,
+      noteKey: "envCapability.pgNoDataModel",
     },
   },
 };
@@ -381,7 +418,10 @@ export async function guardEnvCapability(
   const docLink = ENV_MODE_DOC_LINKS[requirement.capability];
   const payload: Record<string, unknown> = {
     success: false,
-    errorCode: kind === "unknown" ? "ENV_TYPE_UNKNOWN" : "CAPABILITY_UNAVAILABLE",
+    errorCode:
+      kind === "unknown"
+        ? "ENV_TYPE_UNKNOWN"
+        : requirement.errorCode ?? "CAPABILITY_UNAVAILABLE",
     message: buildCapabilityMessage(options.toolName, requirement, kind, replacement),
     data: {
       tool: options.toolName,

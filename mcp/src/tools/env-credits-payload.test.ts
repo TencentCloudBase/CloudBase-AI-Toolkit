@@ -177,13 +177,13 @@ describe("用量换算", () => {
       { Module: "NewModule", CreditsValue: 2 },
       SCF,
       { Module: " NewModule ", CreditsValue: 3 },
-      { Module: "OtherModule", CreditsValue: 0.04 },
+      { Module: "StableIP", CreditsValue: 0.04 },
       { Module: "COS", CreditsValue: 0 },
       { Module: "  ", CreditsValue: 10 },
     ])).toEqual([
       { module: "NewModule", credits_value: 5 },
       { module: "SCF", credits_value: 12 },
-      { module: "OtherModule", credits_value: 0.04 },
+      { module: "StableIP", credits_value: 0.04 },
     ]);
     expect(mapCreditsModules([])).toBeUndefined();
     expect(mapCreditsModules(null)).toBeUndefined();
