@@ -95,12 +95,12 @@ not picked up yet):
 tcb api tcb DescribeCreditsUsageDetail --api-version 2018-06-08 --body '{
   "EnvId":"<envId>",
   "Modules":["FLEXDB","TDSQL","PostgreSQL","SCF","CBF","EKS","COS","AI","Token",
-             "HOSTING","Auth","Gateway","Workflow","CLS","EO","STORAGE_EO","CI","VM","Other"],
+             "HOSTING","Auth","Gateway","Workflow","CLS","EO","STORAGE_EO","CI","VM","StableIP","Other"],
   "StartDate":"2026-11-01","EndDate":"2026-11-30","NeedUsageDetails":false
 }' --json
 ```
 
-This 19-module list is the same set the console usage page requests, so the sum of `CreditsValue` matches
+This 20-module list is the same set the console usage page requests, so the sum of `CreditsValue` matches
 what the console shows. `Modules` is required and there is no "all" value — omitting it fails with
 `MissingParameter`. A module that is not in the list simply returns no row, so a short list reads as
 "this product consumed nothing". Unopened modules return 0 instead of an error, so the list needs no

@@ -10,7 +10,7 @@
  *   6. Optionally `cloudbase-sites preview` if --start passed.
  */
 
-import { spawn, spawnSync } from "node:child_process";
+import { spawnSync } from "node:child_process";
 import {
   createWriteStream,
   existsSync,
@@ -27,6 +27,7 @@ import { homedir } from "node:os";
 import https from "node:https";
 import { emitOk, withCode } from "../emit.mjs";
 import { ensureGitignoreEntry } from "../git-utils.mjs";
+import { spawnCli } from "../spawn-cli.mjs";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 
@@ -229,7 +230,7 @@ async function runPreviewSubprocess(args = {}) {
   return new Promise((resolve) => {
     const previewArgs = ["preview"];
     if (args.host) previewArgs.push("--host", String(args.host));
-    const c = spawn(sitesBin, previewArgs, { stdio: ["ignore", "pipe", "inherit"] });
+    const c = spawnCli(sitesBin, previewArgs, { stdio: ["ignore", "pipe", "inherit"], windowsHide: true });
     let buf = "";
     c.stdout.on("data", (b) => { buf += b.toString(); });
     c.on("exit", () => {

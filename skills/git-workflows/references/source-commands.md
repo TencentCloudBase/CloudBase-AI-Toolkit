@@ -339,6 +339,27 @@ When user inputs `/version_publish_main`
 ### Step 3: Release note
 Run `/releasenote` and follow the interactive confirmation before publishing.
 
+### Step 3.5: Post-release smoke (published tarball, /tmp)
+CI tests the source tree; this checks the artifact users install. Run after the tag, GitHub Release and npm publish are visible:
+```bash
+python3 skills/git-workflows/scripts/post-release-smoke.py --version X.Y.Z
+```
+The script unpacks the npm tarball into a clean `/tmp` directory (no `cloudbaserc.json` / `.git` marker), verifies the version and `node --check`, then compares local vs cloud tool surfaces through mcporter and checks that `applyMigration` is no longer gated while `fetchMigration` / `repairMigration` still are. It never calls a cloud API: in cloud mode `applyMigration` stops at `ENV_REQUIRED`. Exit non-zero on any failed check; report the PASS/FAIL lines in the release summary.
+
+For a real end-to-end regression, follow with the read-only full-surface driver (agentic: group the list, inspect results, then decide the next batch):
+```bash
+python3 skills/git-workflows/scripts/post-release-e2e-readonly.py \
+  --workdir /tmp/post-release-smoke-X.Y.Z --env-id <test-env-id>
+```
+It builds the read-only call list from `scripts/tools.json` (query*/read*/search* plus preview actions), calls the published package through mcporter, and classifies each result as OK / GUIDED_ERROR / BROKEN. Write actions stay out of scope; they need an explicit test environment and confirmation.
+
+For the API Key credential chain, also run:
+```bash
+python3 skills/git-workflows/scripts/post-release-apikey-chain.py \
+  --workdir /tmp/post-release-smoke-X.Y.Z --env-id <test-env-id>
+```
+Pass `--slot` (or `CLOUDBASE_PROJECT_CREDENTIAL_SLOT`) pointing at the stale project credential slot; find it from the `projectRoot` value in the MCP debug log. It creates a short-lived api_key, checks single_env scope, bound-environment reads, `execute` / `ExecutePGSql` and the cloud-mode gates, then revokes the key and clears temp credentials. `requireProjectRoot()` resolves to the main workspace (not the /tmp cwd), so a stale api_key credential in that project slot shadows the injected `CLOUDBASE_API_KEY`; the script backs the slot up, hides it for the run, and restores it byte-for-byte (sha256 checked).
+
 ## Safety Notes
 - This workflow has direct side effects on `main` (commit + push). Always ask for explicit user confirmation right before pushing.
 - If the repository does NOT commit build artifacts, skip Step 1.2 and only ensure the build passes.

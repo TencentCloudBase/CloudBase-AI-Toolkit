@@ -341,21 +341,15 @@ function checkViteProject(dir) {
   const hasVue = !!deps.vue;
   if (!hasReact && !hasVue) return { ok: false, reason: "neither react nor vue is a dependency" };
 
-  const candidatePosixJs = join(dir, "node_modules", "vite", "bin", "vite.js");
-  const candidateBinPosix = join(dir, "node_modules", ".bin", "vite");
-  const candidateWin = join(dir, "node_modules", ".bin", "vite.cmd");
+  const framework = hasReact ? "vite-react" : "vite-vue";
+  const viteEntry = join(dir, "node_modules", "vite", "bin", "vite.js");
+  if (existsSync(viteEntry)) {
+    return { ok: true, framework, viteBin: process.execPath, _viteEntry: viteEntry };
+  }
 
-  if (process.platform === "win32") {
-    if (existsSync(candidateWin)) {
-      return { ok: true, framework: hasReact ? "vite-react" : "vite-vue", viteBin: candidateWin, _viteEntry: null };
-    }
-  } else {
-    if (existsSync(candidatePosixJs)) {
-      return { ok: true, framework: hasReact ? "vite-react" : "vite-vue", viteBin: process.execPath, _viteEntry: candidatePosixJs };
-    }
-    if (existsSync(candidateBinPosix)) {
-      return { ok: true, framework: hasReact ? "vite-react" : "vite-vue", viteBin: candidateBinPosix, _viteEntry: null };
-    }
+  const candidateBinPosix = join(dir, "node_modules", ".bin", "vite");
+  if (process.platform !== "win32" && existsSync(candidateBinPosix)) {
+    return { ok: true, framework, viteBin: candidateBinPosix, _viteEntry: null };
   }
   return { ok: false, reason: "local vite binary missing — run `pnpm install` (or `npm install`) first" };
 }

@@ -21,6 +21,7 @@ describe("term-map", () => {
     expect(mapUsageModule("CI")).toBe("数据万象");
     expect(mapUsageModule("STORAGE_EO")).toBe("边缘存储");
     expect(mapUsageModule("CBF")).toBe("云函数");
+    expect(mapUsageModule("StableIP")).toBe("固定 IP");
   });
 
   it("maps regions without exposing a bare Region field", () => {

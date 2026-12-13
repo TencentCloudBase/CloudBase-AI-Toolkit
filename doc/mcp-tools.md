@@ -713,7 +713,9 @@ AI 在写业务/权限/存储代码前必须先看这三项：PG 模式下新业
 ---
 
 ### `manageDataModel`
-数据模型查询工具，支持查询和列表数据模型（只读操作）。通过 action 参数区分操作类型：list=获取模型列表（不含Schema，可选 names 参数过滤），get=查询单个模型详情（含Schema字段列表、格式、关联关系等，需要提供 name 参数），docs=生成SDK使用文档（需要提供 name 参数）
+数据模型查询工具，支持查询和列表数据模型（只读操作）。通过 action 参数区分操作类型：list=获取模型列表（不含Schema，可选 names 参数过滤），get=查询单个模型详情（含Schema字段列表、格式、关联关系等，需要提供 name 参数），docs=生成SDK使用文档（需要提供 name 参数）。
+
+📌 仅传统模式环境可用：数据模型是传统模式（NoSQL / MySQL 后端）的能力。PostgreSQL 环境没有数据模型，调用会返回 PG_HAS_NO_DATA_MODEL，请改用 queryPgDatabase(action="sql") 查询表结构、managePgDatabase(action="execute") 执行 DDL。
 
 #### 参数
 
@@ -748,6 +750,8 @@ AI 在写业务/权限/存储代码前必须先看这三项：PG 模式下新业
 ### `modifyDataModel`
 基于Mermaid classDiagram创建数据模型。为保持兼容性，工具名仍为 modifyDataModel；当前仅支持创建新模型，不支持更新现有模型结构。内置异步任务监控，自动轮询直至完成或超时。
 
+📌 仅传统模式环境可用：PostgreSQL 环境没有数据模型，调用会返回 PG_HAS_NO_DATA_MODEL，请改用 managePgDatabase(action="execute") 执行 CREATE TABLE 等 DDL。dbInstanceType 可选：只有环境同时绑定了 MySQL 与 FlexDB 时才需要显式指定，不传则使用环境已绑定的数据库。
+
 #### 参数
 
 <ParameterTable
@@ -771,7 +775,7 @@ AI 在写业务/权限/存储代码前必须先看这三项：PG 模式下新业
     {
       name: "dbInstanceType",
       type: "string",
-      description: `数据库实例类型：MySQL 数据库或文档型数据库（NoSQL） 可填写的值: "MYSQL", "FLEXDB"`,
+      description: `数据库实例类型（可选）：MYSQL 或 FLEXDB。不传则使用环境已绑定的数据库，只有同时绑定 MySQL 与 FlexDB 时才需要显式指定 可填写的值: "MYSQL", "FLEXDB"`,
     },
     {
       name: "envId",
@@ -2303,7 +2307,7 @@ CloudBase 云函数统一写入口。支持创建函数、更新代码、更新�
 
 💡 存储桶 ACL 权限管理请使用 permissions 工具：queryPermissions(action="getResourcePermission", resourceType="storage", resourceId="bucket-name") 查询，managePermissions(action="updateResourcePermission", resourceType="storage", resourceId="bucket-name", permission="READONLY") 设置。
 
-📦 CloudBase PG / pgstore 桶必须先创建后使用（与 Supabase Storage 一致：upload 前 bucket 必须存在）。浏览器 SDK `app.storage.from().upload(path, file)` 不会自动建桶，且 `path` 的第一段就是 bucket 名（例如 `covers/foo.png` → bucket=`covers`）；`from('covers')` 这个参数当前不会被拼到 path 里。如果上传时浏览器看到 `STORAGE_BUCKET_NOT_FOUND` 或 `PUT https://undefined/`（DevTools 表现为 `net::ERR_NAME_NOT_RESOLVED`），先用本工具或控制台确认 / 创建对应的 pgstore bucket，再让前端重试上传，不要让前端把上传失败静默吞掉。`DescribeEnvs.Storages[]` 返回的旧 NoSQL bucket（形如 `&lt;hash&gt;-&lt;envId&gt;-&lt;appId&gt;`）不是可用的 pgstore bucket，切勿当作默认目标使用。
+📦 CloudBase PG / pgstore 桶必须先创建后使用（与 Supabase Storage 一致：upload 前 bucket 必须存在）。浏览器 SDK `app.storage.from().upload(path, file)` 不会自动建桶，且 `path` 的第一段就是 bucket 名（例如 `covers/foo.png` → bucket=`covers`）；`from('covers')` 这个参数当前不会被拼到 path 里。如果上传时浏览器看到 `STORAGE_BUCKET_NOT_FOUND` 或 `PUT https://undefined/`（DevTools 表现为 `net::ERR_NAME_NOT_RESOLVED`），先用 queryPgStorage 或控制台确认 / 创建对应的 pgstore bucket，再让前端重试上传，不要让前端把上传失败静默吞掉。`DescribeEnvs.Storages[]` 返回的旧 NoSQL bucket（形如 `&lt;hash&gt;-&lt;envId&gt;-&lt;appId&gt;`）不是可用的 pgstore bucket，切勿当作默认目标使用。
 
 #### 参数
 
@@ -4175,7 +4179,7 @@ action=deployApp 上传源码 ZIP 并触发远端构建部署管道：
 
 ⚠️ PostgreSQL 环境：平台 `DescribeResourcePermission` 对 PG 环境会直接拒绝。当 `resourceType="function"` 时，本工具会自动回退到 Manager SDK `describeEnvAuthzConfig`（与 CLI `tcb policy get` 一致，读取 `authz.user.rego`）。显式 OPA 策略请用 `listPolicy` / `getPolicy`。
 
-⚠️ 角色类 action（`listRoles` / `getRole`）在 **PostgreSQL 类型环境**下平台侧一律拒绝（`The current API does not support PostgreSQL type environments.`）——这是平台能力边界，不是配置问题，**不要在 PG 环境反复重试**；PG 环境请改用 RLS（`managePgDatabase(action="execute")` 跑 `CREATE POLICY`）或控制台管理权限。
+⚠️ 角色类 action（`listRoles` / `getRole`）在 **PostgreSQL 类型环境**下平台侧一律拒绝（`The current API does not support PostgreSQL type environments.`）——这是平台能力边界，不是配置问题：本工具会直接短路返回 `nextActions`，不再请求平台，**不要在 PG 环境反复重试**；PG 环境请改用 RLS（`managePgDatabase(action="execute")` 跑 `CREATE POLICY`）或控制台管理权限。
 
 #### 参数
 
@@ -4479,7 +4483,7 @@ CloudBase 日志域写入入口。用于开通 CLS 日志服务（对齐 Manager
 **用户管理**: `CreateUser`、`ModifyUser`、`DescribeUserList`、`DeleteUsers`
 **认证配置**: `EditAuthConfig`、`DescribeAuthDomains`
 **云函数**: `DescribeFunctions`、`CreateFunction`、`UpdateFunctionCode`、`DeleteFunction`
-**数据库**: `CreateMySQLInstance`、`DescribeMySQLInstances`、`DestroyMySQLInstance`
+**数据库**: `DescribeMySQLInstances`、`DestroyMySQLInstance`（MySQL 开通入口已关闭，新业务请用 PostgreSQL：建表走 queryPgDatabase/managePgDatabase 执行 DDL，不要再用 CreateMySQLInstance）
 
 ⚠️ 云托管（CloudBase Run）统一走 tcbr service（InitializeCloudRunResource / CreateCloudRunServer / DescribeEnvBaseInfo / DescribeCloudRunEnvs，version="2022-02-17"），tcb 旧小租户接口 CreateCloudBaseRunResource 等已被禁用；部署请用 manageCloudRun。查询单个环境基础信息/是否已开通云托管用 DescribeEnvBaseInfo（EnvId 必填），查询环境列表及资源信息用 DescribeCloudRunEnvs（EnvId 可选过滤）。
 

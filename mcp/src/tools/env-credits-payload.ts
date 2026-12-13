@@ -76,13 +76,13 @@ export const CREDITS_MODULE_KEYS: readonly CreditsModuleKey[] = [
  *     即大模型 token 消耗 → ai
  *   Gateway(环境调用，含小程序 / 云开发 API 调用与 HTTP 网关) → api
  *   HOSTING(托管) → hosting；Workflow(工作流，独立计费项) → workflow
- *   EKS（无对应类目）/ VM（找不到能确认它指什么的出处）/ CLS(日志) / EO(边缘加速) / Other → other
+ *   EKS（无对应类目）/ StableIP(固定 IP，云托管出口，无对应类目) / VM（找不到能确认它指什么的出处）/ CLS(日志) / EO(边缘加速) / Other → other
  *     —— 不是"没看懂"，而是没有把握，按口径落 `other`（"其它"）而不是编一个不准的名字。
  *
  * `APIInvocation` / `HTTPInvocation` 是 `Gateway` 的拆分子类，不在 `ENV_USAGE_MODULE_VALUES` 里
  * （同传会重复计费）。这里保留它们的映射，只是为了万一某条响应仍然带回旧码时不至于落到 `other`。
  *
- * 默认查询（不传 `type`）是**全模块**，所以这张表必须覆盖全部 19 个模块码；漏掉任何一个都会被
+ * 默认查询（不传 `type`）是**全模块**，所以这张表必须覆盖全部 20 个模块码；漏掉任何一个都会被
  * `?? "other"` 兜底，不会再原样透传给用户。
  */
 const MODULE_KEY_MAP: Record<string, CreditsModuleKey> = {
@@ -106,6 +106,7 @@ const MODULE_KEY_MAP: Record<string, CreditsModuleKey> = {
   CLS: "other",
   EO: "other",
   VM: "other",
+  STABLEIP: "other",
   OTHER: "other",
 };
 
