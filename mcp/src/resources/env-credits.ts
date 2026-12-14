@@ -53,9 +53,6 @@ export type CreditsBranch =
   | "expired"
   | "arrears";
 
-/** 用量模块（分模块用量条的固定枚举；认不出的模块原样显示）。 */
-export type CreditsModuleCode = "functions" | "database" | "storage" | "cdn";
-
 /** 套餐枚举（仅有这五种；认不出的原样显示）。 */
 export type PlanCode = "trial" | "personal" | "standard" | "enterprise" | "enterpriseAdvanced";
 
@@ -104,7 +101,7 @@ export interface EnvCreditsPayload {
    * 用中文讲（需要数据就传 `needUsageDetails: true`）。
    */
   modules?: Array<{
-    module?: CreditsModuleCode | string;
+    module?: string;
     credits_value?: number;
   }>;
   spark?: Array<{ calc_time?: string; credits_value?: number }>;
@@ -113,12 +110,14 @@ export interface EnvCreditsPayload {
   /**
    * 这次查询的数字覆盖到哪一层 —— **`branch: "unknown"` 的三种成因要靠它分开**：
    *   `full`     整周期、全模块，`total` 与 `used` 同口径，能下结论；
-   *   `filtered` 调用方按 `type` 选了模块，`used` 只是子集，故不与套餐总额比较（套餐本身仍照实给）；
+   *   `filtered` 旧载荷使用此值表示顶部统计也经过模块筛选；
    *   `partial`  某条 `Usages[]` 缺 `DeductValue`，求和是部分和，同样不比较；
    *   `none`     一条用量都没拿到（`credits` 整键缺省）。
    * 旧载荷没有这个键；面板只在选文案时读它，其余按 `full` 处理。
    */
   scope?: "full" | "filtered" | "partial" | "none";
+  /** 当前载荷的明细及趋势经过本地筛选，顶部统计仍覆盖整个环境。 */
+  modules_filtered?: boolean;
 }
 
 /** 监控指标卡的三态（其余情况一律不硬凑成某一态）。 */
@@ -669,6 +668,10 @@ ${CREDENTIAL_GUARD_JS}
     actionAllModules: ${S("mcpUiCredits.action.allModules")},
     modulesTotal: ${S("mcpUiCredits.modules.total")},
     modulesInPlan: ${S("mcpUiCredits.modules.inPlan")},
+    modulesInPlanEstimate: ${S("mcpUiCredits.modules.inPlanEstimate")},
+    modulesFiltered: ${S("mcpUiCredits.modules.filtered")},
+    modulesFilteredEmpty: ${S("mcpUiCredits.modules.filteredEmpty")},
+    creditsEstimate: ${S("mcpUiCredits.credits.estimate")},
     messageQueryAllModules: ${S("mcpUiCredits.message.queryAllModules")},
     metricSamples: ${S("mcpUiCredits.metric.samples")},
     metricEvery: ${S("mcpUiCredits.metric.every")},
@@ -702,7 +705,18 @@ ${CREDENTIAL_GUARD_JS}
       http: ${S("mcpUiCredits.module.http")},
       hosting: ${S("mcpUiCredits.module.hosting")},
       workflow: ${S("mcpUiCredits.module.workflow")},
-      other: ${S("mcpUiCredits.module.other")}
+      other: ${S("mcpUiCredits.module.other")},
+      SCF: ${S("mcpUiCredits.module.functions")},
+      FLEXDB: ${S("mcpUiCredits.module.database")},
+      COS: ${S("mcpUiCredits.module.storage")},
+      AI: ${S("mcpUiCredits.module.ai")},
+      Auth: ${S("mcpUiCredits.module.auth")},
+      Gateway: ${S("mcpUiCredits.module.api")},
+      APIInvocation: ${S("mcpUiCredits.module.api")},
+      HTTPInvocation: ${S("mcpUiCredits.module.http")},
+      HOSTING: ${S("mcpUiCredits.module.hosting")},
+      Workflow: ${S("mcpUiCredits.module.workflow")},
+      Other: ${S("mcpUiCredits.module.other")}
     }
   };
 
@@ -1126,6 +1140,7 @@ ${CREDENTIAL_GUARD_JS}
     if (!fCredits.hidden) {
       setText(el("k-pct"), pct === null ? "" : pct + "%");
       setText(el("k-credits"), pct === null ? fmtNumber(used) : fmtNumber(used) + " / " + fmtNumber(total));
+      el("k-credits").title = credits.source === "detail" ? T.creditsEstimate : "";
     }
     // The two other destinations of the same credit bill. Without them the module rows look like
     // they add up to more than the plan figure for no reason. Zero means the row would be noise.
@@ -1177,9 +1192,13 @@ ${CREDENTIAL_GUARD_JS}
     if (payload && payload.modules && payload.modules.length) {
       for (var i = 0; i < payload.modules.length; i++) {
         var m = payload.modules[i];
-        var name = T.module[m.module] || "";
+        var name = Object.prototype.hasOwnProperty.call(T.module, m.module) ? T.module[m.module] : m.module;
         if (!name) { continue; }
-        mods.push({ key: m.module, name: name, value: fmtNumber(m.credits_value || 0), raw: Number(m.credits_value) || 0 });
+        var rawValue = Number(m.credits_value) || 0;
+        var points = rawValue !== 0 && Math.abs(rawValue) < 0.5
+          ? String(Number(rawValue.toPrecision(3)))
+          : fmtNumber(rawValue);
+        mods.push({ name: name, value: points, raw: rawValue });
       }
     }
     var fMods = el("f-mods");
@@ -1205,7 +1224,8 @@ ${CREDENTIAL_GUARD_JS}
     }
     // Narrowed query: one more tag offers the way back. It sits in the same row as the modules it
     // would replace, which is where a reader looks for it - not next to the title.
-    var narrowed = !!(payload && payload.scope === "filtered");
+    var displayFiltered = !!(payload && payload.modules_filtered);
+    var narrowed = displayFiltered || !!(payload && payload.scope === "filtered");
     var allBtn = el("btn-all-mods");
     if (allBtn) {
       allBtn.hidden = !narrowed;
@@ -1215,27 +1235,21 @@ ${CREDENTIAL_GUARD_JS}
     }
     fMods.hidden = mods.length === 0 && !narrowed;
 
-    // What the rows add up to, said out loud. The headline counts plan-included usage; the rows
-    // count everything consumed, including pay-as-you-go - on an over-quota environment the second
-    // is much larger, and without this line the two numbers look like a contradiction.
+    // Show the two scopes independently: the headline can cover more than the visible rows.
     var sumBox = el("k-mods-sum");
     if (sumBox) {
-      if (mods.length === 0) {
-        sumBox.hidden = true;
-      } else {
+      sumBox.hidden = mods.length === 0 && !displayFiltered;
+      if (displayFiltered) {
+        setText(sumBox, mods.length ? T.modulesFiltered : T.modulesFilteredEmpty);
+      } else if (mods.length) {
         var modSum = 0;
         for (var q = 0; q < mods.length; q++) { modSum += mods[q].raw; }
-        var planUsed = payload && payload.credits && typeof payload.credits.used === "number" ? payload.credits.used : null;
-        // Compare what actually gets printed: once both round to the same number, saying
-        // "of which X in plan" just repeats itself.
+        var planUsed = credits && credits.source && typeof credits.used === "number" ? credits.used : null;
         var differs = planUsed !== null && Math.round(modSum) !== Math.round(planUsed);
-        setText(
-          sumBox,
-          differs
-            ? T.modulesInPlan.replace("{n}", fmtNumber(modSum)).replace("{m}", fmtNumber(planUsed))
-            : T.modulesTotal.replace("{n}", fmtNumber(modSum)),
-        );
-        sumBox.hidden = false;
+        var sumLabel = differs
+          ? (credits.source === "detail" ? T.modulesInPlanEstimate : T.modulesInPlan)
+          : T.modulesTotal;
+        setText(sumBox, sumLabel.replace("{n}", fmtNumber(modSum)).replace("{m}", fmtNumber(planUsed)));
       }
     }
 

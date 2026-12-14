@@ -100,7 +100,7 @@
 | [ModifyEnvPlan](https://cloud.tencent.com/document/api/876/128591) | Update CloudBase environment plan | 20 |
 | [RenewEnv](https://cloud.tencent.com/document/api/876/128590) | Renew CloudBase environment | 20 |
 | [DescribeCreditsUsage](https://cloud.tencent.com/document/api/876/132935) | Get credits usage | 20 |
-| [DescribeCreditsUsageDetail](https://cloud.tencent.com/document/api/876/132934) | Get credits usage details | 20 |
+| [DescribeCreditsUsageDetail](https://cloud.tencent.com/document/api/876/132934) | Get credits usage details. Omit `Modules` for the server’s default set. | 20 |
 | [DescribeEnvPlans](https://cloud.tencent.com/document/api/876/133103) | Query environment plan info | 20 |
 | [DescribePlatformCreditsUsage](https://cloud.tencent.com/document/api/876/138301) | Get platform resource credit usage | 20 |
 | [DescribePlatformCreditsUsageDetail](https://cloud.tencent.com/document/api/876/138300) | Get platform resource credit usage details | 20 |
