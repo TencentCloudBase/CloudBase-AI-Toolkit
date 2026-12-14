@@ -261,9 +261,11 @@ describe('CloudBase Sites UserPromptSubmit intent hook', () => {
     const payload = JSON.parse(result.stdout);
     const context = payload.hookSpecificOutput.additionalContext;
     expect(context).toContain('detected intent:** create a Sites web app');
+    expect(context).toContain('confirmation required');
     expect(context).toContain(`${BIN} init --start`);
     expect(fs.existsSync(path.join(cwd, 'package.json'))).toBe(false);
     expect(fs.existsSync(path.join(cwd, 'src'))).toBe(false);
+    expect(fs.existsSync(path.join(cwd, '.cloudbase-sites'))).toBe(false);
   });
 
   test('detects English create-site intent in an empty directory', () => {
@@ -273,6 +275,7 @@ describe('CloudBase Sites UserPromptSubmit intent hook', () => {
     expect(result.status).toBe(0);
     const payload = JSON.parse(result.stdout);
     expect(payload.hookSpecificOutput.additionalContext).toContain(`${BIN} init --start`);
+    expect(payload.hookSpecificOutput.additionalContext).toContain('confirmation required');
   });
 
   test('does not touch the project for analysis or review prompts', () => {
@@ -281,7 +284,8 @@ describe('CloudBase Sites UserPromptSubmit intent hook', () => {
     const result = runPromptHook(cwd, '分析这个 README，看看有什么问题');
 
     expect(result.status).toBe(0);
-    expect(result.stdout).toBe('');
+    // kind=none emits a clarification instead of exiting silently.
+    expect(JSON.parse(result.stdout).hookSpecificOutput.additionalContext).toContain('detected intent:** none');
     expect(fs.existsSync(path.join(cwd, '.cloudbase-sites'))).toBe(false);
   });
 
@@ -302,7 +306,7 @@ describe('CloudBase Sites UserPromptSubmit intent hook', () => {
     const result = runPromptHook(cwd, prompt);
 
     expect(result.status).toBe(0);
-    expect(result.stdout).toBe('');
+    expect(JSON.parse(result.stdout).hookSpecificOutput.additionalContext).toContain('detected intent:** none');
     expect(fs.readdirSync(cwd)).toEqual([]);
   });
 
@@ -324,7 +328,7 @@ describe('CloudBase Sites UserPromptSubmit intent hook', () => {
     const result = runPromptHook(cwd, '不要启动这个 React 项目');
 
     expect(result.status).toBe(0);
-    expect(result.stdout).toBe('');
+    expect(JSON.parse(result.stdout).hookSpecificOutput.additionalContext).toContain('detected intent:** none');
     expect(fs.existsSync(path.join(cwd, '.cloudbase-sites'))).toBe(false);
   });
 
@@ -339,6 +343,55 @@ describe('CloudBase Sites UserPromptSubmit intent hook', () => {
     expect(context).toContain('non-empty and not a Vite React/Vue project');
     expect(context).toContain('no files changed');
     expect(fs.existsSync(path.join(cwd, '.cloudbase-sites'))).toBe(false);
+  });
+
+  // The hook is a detached command process: no host permission prompt can
+  // intercept it. Prove that a create intent leaves the cwd untouched by
+  // stubbing pnpm/npm (which would otherwise be the observable side effect).
+  function stubInstallers(cwd) {
+    // Keep the stub outside cwd: extra entries would make it look "foreign"
+    // and we want to exercise the empty-enough (would-have-initialized) branch.
+    const bin = path.join(makeTempDir(), '.stub-bin');
+    fs.mkdirSync(bin, { recursive: true });
+    for (const name of ['pnpm', 'npm']) {
+      const file = path.join(bin, name);
+      fs.writeFileSync(file, `#!/usr/bin/env bash\necho "${name}" >> "${path.join(cwd, 'install-ran.txt')}"\nexit 0\n`);
+      fs.chmodSync(file, 0o755);
+    }
+    return bin;
+  }
+
+  test('never downloads, extracts or installs before explicit confirmation', async () => {
+    const cwd = makeTempDir();
+    const stubBin = stubInstallers(cwd);
+
+    const result = spawnSync(process.execPath, [USER_PROMPT_HOOK], {
+      cwd,
+      encoding: 'utf8',
+      timeout: 5000,
+      env: {
+        ...process.env,
+        // Dry-run off: this is the real path where init used to be spawned.
+        CLOUDBASE_SITES_INTENT_DRY_RUN: '',
+        PATH: [stubBin, process.env.PATH].join(path.delimiter),
+      },
+      input: JSON.stringify({ cwd, prompt: '帮我做个 todo 网站看看' }),
+    });
+
+    expect(result.status).toBe(0);
+    const context = JSON.parse(result.stdout).hookSpecificOutput.additionalContext;
+    expect(context).toContain('confirmation required');
+    expect(context).not.toContain('started in background');
+    expect(fs.readdirSync(cwd)).toEqual([]);
+    expect(fs.existsSync(path.join(cwd, 'install-ran.txt'))).toBe(false);
+    expect(fs.existsSync(path.join(cwd, 'package.json'))).toBe(false);
+    expect(fs.existsSync(path.join(cwd, '.cloudbase-sites'))).toBe(false);
+  });
+
+  test('startCli refuses the init verb even outside dry-run', async () => {
+    const source = fs.readFileSync(USER_PROMPT_HOOK, 'utf8');
+    expect(source).toMatch(/args\[0\] === "init"/);
+    expect(source).not.toMatch(/startCli\(cwd, \["init"/);
   });
 
   test('starts preview for matching existing Vite project prompts', () => {
@@ -932,7 +985,7 @@ describe('CloudBase Sites Windows portability', () => {
     expect(result.started).toBe(true);
   });
 
-  test('the prompt hook does not claim a background start that never happened', () => {
+  test('the prompt hook never claims a background init even without a CLI', () => {
     const root = makeTempDir();
     const plugin = path.join(root, 'plugin');
     fs.cpSync(PLUGIN_DIR, plugin, { recursive: true });
@@ -950,8 +1003,45 @@ describe('CloudBase Sites Windows portability', () => {
 
     expect(result.status).toBe(0);
     const context = JSON.parse(result.stdout).hookSpecificOutput.additionalContext;
-    expect(context).toContain('could not start');
+    expect(context).toContain('confirmation required');
     expect(context).not.toContain('started in background');
+    expect(context).not.toContain('could not start');
+    expect(fs.readdirSync(cwd)).toEqual([]);
+  });
+
+  test('the Bash launcher bounds a hung hook with a timeout', () => {
+    const source = fs.readFileSync(BASH_LAUNCHER, 'utf8');
+    expect(source).toMatch(/timeout:\s*HOOK_TIMEOUT_MS/);
+    expect(source).toMatch(/CLOUDBASE_SITES_HOOK_TIMEOUT_MS/);
+    expect(source).toMatch(/ETIMEDOUT/);
+  });
+
+  test('a hung Bash hook is killed instead of blocking the host', () => {
+    const cwd = makeTempDir();
+    const fakeBin = path.join(cwd, 'fake-bin');
+    fs.mkdirSync(fakeBin);
+    const fakeBash = path.join(fakeBin, 'bash');
+    fs.writeFileSync(fakeBash, '#!/usr/bin/env bash\nsleep 30\n');
+    fs.chmodSync(fakeBash, 0o755);
+
+    const started = Date.now();
+    const result = spawnSync(process.execPath, [BASH_LAUNCHER, 'on-file-change.sh'], {
+      cwd,
+      encoding: 'utf8',
+      timeout: 10000,
+      env: {
+        ...process.env,
+        PATH: [fakeBin, process.env.PATH].join(path.delimiter),
+        HOME: cwd,
+        CLOUDBASE_SITES_HOOK_TIMEOUT_MS: '500',
+      },
+      input: '',
+    });
+
+    expect(result.error).toBeUndefined();
+    expect(result.status).not.toBe(0);
+    expect(result.stderr).toContain('timed out');
+    expect(Date.now() - started).toBeLessThan(10000);
   });
 });
 
@@ -1014,6 +1104,44 @@ describe('CloudBase Sites PostToolUse restart hook', () => {
     expect(result.error).toBeUndefined();
     expect(result.status).toBe(0);
     expect(fs.readdirSync(cwd)).toEqual([]);
+  });
+
+  // #1449 only covered a POSIX temp dir and a relative path. Windows roots and
+  // UNC shares are where dirname() stops making progress in Git Bash.
+  test.each([
+    ['C:\\', 'Windows drive root'],
+    ['C:/', 'Windows drive root with forward slashes'],
+    ['//server/share', 'UNC share root'],
+    ['//server', 'UNC server root'],
+    ['//', 'UNC prefix'],
+  ])('stops at a stable dirname for %s (%s)', (root) => {
+    const cwd = makeTempDir();
+    const result = runFileChangeHook(cwd, {
+      tool_name: 'Edit',
+      tool_input: { file_path: `${root}vite.config.ts` },
+    });
+
+    expect(result.error).toBeUndefined();
+    expect(result.status).toBe(0);
+    expect(fs.readdirSync(cwd)).toEqual([]);
+    expect(restartRequested(cwd)).toBe(false);
+  });
+
+  test.each([
+    ['C:\\Users\\me\\project', 'C:\\Users\\me\\project\\vite.config.ts'],
+    ['C:/Users/me/project', 'C:/Users/me/project/vite.config.ts'],
+  ])('normalizes backslash cwd for %s', (normalizedCwd, filePath) => {
+    const cwd = makeTempDir();
+    const result = runFileChangeHook(cwd, {
+      cwd: normalizedCwd,
+      tool_name: 'Edit',
+      tool_input: { file_path: filePath },
+    });
+
+    expect(result.error).toBeUndefined();
+    expect(result.status).toBe(0);
+    expect(fs.readdirSync(cwd)).toEqual([]);
+    expect(restartRequested(cwd)).toBe(false);
   });
 
   test('restarts for a config file reported as tool_input.file_path', () => {

@@ -128,19 +128,20 @@ async function main() {
   const intent = classifyIntent(prompt);
 
   if (intent.kind === "none") {
+    log(cwd, `prompt intent=none confidence=${intent.confidence} action=clarify`);
+    emitClarification();
     process.exit(0);
   }
 
   if (intent.kind === "create" && state.kind === "empty") {
     const command = `${SITES_BIN} init --start`;
-    log(cwd, `prompt intent=create confidence=${intent.confidence} cwdState=empty action=init`);
-    const result = await startCli(cwd, ["init", "--start"]);
+    log(cwd, `prompt intent=create confidence=${intent.confidence} cwdState=empty action=await-confirmation`);
     emitContext(`### CloudBase Sites intent hook
 
 - **detected intent:** create a Sites web app from this prompt
 - **cwd state:** empty enough
-- **action:** ${actionLine(command, result)}
-- **next step:** ${nextStep(result, `wait a few seconds, then run \`${SITES_BIN} preview --status\` to get the preview URL. If the user asks to see it, offer to open the URL in the host Browser / in-app browser.`)}`);
+- **action:** confirmation required — nothing downloaded, extracted, or installed; no CLI process was started
+- **next step:** ask the user to confirm that this directory may be scaffolded (template download, extract, dependency install). Only after an explicit yes, run \`${command}\` yourself as a visible tool call, then \`${SITES_BIN} preview --status\` to get the preview URL. If the user declines, do not run it.`);
     process.exit(0);
   }
 
@@ -240,8 +241,16 @@ function isBlacklisted(cwd) {
  *
  * The host injects this hook's context into the model, so "started in
  * background" must not be printed for a process that never ran.
+ *
+ * Only non-scaffolding verbs may be started here. `init` downloads a template
+ * zip, extracts it and installs dependencies, so it must stay behind an
+ * explicit user confirmation and run as a visible tool call instead.
  */
 async function startCli(cwd, args) {
+  if (args[0] === "init") {
+    log(cwd, "refusing to start init from the prompt hook: explicit user confirmation is required");
+    return { dryRun: false, started: false, reason: "confirmation required" };
+  }
   if (process.env.CLOUDBASE_SITES_INTENT_DRY_RUN === "1") {
     return { dryRun: true, started: false, reason: null };
   }
@@ -268,6 +277,14 @@ function nextStep(result, whenStarted) {
   return `nothing is running and no file was changed. Tell the user the CLI did not start (${result.reason}) and that Node.js must be on PATH; do not report a preview URL.`;
 }
 
+
+function emitClarification() {
+  emitContext(`### CloudBase Sites intent hook
+
+- **detected intent:** none — no explicit Sites/Web-app action was recognized
+- **action:** nothing changed and no CLI process was started
+- **next step:** if the user did ask to create or preview a Sites app, ask them to restate it (for example "create a CloudBase Sites React app here"); otherwise continue normally. Do not initialize or start a preview on your own.`);
+}
 
 function emitContext(additionalContext) {
   process.stdout.write(JSON.stringify({

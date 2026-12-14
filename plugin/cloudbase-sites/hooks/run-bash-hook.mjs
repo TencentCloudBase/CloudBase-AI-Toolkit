@@ -5,6 +5,10 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 
 const SHELL_HOOKS = new Set(["on-session-start.sh", "on-file-change.sh"]);
 
+// A hung Bash hook used to block its host event forever (spawnSync inherits
+// stdio, so there is no pipe close to wake it). Cap it so the host can move on.
+const HOOK_TIMEOUT_MS = Number(process.env.CLOUDBASE_SITES_HOOK_TIMEOUT_MS) || 15000;
+
 export function findWindowsGitBash(env, exists = existsSync) {
   const win = path.win32;
   const gitRoots = [];
@@ -67,8 +71,12 @@ function runHook(name) {
     stdio: "inherit",
     windowsHide: true,
     env,
+    timeout: HOOK_TIMEOUT_MS,
   });
   if (result.error) console.error("CloudBase Sites: " + result.error.message);
+  if (result.error?.code === "ETIMEDOUT") {
+    console.error(`CloudBase Sites: hook ${name} timed out after ${HOOK_TIMEOUT_MS}ms.`);
+  }
   return result.status ?? 1;
 }
 
