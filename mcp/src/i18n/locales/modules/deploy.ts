@@ -2,19 +2,13 @@ import { defineModule } from "../types.js";
 
 export const deploy = defineModule(
   {
-    buildTitle: "构建声明式配置中的静态托管项目（本地构建）",
+    buildTitle: "构建静态托管产物和本地云函数镜像",
     buildDescription:
-      "解析 cloudbaserc 并对 hosting[] 中配置了 buildCommand 的项目执行本地构建（仅执行 buildCommand，不安装依赖、不上传）。" +
-      "只处理 hosting[]，不处理 cloudbaserc 的 app 资源 —— app 的产物需要你自己在项目目录构建" +
-      "（产物目录与构建命令可从 deployPlan 的 buildHint 读取），或改用 CLI `tcb app deploy` 走云端构建。" +
-      "声明式 hosting 部署拆分为「build → plan → apply」三步，本工具是第一步：" +
-      "先本地构建产物，再 deployPlan 预演，最后 deployApply 上传产物。" +
-      "deployApply 对 app 与 hosting 都不构建 —— 产物缺失时报 BUILD_OUTPUT_NOT_FOUND，" +
-      "hosting 可用本工具补齐，app 需你自行构建。" +
-      "纯静态托管（未配置 buildCommand 且无法探测框架）自动跳过。" +
-      "构建为纯本地操作：不解析环境、不要求登录，也不需要 confirm。" +
-      "\n- cwd：项目根目录，默认当前工作目录" +
-      "\n- mode：环境名，命中 envOverrides.<mode> 时合并对应的多环境覆盖配置",
+      "解析 cloudbaserc，构建 hosting[] 的本地产物，以及 functions[] 中 imageConfig.buildStrategy=local 且没有 imageUri 的镜像。只有镜像构建会推送到 TCR，必须显式传 confirm=true。用返回的 functionImages 将 imageUri 和 registryId（如有）填入函数的 imageConfig，再调用 deployApply 或 manageFunctions。工具不部署函数，也不回写配置。cloud 策略在部署时构建。仅构建 hosting 时无需登录或确认。app 的构建命令可从 deployPlan 的 buildHint 读取。",
+    buildImageConfirmRequired: "本地函数镜像构建会推送到 TCR，须显式传入 confirm=true。",
+    functionImagesBuilt: "镜像已构建并推送。请将 functionImages 中的 imageUri 和 registryId（如有）填入 imageConfig，再执行 deployApply 或 manageFunctions。",
+    nothingToBuild: "配置中没有 hosting 或待构建的本地函数镜像，无需构建。",
+    "schema.build.confirm": "确认构建后推送本地函数镜像到 TCR。仅构建 hosting 时可省略。",
     planTitle: "预演 CloudBase 声明式部署计划",
     planDescription:
       "解析 cloudbaserc 并计算声明式部署计划（dry-run，不产生任何变更）。" +
@@ -112,19 +106,13 @@ export const deploy = defineModule(
     "schema.apply.continueOnError": "某个资源失败后是否继续部署其余资源；database 失败始终强制中断",
   },
   {
-    buildTitle: "Build static hosting projects declared in the config (local build)",
+    buildTitle: "Build static hosting artifacts and local function images",
     buildDescription:
-      "Parses cloudbaserc and runs a local build for every hosting[] item that declares a buildCommand (only buildCommand runs — no dependency install, no upload)." +
-      " It only handles hosting[] and does NOT handle the cloudbaserc app resource — app artifacts must be built by you in the project directory" +
-      " (read the build command and output directory from deployPlan's buildHint), or use the CLI `tcb app deploy` for a cloud build instead." +
-      " Declarative hosting deployment is split into three steps — build → plan → apply — and this tool is the first one:" +
-      " build the artifacts locally, preview with deployPlan, then upload them with deployApply." +
-      " deployApply builds neither app nor hosting — missing artifacts fail with BUILD_OUTPUT_NOT_FOUND;" +
-      " for hosting run this tool, for app build it yourself." +
-      " Pure static hosting (no buildCommand and no detectable framework) is skipped automatically." +
-      " The build is a purely local operation: it resolves no environment, requires no login and needs no confirm." +
-      "\n- cwd: project root, defaults to the current working directory" +
-      "\n- mode: environment name; when it matches envOverrides.<mode> the corresponding multi-environment overrides are merged",
+      "Reads cloudbaserc and builds hosting[] artifacts and functions[] images with imageConfig.buildStrategy=local and no imageUri. Image builds push to TCR and require confirm=true. Copy imageUri and registryId (when present) from functionImages into imageConfig before calling deployApply or manageFunctions. This tool neither deploys functions nor rewrites configuration. Cloud builds run during deployment. Hosting-only builds require no login or confirmation. For app build commands, see the deployPlan buildHint.",
+    buildImageConfirmRequired: "Building local function images pushes to TCR and requires confirm=true.",
+    functionImagesBuilt: "Images were built and pushed. Copy imageUri and registryId (when present) from functionImages into imageConfig before deployApply or manageFunctions.",
+    nothingToBuild: "No hosting artifacts or local function images to build.",
+    "schema.build.confirm": "Confirm pushing locally built function images to TCR. Optional for hosting-only builds.",
     planTitle: "Preview CloudBase declarative deployment plan",
     planDescription:
       "Parse cloudbaserc and compute the declarative deployment plan (dry-run, makes no changes). " +

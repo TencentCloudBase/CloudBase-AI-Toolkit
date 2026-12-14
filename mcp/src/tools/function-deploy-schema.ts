@@ -261,6 +261,7 @@ export const FUNCTION_IMAGE_BUILD_SCHEMA = z
     cwd: z
       .string()
       .refine(isAbsolutePath, { error: () => { return t("functionDeploySchema.buildCwdAbsolute"); } })
+      .optional()
       .describe("functionDeploySchema.schema.build.cwd"),
     dockerfile: z
       .string()
@@ -325,7 +326,7 @@ export const FUNCTION_IMAGE_BUILD_SCHEMA = z
       .object({
         username: z
           .string()
-          .regex(/^\d{5,20}$/)
+          .min(1)
           .optional()
           .describe("functionDeploySchema.schema.build.credentialUsername"),
         password: z
@@ -370,7 +371,7 @@ const FUNCTION_IMAGE_IMAGE_CONFIG_SCHEMA = z
 const FUNCTION_CLOUD_IMAGE_CONFIG_SCHEMA = z
   .object({
     ...FUNCTION_IMAGE_CONFIG_COMMON_FIELDS,
-    build: FUNCTION_IMAGE_BUILD_SCHEMA,
+    build: FUNCTION_IMAGE_BUILD_SCHEMA.optional(),
   })
   .strict();
 
@@ -378,7 +379,7 @@ const FUNCTION_CLOUD_IMAGE_CONFIG_SCHEMA = z
 const FUNCTION_LOCAL_IMAGE_CONFIG_SCHEMA = z
   .object({
     ...FUNCTION_IMAGE_CONFIG_COMMON_FIELDS,
-    build: FUNCTION_IMAGE_BUILD_SCHEMA,
+    build: FUNCTION_IMAGE_BUILD_SCHEMA.optional(),
     localFallback: z
       .enum(FUNCTION_IMAGE_LOCAL_FALLBACKS)
       .optional()
@@ -423,21 +424,11 @@ export const FUNCTION_DEPLOY_CONFIG_SCHEMA = FUNCTION_DEPLOY_CONFIG_INPUT_SCHEMA
 
 export type FunctionDeployConfigInput = z.infer<typeof FUNCTION_DEPLOY_CONFIG_SCHEMA>;
 
-/**
- * 推断本次部署实际生效的镜像仓库类型。
- *
- * 对齐 SDK 契约（IHttpImageRuntimeCommon.imageType：「省略时由 registryId 推断为
- * enterprise，否则推断为 personal」）：显式声明优先，缺省按 registryId 是否存在推断。
- *
- * 两者的差别不只是仓库形态——企业版要经 CAM 铸造临时令牌，个人版走静态密码直接
- * docker login，登录态要求完全不同，因此调用方需要在真正构建前拿到这个结论。
- */
-export function resolveEffectiveImageType(
-  config: FunctionDeployConfigInput,
-): (typeof FUNCTION_IMAGE_TYPES)[number] {
-  const { imageType, registryId } = config.imageConfig;
-  if (imageType) {
-    return imageType;
-  }
-  return registryId ? "enterprise" : "personal";
+/** Infer the registry type for legacy local credential environment variables. */
+export function resolveEffectiveImageType(config: {
+  imageType?: (typeof FUNCTION_IMAGE_TYPES)[number];
+  registryId?: string;
+  build?: { registryId?: unknown };
+}): (typeof FUNCTION_IMAGE_TYPES)[number] {
+  return config.imageType ?? (config.registryId || config.build?.registryId ? "enterprise" : "personal");
 }

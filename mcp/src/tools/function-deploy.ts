@@ -1,6 +1,7 @@
 import type {
   IDeployProgressEvent,
   IFunctionDeployConfig,
+  IMinimalDeployConfigContext,
   IFunctionDeployOptions,
   IFunctionDeployResult,
 } from "@cloudbase/manager-node/types/deploy/types.js";
@@ -195,6 +196,7 @@ export function startFunctionDeployTask(
   input: FunctionDeployConfigInput,
   envId: string,
   options: IFunctionDeployOptions,
+  context: IMinimalDeployConfigContext = {},
 ): FunctionDeployTask {
   const task = createFunctionDeployTask(input, envId);
 
@@ -204,7 +206,7 @@ export function startFunctionDeployTask(
       applyFunctionDeployProgress(task, event);
       options.onProgress?.(event);
     },
-  })
+  }, context)
     .then((response) => {
       if (response.success) {
         applyTerminalResult(task, response.data, Date.now());
@@ -292,15 +294,23 @@ export function describeFunctionDeployTask(task: FunctionDeployTask): string {
   }
 }
 
-/**
- * MCP 入参已直接对齐 SDK 的嵌套 imageConfig 契约，无需再做字段平铺映射。
- * 规范化（补 runtime/imagePort 默认值、收窄类型）与业务契约校验都由 SDK 内部完成，
- * 这里仅将结构化入参原样透传为部署配置。
- */
+/** Translate the MCP routing discriminator and legacy fields to the SDK contract. */
 export function toFunctionDeployConfig(
   input: FunctionDeployConfigInput,
 ): IFunctionDeployConfig {
-  return input as unknown as IFunctionDeployConfig;
+  if (input.buildStrategy === "image") {
+    const { buildStrategy: _strategy, ...config } = input;
+    return config;
+  }
+
+  const { buildStrategy, imageConfig, ...config } = input;
+  const { build, ...image } = imageConfig;
+  if ("localFallback" in image) delete image.localFallback;
+  const { retainedTags: _retainedTags, ...buildOptions } = build ?? {};
+  return {
+    ...config,
+    imageConfig: { ...image, buildStrategy, ...(build ? { build: buildOptions } : {}) },
+  } as IFunctionDeployConfig;
 }
 
 /** 显式字段白名单，避免 SDK 新增字段自动进入 MCP 响应。 */
@@ -318,6 +328,8 @@ export function sanitizeFunctionDeployResult(
     imageUri: result.imageUri,
     imageDigest: result.imageDigest,
     buildId: result.buildId,
+    versionName: result.versionName,
+    logsUrl: result.logsUrl,
     gatewayUrl: result.gatewayUrl,
     public: result.public,
     elapsedTime: result.elapsedTime,
@@ -397,8 +409,9 @@ export async function executeFunctionDeploy(
   manager: FunctionDeployManager,
   input: FunctionDeployConfigInput,
   options: IFunctionDeployOptions,
+  context: IMinimalDeployConfigContext = {},
 ) {
-  const config = toFunctionDeployConfig(input);
+  const { config } = manager.functionDeployer.prepareMinimalConfig(toFunctionDeployConfig(input), context);
   const configReport = manager.functionDeployer.checkConfig(config);
 
   if (!configReport.ready) {
@@ -431,6 +444,7 @@ export async function executeFunctionDeployWithProgress(
   manager: FunctionDeployManager,
   input: FunctionDeployConfigInput,
   options: IFunctionDeployOptions,
+  context: IMinimalDeployConfigContext = {},
 ) {
   const progress: IDeployProgressEvent[] = [];
   const response = await executeFunctionDeploy(manager, input, {
@@ -439,7 +453,7 @@ export async function executeFunctionDeployWithProgress(
       progress.push(event);
       options.onProgress?.(event);
     },
-  });
+  }, context);
 
   return {
     ...response,
