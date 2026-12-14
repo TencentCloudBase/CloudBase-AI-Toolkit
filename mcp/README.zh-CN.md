@@ -239,7 +239,7 @@ IDE 支持时优先用 Plugin；只需 MCP 配置时用本包即可。
 [docs]: https://docs.cloudbase.net/ai/cloudbase-ai-toolkit/
 [changelog]: https://github.com/TencentCloudBase/CloudBase-AI-Toolkit/releases
 [github-issues-link]: https://github.com/TencentCloudBase/CloudBase-AI-Toolkit/issues
-[github-stars-link]: https://github.com/TencentCloudBase/CloudBase-AI-Toolkit/stargazers
+[github-stars-link]: https://github.com/TencentCloudBase/CloudBase-AI-Toolkit
 [npm-link]: https://www.npmjs.com/package/@cloudbase/cloudbase-mcp
 
 <!-- Shields -->
