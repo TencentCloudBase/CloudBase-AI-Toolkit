@@ -2,7 +2,7 @@
 
 ## 根据环境ID查询环境详情
 
-最近更新时间：2026-11-06 02:34:54
+最近更新时间：2026-12-14 02:37:09
 
 -   微信扫一扫 
 -   QQ
@@ -37,6 +37,10 @@ API Explorer 提供了在线调用、签名验证、SDK 代码生成和快速检
 | Action | 是 | String | [公共参数](/document/api/876/34812) ，本接口取值：DescribeEnvInfo。 |
 | Version | 是 | String | [公共参数](/document/api/876/34812) ，本接口取值：2018-06-08。 |
 | Region | 否 | String | [公共参数](/document/api/876/34812) ，本接口不需要传递此参数。 |
+| EnvId | 是 | String | 
+环境Id
+
+ |
 
 ## 3\. 输出参数
 
@@ -57,7 +61,9 @@ Content-Type: application/json
 X-TC-Action: DescribeEnvInfo
 <公共请求参数>
 
-{}
+{
+    "EnvId": "tokenhub-d0gjajnrw73fd6c35"
+}
 ```
 
 #### 输出示例
