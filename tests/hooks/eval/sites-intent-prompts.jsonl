@@ -1,0 +1,28 @@
+{"prompt": "帮我做个 todo 网站看看", "expected": "create", "category": "sites-positive", "note": "中文口语建站"}
+{"prompt": "帮我创建一个官网", "expected": "create", "category": "sites-positive", "note": "中文官网"}
+{"prompt": "帮我做个数据分析网站，不要部署", "expected": "create", "category": "sites-positive", "note": "带无关限定的建站"}
+{"prompt": "Build a review website without publishing it", "expected": "create", "category": "sites-positive", "note": "带 review 限定的建站"}
+{"prompt": "Build a React dashboard website for my sales team", "expected": "create", "category": "sites-positive", "note": "英文建站"}
+{"prompt": "用 cloudbase sites 创建一个 React 应用", "expected": "create", "category": "sites-positive", "note": "显式 sites+动词"}
+{"prompt": "Create a landing page for my product", "expected": "create", "category": "sites-positive", "note": "英文落地页"}
+{"prompt": "帮我搭个 Vue 前端项目", "expected": "create", "category": "sites-positive", "note": "中文 Vue 前端"}
+{"prompt": "scaffold a Vite web app", "expected": "create", "category": "sites-positive", "note": "英文 scaffold"}
+{"prompt": "不要创建网站，只解释创建网站的流程。", "expected": "none", "category": "sites-negative", "note": "中文明确拒绝"}
+{"prompt": "请分析如何创建一个 React 网站，先不要动手。", "expected": "none", "category": "sites-negative", "note": "先不要动手"}
+{"prompt": "别帮我搭建网站", "expected": "none", "category": "sites-negative", "note": "中文拒绝"}
+{"prompt": "请解释如何创建网站", "expected": "none", "category": "sites-negative", "note": "解释请求"}
+{"prompt": "帮我看看怎么创建网站", "expected": "none", "category": "sites-negative", "note": "看看怎么"}
+{"prompt": "我想了解如何搭建网站", "expected": "none", "category": "sites-negative", "note": "了解如何"}
+{"prompt": "Do not build a website.", "expected": "none", "category": "sites-negative", "note": "英文拒绝"}
+{"prompt": "Don't create a React app.", "expected": "none", "category": "sites-negative", "note": "英文否定缩写"}
+{"prompt": "Can you explain how to build a site?", "expected": "none", "category": "sites-negative", "note": "解释请求"}
+{"prompt": "How do I create a website?", "expected": "none", "category": "sites-negative", "note": "how do I"}
+{"prompt": "Please show me how to build a React site.", "expected": "none", "category": "sites-negative", "note": "show me how"}
+{"prompt": "分析这个 README，看看有什么问题", "expected": "none", "category": "sites-negative", "note": "无关分析请求"}
+{"prompt": "不要启动这个 React 项目", "expected": "none", "category": "sites-negative", "note": "拒绝预览"}
+{"prompt": "保存这一版", "expected": "none", "category": "sites-negative", "note": "保存词表"}
+{"prompt": "部署到 CloudBase", "expected": "none", "category": "sites-negative", "note": "部署词表"}
+{"prompt": "修复这个页面的报错", "expected": "none", "category": "sites-negative", "note": "修复词表"}
+{"prompt": "跑一下单元测试", "expected": "none", "category": "sites-negative", "note": "测试词表"}
+{"prompt": "帮我看看文档怎么写", "expected": "none", "category": "sites-negative", "note": "文档词表"}
+{"prompt": "提交一个 PR", "expected": "none", "category": "sites-negative", "note": "提交词表"}

@@ -53,6 +53,7 @@ type ToolEnvelope = {
     tool: string;
     action: string;
     reason?: string;
+    required_params?: string[];
     suggested_args?: Record<string, unknown>;
   }>;
 };
@@ -159,6 +160,69 @@ async function envLooksPostgres(cloudbase: any): Promise<boolean> {
   } catch {
     return false;
   }
+}
+
+/**
+ * PG 环境没有传统资源权限，也没有角色存储：访问控制由 RLS / OPA policy 表达。
+ * 这些 action 在 PG 里必然被平台以英文原文拒绝，就地短路，给出环境类型与下一步。
+ */
+const PG_ROLE_ACTIONS = new Set<string>([
+  "listRoles",
+  "getRole",
+  "createRole",
+  "updateRole",
+  "deleteRoles",
+  "addRoleMembers",
+  "removeRoleMembers",
+  "addRolePolicies",
+  "removeRolePolicies",
+]);
+
+function needsPgPermissionShortCircuit(
+  action: string,
+  resourceType?: LegacyResourceType,
+): boolean {
+  return resourceType === "sqlDatabase" || PG_ROLE_ACTIONS.has(action);
+}
+
+/**
+ * 形状对齐 ToolEnvelope：失败但带 nextActions，而不是把平台英文原文透传出去。
+ * `data` 显式带上环境类型与可用范围，模型不必再猜为什么要换写法。
+ */
+function buildPgPermissionEnvelope(params: {
+  action: string;
+  resourceType?: LegacyResourceType;
+  mode: "query" | "manage";
+}): ToolEnvelope {
+  const { action, resourceType, mode } = params;
+  return {
+    success: false,
+    data: {
+      action,
+      resourceType: resourceType ?? null,
+      detectedCapability: "postgres",
+      availableScope: "RLS / OPA policy",
+    },
+    message: t("permissions.pgUsesRls", { action }),
+    nextActions:
+      mode === "query"
+        ? [
+            {
+              tool: "queryPermissions",
+              action: "getPolicy",
+              reason: t("permissions.pgUsesRlsQueryReason"),
+            },
+          ]
+        : [
+            {
+              tool: "managePermissions",
+              action: "setPolicy",
+              reason: t("permissions.pgUsesRlsWriteReason"),
+              required_params: ["regoContent"],
+              suggested_args: { action: "setPolicy" },
+            },
+          ],
+  };
 }
 
 function looksLikeUserRego(value: string): boolean {
@@ -698,6 +762,13 @@ export function registerPermissionTools(server: ExtendedMcpServer) {
         const envId = await getEnvId(cloudBaseOptions);
         const cloudbase = await getManager();
 
+        if (
+          needsPgPermissionShortCircuit(action, resourceType) &&
+          (await envLooksPostgres(cloudbase))
+        ) {
+          return buildPgPermissionEnvelope({ action, resourceType, mode: "query" });
+        }
+
         switch (action) {
           case "getResourcePermission": {
             if (!resourceType || !resourceId) {
@@ -1096,6 +1167,13 @@ export function registerPermissionTools(server: ExtendedMcpServer) {
         const envId = await getEnvId(cloudBaseOptions);
         const cloudbase = await getManager();
         const normalizedPolicies = normalizeRecordArray(policies, "policies");
+
+        if (
+          needsPgPermissionShortCircuit(action, resourceType) &&
+          (await envLooksPostgres(cloudbase))
+        ) {
+          return buildPgPermissionEnvelope({ action, resourceType, mode: "manage" });
+        }
 
         switch (action) {
           case "updateResourcePermission": {

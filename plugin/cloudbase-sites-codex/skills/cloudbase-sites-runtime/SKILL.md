@@ -126,16 +126,21 @@ restart on config-file edits — you don't need to manage that.
 **Do NOT invoke `cloudbase-sites init` or `cloudbase-sites preview`
 proactively in your first message just because the plugin is installed.**
 SessionStart is intentionally passive for empty directories so the plugin does
-not interfere with unrelated sessions. A UserPromptSubmit hook may initialize
-after the first user message, but only when deterministic Chinese/English
-intent rules detect an explicit Sites/Web-app creation request. By the time you
-read the user's first prompt:
+not interfere with unrelated sessions. A UserPromptSubmit hook emits compact
+intent guidance after the first user message, but only when deterministic
+Chinese/English intent rules detect an explicit Sites/Web-app creation or
+preview request. **Hooks never scaffold a project.** By the time you read the
+user's first prompt:
 
-- If the cwd was an existing Vite project: dev server is up (or installing).
-- If the cwd was empty: no files were downloaded by SessionStart. If the first
-  prompt clearly asked to build/create a Sites app, UserPromptSubmit may have
-  started `init --start`; otherwise initialize only after the user asks.
-- If the cwd is a non-Vite / blacklisted project: hook stayed silent.
+- If the cwd was an existing Vite project: a `preview` may have been started
+  in the background by UserPromptSubmit; SessionStart never installs alone.
+- If the cwd was empty: no files were downloaded. For a create intent the hook
+  injects a confirmation prompt plus the explicit `init --start` command —
+  ask the user to confirm, and only then run it as a visible tool call. No
+  download / extract / install happens before that yes.
+- If the cwd is a non-Vite / blacklisted project: hook stayed silent (or said
+  "no files changed"). A `none` intent gets a short clarification instead of
+  silence.
 
 Codex supports bundled plugin hooks, but non-managed command hooks may require
 the user to review and trust them before they run. If Codex hooks have not run,
@@ -150,7 +155,8 @@ the runtime is active. If a template is downloaded later through MCP
 
 You only invoke a CLI verb when:
 
-- User asks to create/build a new Sites app in an empty cwd → `cloudbase-sites init --start`
+- User confirms (after the hook's confirmation prompt) that a new Sites app
+  should be scaffolded in this empty cwd → `cloudbase-sites init --start`
 - User explicitly says "stop the dev server" → `cloudbase-sites preview --stop`
 - User asks for the URL or "is it running" → `cloudbase-sites preview --status`
 - User wants to save a version → `cloudbase-sites save -m "<label>"`
@@ -161,7 +167,8 @@ You only invoke a CLI verb when:
 
 1. **Read the SessionStart status first.** If it says the cwd is passive/empty,
    do not assume a project exists. Wait for the user's first concrete Sites app
-   request, then run `cloudbase-sites init --start`.
+   request and the hook's confirmation prompt, then ask for an explicit yes
+   before running `cloudbase-sites init --start`.
 
 2. **For existing Vite projects, check preview state** — read
    `<cwd>/.cloudbase-sites/preview.json` or run
@@ -270,7 +277,9 @@ Skip any of these when:
    exemption applies only to bug fixes; new apps still need ui-design.
 
 4. **Never spawn `npm run dev` / `vite` / `vite build` yourself.** Lifecycle
-   is owned by hooks + the `cloudbase-sites` CLI.
+   is owned by hooks + the `cloudbase-sites` CLI. Hooks only inject guidance
+   (or start a preview for an existing Vite project); `init` is never a hook
+   side effect — it requires explicit user confirmation.
 
 5. **BaaS-first data persistence — detect the env type first.** Before any
    data-layer work, call `queryEnv({ action: "info" })` and branch on the

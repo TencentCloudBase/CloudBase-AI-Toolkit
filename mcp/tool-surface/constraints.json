@@ -34,9 +34,13 @@
       "⚠️ 服务端写入不含 _openid：若集合依赖客户端 SDK（@cloudbase/js-sdk 或微信小程序 wx.cloud.database()）的行级安全规则（如 doc._openid == auth.openid），服务端写入时需手动补充 _openid 字段，否则客户端将无法读取到该数据。",
       "⚠️ 部分更新嵌套字段须使用点号路径，如 `$set: {\"shipping.city\": \"guangzhou\"}`，直接传嵌套对象会覆盖整个字段。"
     ],
+    "manageDataModel": [
+      "PostgreSQL 环境没有数据模型，调用会返回 PG_HAS_NO_DATA_MODEL，请改用 queryPgDatabase(action=\"sql\") 查询表结构、managePgDatabase(action=\"execute\") 执行 DDL。"
+    ],
     "modifyDataModel": [
       "当前仅支持创建新模型，不支持更新现有模型结构。",
-      "内置异步任务监控，自动轮询直至完成或超时。"
+      "内置异步任务监控，自动轮询直至完成或超时。",
+      "📌 仅传统模式环境可用：PostgreSQL 环境没有数据模型，调用会返回 PG_HAS_NO_DATA_MODEL，请改用 managePgDatabase(action=\"execute\") 执行 CREATE TABLE 等 DDL。"
     ],
     "queryPgDatabase": [
       "⚠️ 只读工具：只接受 SELECT 等只读 SQL。",
@@ -57,6 +61,11 @@
     ],
     "queryFunctions": [
       "跨度不能超过 1 天，单次最多返回 100 条",
+      "status=running 时 data.result 与 data.error 一律为 null，不得报告部署完成。",
+      "调用方必须持续轮询直到 status=succeeded/failed；",
+      "cloud mode 下本 action 不可用：异步任务只由 buildStrategy=cloud/local 的真实部署创建，image 策略走同步部署不产生 taskId。",
+      "SCF 环境的 uploadHeaders 会带一次性 Authorization 头，PUT 时必须随请求携带。",
+      "uploadUrl 是一次性上传凭据，不要外传或写进日志；",
       "- 创建层必须用带环境标识的唯一层名，固定格式：`{layerName}_{当前envId}`（如 `common_cloud1-d9ghadgak3edf6b36`）。",
       "不要在不同环境使用相同裸层名，创建前先 `listLayers` 查重"
     ],
@@ -91,7 +100,7 @@
       "注意：上传后返回的 temporaryUrl 是临时签名链接，1小时后过期，不要当作永久公网地址写入配置或持久化存储。",
       "工具还会基于 DescribeEnvs 返回的 Storages[0].CdnDomain 推导 publicUrl，⚠️ 警告：publicUrl 仅在存储桶 ACL 为公有读（所有用户可读）时才能被匿名访问；",
       "📦 CloudBase PG / pgstore 桶必须先创建后使用（与 Supabase Storage 一致：upload 前 bucket 必须存在）。",
-      "如果上传时浏览器看到 `STORAGE_BUCKET_NOT_FOUND` 或 `PUT https://undefined/`（DevTools 表现为 `net::ERR_NAME_NOT_RESOLVED`），先用本工具或控制台确认 / 创建对应的 pgstore bucket，再让前端重试上传，不要让前端把上传失败静默吞掉。",
+      "如果上传时浏览器看到 `STORAGE_BUCKET_NOT_FOUND` 或 `PUT https://undefined/`（DevTools 表现为 `net::ERR_NAME_NOT_RESOLVED`），先用 queryPgStorage 或控制台确认 / 创建对应的 pgstore bucket，再让前端重试上传，不要让前端把上传失败静默吞掉。",
       "`DescribeEnvs.Storages[]` 返回的旧 NoSQL bucket（形如 `<hash>-<envId>-<appId>`）不是可用的 pgstore bucket，切勿当作默认目标使用。"
     ],
     "searchKnowledgeBase": [
@@ -160,7 +169,7 @@
       "本工具不涉及 MySQL 权限。",
       "⚠️ PostgreSQL 环境：平台 `DescribeResourcePermission` 对 PG 环境会直接拒绝。",
       "显式 OPA 策略请用 `listPolicy` / `getPolicy`。",
-      "⚠️ 角色类 action（`listRoles` / `getRole`）在 **PostgreSQL 类型环境**下平台侧一律拒绝（`The current API does not support PostgreSQL type environments.`）——这是平台能力边界，不是配置问题，**不要在 PG 环境反复重试**；",
+      "⚠️ 角色类 action（`listRoles` / `getRole`）在 **PostgreSQL 类型环境**下平台侧一律拒绝（`The current API does not support PostgreSQL type environments.`）——这是平台能力边界，不是配置问题：本工具会直接短路返回 `nextActions`，不再请求平台，**不要在 PG 环境反复重试**；",
       "PG 环境请改用 RLS（`managePgDatabase(action=\"execute\")` 跑 `CREATE POLICY`）或控制台管理权限。"
     ],
     "managePermissions": [
@@ -185,6 +194,7 @@
     "callCloudApi": [
       "如果你的目标是通过 HTTP 协议直接集成 auth/functions/cloudrun/storage/mysqldb 等 CloudBase 业务 API，请不要优先使用 callCloudApi，而应优先查看对应 OpenAPI / Swagger。",
       "管控面 API 请优先参考 CloudBase API 概览 https://cloud.tencent.com/document/product/876/34809 与云开发依赖资源接口指引 https://cloud.tencent.com/document/product/876/34808。",
+      "**数据库**: `DescribeMySQLInstances`、`DestroyMySQLInstance`（MySQL 开通入口已关闭，新业务请用 PostgreSQL：建表走 queryPgDatabase/managePgDatabase 执行 DDL，不要再用 CreateMySQLInstance）",
       "⚠️ 云托管（CloudBase Run）统一走 tcbr service（InitializeCloudRunResource / CreateCloudRunServer / DescribeEnvBaseInfo / DescribeCloudRunEnvs，version=\"2022-02-17\"），tcb 旧小租户接口 CreateCloudBaseRunResource 等已被禁用；",
       "部署请用 manageCloudRun。",
       "⚠️ Region 必须作为本工具顶层参数 `region` 传入（对应 X-TC-Region / 地域 endpoint），不要放进 params。"
@@ -198,7 +208,7 @@
       "Call auth(status) first (read-only, no arguments) to confirm the login state and the current environment."
     ],
     "queryEnv": [
-      "even when envId is passed, action=list still returns only a summary, never full resource details or expiry.",
+      "For action=list, even when envId is passed, action=list still returns only a summary, never full resource details or expiry.",
       "in that case region plays no part in the query and is reported as such in ignored_params (AppliedFilters.region is null) — do not mistake that for a missing environment or a region filter that failed to apply.",
       "To query details of a known EnvId (including resource fields and billing info), you must use action=info and pass the target environment's envId.",
       "startTime/endTime use the format YYYY-MM-DD HH:mm:ss and must be passed as a pair, defaulting to the last 24 hours when omitted;",
@@ -230,6 +240,12 @@
       "Supports insert, update (with $set/$inc/$push and other operators), delete, upsert, and more for admin-side data writes and operations.⚠️ Server-side writes do not include _openid: if the collection relies on client-side SDK (@cloudbase/js-sdk or WeChat Mini Program wx.cloud.database()) row-level security rules (e.g.",
       "doc._openid == auth.openid), you must manually add the _openid field on server-side writes, or clients will not be able to read the data.⚠️ Partial updates of nested fields must use dot paths, e.g."
     ],
+    "manageDataModel": [
+      "use queryPgDatabase(action=\"sql\") to inspect tables and managePgDatabase(action=\"execute\") to run DDL instead."
+    ],
+    "modifyDataModel": [
+      "run CREATE TABLE and other DDL through managePgDatabase(action=\"execute\") instead."
+    ],
     "queryPgDatabase": [
       "⚠️ Read-only tool: only accepts read-only SQL such as SELECT.",
       "CREATE / ALTER / DROP / INSERT / UPDATE / DELETE are rejected outright (and a 42703/42P01 usually means a guessed table or column name — run action=objects to see the real structure instead of assuming names like schema_migrations)."
@@ -248,6 +264,11 @@
     ],
     "queryFunctions": [
       "the span must not exceed 1 day and a single call returns at most 100 entries",
+      "While status=running, data.result and data.error are null and deployment must not be reported as complete.",
+      "cloud deployment may still be running, so confirm with getFunctionDetail.",
+      "This action is unavailable in cloud mode because real cloud/local builds cannot run there, while image deployment is synchronous and creates no taskId.",
+      "on SCF environments uploadHeaders carries a one-time Authorization header that must be included with the PUT.",
+      "The uploadUrl is a one-time upload credential: do not forward it or write it into logs;",
       "Do not reuse the same bare layer name across environments;"
     ],
     "manageFunctions": [
@@ -280,7 +301,7 @@
       "do not write it into configuration or persistent storage as a permanent public URL.",
       "⚠️ Warning: publicUrl is anonymously accessible only when the bucket ACL is public-read;",
       "📦 CloudBase PG / pgstore buckets must be created before use (same as Supabase Storage: the bucket must exist before upload).",
-      "If the browser sees `STORAGE_BUCKET_NOT_FOUND` or `PUT https://undefined/` during upload (shown as `net::ERR_NAME_NOT_RESOLVED` in DevTools), first confirm / create the corresponding pgstore bucket with this tool or the console, then have the frontend retry the upload — do not let the frontend silently swallow the upload failure.",
+      "If the browser sees `STORAGE_BUCKET_NOT_FOUND` or `PUT https://undefined/` during upload (shown as `net::ERR_NAME_NOT_RESOLVED` in DevTools), first confirm / create the corresponding pgstore bucket with queryPgStorage or the console, then have the frontend retry the upload — do not let the frontend silently swallow the upload failure.",
       "never use them as the default target."
     ],
     "downloadTemplate": [
@@ -348,7 +369,7 @@
       "To query PG table RLS, use `queryPgDatabase(action=\"sql\", sql=\"SELECT * FROM pg_policies WHERE tablename=...\")` instead.",
       "⚠️ PostgreSQL environments: the platform `DescribeResourcePermission` API rejects PG environments outright.",
       "⚠️ Role actions (`listRoles` / `getRole`) are rejected outright by the platform on **PostgreSQL environments** (`The current API does not support PostgreSQL type environments.`).",
-      "This is a platform capability boundary, not a configuration problem — **do not keep retrying on PG**;",
+      "This is a platform capability boundary, not a configuration problem: this tool short-circuits with `nextActions` instead of calling the platform, so **do not keep retrying on PG**;",
       "use RLS (`managePgDatabase(action=\"execute\")` with `CREATE POLICY`) or the console to manage permissions instead."
     ],
     "managePermissions": [
@@ -361,7 +382,7 @@
       "⚠️ PostgreSQL environments: the platform `ModifyResourcePermission` API rejects PG environments outright.",
       "legacy gateway authorization is disabled immediately and never rolls back, same as the CLI.",
       "⚠️ Role actions (`createRole` / `deleteRoles` / `updateRole`) are rejected outright by the platform on **PostgreSQL environments** (`The current API does not support PostgreSQL type environments.`).",
-      "This is a platform capability boundary, not a configuration problem — **do not keep retrying on PG**;",
+      "This is a platform capability boundary, not a configuration problem: this tool short-circuits with `nextActions` instead of calling the platform, so **do not keep retrying on PG**;",
       "use RLS (`managePgDatabase(action=\"execute\")` with `CREATE POLICY`) or the console to manage permissions instead."
     ],
     "queryLogs": [
@@ -373,6 +394,7 @@
     "callCloudApi": [
       "confirm service/Action/params there before calling instead of guessing Action names;",
       "If your goal is to integrate CloudBase business APIs such as auth/functions/cloudrun/storage/mysqldb directly over HTTP, prefer the corresponding OpenAPI / Swagger instead of callCloudApi.",
+      "use PostgreSQL for new work: write the DDL through queryPgDatabase/managePgDatabase instead of CreateMySQLInstance)",
       "⚠️ CloudRun (CloudBase Run) must use the tcbr service (InitializeCloudRunResource / CreateCloudRunServer / DescribeEnvBaseInfo / DescribeCloudRunEnvs, version=\"2022-02-17\");",
       "⚠️ Region must be passed as the tool-level `region` parameter (mapped to X-TC-Region / regional endpoint), not inside params."
     ],

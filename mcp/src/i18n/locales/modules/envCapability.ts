@@ -15,6 +15,8 @@ export const envCapability = defineModule(
       "PG 存储写入请用 SDK 或控制台，MCP 仅提供执行计划。",
     pgStorageReadPlanOnly:
       "PG 存储读取请用 SDK 或控制台，queryPgStorage 仅提供能力摘要与执行计划。",
+    pgNoDataModel:
+      "数据模型是传统模式能力：PG 环境没有数据模型，建表请在 SQL 里写 DDL（CREATE TABLE），权限与行级控制走 RLS。",
   },
   {
     unavailable:
@@ -30,5 +32,7 @@ export const envCapability = defineModule(
       "PostgreSQL storage writes must use the SDK or the console; MCP only provides an execution plan.",
     pgStorageReadPlanOnly:
       "PostgreSQL storage reads must use the SDK or the console; queryPgStorage only provides a capability summary and execution plan.",
+    pgNoDataModel:
+      "Data models are a classic-mode capability: a PostgreSQL environment has none. Write the DDL (CREATE TABLE) as SQL instead, and express access control with RLS.",
   },
 );

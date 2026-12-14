@@ -27,7 +27,7 @@ import { homedir } from "node:os";
 import https from "node:https";
 import { emitOk, withCode } from "../emit.mjs";
 import { ensureGitignoreEntry } from "../git-utils.mjs";
-import { spawnCli } from "../spawn-cli.mjs";
+import { spawnCli, spawnCommandSync } from "../spawn-cli.mjs";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 
@@ -219,14 +219,15 @@ function runInstall(cwd) {
   else if (which("pnpm")) { cmd = "pnpm"; argv = ["install"]; }
   else if (which("npm"))  { cmd = "npm";  argv = ["install"]; }
   else return false;
-  const r = spawnSync(cmd, argv, { cwd, stdio: ["ignore", "inherit", "inherit"], env: process.env });
+  const r = spawnCommandSync(cmd, argv, { cwd, stdio: ["ignore", "inherit", "inherit"], env: process.env });
   return r.status === 0;
 }
 
 async function runPreviewSubprocess(args = {}) {
-  // Re-invoke own binary to call the preview verb. We use the binary path
-  // via PATH (since the plugin host adds bin/ to PATH); fall back to absolute.
-  const sitesBin = which("cloudbase-sites") || join(__dirname, "..", "..", "bin", "cloudbase-sites");
+  // Re-invoke own binary by absolute path. Looking it up on PATH would let a
+  // `.cmd` shim win on Windows, and that entry point needs a shell to start —
+  // which would put the caller-supplied --host into a command line.
+  const sitesBin = join(__dirname, "..", "..", "bin", "cloudbase-sites");
   return new Promise((resolve) => {
     const previewArgs = ["preview"];
     if (args.host) previewArgs.push("--host", String(args.host));
@@ -240,10 +241,4 @@ async function runPreviewSubprocess(args = {}) {
       } catch { resolve(null); }
     });
   });
-}
-
-function which(bin) {
-  const r = spawnSync(process.platform === "win32" ? "where" : "which", [bin], { stdio: ["ignore", "pipe", "ignore"] });
-  if (r.status !== 0) return null;
-  return r.stdout.toString().split("\n")[0].trim() || null;
 }

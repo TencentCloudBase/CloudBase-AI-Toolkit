@@ -403,7 +403,7 @@ Credentials are stored per site (`credential.domestic` / `credential.intl`) so d
 [docs]: https://docs.cloudbase.net/ai/cloudbase-ai-toolkit/
 [changelog]: https://github.com/TencentCloudBase/CloudBase-AI-Toolkit/releases
 [github-issues-link]: https://github.com/TencentCloudBase/CloudBase-AI-Toolkit/issues
-[github-stars-link]: https://github.com/TencentCloudBase/CloudBase-AI-Toolkit/stargazers
+[github-stars-link]: https://github.com/TencentCloudBase/CloudBase-AI-Toolkit
 [github-forks-link]: https://github.com/TencentCloudBase/CloudBase-AI-Toolkit/network/members
 [npm-link]: https://www.npmjs.com/package/@cloudbase/cloudbase-mcp
 [cnb-link]: https://cnb.cool/tencent/cloud/cloudbase/CloudBase-AI-Toolkit

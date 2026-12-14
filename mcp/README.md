@@ -280,7 +280,7 @@ Others: [IDE setup](https://docs.cloudbase.net/ai/cloudbase-ai-toolkit/ide-setup
 [docs]: https://docs.cloudbase.net/ai/cloudbase-ai-toolkit/
 [changelog]: https://github.com/TencentCloudBase/CloudBase-AI-Toolkit/releases
 [github-issues-link]: https://github.com/TencentCloudBase/CloudBase-AI-Toolkit/issues
-[github-stars-link]: https://github.com/TencentCloudBase/CloudBase-AI-Toolkit/stargazers
+[github-stars-link]: https://github.com/TencentCloudBase/CloudBase-AI-Toolkit
 [npm-link]: https://www.npmjs.com/package/@cloudbase/cloudbase-mcp
 
 <!-- Shields -->
