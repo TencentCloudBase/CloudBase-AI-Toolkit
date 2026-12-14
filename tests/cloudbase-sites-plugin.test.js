@@ -11,17 +11,20 @@ const __dirname = path.dirname(__filename);
 const ROOT_DIR = path.resolve(__dirname, '..');
 const PLUGIN_DIR = path.join(ROOT_DIR, 'plugin', 'cloudbase-sites');
 const BIN = path.join(PLUGIN_DIR, 'bin', 'cloudbase-sites');
-const SESSION_HOOK = path.join(PLUGIN_DIR, 'hooks', 'on-session-start.sh');
+const BASH_LAUNCHER = path.join(PLUGIN_DIR, 'hooks', 'run-bash-hook.mjs');
+const SESSION_COMMAND = [BASH_LAUNCHER, 'on-session-start.sh'];
+// SessionStart emits the absolute path as seen by Git Bash.
+const SESSION_BIN = process.platform === 'win32'
+  ? BIN.replaceAll('\\', '/').replace(/^([a-z]):\//i, (_, drive) => `/${drive.toLowerCase()}/`)
+  : BIN;
 const USER_PROMPT_HOOK = path.join(PLUGIN_DIR, 'hooks', 'on-user-prompt-submit.mjs');
 
 const tempDirs = [];
 
-afterEach(() => {
+afterEach(async () => {
   for (const dir of tempDirs.splice(0)) {
-    // Session hooks spawn nohup'd background processes (preview / install)
-    // that keep writing into the temp dir after spawnSync returns; retry to
-    // survive the ENOTEMPTY race on slow CI runners.
-    fs.rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
+    // Background installs and restarts can still hold the cwd on Windows.
+    await fs.promises.rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   }
 });
 
@@ -170,7 +173,7 @@ describe('CloudBase Sites SessionStart hook guidance', () => {
   test('stays passive in empty directories by default', () => {
     const cwd = makeTempDir();
 
-    const result = spawnSync('bash', [SESSION_HOOK], {
+    const result = spawnSync(process.execPath, SESSION_COMMAND, {
       cwd,
       encoding: 'utf8',
       timeout: 5000,
@@ -182,7 +185,7 @@ describe('CloudBase Sites SessionStart hook guidance', () => {
     const payload = JSON.parse(result.stdout);
     const context = payload.hookSpecificOutput.additionalContext;
     expect(context).toContain('hook result:** passive');
-    expect(context).toContain(`${BIN} init --start`);
+    expect(context).toContain(`${SESSION_BIN} init --start`);
     expect(context).toContain('CLOUDBASE_SITES_AUTO_INIT=1');
     expect(fs.existsSync(path.join(cwd, 'package.json'))).toBe(false);
     expect(fs.existsSync(path.join(cwd, 'src'))).toBe(false);
@@ -198,7 +201,7 @@ describe('CloudBase Sites SessionStart hook guidance', () => {
     }, null, 2));
     fs.mkdirSync(path.join(cwd, 'node_modules'), { recursive: true });
 
-    const result = spawnSync('bash', [SESSION_HOOK], {
+    const result = spawnSync(process.execPath, SESSION_COMMAND, {
       cwd,
       encoding: 'utf8',
       timeout: 5000,
@@ -210,15 +213,15 @@ describe('CloudBase Sites SessionStart hook guidance', () => {
     const payload = JSON.parse(result.stdout);
     const context = payload.hookSpecificOutput.additionalContext;
     expect(context).toContain('CLI availability fallback');
-    expect(context).toContain(BIN);
-    expect(context).toContain(`${BIN} preview --status`);
+    expect(context).toContain(SESSION_BIN);
+    expect(context).toContain(`${SESSION_BIN} preview --status`);
   });
 
   test('explains non-Vite skip and gives next action for later template downloads', () => {
     const cwd = makeTempDir();
     fs.writeFileSync(path.join(cwd, 'notes.txt'), 'not a Vite project yet');
 
-    const result = spawnSync('bash', [SESSION_HOOK], {
+    const result = spawnSync(process.execPath, SESSION_COMMAND, {
       cwd,
       encoding: 'utf8',
       timeout: 5000,
@@ -230,8 +233,8 @@ describe('CloudBase Sites SessionStart hook guidance', () => {
     const context = payload.hookSpecificOutput.additionalContext;
     expect(context).toContain('hook result:** skipped');
     expect(context).toContain('SessionStart runs only once');
-    expect(context).toContain(`${BIN} preview --status`);
-    expect(context).toContain(`${BIN} preview`);
+    expect(context).toContain(`${SESSION_BIN} preview --status`);
+    expect(context).toContain(`${SESSION_BIN} preview`);
   });
 });
 
@@ -276,6 +279,49 @@ describe('CloudBase Sites UserPromptSubmit intent hook', () => {
     const cwd = makeTempDir();
     fs.writeFileSync(path.join(cwd, 'README.md'), '# Notes\n');
     const result = runPromptHook(cwd, '分析这个 README，看看有什么问题');
+
+    expect(result.status).toBe(0);
+    expect(result.stdout).toBe('');
+    expect(fs.existsSync(path.join(cwd, '.cloudbase-sites'))).toBe(false);
+  });
+
+  test.each([
+    '不要创建网站，只解释创建网站的流程。',
+    '请分析如何创建一个 React 网站，先不要动手。',
+    '别帮我搭建网站',
+    '请解释如何创建网站',
+    '帮我看看怎么创建网站',
+    '我想了解如何搭建网站',
+    'Do not build a website.',
+    "Don't create a React app.",
+    'Can you explain how to build a site?',
+    'How do I create a website?',
+    'Please show me how to build a React site.',
+  ])('ignores non-action requests even with a create verb: %s', (prompt) => {
+    const cwd = makeTempDir();
+    const result = runPromptHook(cwd, prompt);
+
+    expect(result.status).toBe(0);
+    expect(result.stdout).toBe('');
+    expect(fs.readdirSync(cwd)).toEqual([]);
+  });
+
+  test.each([
+    '帮我做个数据分析网站，不要部署',
+    'Build a review website without publishing it',
+  ])('keeps explicit build requests with unrelated qualifiers: %s', (prompt) => {
+    const result = runPromptHook(makeTempDir(), prompt);
+
+    expect(result.status).toBe(0);
+    expect(JSON.parse(result.stdout).hookSpecificOutput.additionalContext).toContain(`${BIN} init --start`);
+  });
+
+  test('does not start a preview when the user declines it in a Vite project', () => {
+    const cwd = makeTempDir();
+    fs.writeFileSync(path.join(cwd, 'package.json'), JSON.stringify({
+      dependencies: { react: '1.0.0', vite: '1.0.0' },
+    }));
+    const result = runPromptHook(cwd, '不要启动这个 React 项目');
 
     expect(result.status).toBe(0);
     expect(result.stdout).toBe('');
@@ -767,7 +813,7 @@ describe('CloudBase Sites dependency install policy', () => {
   }
 
   function runHook(cwd, env) {
-    return spawnSync('bash', [SESSION_HOOK], {
+    return spawnSync(process.execPath, SESSION_COMMAND, {
       cwd,
       encoding: 'utf8',
       timeout: 20000,
@@ -784,7 +830,7 @@ describe('CloudBase Sites dependency install policy', () => {
     writeViteProjectWithoutDeps(cwd);
 
     const result = runHook(cwd, {
-      PATH: `${stubBin}:${process.env.PATH}`,
+      PATH: [stubBin, process.env.PATH].join(path.delimiter),
       CLOUDBASE_SITES_AUTO_INSTALL: '',
     });
     expect(result.status).toBe(0);
@@ -804,7 +850,7 @@ describe('CloudBase Sites dependency install policy', () => {
     writeViteProjectWithoutDeps(cwd);
 
     const result = runHook(cwd, {
-      PATH: `${stubBin}:${process.env.PATH}`,
+      PATH: [stubBin, process.env.PATH].join(path.delimiter),
       CLOUDBASE_SITES_AUTO_INSTALL: '1',
     });
     expect(result.status).toBe(0);
@@ -923,7 +969,7 @@ describe('CloudBase Sites PostToolUse restart hook', () => {
   }
 
   function runFileChangeHook(cwd, payload) {
-    return spawnSync('bash', [FILE_CHANGE_HOOK], {
+    return spawnSync(process.execPath, [BASH_LAUNCHER, 'on-file-change.sh'], {
       cwd,
       encoding: 'utf8',
       timeout: 15000,
@@ -943,6 +989,31 @@ describe('CloudBase Sites PostToolUse restart hook', () => {
 
     expect(source).not.toMatch(/command -v jq/);
     expect(source).not.toMatch(/\bjq\s+-/);
+  });
+
+  test('returns without a restart when no ancestor has a preview', () => {
+    const cwd = makeTempDir();
+    const result = runFileChangeHook(cwd, {
+      cwd,
+      tool_name: 'apply_patch',
+      tool_input: { command: '*** Begin Patch\n*** Update File: vite.config.ts\n*** End Patch' },
+    });
+
+    expect(result.error).toBeUndefined();
+    expect(result.status).toBe(0);
+    expect(fs.readdirSync(cwd)).toEqual([]);
+  });
+
+  test('stops at a stable dirname for a relative edit without a cwd', () => {
+    const cwd = makeTempDir();
+    const result = runFileChangeHook(cwd, {
+      tool_name: 'Edit',
+      tool_input: { file_path: 'package.json' },
+    });
+
+    expect(result.error).toBeUndefined();
+    expect(result.status).toBe(0);
+    expect(fs.readdirSync(cwd)).toEqual([]);
   });
 
   test('restarts for a config file reported as tool_input.file_path', () => {
