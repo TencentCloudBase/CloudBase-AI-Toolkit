@@ -6,6 +6,7 @@
     "queryEnv": [
       "环境级凭证（API Key / 托管授权 token）只能看到绑定的 envId，返回 credential_scope=single_env，此时 region 不参与查询会在 ignored_params 中如实说明（AppliedFilters.region 为 null），不要误判为环境不存在或地域过滤失效。",
       "如需查询某个已知 EnvId 对应环境的详细信息（包括资源字段和计费信息），必须使用 action=info 并传入目标环境的 envId 参数。",
+      "type 仅用于本地筛选展示，省略则展示全部模块；",
       "云托管 Tke* 指标必须传服务名 resourceID。",
       "禁止用 callCloudApi 猜测监控 Action。",
       "`false` 表示默认静态域名根路由已禁用（访问会返回 GATEWAY_ROUTE_DISABLED），勿把名义域名当成可达 URL。",
@@ -274,7 +275,8 @@
       "the caller must not finish while status=running and must keep polling until succeeded/failed before reporting to the user, unless the polling limit is reached.",
       "Dangerous operations require explicit confirm=true.",
       "Do not ask users for plaintext passwords, and do not put passwords into tool parameters.",
-      "Do not reuse the same bare layer name across environments;"
+      "Do not reuse the same bare layer name across environments;",
+      "Single-env credentials cannot invoke functions."
     ],
     "manageHosting": [
       "action=delete deletes hosted files or directories (confirm=true required);",

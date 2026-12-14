@@ -33,6 +33,7 @@
     "sync:config": "node scripts/sync-config.mjs",
     "test:hooks": "vitest run tests/hooks/",
     "eval:skill-inject": "node scripts/eval-skill-inject.mjs",
+    "eval:sites-intent": "node scripts/eval-sites-intent.mjs",
     "analyze:plugin-marketplaces": "node scripts/analyze-plugin-marketplace.mjs",
     "check:plugin-marketplaces": "node scripts/check-plugin-marketplaces.mjs",
     "check:plugin-quality": "node scripts/check-plugin-quality.mjs",
@@ -54,7 +55,6 @@
     "prepare": "husky",
     "test:hosted-mcp:e2e": "vitest run tests/hosted-mcp-e2e/",
     "check:doc-en": "node scripts/check-doc-en-parity.mjs",
-    "check:usage-modules": "node scripts/check-usage-modules.mjs",
     "check:error-codes": "node scripts/check-error-codes.mjs",
     "check:supply-chain": "node scripts/check-supply-chain-invariants.mjs",
     "analyze:skill-usage": "node scripts/analyze-skill-usage.mjs"

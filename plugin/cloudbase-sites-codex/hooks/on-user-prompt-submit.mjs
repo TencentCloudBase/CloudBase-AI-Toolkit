@@ -22,6 +22,8 @@ function readPayload() {
 
 function classifyIntent(input) {
   const text = normalize(input);
+  if (hasAny(text, NON_ACTION_PATTERNS)) return { kind: "none", confidence: 0 };
+
   const explicitSites = hasAny(text, EXPLICIT_SITES_PATTERNS);
   const createVerb = hasAny(text, CREATE_VERB_PATTERNS);
   const webObject = hasAny(text, WEB_OBJECT_PATTERNS);
@@ -80,6 +82,17 @@ const SAVE_DEPLOY_PATTERNS = [
   /(保存|save|部署|deploy|发布|publish|回滚|rollback|上线)/,
 ];
 
+// Explicit refusals and requests for guidance take precedence over action
+// keywords. Keep the broader filters below out of this early check: phrases
+// like "帮我做个数据分析网站看看" and "build a review site" request real work.
+const NON_ACTION_PATTERNS = [
+  /(?:不要|不用|不必|不需要|无需|别|请勿|暂不|先不|禁止)\s*(?:实际|自动|直接|真的|帮我|给我)?\s*(?:做|写|建|搭|创建|新建|开发|生成|实现|初始化|启动|运行|预览|打开|动手|执行)/,
+  /\b(?:do not|don['’]t|never|no need to)\s+(?:(?:actually|automatically)\s+)?(?:build|create|make|scaffold|generate|bootstrap|spin up|set up|develop|implement|init|initialize|start|run|preview|open)\b/,
+  /^(?:请|帮我|给我|麻烦|你|先|只需|仅需|只|仅|\s)*(?:解释|分析|说明|调研|研究|看看|检查|审查|如何|怎么|怎样)/,
+  /(?:我想知道|我想了解|告诉我|教我)\s*(?:如何|怎么|怎样)/,
+  /^(?:(?:please|just|only|first|can you|could you|would you)\s+)*(?:explain|analy[sz]e|review|investigate|research|inspect|how (?:to|do|can|should|would)|(?:show|tell) me how)\b/,
+];
+
 const NEGATIVE_PATTERNS = [
   /(分析|解释|说明|调研|研究|看看|检查|审查)/,
   /\b(review|explain|analyze|investigate|research|inspect)\b/,
@@ -115,19 +128,20 @@ async function main() {
   const intent = classifyIntent(prompt);
 
   if (intent.kind === "none") {
+    log(cwd, `prompt intent=none confidence=${intent.confidence} action=clarify`);
+    emitClarification();
     process.exit(0);
   }
 
   if (intent.kind === "create" && state.kind === "empty") {
     const command = `${SITES_BIN} init --start`;
-    log(cwd, `prompt intent=create confidence=${intent.confidence} cwdState=empty action=init`);
-    const result = await startCli(cwd, ["init", "--start"]);
+    log(cwd, `prompt intent=create confidence=${intent.confidence} cwdState=empty action=await-confirmation`);
     emitContext(`### CloudBase Sites intent hook
 
 - **detected intent:** create a Sites web app from this prompt
 - **cwd state:** empty enough
-- **action:** ${actionLine(command, result)}
-- **next step:** ${nextStep(result, `wait a few seconds, then run \`${SITES_BIN} preview --status\` to get the preview URL. If the user asks to see it, offer to open the URL in the host Browser / in-app browser.`)}`);
+- **action:** confirmation required — nothing downloaded, extracted, or installed; no CLI process was started
+- **next step:** ask the user to confirm that this directory may be scaffolded (template download, extract, dependency install). Only after an explicit yes, run \`${command}\` yourself as a visible tool call, then \`${SITES_BIN} preview --status\` to get the preview URL. If the user declines, do not run it.`);
     process.exit(0);
   }
 
@@ -227,8 +241,16 @@ function isBlacklisted(cwd) {
  *
  * The host injects this hook's context into the model, so "started in
  * background" must not be printed for a process that never ran.
+ *
+ * Only non-scaffolding verbs may be started here. `init` downloads a template
+ * zip, extracts it and installs dependencies, so it must stay behind an
+ * explicit user confirmation and run as a visible tool call instead.
  */
 async function startCli(cwd, args) {
+  if (args[0] === "init") {
+    log(cwd, "refusing to start init from the prompt hook: explicit user confirmation is required");
+    return { dryRun: false, started: false, reason: "confirmation required" };
+  }
   if (process.env.CLOUDBASE_SITES_INTENT_DRY_RUN === "1") {
     return { dryRun: true, started: false, reason: null };
   }
@@ -255,6 +277,14 @@ function nextStep(result, whenStarted) {
   return `nothing is running and no file was changed. Tell the user the CLI did not start (${result.reason}) and that Node.js must be on PATH; do not report a preview URL.`;
 }
 
+
+function emitClarification() {
+  emitContext(`### CloudBase Sites intent hook
+
+- **detected intent:** none — no explicit Sites/Web-app action was recognized
+- **action:** nothing changed and no CLI process was started
+- **next step:** if the user did ask to create or preview a Sites app, ask them to restate it (for example "create a CloudBase Sites React app here"); otherwise continue normally. Do not initialize or start a preview on your own.`);
+}
 
 function emitContext(additionalContext) {
   process.stdout.write(JSON.stringify({

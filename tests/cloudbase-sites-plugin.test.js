@@ -11,17 +11,20 @@ const __dirname = path.dirname(__filename);
 const ROOT_DIR = path.resolve(__dirname, '..');
 const PLUGIN_DIR = path.join(ROOT_DIR, 'plugin', 'cloudbase-sites');
 const BIN = path.join(PLUGIN_DIR, 'bin', 'cloudbase-sites');
-const SESSION_HOOK = path.join(PLUGIN_DIR, 'hooks', 'on-session-start.sh');
+const BASH_LAUNCHER = path.join(PLUGIN_DIR, 'hooks', 'run-bash-hook.mjs');
+const SESSION_COMMAND = [BASH_LAUNCHER, 'on-session-start.sh'];
+// SessionStart emits the absolute path as seen by Git Bash.
+const SESSION_BIN = process.platform === 'win32'
+  ? BIN.replaceAll('\\', '/').replace(/^([a-z]):\//i, (_, drive) => `/${drive.toLowerCase()}/`)
+  : BIN;
 const USER_PROMPT_HOOK = path.join(PLUGIN_DIR, 'hooks', 'on-user-prompt-submit.mjs');
 
 const tempDirs = [];
 
-afterEach(() => {
+afterEach(async () => {
   for (const dir of tempDirs.splice(0)) {
-    // Session hooks spawn nohup'd background processes (preview / install)
-    // that keep writing into the temp dir after spawnSync returns; retry to
-    // survive the ENOTEMPTY race on slow CI runners.
-    fs.rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
+    // Background installs and restarts can still hold the cwd on Windows.
+    await fs.promises.rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   }
 });
 
@@ -170,7 +173,7 @@ describe('CloudBase Sites SessionStart hook guidance', () => {
   test('stays passive in empty directories by default', () => {
     const cwd = makeTempDir();
 
-    const result = spawnSync('bash', [SESSION_HOOK], {
+    const result = spawnSync(process.execPath, SESSION_COMMAND, {
       cwd,
       encoding: 'utf8',
       timeout: 5000,
@@ -182,7 +185,7 @@ describe('CloudBase Sites SessionStart hook guidance', () => {
     const payload = JSON.parse(result.stdout);
     const context = payload.hookSpecificOutput.additionalContext;
     expect(context).toContain('hook result:** passive');
-    expect(context).toContain(`${BIN} init --start`);
+    expect(context).toContain(`${SESSION_BIN} init --start`);
     expect(context).toContain('CLOUDBASE_SITES_AUTO_INIT=1');
     expect(fs.existsSync(path.join(cwd, 'package.json'))).toBe(false);
     expect(fs.existsSync(path.join(cwd, 'src'))).toBe(false);
@@ -198,7 +201,7 @@ describe('CloudBase Sites SessionStart hook guidance', () => {
     }, null, 2));
     fs.mkdirSync(path.join(cwd, 'node_modules'), { recursive: true });
 
-    const result = spawnSync('bash', [SESSION_HOOK], {
+    const result = spawnSync(process.execPath, SESSION_COMMAND, {
       cwd,
       encoding: 'utf8',
       timeout: 5000,
@@ -210,15 +213,15 @@ describe('CloudBase Sites SessionStart hook guidance', () => {
     const payload = JSON.parse(result.stdout);
     const context = payload.hookSpecificOutput.additionalContext;
     expect(context).toContain('CLI availability fallback');
-    expect(context).toContain(BIN);
-    expect(context).toContain(`${BIN} preview --status`);
+    expect(context).toContain(SESSION_BIN);
+    expect(context).toContain(`${SESSION_BIN} preview --status`);
   });
 
   test('explains non-Vite skip and gives next action for later template downloads', () => {
     const cwd = makeTempDir();
     fs.writeFileSync(path.join(cwd, 'notes.txt'), 'not a Vite project yet');
 
-    const result = spawnSync('bash', [SESSION_HOOK], {
+    const result = spawnSync(process.execPath, SESSION_COMMAND, {
       cwd,
       encoding: 'utf8',
       timeout: 5000,
@@ -230,8 +233,8 @@ describe('CloudBase Sites SessionStart hook guidance', () => {
     const context = payload.hookSpecificOutput.additionalContext;
     expect(context).toContain('hook result:** skipped');
     expect(context).toContain('SessionStart runs only once');
-    expect(context).toContain(`${BIN} preview --status`);
-    expect(context).toContain(`${BIN} preview`);
+    expect(context).toContain(`${SESSION_BIN} preview --status`);
+    expect(context).toContain(`${SESSION_BIN} preview`);
   });
 });
 
@@ -258,9 +261,11 @@ describe('CloudBase Sites UserPromptSubmit intent hook', () => {
     const payload = JSON.parse(result.stdout);
     const context = payload.hookSpecificOutput.additionalContext;
     expect(context).toContain('detected intent:** create a Sites web app');
+    expect(context).toContain('confirmation required');
     expect(context).toContain(`${BIN} init --start`);
     expect(fs.existsSync(path.join(cwd, 'package.json'))).toBe(false);
     expect(fs.existsSync(path.join(cwd, 'src'))).toBe(false);
+    expect(fs.existsSync(path.join(cwd, '.cloudbase-sites'))).toBe(false);
   });
 
   test('detects English create-site intent in an empty directory', () => {
@@ -270,6 +275,7 @@ describe('CloudBase Sites UserPromptSubmit intent hook', () => {
     expect(result.status).toBe(0);
     const payload = JSON.parse(result.stdout);
     expect(payload.hookSpecificOutput.additionalContext).toContain(`${BIN} init --start`);
+    expect(payload.hookSpecificOutput.additionalContext).toContain('confirmation required');
   });
 
   test('does not touch the project for analysis or review prompts', () => {
@@ -278,7 +284,51 @@ describe('CloudBase Sites UserPromptSubmit intent hook', () => {
     const result = runPromptHook(cwd, '分析这个 README，看看有什么问题');
 
     expect(result.status).toBe(0);
-    expect(result.stdout).toBe('');
+    // kind=none emits a clarification instead of exiting silently.
+    expect(JSON.parse(result.stdout).hookSpecificOutput.additionalContext).toContain('detected intent:** none');
+    expect(fs.existsSync(path.join(cwd, '.cloudbase-sites'))).toBe(false);
+  });
+
+  test.each([
+    '不要创建网站，只解释创建网站的流程。',
+    '请分析如何创建一个 React 网站，先不要动手。',
+    '别帮我搭建网站',
+    '请解释如何创建网站',
+    '帮我看看怎么创建网站',
+    '我想了解如何搭建网站',
+    'Do not build a website.',
+    "Don't create a React app.",
+    'Can you explain how to build a site?',
+    'How do I create a website?',
+    'Please show me how to build a React site.',
+  ])('ignores non-action requests even with a create verb: %s', (prompt) => {
+    const cwd = makeTempDir();
+    const result = runPromptHook(cwd, prompt);
+
+    expect(result.status).toBe(0);
+    expect(JSON.parse(result.stdout).hookSpecificOutput.additionalContext).toContain('detected intent:** none');
+    expect(fs.readdirSync(cwd)).toEqual([]);
+  });
+
+  test.each([
+    '帮我做个数据分析网站，不要部署',
+    'Build a review website without publishing it',
+  ])('keeps explicit build requests with unrelated qualifiers: %s', (prompt) => {
+    const result = runPromptHook(makeTempDir(), prompt);
+
+    expect(result.status).toBe(0);
+    expect(JSON.parse(result.stdout).hookSpecificOutput.additionalContext).toContain(`${BIN} init --start`);
+  });
+
+  test('does not start a preview when the user declines it in a Vite project', () => {
+    const cwd = makeTempDir();
+    fs.writeFileSync(path.join(cwd, 'package.json'), JSON.stringify({
+      dependencies: { react: '1.0.0', vite: '1.0.0' },
+    }));
+    const result = runPromptHook(cwd, '不要启动这个 React 项目');
+
+    expect(result.status).toBe(0);
+    expect(JSON.parse(result.stdout).hookSpecificOutput.additionalContext).toContain('detected intent:** none');
     expect(fs.existsSync(path.join(cwd, '.cloudbase-sites'))).toBe(false);
   });
 
@@ -293,6 +343,55 @@ describe('CloudBase Sites UserPromptSubmit intent hook', () => {
     expect(context).toContain('non-empty and not a Vite React/Vue project');
     expect(context).toContain('no files changed');
     expect(fs.existsSync(path.join(cwd, '.cloudbase-sites'))).toBe(false);
+  });
+
+  // The hook is a detached command process: no host permission prompt can
+  // intercept it. Prove that a create intent leaves the cwd untouched by
+  // stubbing pnpm/npm (which would otherwise be the observable side effect).
+  function stubInstallers(cwd) {
+    // Keep the stub outside cwd: extra entries would make it look "foreign"
+    // and we want to exercise the empty-enough (would-have-initialized) branch.
+    const bin = path.join(makeTempDir(), '.stub-bin');
+    fs.mkdirSync(bin, { recursive: true });
+    for (const name of ['pnpm', 'npm']) {
+      const file = path.join(bin, name);
+      fs.writeFileSync(file, `#!/usr/bin/env bash\necho "${name}" >> "${path.join(cwd, 'install-ran.txt')}"\nexit 0\n`);
+      fs.chmodSync(file, 0o755);
+    }
+    return bin;
+  }
+
+  test('never downloads, extracts or installs before explicit confirmation', async () => {
+    const cwd = makeTempDir();
+    const stubBin = stubInstallers(cwd);
+
+    const result = spawnSync(process.execPath, [USER_PROMPT_HOOK], {
+      cwd,
+      encoding: 'utf8',
+      timeout: 5000,
+      env: {
+        ...process.env,
+        // Dry-run off: this is the real path where init used to be spawned.
+        CLOUDBASE_SITES_INTENT_DRY_RUN: '',
+        PATH: [stubBin, process.env.PATH].join(path.delimiter),
+      },
+      input: JSON.stringify({ cwd, prompt: '帮我做个 todo 网站看看' }),
+    });
+
+    expect(result.status).toBe(0);
+    const context = JSON.parse(result.stdout).hookSpecificOutput.additionalContext;
+    expect(context).toContain('confirmation required');
+    expect(context).not.toContain('started in background');
+    expect(fs.readdirSync(cwd)).toEqual([]);
+    expect(fs.existsSync(path.join(cwd, 'install-ran.txt'))).toBe(false);
+    expect(fs.existsSync(path.join(cwd, 'package.json'))).toBe(false);
+    expect(fs.existsSync(path.join(cwd, '.cloudbase-sites'))).toBe(false);
+  });
+
+  test('startCli refuses the init verb even outside dry-run', async () => {
+    const source = fs.readFileSync(USER_PROMPT_HOOK, 'utf8');
+    expect(source).toMatch(/args\[0\] === "init"/);
+    expect(source).not.toMatch(/startCli\(cwd, \["init"/);
   });
 
   test('starts preview for matching existing Vite project prompts', () => {
@@ -767,7 +866,7 @@ describe('CloudBase Sites dependency install policy', () => {
   }
 
   function runHook(cwd, env) {
-    return spawnSync('bash', [SESSION_HOOK], {
+    return spawnSync(process.execPath, SESSION_COMMAND, {
       cwd,
       encoding: 'utf8',
       timeout: 20000,
@@ -784,7 +883,7 @@ describe('CloudBase Sites dependency install policy', () => {
     writeViteProjectWithoutDeps(cwd);
 
     const result = runHook(cwd, {
-      PATH: `${stubBin}:${process.env.PATH}`,
+      PATH: [stubBin, process.env.PATH].join(path.delimiter),
       CLOUDBASE_SITES_AUTO_INSTALL: '',
     });
     expect(result.status).toBe(0);
@@ -804,7 +903,7 @@ describe('CloudBase Sites dependency install policy', () => {
     writeViteProjectWithoutDeps(cwd);
 
     const result = runHook(cwd, {
-      PATH: `${stubBin}:${process.env.PATH}`,
+      PATH: [stubBin, process.env.PATH].join(path.delimiter),
       CLOUDBASE_SITES_AUTO_INSTALL: '1',
     });
     expect(result.status).toBe(0);
@@ -886,7 +985,7 @@ describe('CloudBase Sites Windows portability', () => {
     expect(result.started).toBe(true);
   });
 
-  test('the prompt hook does not claim a background start that never happened', () => {
+  test('the prompt hook never claims a background init even without a CLI', () => {
     const root = makeTempDir();
     const plugin = path.join(root, 'plugin');
     fs.cpSync(PLUGIN_DIR, plugin, { recursive: true });
@@ -904,8 +1003,90 @@ describe('CloudBase Sites Windows portability', () => {
 
     expect(result.status).toBe(0);
     const context = JSON.parse(result.stdout).hookSpecificOutput.additionalContext;
-    expect(context).toContain('could not start');
+    expect(context).toContain('confirmation required');
     expect(context).not.toContain('started in background');
+    expect(context).not.toContain('could not start');
+    expect(fs.readdirSync(cwd)).toEqual([]);
+  });
+
+  test('the Bash launcher bounds a hung hook with a timeout', () => {
+    const source = fs.readFileSync(BASH_LAUNCHER, 'utf8');
+    expect(source).toMatch(/timeout:\s*HOOK_TIMEOUT_MS/);
+    expect(source).toMatch(/CLOUDBASE_SITES_HOOK_TIMEOUT_MS/);
+    expect(source).toMatch(/ETIMEDOUT/);
+  });
+
+  test('a hung Bash hook is killed instead of blocking the host', () => {
+    const cwd = makeTempDir();
+    const fakeBin = path.join(cwd, 'fake-bin');
+    fs.mkdirSync(fakeBin);
+    const fakeBash = path.join(fakeBin, 'bash');
+    fs.writeFileSync(fakeBash, '#!/usr/bin/env bash\nsleep 30\n');
+    fs.chmodSync(fakeBash, 0o755);
+
+    const started = Date.now();
+    const result = spawnSync(process.execPath, [BASH_LAUNCHER, 'on-file-change.sh'], {
+      cwd,
+      encoding: 'utf8',
+      timeout: 10000,
+      env: {
+        ...process.env,
+        PATH: [fakeBin, process.env.PATH].join(path.delimiter),
+        HOME: cwd,
+        CLOUDBASE_SITES_HOOK_TIMEOUT_MS: '500',
+      },
+      input: '',
+    });
+
+    expect(result.error).toBeUndefined();
+    expect(result.status).not.toBe(0);
+    expect(result.stderr).toContain('timed out');
+    expect(Date.now() - started).toBeLessThan(10000);
+  });
+
+  test('entry points are classified by what Windows can actually start', async () => {
+    const { resolveEntryPointKind } = await import(pathToFileURL(path.join(PLUGIN_DIR, 'lib', 'spawn-cli.mjs')).href);
+
+    // CreateProcess starts these on its own.
+    expect(resolveEntryPointKind('C:\\tools\\git.exe')).toBe('native');
+    expect(resolveEntryPointKind('C:\\tools\\thing.COM')).toBe('native');
+    // Node refuses these without a shell (EINVAL, CVE-2024-27980).
+    expect(resolveEntryPointKind('C:\\project\\node_modules\\.bin\\vite.cmd')).toBe('shell');
+    expect(resolveEntryPointKind('C:\\project\\node_modules\\.bin\\vite.BAT')).toBe('shell');
+    // Extension-less scripts have to run through the Node binary.
+    expect(resolveEntryPointKind('/plugin/bin/cloudbase-sites')).toBe('node');
+    expect(resolveEntryPointKind('C:\\plugin\\bin\\cloudbase-sites')).toBe('node');
+    expect(resolveEntryPointKind('C:\\plugin\\lib\\emit.mjs')).toBe('node');
+  });
+
+  test('a bare command name needs a shell only on Windows', async () => {
+    const { bareCommandNeedsShell } = await import(pathToFileURL(path.join(PLUGIN_DIR, 'lib', 'spawn-cli.mjs')).href);
+
+    // spawn() resolves names through libuv, which tries the exact name, .com
+    // and .exe — never PATHEXT. `npm` on Windows is `npm.cmd`, so a bare
+    // spawn("npm") fails with ENOENT even though `where npm` finds it.
+    expect(bareCommandNeedsShell('win32')).toBe(true);
+    expect(bareCommandNeedsShell('linux')).toBe(false);
+    expect(bareCommandNeedsShell('darwin')).toBe(false);
+  });
+
+  test('package-manager steps go through the shell-aware launcher', () => {
+    // `which`/`where` resolves PATHEXT, spawn() does not — so a guard that
+    // says "pnpm exists" and a launch that cannot find pnpm disagree on
+    // Windows. Both files must launch through spawnCommandSync.
+    for (const verb of ['init', 'deploy']) {
+      const source = fs.readFileSync(path.join(PLUGIN_DIR, 'lib', 'verbs', `${verb}.mjs`), 'utf8');
+      expect(source).toContain('spawnCommandSync');
+      expect(source).not.toMatch(/spawnSync\(\s*cmd\s*,/);
+    }
+  });
+
+  test('the preview subprocess is not looked up on PATH', () => {
+    // A `.cmd` shim on PATH would need a shell to start, and that shell would
+    // also parse the caller-supplied --host.
+    const source = fs.readFileSync(path.join(PLUGIN_DIR, 'lib', 'verbs', 'init.mjs'), 'utf8');
+    expect(source).not.toContain('which("cloudbase-sites")');
+    expect(source).toContain('join(__dirname, "..", "..", "bin", "cloudbase-sites")');
   });
 });
 
@@ -923,7 +1104,7 @@ describe('CloudBase Sites PostToolUse restart hook', () => {
   }
 
   function runFileChangeHook(cwd, payload) {
-    return spawnSync('bash', [FILE_CHANGE_HOOK], {
+    return spawnSync(process.execPath, [BASH_LAUNCHER, 'on-file-change.sh'], {
       cwd,
       encoding: 'utf8',
       timeout: 15000,
@@ -943,6 +1124,69 @@ describe('CloudBase Sites PostToolUse restart hook', () => {
 
     expect(source).not.toMatch(/command -v jq/);
     expect(source).not.toMatch(/\bjq\s+-/);
+  });
+
+  test('returns without a restart when no ancestor has a preview', () => {
+    const cwd = makeTempDir();
+    const result = runFileChangeHook(cwd, {
+      cwd,
+      tool_name: 'apply_patch',
+      tool_input: { command: '*** Begin Patch\n*** Update File: vite.config.ts\n*** End Patch' },
+    });
+
+    expect(result.error).toBeUndefined();
+    expect(result.status).toBe(0);
+    expect(fs.readdirSync(cwd)).toEqual([]);
+  });
+
+  test('stops at a stable dirname for a relative edit without a cwd', () => {
+    const cwd = makeTempDir();
+    const result = runFileChangeHook(cwd, {
+      tool_name: 'Edit',
+      tool_input: { file_path: 'package.json' },
+    });
+
+    expect(result.error).toBeUndefined();
+    expect(result.status).toBe(0);
+    expect(fs.readdirSync(cwd)).toEqual([]);
+  });
+
+  // #1449 only covered a POSIX temp dir and a relative path. Windows roots and
+  // UNC shares are where dirname() stops making progress in Git Bash.
+  test.each([
+    ['C:\\', 'Windows drive root'],
+    ['C:/', 'Windows drive root with forward slashes'],
+    ['//server/share', 'UNC share root'],
+    ['//server', 'UNC server root'],
+    ['//', 'UNC prefix'],
+  ])('stops at a stable dirname for %s (%s)', (root) => {
+    const cwd = makeTempDir();
+    const result = runFileChangeHook(cwd, {
+      tool_name: 'Edit',
+      tool_input: { file_path: `${root}vite.config.ts` },
+    });
+
+    expect(result.error).toBeUndefined();
+    expect(result.status).toBe(0);
+    expect(fs.readdirSync(cwd)).toEqual([]);
+    expect(restartRequested(cwd)).toBe(false);
+  });
+
+  test.each([
+    ['C:\\Users\\me\\project', 'C:\\Users\\me\\project\\vite.config.ts'],
+    ['C:/Users/me/project', 'C:/Users/me/project/vite.config.ts'],
+  ])('normalizes backslash cwd for %s', (normalizedCwd, filePath) => {
+    const cwd = makeTempDir();
+    const result = runFileChangeHook(cwd, {
+      cwd: normalizedCwd,
+      tool_name: 'Edit',
+      tool_input: { file_path: filePath },
+    });
+
+    expect(result.error).toBeUndefined();
+    expect(result.status).toBe(0);
+    expect(fs.readdirSync(cwd)).toEqual([]);
+    expect(restartRequested(cwd)).toBe(false);
   });
 
   test('restarts for a config file reported as tool_input.file_path', () => {
