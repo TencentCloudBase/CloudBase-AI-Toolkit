@@ -2,7 +2,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   ENV_METRIC_NAME_VALUES,
   ENV_METRIC_PERIOD_VALUES,
-  ENV_USAGE_MODULE_VALUES,
   GATEWAY_ENV_QPS_DEFAULT_RESOURCE_ID,
   extractAccountCircleDate,
   formatEnvMetricTime,
@@ -14,7 +13,6 @@ import {
   resolveEnvMetricResourceId,
   resolveEnvMetricTimeRange,
   resolveEnvUsageDateRange,
-  resolveEnvUsageModules,
   summarizeEnvMetricCurve,
 } from "./env.js";
 import { t, type MessageKey } from "../i18n/index.js";
@@ -3127,7 +3125,7 @@ describe("env tools - queryEnv", () => {
     expect(payload.message).toContain("直到目标域名不再出现");
   });
 
-  it("queryEnv schema should expose usage action and module enum", async () => {
+  it("queryEnv schema should expose usage action and an optional open module filter", async () => {
     const { tools } = createMockServer();
     expect(tools.queryEnv.meta.inputSchema.action.options).toEqual([
       "list",
@@ -3136,9 +3134,11 @@ describe("env tools - queryEnv", () => {
       "usage",
       "metrics",
     ]);
-    expect(tools.queryEnv.meta.inputSchema.type.unwrap().element.options).toEqual([
-      ...ENV_USAGE_MODULE_VALUES,
-    ]);
+    const schema = tools.queryEnv.meta.inputSchema.type;
+    expect(schema.parse(undefined)).toBeUndefined();
+    expect(schema.parse(["NewModule"])).toEqual(["NewModule"]);
+    expect(schema.safeParse([42]).success).toBe(false);
+    expect(schema.unwrap().element.options).toBeUndefined();
   });
 
   it("queryEnv schema should expose metrics action and metric enum", async () => {
@@ -3208,14 +3208,12 @@ describe("env tools - queryEnv", () => {
     });
     expect(describeCreditsUsageDetail).toHaveBeenCalledWith({
       EnvId: "test-env-0000000000000000",
-      Modules: ["SCF", "COS"],
       StartDate: "2026-08-01",
       EndDate: "2026-08-31",
       NeedUsageDetails: true,
     });
     expect(payload).toMatchObject({
       EnvId: "test-env-0000000000000000",
-      Modules: ["SCF", "COS"],
       StartDate: "2026-08-01",
       EndDate: "2026-08-31",
       DateSource: "accountCircle",
@@ -3264,7 +3262,6 @@ describe("env tools - queryEnv", () => {
 
     expect(describeCreditsUsageDetail).toHaveBeenCalledWith({
       EnvId: "env-test",
-      Modules: [...ENV_USAGE_MODULE_VALUES],
       StartDate: "2026-07-01",
       EndDate: "2026-07-15",
       // 上游总要明细：面板柱子和回执 DailyTotals 都靠它
@@ -3273,7 +3270,7 @@ describe("env tools - queryEnv", () => {
     // 回执这一侧仍按参数来（false ⇒ 不展开）
     expect(payload.NeedUsageDetails).toBe(false);
     expect(payload.DateSource).toBe("params");
-    expect(payload.Modules).toEqual([...ENV_USAGE_MODULE_VALUES]);
+    expect(payload).not.toHaveProperty("Modules");
   });
 
   // MCP Apps：`ui://cloudbase/env-credits` 面板靠 `structuredContent` 渲染（见
@@ -3330,7 +3327,7 @@ describe("env tools - queryEnv", () => {
       plan: "trial",
       plan_raw: "baas_free",
       credits: { total: 3000, used: 12 },
-      modules: [{ module: "functions", credits_value: 12 }],
+      modules: [{ module: "SCF", credits_value: 12 }],
       spark: [{ calc_time: "2026-08-01", credits_value: 12 }],
       balance: null,
       // 配额已知、用量未到顶、套餐明确未过期 ⇒ normal（能确认无告警才给 normal）
@@ -3445,7 +3442,7 @@ describe("env tools - queryEnv", () => {
     expect(result.structuredContent).toMatchObject({
       plan: "personal",
       credits: { total: 40000, used: 7 },
-      modules: [{ module: "database", credits_value: 7 }],
+      modules: [{ module: "FLEXDB", credits_value: 7 }],
       branch: "normal",
     });
   });
@@ -3486,50 +3483,85 @@ describe("env tools - queryEnv", () => {
     });
     // 分模块行仍是明细口径，不跟着头部变
     expect(result.structuredContent).toMatchObject({
-      modules: [{ module: "database", credits_value: 7 }],
+      modules: [{ module: "FLEXDB", credits_value: 7 }],
     });
     // 模型拿到的是同一份汇总，不必自己去加那 15 行
     const json = JSON.parse(result.content[0].text);
     expect(json.Credits).toEqual({ total: 40000, used: 31_700, source: "billing", payg: 520.5 });
   });
 
-  it("queryEnv(usage) 带 type 过滤时：只给 used、不给 total，结论压成 unknown", async () => {
+  it("queryEnv(usage) filters module rows and trends locally while keeping the environment bill", async () => {
     const describeEnvAccountCircle = vi.fn().mockResolvedValue({
       StartTime: "2026-08-01 00:00:00",
       EndTime: "2026-08-31 23:59:59",
     });
     const describeCreditsUsageDetail = vi.fn().mockResolvedValue({
-      // 被 type 过滤后只回 SCF 一项，而配额是全套餐的 —— 两个数放一起会得出错误结论
-      Usages: [{ EnvId: "env-filtered", Module: "SCF", CreditsValue: 12, DeductValue: 12 }],
+      Usages: [
+        { Module: "SCF", CreditsValue: 12, DeductValue: 12 },
+        {
+          Module: "NewModule",
+          CreditsValue: 30,
+          DeductValue: 20,
+          MetricUsageDetail: [{ ValueDetailList: [{ CalcTime: "2026-08-10", CreditsValue: 30 }] }],
+        },
+      ],
     });
     const describeEnvInfo = vi.fn().mockResolvedValue({
-      EnvInfo: {
-        EnvBaseInfo: { EnvId: "env-filtered", PackageId: "baas_free", Region: "ap-shanghai" },
-        BillingInfo: { ExpireTime: "2099-01-01 00:00:00" },
-      },
+      EnvInfo: { EnvBaseInfo: { PackageId: "baas_personal", Region: "ap-shanghai" } },
     });
+    const billingCall = vi.fn().mockResolvedValue({ DeductValue: 40000 });
     mockGetCloudBaseManager.mockResolvedValue({
       env: { describeEnvAccountCircle, describeCreditsUsageDetail, describeEnvInfo },
+      commonService: vi.fn(() => ({ call: billingCall })),
     });
 
     const { tools } = createMockServer();
-    const result = await tools.queryEnv.handler({
-      action: "usage",
-      envId: "env-filtered",
-      type: ["SCF"],
+    const query = { action: "usage", envId: "env-filtered" };
+    const result = await tools.queryEnv.handler({ ...query, type: [" NewModule ", "", "NewModule"] });
+    const payload = JSON.parse(result.content[0].text);
+
+    expect(describeCreditsUsageDetail).toHaveBeenCalledWith({
+      EnvId: "env-filtered", StartDate: "2026-08-01", EndDate: "2026-08-31", NeedUsageDetails: true,
+    });
+    expect(billingCall).toHaveBeenCalledTimes(1);
+    expect(payload).not.toHaveProperty("Modules");
+    expect(payload.Usages.map(({ Module }: { Module: string }) => Module)).toEqual(["NewModule"]);
+    expect(payload.Credits).toEqual({ total: 40000, used: 40000, source: "billing" });
+    expect(payload.DailyTotals).toHaveLength(1);
+    expect(result.structuredContent).toMatchObject({
+      modules_filtered: true,
+      credits: payload.Credits,
+      modules: [{ module: "NewModule", credits_value: 30 }],
+      spark: [{ calc_time: "2026-08-10", credits_value: 30 }],
     });
 
-    // 过滤确实发生了（否则这条用例证明不了什么）
-    expect(describeCreditsUsageDetail).toHaveBeenCalledWith(
-      expect.objectContaining({ Modules: ["SCF"] }),
-    );
-    expect(result.structuredContent).toMatchObject({
-      plan: "trial",
-      branch: "unknown",
-      credits: { used: 12 },
-      modules: [{ module: "functions", credits_value: 12 }],
+    const unmatched = await tools.queryEnv.handler({ ...query, type: ["unknown"] });
+    expect(JSON.parse(unmatched.content[0].text)).toMatchObject({ Usages: [], Credits: payload.Credits, Message: expect.any(String) });
+    expect(unmatched.structuredContent).not.toHaveProperty("modules");
+
+    const all = await tools.queryEnv.handler({ ...query, type: [" "] });
+    expect(JSON.parse(all.content[0].text).Usages.map(({ Module }: { Module: string }) => Module)).toEqual(["SCF", "NewModule"]);
+    expect(all.structuredContent).not.toHaveProperty("modules_filtered");
+  });
+
+  it("queryEnv(usage) reports older endpoints that require Modules with the request ID", async () => {
+    mockGetCloudBaseManager.mockResolvedValue({
+      env: {
+        describeEnvAccountCircle: vi.fn().mockResolvedValue({
+          StartTime: "2026-08-01 00:00:00",
+          EndTime: "2026-08-31 23:59:59",
+        }),
+        describeCreditsUsageDetail: vi.fn().mockRejectedValue(Object.assign(new Error("Modules is required"), {
+          code: "MissingParameter",
+          requestId: "older-endpoint",
+        })),
+      },
     });
-    expect(result.structuredContent.credits).not.toHaveProperty("total");
+    const { tools } = createMockServer();
+    const result = await tools.queryEnv.handler({ action: "usage", envId: "env-test" });
+    expect(result.isError).toBe(true);
+    expect(result.content[0].text).toContain("MissingParameter (RequestId: older-endpoint)");
+    expect(result.content[0].text).toContain("省略 Modules");
   });
 
   it("queryEnv(usage) 环境信息取不到时逐字段降级，文本回执照常返回", async () => {
@@ -3734,12 +3766,6 @@ describe("env tools - queryEnv", () => {
 });
 
 describe("env usage helpers", () => {
-  it("resolveEnvUsageModules should default to all CLI modules and reject unknowns", () => {
-    expect(resolveEnvUsageModules(undefined)).toEqual([...ENV_USAGE_MODULE_VALUES]);
-    expect(resolveEnvUsageModules(["FLEXDB", "SCF"])).toEqual(["FLEXDB", "SCF"]);
-    expect(() => resolveEnvUsageModules(["NOT_A_MODULE"])).toThrow(/无效的用量模块/);
-  });
-
   it("resolveEnvUsageDateRange should derive dates from account circle", () => {
     expect(extractAccountCircleDate("2026-08-01 00:00:00")).toBe("2026-08-01");
     expect(

@@ -67,11 +67,11 @@
   {
     "tool": "queryEnv",
     "path": "/properties/type/items/enum",
-    "reason": "Add StableIP (fixed IP) to the usage module enum so its resource-point usage is no longer dropped from action=usage."
+    "reason": "Accept module identifiers returned by the service, including newly introduced modules."
   },
   {
     "tool": "queryEnv",
     "path": "/properties/type/maxItems",
-    "reason": "The usage module enum grows from 19 to 20 entries, and maxItems follows its length."
+    "reason": "Remove the limit tied to the retired client module list."
   }
 ]
