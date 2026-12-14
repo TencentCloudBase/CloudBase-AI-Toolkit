@@ -22,7 +22,7 @@ alwaysApply: true
 
 #### 验收标准
 
-1. 采用 ERAS 描述的子句 While <可选前置条件>, when <可选触发器>, the <系统名称> shall <系统响应>，例如 When 选择"静音"时，笔记本电脑应当抑制所有音频输出。
+1. 采用 EARS 描述的子句 While <可选前置条件>, when <可选触发器>, the <系统名称> shall <系统响应>，例如 When 选择"静音"时，笔记本电脑应当抑制所有音频输出。
 2. ...
 ...
 ```
@@ -173,18 +173,16 @@ printf '%s\n' "$HOME/Projects/cloudbase-mcp-specs-archive" > ~/.config/cloudbase
 1. 在 `config/source/editor-config/` 中补充该 IDE 所需的机器配置文件或兼容说明文件
 2. 如需新增 rules / instructions 兼容产物，更新 `scripts/build-compat-config.mjs` 的生成目标
 3. 更新 `mcp/src/tools/setup.ts` 中该 IDE 的文件映射和描述
-4. 如新增 skill 级兼容要求，确认是否需要保留到 `config/.claude/skills/` 镜像
-5. 创建 `doc/ide-setup/{ide-name}.md` 配置文档
-6. 更新 `README.md`、`doc/index.md`、`doc/faq.md` 中的 AI IDE 支持列表，README 中注意 detail 中的内容也要填写
-7. **更新 IDE 文件映射**：
-   - 在 `mcp/src/tools/setup.ts` 的 `ALL_IDE_FILES` 数组中添加新 IDE 的配置文件路径
-   - 在 `IDE_FILE_MAPPINGS` 对象中添加新 IDE 的文件映射关系
-   - 在 `IDE_DESCRIPTIONS` 对象中添加新 IDE 的描述
-   - 在 `IDE_TYPES` 数组中添加新 IDE 的类型
+4. 如新增 skill 级兼容要求，确认是否需要同步到 `config/.claude/skills/` 镜像
+5. 创建 `doc/ide-setup/{ide-name}.mdx` 配置文档
+6. 更新 `README.md`、`doc/faq.md` 中的 AI IDE 支持列表，README 中注意 detail 中的内容也要填写（`doc/index.mdx` 的 `<IDEIconGrid />` 自读数组，无需改动）
+7. **更新 IDE 文件映射**：在 `mcp/src/tools/setup.ts` 的 `RAW_IDE_FILE_MAPPINGS` 中新增条目（`ALL_IDE_FILES` 由其计算得出，不要手改），并同步 `IDE_TYPES`、`IDE_DESCRIPTIONS`
 8. 执行 `node scripts/build-compat-config.mjs` 验证兼容产物生成
 9. 如需本地检查 Claude skills 镜像，执行 `node scripts/sync-claude-skills-mirror.mjs --check`
 10. 执行 `node scripts/diff-compat-config.mjs` 验证外部兼容面无回退
 11. 测试 IDE 特定下载功能是否正常工作
+
+详细步骤与易错点见 `skills/docs-workflows/references/add_aiide.md`。
 </add_aiide>
 
 <ide_mcp_upgrade>
@@ -204,7 +202,7 @@ MCP 每次发版（工具增删改名）都**必须**重新生成 IDE 侧白名�
 发版 checklist：
 
 1. `scripts/tools.json` 是否已更新（工具清单真源）
-2. 用 `scripts/build-config.mjs` 重新生成配置，产出新 `toolWhiteList`
+2. 按 `skills/codebuddy-ide-mcp-upgrade/` 的流程重新生成 IDE 配置，产出新 `toolWhiteList`（该脚本属于 IDE 侧临时工具，不在本仓 `scripts/` 内）
 3. 检查新增 / 改名的工具在提示词里是否有对应引导 —— 提示词引用已删除的工具名会导致模型调用不存在的工具
 4. 同步新配置给 IDE 侧
 5. 交付文档里记录本次新增了哪些工具
@@ -219,24 +217,12 @@ MCP 每次发版（工具增删改名）都**必须**重新生成 IDE 侧白名�
 详细流程、脚本、端到端验收用例与踩坑记录见 skill 本体。
 </ide_mcp_upgrade>
 
-<add_example>
-# CloudBase AI Toolkit - 新增用户案例/视频/文章工作流
-0. 注意标题尽量用原标题，然后适当增加一些描述
-1. 更新 README.md
-2. 更新 doc/tutorials.md
-
-例如 艺术展览预约系统 - 一个完全通过 AI 编程开发的艺术展览预约系统，包含预约功能、管理后台等功能。
-</add_example>
-
-<sync_doc>
-cp -r doc/* {cloudbase-docs dir}/docs/ai/cloudbase-ai-toolkit/
-</sync_doc>
-
+新增用户案例 / 视频 / 文章、同步对外文档，均加载 `skills/docs-workflows/`（对应 `/add_article_tutorial`、`/add_video_tutorial`），不要在本文件维护第二份步骤。
 
 <fix_config_hardlinks>
 兼容文件不再通过硬链接维护。
 日常维护时，直接修改 `config/source/skills/`、`config/source/guideline/`、`config/source/editor-config/` 并提交即可。
-`config/.claude/skills/` 是从 `config/source/skills/` 自动同步的兼容镜像，不要手改。
+`config/.claude/skills/` 是 `config/source/skills/` 的兼容镜像（实体文件，由 `scripts/sync-claude-skills-mirror.mjs` 生成并入库，有 `check:claude-skills-mirror` 门禁），不要手改。
 兼容产物的生成和对外发布主要由 CI / workflow 负责，不需要像以前一样手动跑同步脚本。
 只有在需要本地验证或手动同步外部模板仓库时，才执行：
 1. `node scripts/sync-claude-skills-mirror.mjs`
@@ -245,13 +231,10 @@ cp -r doc/* {cloudbase-docs dir}/docs/ai/cloudbase-ai-toolkit/
 </fix_config_hardlinks>
 
 <git_push>
-1. 提交代码注意 commit 采用 conventional-changelog 风格，在 `feat(xxx):` 后面加一个 emoji，提交信息使用英文描述。
-2. 提交代码不要直接推到 `main`，使用 feature 分支，并且默认只推送 GitHub 远端，不要执行 `cnb` 推送，也不要使用 `--force`：
-   - `git push origin HEAD`
-3. 然后自动创建 PR。
-4. 创建 PR 后先等待几分钟，再检查 review 评论和 CI；如果有可执行的问题，继续在同一分支修复并更新 PR。
-5. **每次推送代码到 PR 分支后，必须立即检查 PR 状态**：包括是否有冲突（`This branch has conflicts that must be resolved`）、CI 是否通过、机器人评论是否已解决。不要假设推送后万事大吉，冲突和 CI 失败往往只在远程才暴露。
-6. **CI 主动监控（强制）**：git push 后必须主动监控 CI Pipeline，不能等用户提醒。使用 `gh pr view --json statusCheckRollup` 等待 CI 完成；如果 CI 失败，自动分析日志并修复；CI 全绿后主动告知用户。
+1. commit 采用 conventional-changelog 风格，在 `feat(xxx):` 后面加一个 emoji，提交信息使用英文描述。
+2. 不直接推到 `main`，使用 feature 分支；默认只推送 GitHub 远端（`git push origin HEAD`），不推送 `cnb`，不使用 `--force`。
+
+PR 创建、review/CI 跟进等交付流程加载 `skills/git-workflows/`；push / PR 属于外部副作用，执行前需确认。
 </git_push>
 
 <dependency_upgrade_checklist>
@@ -282,7 +265,7 @@ CI（`nightly-build.yaml` / `npm-publish.yaml` 等）统一使用 `pnpm install 
    - 新增 IDE 或修改 IDE 行为时，只需要更新这里和 `mcp/src/tools/setup.ts` 中的映射
 
 4. 兼容镜像与生成产物（禁止直接修改）
-   - `config/.claude/skills/`：从 `config/source/skills/` 自动同步的 Claude skills 兼容镜像，不要手动编辑
+   - `config/.claude/skills/`：从 `config/source/skills/` 同步并入库的 Claude skills 兼容镜像，不要手动编辑
    - `.generated/compat-config/`：各 IDE / 外部模板使用的兼容配置生成目录，不要手动编辑
    - `.skills-repo-output/`：对外 skills 仓库发布产物目录，不要手动编辑
 
