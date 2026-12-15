@@ -131,6 +131,7 @@ These rules override convenience. Full rationale lives in `web-development`.
 - Web auth failures: usually skipped provider config, not missing frontend snippets.
 - Native App failures: usually Web SDK paths, not missing HTTP API knowledge.
 - Mini program failures: treating `wx.cloud` like Web auth/SDK.
+- Mini program projects on a platform edition environment (平台版、统一大账号、平台下发环境 ID + API Key): `@cloudbase/js-sdk` with `signInWithOpenId({ useWxCloud: false })`, not `wx.cloud` — the Mini-Program-to-Tencent-Cloud binding is unavailable there.
 - New relational databases use PostgreSQL. MySQL skills apply only when the environment already has a MySQL instance.
 - CloudBase PG failures: falling back to NoSQL or MySQL, skipping username-password readiness, or guessing raw HTTP instead of `app.rdb()` / documented OpenAPI.
 - AI model failures: usually missing Token Credits / Growth Plan — run `DescribeEnvPostpayPackage` / `DescribeActivityInfo` before changing code.
