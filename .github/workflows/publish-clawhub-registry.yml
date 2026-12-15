@@ -1,4 +1,4 @@
-name: Publish ClawHub & SkillHub Registry
+name: Publish ClawHub Registry
 
 on:
   push:
@@ -11,7 +11,6 @@ on:
       - 'scripts/build-clawhub-publish-artifacts.mjs'
       - 'scripts/clawhub-publish-targets.mjs'
       - 'scripts/publish-to-clawhub.mjs'
-      - 'scripts/publish-to-skillhub.mjs'
       - '.github/workflows/publish-clawhub-registry.yml'
   workflow_dispatch:
     inputs:
@@ -123,33 +122,19 @@ jobs:
             node scripts/publish-to-clawhub.mjs "${args[@]}"
           fi
 
-      - name: Publish to SkillHub
-        id: skillhub-publish
-        if: ${{ !inputs.dry_run }}
-        # SkillHub's upload endpoint cannot accept the large all-in-one bundle.
-        # ClawHub is the primary registry, so a SkillHub-only failure should not
-        # block the workflow. The outcome stays visible as a step failure, a
-        # warning annotation and a job-summary line.
-        continue-on-error: true
-        env:
-          SKILLHUB_API_TOKEN: ${{ secrets.SKILLHUB_API_TOKEN }}
-          SKILLHUB_ORG_ID: ${{ secrets.SKILLHUB_ORG_ID }}
-        run: |
-          node scripts/publish-to-skillhub.mjs \
-            --manifest .clawhub-publish-output/manifest.json \
-            --bump "$BUMP" \
-            --changelog "$CHANGELOG"
+      # SkillHub publishing goes through the internal TOSR platform (manual
+      # sync checkbox), not CI. Both channels writing the same six slugs caused
+      # "version already exists" conflicts. Kept as a comment for rollback.
+      # - name: Publish to SkillHub
+      #   if: false
+      #   run: node scripts/publish-to-skillhub.mjs --manifest .clawhub-publish-output/manifest.json
 
       - name: Append job summary
         run: |
-          echo "## ClawHub & SkillHub Publish Summary" >> "$GITHUB_STEP_SUMMARY"
+          echo "## ClawHub Publish Summary" >> "$GITHUB_STEP_SUMMARY"
           echo "" >> "$GITHUB_STEP_SUMMARY"
           echo "- Targets: $TARGETS" >> "$GITHUB_STEP_SUMMARY"
           echo "- Bump: $BUMP" >> "$GITHUB_STEP_SUMMARY"
           echo "- ClawHub Tags: $TAGS" >> "$GITHUB_STEP_SUMMARY"
           echo "- Dry run: $DRY_RUN" >> "$GITHUB_STEP_SUMMARY"
           echo "- Manifest: .clawhub-publish-output/manifest.json" >> "$GITHUB_STEP_SUMMARY"
-          echo "- SkillHub: ${{ steps.skillhub-publish.outcome }}" >> "$GITHUB_STEP_SUMMARY"
-          if [ "${{ steps.skillhub-publish.outcome }}" = "failure" ]; then
-            echo "::warning::SkillHub publish failed; ClawHub publish is unaffected. See the Publish to SkillHub step logs."
-          fi
