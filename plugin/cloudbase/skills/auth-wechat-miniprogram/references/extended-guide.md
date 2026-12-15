@@ -365,6 +365,8 @@ if (error) {
 }
 
 // For non-wx.cloud mode, pass useWxCloud: false
+// Platform edition environments (env ID + API Key issued by a platform) must use this —
+// see https://docs.cloudbase.net/api-reference/webv3/quick-start/wechat-miniprogram
 // const { data, error } = await auth.signInWithOpenId({ useWxCloud: false })
 ```
 

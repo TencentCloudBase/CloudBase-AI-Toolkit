@@ -55,6 +55,30 @@
 
 ## 0. 账号与环境前置（动手前先确认）
 
+### 0.0 环境来源决定 SDK（先判这个）
+
+- 环境是在开发者工具里点「云开发」开通、且与小程序绑定的腾讯云账号一致 → 用 `wx.cloud`，本文后续规则适用。
+- 环境由平台版 / 统一大账号下发（平台给的是环境 ID + 环境级 API Key，一个腾讯云账号下有多个隔离环境）→ **不要用 `wx.cloud`**。一个小程序通常只绑定一个腾讯云账号，平台账号不会交给每个小程序去绑定。改用 `@cloudbase/js-sdk`：
+
+```js
+import cloudbase from "@cloudbase/js-sdk";
+
+const app = cloudbase.init({
+  env: "<平台下发的环境 ID>",
+  accessKey: "<Publishable Key>",
+});
+const { data, error } = await app.auth.signInWithOpenId({ useWxCloud: false });
+```
+
+  `useWxCloud` 默认 `true`，走微信云开发模式、需要小程序微信云开发环境；传 `false` 才是普通 HTTP 请求直连指定环境。`signInWithOpenId` 参数见[认证 API](https://docs.cloudbase.net/api-reference/webv3/authentication#signinwithopenid)。身份源由平台方配置，`Id` 必须等于小程序 AppID。`accessKey` 只用于公开资源访问；Publishable Key 与登录认证并不冲突（见 [Publishable Key 与登录认证](https://docs.cloudbase.net/api-reference/webv3/api-key#publishable-key-and-login-authentication)），需要用户身份时仍要调 `signInWithOpenId`。
+- 平台版分支还要做四件事：
+  1. **构建 npm**：原生小程序在含 `package.json` 的目录（根目录或 `miniprogram/`）装完 `@cloudbase/js-sdk` 后，在微信开发者工具点「工具 → 构建 npm」生成 `miniprogram_npm`；uni-app / Taro 等按框架自身构建方式。
+  2. **密钥分开放**：客户端只放 `Publishable Key`（`accessKey`）；环境级服务端 `API Key` 只给平台服务端或研发侧 MCP/CLI，**不要写进小程序前端代码**。
+  3. **登录**：调用 `app.auth.signInWithOpenId({ useWxCloud: false })`，因为默认值是 `true`。
+  4. **合法域名**：在微信公众平台配齐 `request` / `uploadFile` / `downloadFile` 三类，清单见[微信小程序（JS SDK v3）](https://docs.cloudbase.net/api-reference/webv3/quick-start/wechat-miniprogram#legal-domains)。
+- 判据看「环境是谁下发的」，不看项目里有没有残留 `wx.cloud` 代码。
+- 作用域：本文 1–5 节与 `auth-wechat-miniprogram` 的无条件 `wx.cloud` 规则只适用于开发者工具开通且账号绑定的分支；平台版分支改走 JS SDK，登录用 `signInWithOpenId({ useWxCloud: false })`。
+
 ### 0.1 账号与主体：注册这一步就要定
 
 - 先确认用户用的是**正式注册的小程序账号**：微信测试号不支持云开发，开发者工具里「云开发」按钮为灰色，容易被误判为云开发故障。

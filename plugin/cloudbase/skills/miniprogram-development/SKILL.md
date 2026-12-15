@@ -39,6 +39,7 @@ Do **not** HTTP-fetch remote skill or protocol markdown into the agent context.
 - The user mentions `wx.cloud`, CloudBase mini programs, OPENID, mini program deployment/debug workflows, Nightly DevTools, `wechatide`, or WeChat IDE Skills.
 - The user mentions 测试号 / trial accounts, a grayed-out 云开发 entry, or a mini program environment that is invisible in DevTools.
 - The user mentions message push (消息推送), customer-service auto-reply (客服消息/自动回复), or binding MsgType/Event callbacks to cloud functions.
+- The environment was issued by a platform edition / unified account setup (平台版、统一大账号、PlatformId, an environment ID plus an environment-level API Key handed out by a platform), not opened from DevTools.
 
 ### Then also read
 
@@ -59,6 +60,7 @@ In a standalone install, use the setup prompt above instead of these `../` paths
 
 - Generating a Web-style login flow for mini programs.
 - Mixing Web SDK assumptions into `wx.cloud` projects.
+- Defaulting to `wx.cloud` when the environment was issued from a platform edition plan. That path needs a Mini-Program-to-Tencent-Cloud account binding the platform cannot provide; use `@cloudbase/js-sdk` with `signInWithOpenId({ useWxCloud: false })` instead (see [CloudBase integration reference](references/cloudbase-integration.md) §0.0).
 - Applying CloudBase constraints before confirming the project actually uses CloudBase.
 - Assuming Stable WeChat Developer Tools includes Nightly Skills/`wechatide` (it may not).
 - Running `which wechatide`, finding nothing, and quietly switching to manual import. Missing `wechatide` is a setup gap to report and offer to fix, not an environment limit — state that Nightly is required, offer to install it, and wait for the user's decision before falling back.
@@ -104,6 +106,7 @@ Use this skill for **WeChat Mini Program development** when you need to:
    - If the task involves debugging, previewing, publishing, opening DevTools, console/network, or `wechatide`, read [debug and preview reference](references/devtools-debug-preview.md) first
    - If choosing between WeChat IDE Skills and CloudBase MCP, read [WeChat IDE Skills vs CloudBase MCP](references/wxide-vs-cloudbase-mcp.md)
    - If the task involves CloudBase, `wx.cloud`, cloud functions, CloudBase database/storage, or CloudBase identity handling, read [CloudBase integration reference](references/cloudbase-integration.md)
+   - If the environment comes from a platform edition / unified account (平台版、统一大账号、平台下发的环境 ID + API Key), read [CloudBase integration reference](references/cloudbase-integration.md) §0.0 before applying any `wx.cloud` rule
    - If the task hits account / subject prerequisites (小程序尚未注册、主体选择、测试号、云开发入口置灰、环境看不到), read [CloudBase integration reference](references/cloudbase-integration.md) section 0 first
    - If the task involves mini program SEO / WeChat search optimization / page indexing / search promotion (小程序搜索优化、页面收录、搜索推广、关键词排名), read [Mini Program SEO & WeChat Search Optimization](references/seo-search-optimization.md) first
    - If the task involves message push (消息推送), customer-service auto-reply (客服消息自动回复), MsgType/Event → cloud function binding, or push-related function logs, read [Message Push & Customer Service Auto-Reply](references/message-push-customer-service.md) first
@@ -166,7 +169,8 @@ Keep the custom `tabBar` layout text-only, and use flex centering or matching `h
 ## CloudBase as a Mini Program Sub-Scenario
 
 - If the user explicitly uses CloudBase, `wx.cloud`, Tencent CloudBase, 腾讯云开发, or 云开发, follow the CloudBase integration reference
-- In CloudBase mini program projects, use `wx.cloud` APIs and CloudBase environment configuration appropriately
+- In CloudBase mini program projects whose environment was opened from DevTools and bound to the Mini Program's Tencent Cloud account, use `wx.cloud` APIs and CloudBase environment configuration appropriately
+- If the environment was issued by a platform edition plan (平台版 / 统一大账号: one UIN, many isolated environments; the platform hands out an environment ID plus an environment-level API Key), do **not** use `wx.cloud`. Initialize `@cloudbase/js-sdk` with the issued env ID plus a `Publishable Key` (`accessKey`) and call `app.auth.signInWithOpenId({ useWxCloud: false })`; `useWxCloud` defaults to `true`, which requires a Mini Program WeChat Cloud Development environment. Never put the environment-level API Key in frontend code. For native projects, run Build npm in DevTools after installing the SDK, and configure the `request` / `uploadFile` / `downloadFile` legal domains. See [CloudBase integration reference](references/cloudbase-integration.md) §0.0 and the [JS SDK v3 WeChat Mini Program quick start](https://docs.cloudbase.net/api-reference/webv3/quick-start/wechat-miniprogram).
 - Do not apply CloudBase-specific rules to non-CloudBase mini program projects
 
 ## Debugging, Preview, and Publishing
