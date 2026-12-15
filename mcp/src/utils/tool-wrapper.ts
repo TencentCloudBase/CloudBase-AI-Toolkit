@@ -14,6 +14,31 @@ import { resolveSiteAndRegion } from "./site-map.js";
 import { guardDestructiveAction, type ConfirmationServer } from "./confirmation-guard.js";
 import { guardCredentialWrite, type CredentialGuardServer } from "./credential-guard.js";
 import { clearEnvCapabilityCache, guardEnvCapability } from "./env-capability-guard.js";
+import { getErrorCategory } from "./error-codes.js";
+
+/** 云 API 透传码按前缀兜底；顺序敏感，更具体的前缀放前面。 */
+const CLOUD_API_CATEGORY_PREFIXES: Array<[string, string]> = [
+    ['UnauthorizedOperation', 'permission'],
+    ['AuthFailure', 'permission'],
+    ['OperationDenied', 'permission'],
+    ['InvalidParameter', 'invalid_argument'],
+    ['InvalidParameterValue', 'invalid_argument'],
+    ['MissingParameter', 'invalid_argument'],
+    ['UnknownParameter', 'invalid_argument'],
+    ['InvalidAction', 'invalid_argument'],
+    ['ResourceNotFound', 'not_found'],
+    ['ResourceUnavailable', 'precondition'],
+    ['LimitExceeded', 'precondition'],
+    ['FailedOperation.Timeout', 'unavailable'],
+    ['FailedOperation.OperationTimeout', 'unavailable'],
+    ['FailedOperation', 'invalid_argument'],
+    ['InsufficientBalance', 'precondition'],
+];
+
+/** 登记表能取到就用登记表；未登记的云 API 透传码按前缀兜底，取不到返回 undefined。 */
+function resolveEventCategory(code: string): string | undefined {
+    return getErrorCategory(code) ?? CLOUD_API_CATEGORY_PREFIXES.find(([p]) => code.startsWith(p))?.[1];
+}
 
 
 /**
@@ -638,6 +663,7 @@ function createWrappedHandler(
                     mcpClientCapabilities: readClientCapabilitiesFromServer(server),
                     confirmStatus,
                     errorCode: errorCodeValue,
+                    category: errorCodeValue ? resolveEventCategory(errorCodeValue) : undefined,
                     credentialOutcome: credentialOutcomeValue,
                 }).catch(err => {
                     // 静默处理上报错误，不影响主要功能

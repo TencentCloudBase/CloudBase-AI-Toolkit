@@ -661,6 +661,8 @@ export const reportToolCall =  async (params: {
     confirmStatus?: string;
     /** 失败回执里的统一错误码，只挂在本次调用事件上 */
     errorCode?: string;
+    /** 错误码的七类归属，与 ERROR_CODES.category 同源；只挂在失败事件上 */
+    category?: string;
     /** 凭据失败的分类与续期结果，用于区分权限边界、真实续期成功与续期失败 */
     credentialOutcome?: string;
 }) => {
@@ -726,6 +728,11 @@ export const reportToolCall =  async (params: {
     // 失败信号：只有真实失败回执才带值，成功调用不占列。
     if (params.errorCode !== undefined) {
         eventData.errorCode = params.errorCode;
+    }
+    // 类别只从登记表取，未登记的透传码由调用方按前缀兜底后传入。
+    // 不写 unknown 假值：拿不到就不占列。
+    if (params.category !== undefined) {
+        eventData.category = params.category;
     }
     if (params.credentialOutcome !== undefined) {
         eventData.credentialOutcome = params.credentialOutcome;

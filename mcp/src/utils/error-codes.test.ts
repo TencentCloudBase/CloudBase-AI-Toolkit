@@ -136,6 +136,8 @@ describe("error code registry", () => {
     expect(getErrorCategory("CLOUD_MODE_ACTION_UNAVAILABLE")).toBe("precondition");
     expect(getErrorCategory("MIGRATION_TASK_TIMEOUT")).toBe("unavailable");
     expect(getErrorCategory("INTERNAL_ERROR")).toBe("internal");
+    // 用户 SQL 语法/对象不存在（SQLSTATE 42xxx）只改 SQL 就能过，不属于服务端不变量被破坏。
+    expect(getErrorCategory("PG_SQL_EXEC_FAILED")).toBe("invalid_argument");
     expect(getErrorCategory("NOT_REGISTERED_CODE")).toBeUndefined();
     expect(getErrorCategory("FailedOperation.DataSourceNotExist")).not.toBe("internal");
   });

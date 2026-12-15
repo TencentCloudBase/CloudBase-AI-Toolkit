@@ -34,6 +34,17 @@ const ORIGINS = new Set(["self", "cloud_api"]);
 const SINCE = new Set(["legacy", "next"]);
 const SELF_CODE_PATTERN = /^[A-Z][A-Z0-9_]*$/;
 
+// 云 API 透传码原样保留、豁免命名规则（约定见 mcp/src/utils/error-codes.ts 头注释）。
+// 只按前缀族放行，避免把云端随时可能新增的细码逐个塞进登记表。
+const CLOUD_API_PREFIXES = [
+  "InvalidParameter", "MissingParameter", "UnknownParameter", "InvalidAction",
+  "ResourceNotFound", "UnauthorizedOperation", "AuthFailure", "OperationDenied",
+  "ResourceUnavailable", "LimitExceeded", "FailedOperation", "InsufficientBalance",
+];
+function isCloudApiPassthrough(code) {
+  return CLOUD_API_PREFIXES.some((p) => code === p || code.startsWith(`${p}.`));
+}
+
 // Node / 系统层错误码，不属于业务错误码，不需要登记。
 const EXTERNAL = new Set([
   "ENOTFOUND", "ENOENT", "ETIMEDOUT", "EACCES", "SIGINT", "SIGTERM",
@@ -111,6 +122,8 @@ function scanSource(text, relPath) {
   const TERNARY_FIELD_RE =
     /(?:errorCode|(?<![A-Za-z])code|(?<![A-Za-z])error|error_code)\s*:\s*(?:[^{};]*?\?\s*)?(?:"([^"]+)"|'([^']+)')\s*(?::\s*(?:"([^"]+)"|'([^']+)'))?/g;
   const categoryRe = /error_category\s*:\s*"([^"]+)"/g;
+  const eventCategoryRe = /eventData\.category\s*=\s*"([^"]+)"/g;
+  const EVENT_CATEGORIES = new Set(CATEGORIES);
   const ALLOWED_CATEGORIES = new Set([
     "credential_expired",
     "credential_scope_limited",
@@ -123,6 +136,10 @@ function scanSource(text, relPath) {
     // 0) 分类值白名单：写错分类名也要被拦下，即使它不是大写码形。
     for (const m of line.matchAll(categoryRe)) {
       if (!ALLOWED_CATEGORIES.has(m[1])) found.push({ code: m[1], line: index + 1 });
+    }
+    // 0b) 事件类别值必须在登记表七类内：c29 是机读列，不写自由文本。
+    for (const m of line.matchAll(eventCategoryRe)) {
+      if (!EVENT_CATEGORIES.has(m[1])) found.push({ code: m[1], line: index + 1, kind: "category" });
     }
     // 1) 字段赋值：errorCode: "X" / code: "X"
     for (const m of line.matchAll(fieldRe)) {
@@ -219,12 +236,25 @@ function collect() {
 
   const registered = new Set([...codes, ...statusNames]);
   let literalCount = 0;
+  let passthroughHits = 0;
   for (const file of listSourceFiles(SRC_DIR)) {
     const relPath = path.relative(ROOT_DIR, file);
     const text = readFileSync(file, "utf8");
     for (const hit of scanSource(text, relPath)) {
       literalCount += 1;
       if (EXTERNAL.has(hit.code)) continue;
+      if (hit.kind === "category") {
+        violations.push({
+          file: relPath,
+          line: hit.line,
+          message: `非法事件类别 ${hit.code}：category 必须是登记表七类之一`,
+        });
+        continue;
+      }
+      if (!registered.has(hit.code) && isCloudApiPassthrough(hit.code)) {
+        passthroughHits += 1;
+        continue;
+      }
       if (!registered.has(hit.code)) {
         violations.push({
           file: relPath,
@@ -239,6 +269,9 @@ function collect() {
   }
   if (literalCount > 0) {
     warnings.push(`产品源码仍有 ${literalCount} 处错误码裸字面量，后续迁移成常量引用`);
+  }
+  if (passthroughHits > 0) {
+    warnings.push(`云 API 透传码 ${passthroughHits} 处按前缀族放行，未逐个登记`);
   }
   return {
     violations, warnings,
@@ -289,11 +322,14 @@ const NEGATIVE_CASES = [
   { name: "switch 分支", text: `export function p(c) { switch (c) { case "${PROBE_CODE}": return true; } }\n` },
   { name: "分类字段", text: `export const p = { error_category: "${PROBE_CODE}" };\n` },
   { name: "非法分类值", text: `export const p = { error_category: "SELF_TEST_BAD_CATEGORY" };\n` },
+  { name: "非法事件类别", text: `export const p = {}; eventData.category = "SELF_TEST_BAD_CATEGORY";\n` },
 ];
 const POSITIVE_CASES = [
   { name: "已登记状态值", text: `export const p = { code: "AUTH_READY" };\n` },
   { name: "JS 类型字符串", text: `export const p = (code) => typeof code === "string";\n` },
   { name: "合法分类值", text: `export const p = { error_category: "credential_expired" };\n` },
+  { name: "合法事件类别", text: `export const p = {}; eventData.category = "invalid_argument";\n` },
+  { name: "云 API 透传码", text: `export const p = { errorCode: "FailedOperation.DatabaseExecSqlError" };\n` },
 ];
 
 /** CI 里可重复执行的自检：每种写法各造一个反例，并确认合法写法不被误伤。 */
