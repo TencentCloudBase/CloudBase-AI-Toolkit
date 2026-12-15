@@ -108,10 +108,6 @@
       "description": "Manage static hosting uploads, website documents, domains, service enablement, and downloads"
     },
     {
-      "name": "downloadRemoteFile",
-      "description": "Download remote files to local storage"
-    },
-    {
       "name": "uploadFile",
       "description": "Upload files to cloud storage and get access URLs"
     },
