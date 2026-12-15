@@ -37,12 +37,23 @@ const SELF_CODE_PATTERN = /^[A-Z][A-Z0-9_]*$/;
 // 云 API 透传码原样保留、豁免命名规则（约定见 mcp/src/utils/error-codes.ts 头注释）。
 // 只按前缀族放行，避免把云端随时可能新增的细码逐个塞进登记表。
 const CLOUD_API_PREFIXES = [
-  "InvalidParameter", "MissingParameter", "UnknownParameter", "InvalidAction",
+  "InvalidParameter", "InvalidParameterValue", "MissingParameter", "UnknownParameter", "InvalidAction",
   "ResourceNotFound", "UnauthorizedOperation", "AuthFailure", "OperationDenied",
   "ResourceUnavailable", "LimitExceeded", "FailedOperation", "InsufficientBalance",
 ];
 function isCloudApiPassthrough(code) {
   return CLOUD_API_PREFIXES.some((p) => code === p || code.startsWith(`${p}.`));
+}
+
+/** 读取 tool-wrapper.ts 的兜底表，用于校验类别字面量与两处前缀族是否一致。 */
+function readFallbackTable() {
+  const text = readFileSync(path.join(SRC_DIR, "utils/tool-wrapper.ts"), "utf8");
+  const block = text.split("const CLOUD_API_CATEGORY_PREFIXES")[1]?.split("];")[0] ?? "";
+  const pairs = [...block.matchAll(/\['([^']+)',\s*'([^']+)'\]/g)].map((m) => [m[1], m[2]]);
+  return {
+    prefixes: pairs.map(([p]) => p).filter((p) => !p.includes(".")),
+    categories: pairs.map(([, c]) => c),
+  };
 }
 
 // Node / 系统层错误码，不属于业务错误码，不需要登记。
@@ -234,6 +245,26 @@ function collect() {
     }
   }
 
+  const fallback = readFallbackTable();
+  for (const category of new Set(fallback.categories)) {
+    if (!CATEGORIES.has(category)) {
+      violations.push({
+        file: "mcp/src/utils/tool-wrapper.ts",
+        line: 0,
+        message: `兜底表出现未知事件类别 ${category}：必须是登记表七类之一`,
+      });
+    }
+  }
+  for (const p of new Set([...CLOUD_API_PREFIXES, ...fallback.prefixes])) {
+    if (!CLOUD_API_PREFIXES.includes(p) || !fallback.prefixes.includes(p)) {
+      violations.push({
+        file: "mcp/src/utils/tool-wrapper.ts",
+        line: 0,
+        message: `前缀族 ${p} 在门禁放行表与兜底表之间不一致，改一处必须同步另一处`,
+      });
+    }
+  }
+
   const registered = new Set([...codes, ...statusNames]);
   let literalCount = 0;
   let passthroughHits = 0;
@@ -352,6 +383,8 @@ function runSelfTest(asJson) {
   try {
     const baseline = runCheckJson();
     steps.push(`baseline: exit=${baseline.status}, ok=${baseline.parsed?.ok}`);
+    const table = readFallbackTable();
+    steps.push(`兜底表: ${table.prefixes.length} 个前缀族 / ${new Set(table.categories).size} 种类别`);
     if (baseline.status !== 0 || !baseline.parsed?.ok) {
       throw new Error("基线检查未通过，先修登记表或源码");
     }
