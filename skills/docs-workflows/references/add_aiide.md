@@ -34,7 +34,7 @@ Get the IDE icon from the official website and upload it to cloud storage:
      - `/logo.png` or `/logo.svg`
    
 3. **Download the icon**:
-   - Use `downloadRemoteFile` tool to download the icon to a temporary local path
+   - Use a shell command to download the icon to a temporary local path (`downloadRemoteFile` was removed: `curl -L --fail -o /tmp/ide-icon.png "<url>"`, or `Invoke-WebRequest -Uri "<url>" -OutFile "C:\\tmp\\ide-icon.png"` on Windows)
    - Example: Download to `/tmp/ide-icon.png`
    - **Preferred formats**: PNG (for raster) or SVG (for vector)
    - **Recommended size**: 128x128px or larger for PNG, or SVG for scalability
