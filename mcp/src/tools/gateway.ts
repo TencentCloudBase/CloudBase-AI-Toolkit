@@ -190,7 +190,7 @@ type ManageGatewayInput = {
   };
   domain?: string;
   certificateId?: string;
-  accessType?: "DIRECT" | "CDN" | "CUSTOM";
+  accessType?: "DIRECT" | "CDN" | "CUSTOM" | "EO" | "NONE";
   customCname?: string;
   enable?: boolean;
   /** purgeCache only */
@@ -1900,6 +1900,9 @@ export function registerGatewayTools(server: ExtendedMcpServer) {
           throw new Error(t("gateway.bind.domainRequired"));
         }
         const accessType = input.accessType ?? "DIRECT";
+        // AccessType=NONE inherits the certificate/protocol/CNAME of an already
+        // connected wildcard domain; no local certificate lookup is involved.
+        const inheritWildcard = accessType === "NONE";
         if (accessType === "CUSTOM" && !input.customCname) {
           throw new Error(
             t("gateway.bind.customCnameRequired"),
@@ -1917,10 +1920,14 @@ export function registerGatewayTools(server: ExtendedMcpServer) {
         // Align CLI 3.8.1: verify before certificate resolution / bind.
         const verifyDomainParam: HTTPServiceDomainParam = {
           Domain: input.domain,
-          CertId: input.certificateId || "",
+          CertId: inheritWildcard ? "" : input.certificateId || "",
           AccessType: accessType,
           Enable: input.enable !== undefined ? input.enable : true,
-          ...(input.protocol ? { Protocol: input.protocol } : {}),
+          // NONE inherits the parent wildcard's protocol; the backend rejects
+          // VerifyHTTPServiceRoute / CreateHTTPServiceRoute when Protocol is set.
+          ...(!inheritWildcard && input.protocol
+            ? { Protocol: input.protocol }
+            : {}),
           ...(input.customCname ? { CustomCname: input.customCname } : {}),
         };
         const verifyFailure = await verifyHttpServiceRouteOrFail({
@@ -1932,30 +1939,44 @@ export function registerGatewayTools(server: ExtendedMcpServer) {
           return verifyFailure;
         }
 
-        const certResolved = await resolveCertificateIdForBind(
-          input.domain,
-          input.certificateId,
-        );
-        if (!certResolved.ok) {
-          return certResolved.envelope;
+        let certificateId = "";
+        if (!inheritWildcard) {
+          const certResolved = await resolveCertificateIdForBind(
+            input.domain,
+            input.certificateId,
+          );
+          if (!certResolved.ok) {
+            return certResolved.envelope;
+          }
+          certificateId = certResolved.certificateId;
         }
-        const certificateId = certResolved.certificateId;
 
-        const result = await cloudbase.env.bindCustomDomain({
-          EnvId: envId,
-          Domain: {
-            Domain: input.domain,
-            CertId: certificateId,
-            AccessType: accessType,
-            ...(input.protocol ? { Protocol: input.protocol } : {}),
-            ...(input.enable !== undefined
-              ? { Enable: input.enable }
-              : {}),
-            ...(input.customCname
-              ? { CustomCname: input.customCname }
-              : {}),
-          },
-        } as any);
+        const domainParam: HTTPServiceDomainParam = {
+          Domain: input.domain,
+          CertId: certificateId,
+          AccessType: accessType,
+          ...(!inheritWildcard && input.protocol
+            ? { Protocol: input.protocol }
+            : {}),
+          ...(input.enable !== undefined
+            ? { Enable: input.enable }
+            : {}),
+          ...(input.customCname
+            ? { CustomCname: input.customCname }
+            : {}),
+        };
+        // env.bindCustomDomain() injects a default Protocol, which the backend
+        // rejects for AccessType=NONE. createHttpServiceRoute() passes params
+        // through untouched, so the inherited protocol stays untouched too.
+        const result = inheritWildcard
+          ? await cloudbase.env.createHttpServiceRoute({
+              EnvId: envId,
+              Domain: domainParam,
+            })
+          : await cloudbase.env.bindCustomDomain({
+              EnvId: envId,
+              Domain: domainParam,
+            } as any);
         logCloudBaseResult(server.logger, result);
 
         return buildEnvelope(
@@ -2275,7 +2296,7 @@ export function registerGatewayTools(server: ExtendedMcpServer) {
           .optional()
           .describe("gateway.schema.manage.certificateId"),
         accessType: z
-          .enum(["DIRECT", "CDN", "CUSTOM"])
+          .enum(["DIRECT", "CDN", "CUSTOM", "EO", "NONE"])
           .optional()
           .describe("gateway.schema.manage.accessType"),
         customCname: z

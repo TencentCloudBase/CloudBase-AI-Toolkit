@@ -272,6 +272,13 @@ describe("gateway tools", () => {
     expect(schema.upstreamResourceType.unwrap().options).toEqual(
       expect.arrayContaining(["WEB_SCF", "CBR", "STATIC_STORE"]),
     );
+    expect(schema.accessType.unwrap().options).toEqual([
+      "DIRECT",
+      "CDN",
+      "CUSTOM",
+      "EO",
+      "NONE",
+    ]);
     expect(upstreamTypeText).toContain("queryStorage");
     expect(t(schema.auth.description as MessageKey)).toContain("通常 false");
     expect(transmissionText).toContain("CBR");
@@ -1038,6 +1045,61 @@ describe("gateway tools", () => {
         accessType: "DIRECT",
       },
     });
+  });
+
+  it("manageGateway(action=bindCustomDomain) should inherit wildcard domain without certificate or protocol", async () => {
+    const result = await tools.manageGateway.handler({
+      action: "bindCustomDomain",
+      domain: "api.example.com",
+      accessType: "NONE",
+      certificateId: "cert-should-be-ignored",
+      protocol: "HTTP_TO_HTTPS",
+    });
+
+    const payload = JSON.parse(result.content[0].text);
+
+    expect(mockDescribeCertificates).not.toHaveBeenCalled();
+    expect(mockVerifyHttpServiceRoute).toHaveBeenCalledWith({
+      EnvId: "env-test",
+      Domain: {
+        Domain: "api.example.com",
+        CertId: "",
+        AccessType: "NONE",
+        Enable: true,
+      },
+    });
+    expect(mockCreateHttpServiceRoute).toHaveBeenCalledWith({
+      EnvId: "env-test",
+      Domain: {
+        Domain: "api.example.com",
+        CertId: "",
+        AccessType: "NONE",
+      },
+    });
+    expect(mockBindCustomDomain).not.toHaveBeenCalled();
+    expect(payload).toMatchObject({
+      success: true,
+      data: {
+        action: "bindCustomDomain",
+        accessType: "NONE",
+        certificateId: "",
+      },
+    });
+  });
+
+  it("manageGateway(action=bindCustomDomain) should reject customCname for NONE access", async () => {
+    const result = await tools.manageGateway.handler({
+      action: "bindCustomDomain",
+      domain: "api.example.com",
+      accessType: "NONE",
+      customCname: "origin.example.com",
+    });
+
+    const payload = JSON.parse(result.content[0].text);
+
+    expect(payload.success).toBe(false);
+    expect(payload.message).toContain("customCname");
+    expect(mockBindCustomDomain).not.toHaveBeenCalled();
   });
 
   it("manageGateway(action=bindCustomDomain) should fail on ownership verify without binding", async () => {
