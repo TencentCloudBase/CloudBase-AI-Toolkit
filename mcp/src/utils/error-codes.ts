@@ -125,7 +125,7 @@ export const ERROR_CODES = {
   "PG_NOT_READY": { category: "precondition", origin: "self", since: "legacy", note: "PG · 环境或资源状态不满足" },
   "PG_REALTIME_FAILED": { category: "internal", origin: "self", since: "legacy", note: "PG · 服务端执行失败" },
   "PG_ROLE_NOT_AVAILABLE": { category: "precondition", origin: "self", since: "legacy", note: "PG · 环境或资源状态不满足" },
-  "PG_SQL_EXEC_FAILED": { category: "internal", origin: "self", since: "legacy", note: "PG · 服务端执行失败" },
+  "PG_SQL_EXEC_FAILED": { category: "invalid_argument", origin: "self", since: "legacy", note: "PG · 用户 SQL 语法/对象不存在（SQLSTATE 42xxx），改 SQL 可重试" },
   "QBASE_ERROR": { category: "internal", origin: "self", since: "legacy", note: "消息推送 · 服务端执行失败" },
   "READ_ONLY_SQL_REQUIRED": { category: "invalid_argument", origin: "self", since: "legacy", note: "MySQL / PG · 参数或输入不符合要求，改参数可重试" },
   "REALTIME_CONFIRM_REQUIRED": { category: "action_required", origin: "self", since: "legacy", note: "PG · 需要使用者确认、换凭据或开通服务" },

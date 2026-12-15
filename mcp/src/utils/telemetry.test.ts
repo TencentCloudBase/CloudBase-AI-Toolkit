@@ -61,6 +61,7 @@ describe("telemetry payload serialization", () => {
       success: false,
       error: "[DescribeEnvs] user not exist",
       errorCode: "AuthFailure.UnauthorizedOperation",
+      category: "permission",
       credentialOutcome: "scope_limited",
     });
 
@@ -68,6 +69,7 @@ describe("telemetry payload serialization", () => {
       "toolkit_tool_call",
       expect.objectContaining({
         errorCode: "AuthFailure.UnauthorizedOperation",
+        category: "permission",
         credentialOutcome: "scope_limited",
       }),
     );
@@ -77,6 +79,7 @@ describe("telemetry payload serialization", () => {
       | Record<string, unknown>
       | undefined;
     expect(successfulPayload?.errorCode).toBeUndefined();
+    expect(successfulPayload?.category).toBeUndefined();
     expect(successfulPayload?.credentialOutcome).toBeUndefined();
   });
 
