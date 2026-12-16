@@ -4,6 +4,7 @@ import {
   FUNCTION_IMAGE_BUILD_SCHEMA,
   FUNCTION_IMAGE_BUILD_STRATEGIES,
   FUNCTION_IMAGE_TYPES,
+  FUNCTION_HTTP_PROTOCOL_TYPES,
 } from "./function-deploy-schema.js";
 
 const personalCredential = {
@@ -26,6 +27,24 @@ describe("function deploy input schema", () => {
   it("exposes stable enum contracts", () => {
     expect(FUNCTION_IMAGE_BUILD_STRATEGIES).toEqual(["image", "cloud", "local"]);
     expect(FUNCTION_IMAGE_TYPES).toEqual(["enterprise", "personal"]);
+    expect(FUNCTION_HTTP_PROTOCOL_TYPES).toEqual(["WS"]);
+  });
+
+  it("accepts WS and rejects HTTP as the function protocol type", () => {
+    const base = {
+      name: "http-ws",
+      type: "HTTP" as const,
+      buildStrategy: "image" as const,
+      imageConfig: {
+        imageType: "personal" as const,
+        imageUri: "ccr.ccs.tencentyun.com/demo/http-ws:v1",
+      },
+    };
+    expect(FUNCTION_DEPLOY_CONFIG_SCHEMA.safeParse({ ...base, protocolType: "WS" }).success).toBe(true);
+    expectFailureAt(
+      FUNCTION_DEPLOY_CONFIG_SCHEMA.safeParse({ ...base, protocolType: "HTTP" }),
+      "protocolType",
+    );
   });
 
   it("accepts an existing personal image with an immutable tag", () => {

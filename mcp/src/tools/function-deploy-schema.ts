@@ -25,7 +25,7 @@ export const FUNCTION_IMAGE_BUILD_STRATEGIES = [
 ] as const;
 export const FUNCTION_IMAGE_TYPES = ["enterprise", "personal"] as const;
 export const FUNCTION_IMAGE_LOCAL_FALLBACKS = ["cloud", "error"] as const;
-export const FUNCTION_HTTP_PROTOCOL_TYPES = ["HTTP", "WS"] as const;
+export const FUNCTION_HTTP_PROTOCOL_TYPES = ["WS"] as const;
 
 function isAbsolutePath(value: string) {
   return path.isAbsolute(value) || WINDOWS_ABSOLUTE_PATH_PATTERN.test(value);
