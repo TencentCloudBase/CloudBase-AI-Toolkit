@@ -96,10 +96,11 @@ Follow relative `references/...` paths from the current skill. If MCP is unavail
 
 ### First call, no back-and-forth
 
-On the first CloudBase request, call auth(action="status") once. If login is needed, let the
-host's connection card collect the authorization and then continue the same action; do not ask
-in chat whether to log in or enable anything, and do not poll or repeat the failed call. Only
-write cloud-dependent code after the login check succeeds. Skip this for pure static pages and
+On the first CloudBase request, call auth(action="status") once. If login is needed, call
+auth(action="start_auth") once; the login page collects the authorization, and you continue the
+same action after auth(action="status") reports ready. Do not ask in chat whether to log in or
+enable anything, and do not poll or repeat the failed call. Only write cloud-dependent code
+after the login check succeeds. Skip this for pure static pages and
 front-end-only interactions with no persistence.
 
 ### Choose the shortest path to an environment
@@ -117,8 +118,8 @@ After auth(action="status") tells you the login state and credential_scope, pick
   page and do not send the user to sign up. On a GUI machine use `tcb login --flow web` (the
   page offers 使用 API Key 登录), or `tcb login --cloudbase-api-key <key> -e <envId>`; ask the
   user to paste the key, never invent one or write the real value into a stored artifact.
-- No account and no key → let the host start the login / authorization flow
-  (auth(action="start_auth") or the connection card). On the domestic site a newly authorized
+- No account and no key → call auth(action="start_auth"). Only when the connector itself is not
+  connected does the host show a connection card. On the domestic site a newly authorized
   account can open one free trial environment (3,000 resource points per month), then bind it
   with auth(action="set_env"). Do not invent credentials or a paid plan.
 
