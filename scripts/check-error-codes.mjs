@@ -59,19 +59,25 @@ function previousTagRegistry() {
   const tag = spawnSync("git", ["describe", "--tags", "--abbrev=0"], {
     encoding: "utf8", cwd: ROOT_DIR, timeout: 10000,
   });
-  if (tag.status !== 0 || !tag.stdout.trim()) return null;
+  if (tag.status !== 0 || !tag.stdout.trim()) return { error: "git describe --tags 取不到 tag" };
   const name = tag.stdout.trim();
   const show = spawnSync("git", ["show", `${name}:${REGISTRY_REL}`], {
     encoding: "utf8", cwd: ROOT_DIR, timeout: 10000, maxBuffer: 4 * 1024 * 1024,
   });
-  if (show.status !== 0) return null;
+  if (show.status !== 0) return { error: `git show ${name}:${REGISTRY_REL} 失败` };
   try { return { tag: name, registry: parseRegistry(show.stdout) }; }
-  catch { return null; }
+  catch (error) { return { error: `解析 ${name} 登记表失败：${error.message}` }; }
 }
 
 function compareWithTag(current, previous, violations, warnings) {
-  if (!previous) {
-    warnings.push("未找到上一个 tag 的登记表，跳过兼容 diff");
+  if (!previous || previous.error) {
+    const msg = `未找到上一个 tag 的登记表，跳过兼容 diff${previous?.error ? `（${previous.error}）` : ""}`;
+    if (process.env.CI === "true") {
+      violations.push({ file: REGISTRY_REL, line: 0,
+        message: `CI 中${msg}：检查 Checkout 的 fetch-depth / fetch-tags，兼容 diff 不能空跑` });
+    } else {
+      warnings.push(msg);
+    }
     return;
   }
   const old = new Map(previous.registry.entries.map((e) => [e.code, e]));
@@ -442,7 +448,7 @@ function runSelfTest(asJson) {
     const table = readFallbackTable();
     steps.push(`兜底表: ${table.prefixes.length} 个前缀族 / ${new Set(table.categories).size} 种类别`);
     const tag = previousTagRegistry();
-    steps.push(`兼容 diff: ${tag ? tag.tag : "无 tag"}`);
+    steps.push(`兼容 diff: ${tag?.tag ?? (tag?.error ? "无 tag" : "无 tag")}`);
     if (baseline.status !== 0 || !baseline.parsed?.ok) {
       throw new Error("基线检查未通过，先修登记表或源码");
     }
