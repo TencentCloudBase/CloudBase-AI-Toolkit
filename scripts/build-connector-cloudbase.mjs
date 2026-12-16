@@ -7,8 +7,8 @@
  *
  * Sibling of scripts/build-connector-cloudbase-intl.mjs. Same content source, same
  * aggregator — the only real difference is that this connector targets the China site, so
- * there is no host rewriting, no region surgery, and it ships a `cli.json` (the MCP server
- * declares `preAuth: "cli"`, so WorkBuddy drives `tcb` for install / login / status).
+ * there is no host rewriting and no region surgery. It ships no `cli.json` and declares no
+ * `preAuth`: authentication is deferred to the first tool call that actually needs it.
  *
  * What it does, in order:
  *   1. Aggregates `config/source/**` into one skill via scripts/build-allinone-skill.ts.
@@ -18,8 +18,8 @@
  *      small (see build-allinone-skill.ts), but the WorkBuddy connector review reads the
  *      LICENSE sitting beside each skill entry — shipping the bundle without them is a
  *      litmus for "missing license" rejections.
- *   4. Validates the package (meta fields, single stdio server, runtime/env/preAuth,
- *      registry and timeout values, cli.json commands, no secrets).
+ *   4. Validates the package (meta fields, single stdio server, runtime/env, registry and
+ *      timeout values, no preAuth, no secrets).
  *   5. Zips the submittable files into dist/cloudbase-connector.zip.
  *
  * skills/ is generated output — never hand-edit it; change config/source/** instead.
@@ -41,7 +41,6 @@ const DIST_DIR = path.join(ROOT, "dist");
 
 const META_FILE = path.join(CONNECTOR_DIR, "connector-meta.json");
 const MCP_FILE = path.join(CONNECTOR_DIR, "mcp.json");
-const CLI_FILE = path.join(CONNECTOR_DIR, "cli.json");
 const ICON_FILE = path.join(CONNECTOR_DIR, "icon.svg");
 
 const SOURCE = "cloudbase";
@@ -52,7 +51,6 @@ const MIN_WORKBUDDY_VERSION = "5.0.0";
 const PACKAGE_ENTRIES = [
   "connector-meta.json",
   "mcp.json",
-  "cli.json",
   "icon.svg",
   "skills",
 ];
@@ -64,8 +62,6 @@ const MARKETPLACE_FIELDS = [
   'id         = "cloudbase"',
   'visible_in = ["internal", "iOA", "cloudhosted", "selfhosted"]',
 ];
-
-const PLATFORM_KEYS = ["darwin", "linux", "win32"];
 
 function fail(message) {
   console.error(`\n❌ ${message}\n`);
@@ -146,7 +142,6 @@ function validate() {
   console.log("3/5  Validating …");
   const meta = parseJson(META_FILE);
   const mcp = parseJson(MCP_FILE);
-  const cli = parseJson(CLI_FILE);
 
   for (const key of [
     "name",
@@ -167,16 +162,16 @@ function validate() {
     fail(`connector-meta.json source must be "${SOURCE}", found "${meta.source}"`);
   }
   if (meta.type && meta.type !== "mcp") {
-    fail(`connector-meta.json type must be "mcp" (cli.json only serves preAuth), found "${meta.type}"`);
+    fail(`connector-meta.json type must be "mcp", found "${meta.type}"`);
   }
   if (meta.auth_mode) {
-    fail("connector-meta.json must not set auth_mode — this connector pre-authenticates through the CLI");
+    fail("connector-meta.json must omit auth_mode — connection must not force authorization");
   }
   if (!meta.version) fail("connector-meta.json must carry the submission version");
   if (meta.minWorkbuddyVersion !== MIN_WORKBUDDY_VERSION) {
     fail(
       `connector-meta.json minWorkbuddyVersion must be "${MIN_WORKBUDDY_VERSION}" — ` +
-        `runtime/env/npmRegistries/preAuth are 5.0.0 fields, found "${meta.minWorkbuddyVersion}"`,
+        `runtime/env/npmRegistries are 5.0.0 fields, found "${meta.minWorkbuddyVersion}"`,
     );
   }
   for (const key of ["examples_zh", "examples_en"]) {
@@ -199,8 +194,8 @@ function validate() {
   if (server.runtime?.type !== "node") {
     fail('mcp.json must declare runtime.type "node" — npmRegistries only applies to it');
   }
-  if (mcp.preAuth !== "cli") {
-    fail('mcp.json must set preAuth "cli" — this connector authenticates through tcb');
+  if (mcp.preAuth) {
+    fail("mcp.json must omit preAuth — authentication is deferred to the first tool call");
   }
   const registries = server.npmRegistries ?? [];
   if (!Array.isArray(registries) || registries.length === 0) {
@@ -221,22 +216,6 @@ function validate() {
   }
   if (!env.INTEGRATION_IDE) {
     fail("mcp.json env must carry INTEGRATION_IDE");
-  }
-
-  for (const key of ["init", "auth", "status", "unAuth"]) {
-    const block = cli[key];
-    if (!block) fail(`cli.json is missing "${key}"`);
-    for (const platform of PLATFORM_KEYS) {
-      if (!block[platform]) fail(`cli.json ${key} is missing the ${platform} command`);
-    }
-  }
-  if (!cli.versionCheck?.minVersion) fail("cli.json must declare versionCheck.minVersion");
-  if (!cli.env?.TCB_CLI_SOURCE) {
-    fail("cli.json env must set TCB_CLI_SOURCE so CLI calls report their source");
-  }
-  const cliRegistries = cli.npmRegistries ?? [];
-  if (!Array.isArray(cliRegistries) || cliRegistries.length === 0) {
-    fail("cli.json must declare npmRegistries (array) for the global install");
   }
 
   if (!fs.existsSync(ICON_FILE)) fail("icon.svg is missing");
@@ -277,10 +256,9 @@ function validate() {
   const referenceDirs = fs
     .readdirSync(path.join(SKILLS_DIR, "references"), { withFileTypes: true })
     .filter((entry) => entry.isDirectory()).length;
-  console.log(`     ✓ source=${meta.source} type=mcp, single stdio server, preAuth=cli`);
+  console.log(`     ✓ source=${meta.source} type=mcp, single stdio server, no preAuth`);
   console.log(`     ✓ runtime node + ${registries.length} registry mirror(s), timeout ${server.timeout} ms`);
   console.log(`     ✓ env: ${Object.keys(env).join(", ")}`);
-  console.log(`     ✓ cli.json: 4 commands × 3 platforms, tcb ≥ ${cli.versionCheck.minVersion}`);
   console.log(`     ✓ ${referenceDirs} bundled skill references, all with a LICENSE file, no secrets`);
   return meta;
 }

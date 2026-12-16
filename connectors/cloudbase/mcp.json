@@ -21,6 +21,5 @@
                 "CLOUDBASE_MCP_CLIENT": "workbuddy"
             }
         }
-    },
-    "preAuth": "cli"
+    }
 }

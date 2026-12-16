@@ -2,25 +2,25 @@
   "name": "腾讯云 CloudBase",
   "name_zh": "腾讯云 CloudBase",
   "name_en": "Tencent CloudBase",
-  "description": "腾讯云开发 CloudBase 全栈开发、部署、调试与排障连接器。覆盖 Web 应用、微信小程序、uni-app、原生 App HTTP API、云函数、CloudRun、PostgreSQL 数据库、文档型数据库、云存储、静态托管、身份认证、AI 大模型调用、AI Agent、资源巡检与 Spec 工作流。",
-  "description_zh": "腾讯云开发 CloudBase 全栈开发、部署、调试与排障连接器。覆盖 Web 应用、微信小程序、uni-app、原生 App HTTP API、云函数、CloudRun、PostgreSQL 数据库、文档型数据库、云存储、静态托管、身份认证、AI 大模型调用、AI Agent、资源巡检与 Spec 工作流。",
-  "description_en": "Develop, deploy, debug, and troubleshoot CloudBase applications across Web apps, WeChat Mini Programs, uni-app, native apps, cloud functions, CloudRun, PostgreSQL databases, document databases, storage, hosting, authentication, AI model calls, AI agents, and ops diagnostics.",
+  "description": "给 Agent 用的云：一句话接入，AI 写完就能建库、联调与上线。覆盖数据库、存储、认证、云函数、云托管、静态托管与 AI 能力，支持 Web、小程序和 Skill / MCP / CLI。",
+  "description_zh": "给 Agent 用的云：一句话接入，AI 写完就能建库、联调与上线。覆盖数据库、存储、认证、云函数、云托管、静态托管与 AI 能力，支持 Web、小程序和 Skill / MCP / CLI。",
+  "description_en": "AI-native backend for agents: one sentence to connect, build databases, add auth, ship online.",
   "source": "cloudbase",
   "type": "mcp",
   "version": "1.0.3",
   "examples_zh": [
     "帮我用 CloudBase 创建一个 React Web 应用，并配置登录、PostgreSQL 数据库和静态托管部署",
     "帮我开发一个微信小程序页面，接入 wx.cloud 云开发、云函数和数据库",
-    "创建一个 HTTP 云函数，并用 CloudBase CLI 部署和验证日志",
-    "帮我检查 CloudBase 环境的云函数、CloudRun 和数据库是否有异常",
-    "使用 CloudBase AI 实现一个支持流式输出的智能体，并部署到云端"
+    "帮我做个小程序，把用户填的表单存起来，再加个登录",
+    "帮我看看后台是不是正常，数据库和云函数有没有报错",
+    "帮我做一个个人博客，写完直接上线"
   ],
   "examples_en": [
     "Create a React web app with CloudBase authentication, PostgreSQL database access, and static hosting deployment",
     "Build a WeChat Mini Program page using wx.cloud, cloud functions, and CloudBase database",
-    "Create an HTTP cloud function, deploy it with CloudBase CLI, and verify logs",
-    "Inspect my CloudBase environment for issues across cloud functions, CloudRun, and databases",
-    "Build a streaming AI agent with CloudBase AI and deploy it to the cloud"
+    "Build a mini program that saves form submissions and adds a login",
+    "Check whether my backend is healthy — any errors in the database or cloud functions?",
+    "Build a personal blog for me and put it online"
   ],
   "minWorkbuddyVersion": "5.0.0"
 }
