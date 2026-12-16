@@ -50,9 +50,8 @@ visible_in = ["internal", "iOA", "cloudhosted", "selfhosted"]
 connectors/cloudbase/
 ├── connector-meta.json   # 名称/描述/示例/source/type/version/minWorkbuddyVersion
 ├── mcp.json              # 单 server：npx -y @cloudbase/npm-launcher@1.3.0 @cloudbase/cloudbase-mcp@latest（stdio）
-├── cli.json              # tcb 的 init / auth / status / unAuth，preAuth 用
 ├── icon.svg              # 市场图标（源自 scripts/cloudbase-logo.svg）
-└── skills/               # 生成物：SKILL.md + references/（31 个子技能）
+└── skills/               # 生成物：SKILL.md + references/
 ```
 
 `mcp.json` 里有四个字段值得别动，动了就踩坑：
@@ -62,4 +61,6 @@ connectors/cloudbase/
 | `timeout: 150000` | 首次运行由 launcher 在后台下载约 20 MB 的 MCP 包，前台最多等待 120 秒；默认 30 秒不够，也不能短于这段等待 |
 | `npmRegistries` | 国内优先 npmmirror、官方兜底；客户端按序回退 |
 | `env.CLOUDBASE_MCP_CLIENT` | 遥测的 `client` 来源标识，缺了统计里分不出 WorkBuddy |
-| `preAuth: "cli"` | 连接前先跑 `cli.json` 的认证；`cli.json` 本身不是另一种接入方式 |
+
+连接阶段不做 CLI 预认证：包内不含 `cli.json`，`mcp.json` 也没有 `preAuth`；登录由会话里的
+`auth(action="status")` / `auth(action="start_auth")` 按需发起，避免在用户还没开口时先弹授权。
