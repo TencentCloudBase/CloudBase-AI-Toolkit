@@ -524,6 +524,8 @@
     "accessType=DIRECT": true,
     "accessType=CDN": true,
     "accessType=CUSTOM": true,
+    "accessType=EO": true,
+    "accessType=NONE": true,
     "accessType=<outside allowed>": false,
     "enable=<string>": false,
     "cacheType=CDN": true,

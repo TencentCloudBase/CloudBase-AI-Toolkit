@@ -4128,7 +4128,7 @@
             }
           },
           "protocol": {
-            "description": "域名协议，仅 createRoute/updateRoute/bindCustomDomain 生效。省略则沿用域名现有配置。",
+            "description": "域名协议，仅 createRoute/updateRoute/bindCustomDomain 生效。省略则沿用域名现有配置；accessType=NONE（继承泛域名）时会被忽略，协议跟随父级泛域名。",
             "type": "string",
             "enum": [
               "HTTP",
@@ -4435,16 +4435,18 @@
             "type": "string"
           },
           "certificateId": {
-            "description": "证书 ID。仅 bindCustomDomain 使用：显式传入时跳过自动检索；省略时按 domain 调用 describeCertificates(SearchKey=domain)——单证书自动选用，无证书报错，多证书返回结构化选择指引（MCP 非交互）。在已有自定义域名上 createRoute / updateRoute / deleteRoute 不需要 certificateId。",
+            "description": "证书 ID。仅 bindCustomDomain 使用：显式传入时跳过自动检索；省略时按 domain 调用 describeCertificates(SearchKey=domain)——单证书自动选用，无证书报错，多证书返回结构化选择指引（MCP 非交互）。在已有自定义域名上 createRoute / updateRoute / deleteRoute 不需要 certificateId；accessType=NONE（继承泛域名）时不需要，传入的值会被忽略。",
             "type": "string"
           },
           "accessType": {
-            "description": "绑定类型（仅 bindCustomDomain，默认 DIRECT）。DIRECT=直连（普通绑域名用这个）；CDN=云开发 CDN；CUSTOM=自有 CDN/WAF（需 customCname）。详见 https://docs.cloudbase.net/service/custom-domain",
+            "description": "绑定类型（仅 bindCustomDomain，默认 DIRECT）。DIRECT=直连（普通绑域名用这个）；EO=云开发边缘加速；CDN=存量云开发 CDN；CUSTOM=自有 CDN/WAF（需 customCname）；NONE=继承泛域名（精准子域名复用已接入泛域名的证书、协议与解析，无需证书 ID，仅单环境可用）。详见 https://docs.cloudbase.net/service/custom-domain 与 https://docs.cloudbase.net/service/wildcard-domain",
             "type": "string",
             "enum": [
               "DIRECT",
               "CDN",
-              "CUSTOM"
+              "CUSTOM",
+              "EO",
+              "NONE"
             ]
           },
           "customCname": {
