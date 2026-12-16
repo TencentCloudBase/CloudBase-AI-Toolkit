@@ -137,6 +137,13 @@ function main() {
   // Build output
   const { additionalContext } = buildSkillInjectionOutput(dedupedInjected, skillMap, "UserPromptSubmit");
 
+  // One short, intent-matched next step. The SessionStart RULES_BLOCK already carries
+  // the auth sequence, so this only tells the agent where to go for THIS request.
+  const nextStep =
+    `[CloudBase next step] Read the matched skill "${dedupedInjected[0]}" before calling tools. ` +
+    `If CloudBase MCP tools are not in this session's tool list yet, follow ` +
+    `skills/cloudbase/references/tooling-fallback.md and finish with tcb CLI now instead of waiting for a restart.`;
+
   // Update seen-skills env var
   const updatedSeen = mergeSeenSkills(seenEnv, dedupedInjected.join(","));
   if (platform === "cursor") {
@@ -170,7 +177,7 @@ function main() {
   process.stdout.write(
     JSON.stringify(
       formatOutput(platform, {
-        additionalContext,
+        additionalContext: `${nextStep}\n\n${additionalContext}`,
       })
     )
   );

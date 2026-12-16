@@ -6,6 +6,7 @@ Four modules for configuring external access to CloudBase environments:
 |--------|----------|---------|
 | **CORS / safe domains** | `tcb cors list/add/rm` — or `tcb env domain list/create/delete` | Security domains for cross-origin access |
 | **Domains** | `tcb domains ls/add/edit/rm` + `tcb domains cache purge/task` | Bind/unbind custom domains with TLS, purge CDN cache |
+| **Gateway domains / routes (3.10.x+)** | `tcb gateway domain add/edit/list/delete`, `tcb gateway route add` | New command family; supports `NONE` (inherit a wildcard domain) and path-level auth |
 | **Routes** | `tcb routes list/add/edit/delete` | Map request paths to backend services (**environment level only**) |
 | **Platform pool** | the `--platform-id` flag on `env` / `domains` only | Target a platform resource pool instead of one environment |
 
@@ -112,7 +113,7 @@ tcb domains add cdn.example.com --certid <certId> --access-type CDN -e <envId> -
 tcb domains add custom.example.com --certid <certId> --access-type CUSTOM --custom-cname <cname> -e <envId> --yes
 ```
 
-**Access types:** `DIRECT` (default, request goes straight to CloudBase), `CDN` (CDN-accelerated), `CUSTOM` (custom CNAME target)
+**Access types:** `DIRECT` (default, request goes straight to CloudBase), `CDN` (CDN-accelerated), `CUSTOM` (custom CNAME target), `EO` (CloudBase EdgeOne). `NONE` (inherit a wildcard domain) is not available here — use the 3.10.x `tcb gateway domain add` command family described in Workflow 2b.
 
 ### Step 3 — Configure DNS
 
@@ -140,6 +141,32 @@ tcb domains rm api.example.com -e <envId> --yes
 ```
 
 **Parameters:** `<domain>`, `--certid` (required for add), `--access-type`, `--custom-cname`, `--disable`, `--filter`, `--offset/--limit`
+
+---
+
+## Workflow 2b: Inherit a wildcard domain (CLI 3.10.x+)
+
+CLI 3.10.x adds the `tcb gateway domain` command family. Use it when a platform or the current environment already has a wildcard domain such as `*.example.com`, and you want a precise subdomain without configuring a second certificate:
+
+```bash
+# Pre-check only
+tcb gateway domain add api.example.com --access-type NONE --dry-run -e <envId>
+
+# Bind; certificate, protocol, DNS and ownership follow the parent wildcard
+tcb gateway domain add api.example.com --access-type NONE -e <envId>
+
+# Inspect / change / remove
+tcb gateway domain list -e <envId>
+tcb gateway domain edit api.example.com --access-type NONE -e <envId>
+tcb gateway domain delete api.example.com -e <envId>
+```
+
+- `--access-type` accepts `DIRECT` (default), `EO`, `CUSTOM`, `NONE`. With `NONE`, `--certid` and `--protocol` are ignored — do not look up a certificate ID.
+- The subdomain must be at least three levels (for example `api.example.com` under `*.example.com`) and must be inside the wildcard's coverage; otherwise the command reports that the parent wildcard domain was not found.
+- `--platform-id` does not support `NONE`. Bind the wildcard itself in the platform pool instead.
+- `--dry-run` runs the pre-check without binding; `--no-wait` returns right after creation.
+- Route-level authentication is a separate, per-path switch: `tcb gateway route add --auth` (开启路由级身份认证, off by default). It is not an environment-wide login mode.
+- Legacy `tcb domains add` (Workflow 2) accepts only `DIRECT`, `CDN`, `CUSTOM`, `EO`.
 
 ---
 

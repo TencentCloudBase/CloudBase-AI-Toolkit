@@ -216,7 +216,8 @@ export const gateway = defineModule(
     "schema.manage.domainExtension":
       "域名级扩展，作用于整个域名（含所有路径），结构同 extension。缓存规则通常配在域名级；仅 createRoute/updateRoute/bindCustomDomain 生效。⚠️ 同 extension：默认域不支持自定义响应头。",
     "schema.manage.protocol":
-      "域名协议，仅 createRoute/updateRoute/bindCustomDomain 生效。省略则沿用域名现有配置。",
+      "域名协议，仅 createRoute/updateRoute/bindCustomDomain 生效。省略则沿用域名现有配置；" +
+      "accessType=NONE（继承泛域名）时会被忽略，协议跟随父级泛域名。",
     "schema.manage.route.serviceName":
       "上游实例名：云函数名 / 云托管服务名 / 静态托管实例名（常见 staticstore）/ LH 实例。优先于顶层 targetName。",
     "schema.manage.route.upstreamResourceType":
@@ -244,11 +245,13 @@ export const gateway = defineModule(
       "证书 ID。仅 bindCustomDomain 使用：显式传入时跳过自动检索；" +
       "省略时按 domain 调用 describeCertificates(SearchKey=domain)——" +
       "单证书自动选用，无证书报错，多证书返回结构化选择指引（MCP 非交互）。" +
-      "在已有自定义域名上 createRoute / updateRoute / deleteRoute 不需要 certificateId。",
+      "在已有自定义域名上 createRoute / updateRoute / deleteRoute 不需要 certificateId；" +
+      "accessType=NONE（继承泛域名）时不需要，传入的值会被忽略。",
     "schema.manage.accessType":
       "绑定类型（仅 bindCustomDomain，默认 DIRECT）。" +
-      "DIRECT=直连（普通绑域名用这个）；CDN=云开发 CDN；CUSTOM=自有 CDN/WAF（需 customCname）。" +
-      "详见 https://docs.cloudbase.net/service/custom-domain",
+      "DIRECT=直连（普通绑域名用这个）；EO=云开发边缘加速；CDN=存量云开发 CDN；CUSTOM=自有 CDN/WAF（需 customCname）；" +
+      "NONE=继承泛域名（精准子域名复用已接入泛域名的证书、协议与解析，无需证书 ID，仅单环境可用）。" +
+      "详见 https://docs.cloudbase.net/service/custom-domain 与 https://docs.cloudbase.net/service/wildcard-domain",
     "schema.manage.customCname":
       "自有 CDN/WAF 的回源/回填地址（仅 bindCustomDomain 且 accessType=CUSTOM）。" +
       "不是 DNS 里用户域名要解析到的那个 CNAME；DIRECT/CDN 不要传。" +
@@ -488,7 +491,8 @@ export const gateway = defineModule(
     "schema.manage.domainExtension":
       "Domain-level extension applied to the whole domain (all paths), same shape as extension. Cache rules usually belong here; only effective for createRoute/updateRoute/bindCustomDomain. ⚠️ Same as extension: the default domain rejects custom response headers.",
     "schema.manage.protocol":
-      "Domain protocol, effective for createRoute/updateRoute/bindCustomDomain only. Omit to keep the domain's current setting.",
+      "Domain protocol, effective for createRoute/updateRoute/bindCustomDomain only. Omit to keep the domain's current setting; " +
+      "ignored when accessType=NONE (inherit wildcard domain), where the protocol follows the parent wildcard domain.",
     "schema.manage.route.serviceName":
       "Upstream instance name: cloud function name / CloudRun service name / static-hosting instance name (commonly staticstore) / LH instance. Takes precedence over the top-level targetName.",
     "schema.manage.route.upstreamResourceType":
@@ -516,11 +520,13 @@ export const gateway = defineModule(
       "Certificate ID. Used only by bindCustomDomain: passing it explicitly skips the automatic search; " +
       "when omitted, describeCertificates(SearchKey=domain) is called by domain — " +
       "a single certificate is selected automatically, no certificate raises an error, and multiple certificates return structured selection guidance (MCP is non-interactive). " +
-      "createRoute / updateRoute / deleteRoute on an existing custom domain do not need certificateId.",
+      "createRoute / updateRoute / deleteRoute on an existing custom domain do not need certificateId; " +
+      "accessType=NONE (inherit wildcard domain) does not need it and ignores any value passed.",
     "schema.manage.accessType":
       "Binding type (bindCustomDomain only, default DIRECT). " +
-      "DIRECT=direct connection (use this for normal domain binding); CDN=CloudBase CDN; CUSTOM=your own CDN/WAF (requires customCname). " +
-      "See https://docs.cloudbase.net/service/custom-domain",
+      "DIRECT=direct connection (use this for normal domain binding); EO=CloudBase EdgeOne; CDN=legacy CloudBase CDN; CUSTOM=your own CDN/WAF (requires customCname); " +
+      "NONE=inherit wildcard domain (a precise subdomain reuses the certificate, protocol and DNS of an already connected wildcard domain; no certificate needed; environment scope only). " +
+      "See https://docs.cloudbase.net/service/custom-domain and https://docs.cloudbase.net/service/wildcard-domain",
     "schema.manage.customCname":
       "Origin/backfill address of your own CDN/WAF (bindCustomDomain with accessType=CUSTOM only). " +
       "This is not the CNAME the user domain should resolve to in DNS; do not pass it for DIRECT/CDN. " +

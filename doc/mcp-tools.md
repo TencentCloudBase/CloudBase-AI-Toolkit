@@ -3729,7 +3729,7 @@ CloudBase HTTP 网关统一写入口（Domain/Route）。createRoute/updateRoute
     {
       name: "protocol",
       type: "string",
-      description: `域名协议，仅 createRoute/updateRoute/bindCustomDomain 生效。省略则沿用域名现有配置。 可填写的值: "HTTP", "HTTPS", "HTTP_AND_HTTPS", "HTTP_TO_HTTPS", "HTTPS_TO_HTTP"`,
+      description: `域名协议，仅 createRoute/updateRoute/bindCustomDomain 生效。省略则沿用域名现有配置；accessType=NONE（继承泛域名）时会被忽略，协议跟随父级泛域名。 可填写的值: "HTTP", "HTTPS", "HTTP_AND_HTTPS", "HTTP_TO_HTTPS", "HTTPS_TO_HTTP"`,
     },
     {
       name: "route",
@@ -3989,12 +3989,12 @@ CloudBase HTTP 网关统一写入口（Domain/Route）。createRoute/updateRoute
     {
       name: "certificateId",
       type: "string",
-      description: `证书 ID。仅 bindCustomDomain 使用：显式传入时跳过自动检索；省略时按 domain 调用 describeCertificates(SearchKey=domain)——单证书自动选用，无证书报错，多证书返回结构化选择指引（MCP 非交互）。在已有自定义域名上 createRoute / updateRoute / deleteRoute 不需要 certificateId。`,
+      description: `证书 ID。仅 bindCustomDomain 使用：显式传入时跳过自动检索；省略时按 domain 调用 describeCertificates(SearchKey=domain)——单证书自动选用，无证书报错，多证书返回结构化选择指引（MCP 非交互）。在已有自定义域名上 createRoute / updateRoute / deleteRoute 不需要 certificateId；accessType=NONE（继承泛域名）时不需要，传入的值会被忽略。`,
     },
     {
       name: "accessType",
       type: "string",
-      description: `绑定类型（仅 bindCustomDomain，默认 DIRECT）。DIRECT=直连（普通绑域名用这个）；CDN=云开发 CDN；CUSTOM=自有 CDN/WAF（需 customCname）。详见 https://docs.cloudbase.net/service/custom-domain 可填写的值: "DIRECT", "CDN", "CUSTOM"`,
+      description: `绑定类型（仅 bindCustomDomain，默认 DIRECT）。DIRECT=直连（普通绑域名用这个）；EO=云开发边缘加速；CDN=存量云开发 CDN；CUSTOM=自有 CDN/WAF（需 customCname）；NONE=继承泛域名（精准子域名复用已接入泛域名的证书、协议与解析，无需证书 ID，仅单环境可用）。详见 https://docs.cloudbase.net/service/custom-domain 与 https://docs.cloudbase.net/service/wildcard-domain 可填写的值: "DIRECT", "CDN", "CUSTOM", "EO", "NONE"`,
     },
     {
       name: "customCname",

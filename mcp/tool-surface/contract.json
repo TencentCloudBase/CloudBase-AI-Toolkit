@@ -4056,7 +4056,9 @@
           "enum": [
             "DIRECT",
             "CDN",
-            "CUSTOM"
+            "CUSTOM",
+            "EO",
+            "NONE"
           ]
         },
         "customCname": {
