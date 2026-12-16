@@ -265,7 +265,7 @@ Follow these steps in order when creating a managed-runtime HTTP Function:
 
 1. **Write the function code** — create the directory with `index.js`, `scf_bootstrap`, and `package.json`.
 2. **Configure SDK credentials when needed** — if the function uses `@cloudbase/node-sdk` or `@cloudbase/manager-node`, follow `./http-function-credentials.md`. For a Node SDK server API Key, use `manageAppAuth(action="createApiKey", keyType="api_key")` and inject `CLOUDBASE_APIKEY`. Manager SDK requires Tencent Cloud `SecretId` / `SecretKey`.
-3. **Deploy with `manageFunctions`** — set `type: "HTTP"`, `protocolType: "HTTP"`, and `runtime` explicitly.
+3. **Deploy with `manageFunctions`** — set `type: "HTTP"` and `runtime` explicitly; omit `protocolType` for ordinary HTTP functions.
 4. **Choose how the function is reached — gateway route first.** Anything a browser, game client or mobile app calls should go through a gateway route (`manageGateway(action="createRoute", upstreamResourceType="WEB_SCF", path="/api/...")`): it is per-route, it needs no change to the environment-wide authorization document, and the gateway handles CORS for you. Only when the `/v1/functions/<name>` platform path itself must accept callers should you change the function security rule — read "Security rule configuration" first for the PostgreSQL caveat.
 5. **Verify against the real entry point** — the gateway route for browser/public access, the platform path with a credential otherwise. Failures come in two distinct shapes: **no credential at all → `401 MISSING_CREDENTIALS`**; **credential present but not allowed → `403 EXCEED_AUTHORITY`** (that one means the security rule needs updating, step 4). If the function uses a CloudBase SDK, exercise one harmless SDK read and check logs for expired-token or authorization failures.
 
@@ -279,7 +279,6 @@ manageFunctions({
   func: {
     name: "myHttpFunction",
     type: "HTTP",
-    protocolType: "HTTP",
     runtime: "Nodejs18.15",
     timeout: 60
   },
@@ -290,7 +289,7 @@ manageFunctions({
 **Important parameters:**
 
 - `type: "HTTP"` — marks the function as an HTTP Function (not an Event Function).
-- `protocolType: "HTTP"` — the wire protocol. Use `"WS"` for WebSocket.
+- `protocolType` — omit it for ordinary HTTP functions; pass `"WS"` only for WebSocket workloads (together with `protocolParams.wsParams`).
 - `runtime` — the execution runtime. Check the environment's function backend first via `queryFunctions(action="getFunctionRuntimes")` or `queryEnv(action="info")`: **`function_v2`** environments currently only support `"Nodejs24.11"` (with 3 `memorySize` tiers: `1024` default / `2048` / `3072`, fixed port `9000`, and no VPC or `codeSecret`), while **SCF** environments support multiple runtimes (default `"Nodejs18.15"` if omitted) and require matching the `scf_bootstrap` binary path. Always set `runtime` explicitly to avoid ambiguity.
 - `functionRootPath` — the parent directory of the function folder (e.g. `/path/to/cloudfunctions` if the code lives in `/path/to/cloudfunctions/myHttpFunction/`).
 
@@ -323,7 +322,7 @@ If an external caller reports `EXCEED_AUTHORITY`, inspect the function permissio
 
 ### WebSocket
 
-For WebSocket workloads, keep the function type as HTTP and switch `protocolType`:
+For WebSocket workloads, keep the function type as HTTP and add `protocolType: "WS"`:
 
 ```javascript
 manageFunctions({
