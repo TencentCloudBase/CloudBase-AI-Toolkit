@@ -1616,6 +1616,9 @@
                 }
               ]
             },
+            "installDependency": {
+              "type": "boolean"
+            },
             "isWaitInstall": {
               "type": "boolean"
             },

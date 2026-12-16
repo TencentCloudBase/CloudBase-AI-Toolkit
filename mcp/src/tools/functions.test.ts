@@ -2087,6 +2087,39 @@ describe("function zip two-phase deployment", () => {
     ).toBe(false);
   });
 
+  it("keeps an explicit func.installDependency in the tool input schema", () => {
+    const funcSchema = tools.manageFunctions.meta.inputSchema.func;
+    const parsed = funcSchema.safeParse({ name: "zipDemo", installDependency: false });
+    expect(parsed.success).toBe(true);
+    expect((parsed as any).data.installDependency).toBe(false);
+  });
+
+  it("createFunction with code forwards installDependency=false to the SDK", async () => {
+    mockManagerWith(storages);
+
+    await tools.manageFunctions.handler({
+      action: "createFunction",
+      func: { name: "zipDemo", installDependency: false },
+      code: { tempCosObjectName: ISSUED_OBJECT_KEY },
+      force: false,
+    });
+
+    expect(mockCreateFunction.mock.calls[0][0].func.installDependency).toBe(false);
+  });
+
+  it("createFunction with code leaves installDependency to the SDK when unspecified", async () => {
+    mockManagerWith(storages);
+
+    await tools.manageFunctions.handler({
+      action: "createFunction",
+      func: { name: "zipDemo" },
+      code: { tempCosObjectName: ISSUED_OBJECT_KEY },
+      force: false,
+    });
+
+    expect(mockCreateFunction.mock.calls[0][0].func.installDependency).toBeUndefined();
+  });
+
   it("cloud mode does not block createFunction when the receipt is provided", async () => {
     mockManagerWith(storages);
     mockIsCloudMode.mockReturnValue(true);
@@ -2154,6 +2187,24 @@ describe("function zip two-phase deployment", () => {
       TempCosObjectName: ISSUED_OBJECT_KEY,
     });
     expect(args.func.name).toBe("zipDemo");
+  });
+
+  it("updateFunctionCode with code forwards installDependency=false to the SDK", async () => {
+    mockManagerWith(storages);
+    mockUpdateFunctionCode.mockReset().mockResolvedValue({ RequestId: "req-update-code" });
+    mockGetFunctionDetail.mockResolvedValue({
+      Status: "Active",
+      Environment: { Variables: [] },
+    });
+
+    await tools.manageFunctions.handler({
+      action: "updateFunctionCode",
+      functionName: "zipDemo",
+      func: { name: "zipDemo", installDependency: false },
+      code: { tempCosObjectName: ISSUED_OBJECT_KEY },
+    });
+
+    expect(mockUpdateFunctionCode.mock.calls[0][0].func.installDependency).toBe(false);
   });
 
   it("accepts a well-shaped receipt without any in-process registration", async () => {
@@ -2981,6 +3032,23 @@ describe("SDK contract regressions", () => {
       base64Code: "UEsDBAoAAAAA",
     }));
     expect(mockUpdateFunctionCode.mock.calls.at(-1)?.[0].zipFile).toBeUndefined();
+  });
+
+  it("honors func.installDependency=false on zipFile create and ordinary code update", async () => {
+    await tools.manageFunctions.handler({
+      action: "createFunction",
+      zipFile: "UEsDBAoAAAAA",
+      func: { name: "zipDemo", installDependency: false },
+    });
+    expect(mockCreateFunction.mock.calls[0][0].func.installDependency).toBe(false);
+
+    await tools.manageFunctions.handler({
+      action: "updateFunctionCode",
+      functionName: "zipDemo",
+      zipFile: "UEsDBAoAAAAA",
+      func: { name: "zipDemo", installDependency: false },
+    });
+    expect(mockUpdateFunctionCode.mock.calls.at(-1)?.[0].func.installDependency).toBe(false);
   });
 
   it("fills TCR credentials when imageType is omitted and no registryId is set", async () => {

@@ -108,5 +108,10 @@
     "tool": "deployBuild",
     "path": "/properties/confirm",
     "reason": "Explicit confirmation for publishing a locally built function image to TCR."
+  },
+  {
+    "tool": "manageFunctions",
+    "path": "/properties/func/properties/installDependency",
+    "reason": "Expose an explicit switch for cloud-side dependency installation so self-contained code packages can set it to false."
   }
 ]

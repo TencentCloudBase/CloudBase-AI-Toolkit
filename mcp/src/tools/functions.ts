@@ -753,6 +753,10 @@ const CREATE_FUNCTION_SCHEMA = z.object({
   triggers: z.array(TRIGGER_SCHEMA).max(20).optional().describe("functions.schema.create.triggers"),
   handler: z.string().optional().describe("functions.schema.create.handler"),
   ignore: z.union([z.string(), z.array(z.string()).max(200)]).optional().describe("functions.schema.create.ignore"),
+  installDependency: z
+    .boolean()
+    .optional()
+    .describe("functions.schema.create.installDependency"),
   isWaitInstall: z.boolean().optional().describe("functions.schema.create.isWaitInstall"),
   layers: z
     .array(
@@ -2762,7 +2766,7 @@ export function registerFunctionTools(server: ExtendedMcpServer) {
           TempCosObjectName: input.code.tempCosObjectName,
         };
         const codeFunc: Record<string, unknown> = { ...func };
-        // 用户 zip 自带依赖语义（装没装由上传方决定），默认不触发云端依赖安装
+        // 代码包自带依赖时由调用方显式关闭云端安装；未指定时沿用 SDK 运行时默认值
         delete (codeFunc as { installDependency?: unknown }).installDependency;
         if (input.func?.installDependency !== undefined) {
           codeFunc.installDependency = input.func.installDependency;
@@ -2882,9 +2886,9 @@ export function registerFunctionTools(server: ExtendedMcpServer) {
         expectedFunctionPath !== undefined
           ? existsSync(path.join(expectedFunctionPath, "package.json"))
           : false;
-      func.installDependency = input.zipFile
-        ? true
-        : shouldInstallDependencyForFunction(functionType, hasPackageJson);
+      func.installDependency =
+        input.func?.installDependency ??
+        (input.zipFile ? true : shouldInstallDependencyForFunction(functionType, hasPackageJson));
 
       if (functionType === "HTTP" && processedRootPath && !hasPackageJson) {
         console.warn(
@@ -3127,7 +3131,7 @@ export function registerFunctionTools(server: ExtendedMcpServer) {
           cosUpdateResult = await cloudbase.functions.updateFunctionCode({
             func: {
               name: input.functionName,
-              // 与 create 的 code 分支一致：默认不触发云端依赖安装，显式传参才覆盖
+              // 与 create 的 code 分支一致：显式传参才覆盖 SDK 默认值
               ...(input.func?.installDependency !== undefined
                 ? { installDependency: input.func.installDependency }
                 : {}),
@@ -3209,7 +3213,7 @@ export function registerFunctionTools(server: ExtendedMcpServer) {
       const updateParams: Record<string, unknown> = {
         func: {
           name: input.functionName,
-          installDependency: true,
+          installDependency: input.func?.installDependency ?? true,
           ...(input.handler ? { handler: input.handler } : {}),
         },
         functionRootPath: processedRootPath,
