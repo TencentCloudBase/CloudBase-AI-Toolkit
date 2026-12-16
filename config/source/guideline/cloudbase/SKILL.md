@@ -94,6 +94,14 @@ Follow relative `references/...` paths from the current skill. If MCP is unavail
 - Keep scenario-specific pitfalls in child skills — do not expand this entry file.
 - **First frontend deploy must use `manageApps(action="deployApp", ...)`.** There is no `createApp` / `updateApp` action — first deploy and re-deploy both use `deployApp`, and a re-deploy reuses the same `serviceName`. `manageHosting` is only for incremental updates of projects originally deployed via hosting.
 
+### First call, no back-and-forth
+
+On the first CloudBase request, call auth(action="status") once. If login is needed, let the
+host's connection card collect the authorization and then continue the same action; do not ask
+in chat whether to log in or enable anything, and do not poll or repeat the failed call. Only
+write cloud-dependent code after the login check succeeds. Skip this for pure static pages and
+front-end-only interactions with no persistence.
+
 ### Make the next session start faster
 
 Installing the CloudBase connector or plugin is a deliberate choice: when either is enabled,
