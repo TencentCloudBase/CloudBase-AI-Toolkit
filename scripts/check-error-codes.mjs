@@ -36,6 +36,7 @@ const SELF_CODE_PATTERN = /^[A-Z][A-Z0-9_]*$/;
 
 // 云 API 透传码原样保留、豁免命名规则（约定见 mcp/src/utils/error-codes.ts 头注释）。
 // 只按前缀族放行，避免把云端随时可能新增的细码逐个塞进登记表。
+// InvalidParameterValue 族来自云端实际返回的码（24h 埋点见到 15 个值），不是为凑两表对称补的。
 const CLOUD_API_PREFIXES = [
   "InvalidParameter", "InvalidParameterValue", "MissingParameter", "UnknownParameter", "InvalidAction",
   "ResourceNotFound", "UnauthorizedOperation", "AuthFailure", "OperationDenied",
@@ -43,6 +44,60 @@ const CLOUD_API_PREFIXES = [
 ];
 function isCloudApiPassthrough(code) {
   return CLOUD_API_PREFIXES.some((p) => code === p || code.startsWith(`${p}.`));
+}
+
+// 相对上一个 tag 的显式豁免：breaking 用可核的理由放行，不静音门禁。
+const COMPAT_ALLOWLIST = [
+  {
+    code: "PG_SQL_EXEC_FAILED", field: "category",
+    from: "internal", to: "invalid_argument",
+    reason: "2026-12-15 #1457：SQLSTATE 语句失败按 AIP-193 属客户端输入错误",
+  },
+];
+
+function previousTagRegistry() {
+  const tag = spawnSync("git", ["describe", "--tags", "--abbrev=0"], {
+    encoding: "utf8", cwd: ROOT_DIR, timeout: 10000,
+  });
+  if (tag.status !== 0 || !tag.stdout.trim()) return null;
+  const name = tag.stdout.trim();
+  const show = spawnSync("git", ["show", `${name}:${REGISTRY_REL}`], {
+    encoding: "utf8", cwd: ROOT_DIR, timeout: 10000, maxBuffer: 4 * 1024 * 1024,
+  });
+  if (show.status !== 0) return null;
+  try { return { tag: name, registry: parseRegistry(show.stdout) }; }
+  catch { return null; }
+}
+
+function compareWithTag(current, previous, violations, warnings) {
+  if (!previous) {
+    warnings.push("未找到上一个 tag 的登记表，跳过兼容 diff");
+    return;
+  }
+  const old = new Map(previous.registry.entries.map((e) => [e.code, e]));
+  const now = new Map(current.entries.map((e) => [e.code, e]));
+  const allow = (code, field, from, to) => COMPAT_ALLOWLIST.some(
+    (a) => a.code === code && a.field === field && a.from === from && a.to === to,
+  );
+  for (const [code, entry] of old) {
+    const cur = now.get(code);
+    if (!cur) {
+      violations.push({ file: REGISTRY_REL, line: 0,
+        message: `相对 ${previous.tag} 删除了错误码 ${code}：breaking，需走弃用流程` });
+      continue;
+    }
+    for (const field of ["category", "origin", "since"]) {
+      if (cur[field] === entry[field]) continue;
+      const row = { file: REGISTRY_REL, line: 0 };
+      const msg = `相对 ${previous.tag} 改了 ${code}.${field}（${entry[field]} → ${cur[field]}）`;
+      if (allow(code, field, entry[field], cur[field])) {
+        warnings.push(`${msg}：已在 COMPAT_ALLOWLIST 显式豁免`);
+      } else {
+        violations.push({ ...row, message: `${msg}：需在 COMPAT_ALLOWLIST 写明理由` });
+      }
+    }
+  }
+  warnings.push(`兼容 diff 已对比 ${previous.tag}：${old.size} → ${now.size} 个码`);
 }
 
 /** 读取 tool-wrapper.ts 的兜底表，用于校验类别字面量与两处前缀族是否一致。 */
@@ -219,6 +274,7 @@ function collect() {
 
   const codes = registry.entries.map((entry) => entry.code);
   const statusNames = registry.statuses;
+  compareWithTag(registry, previousTagRegistry(), violations, warnings);
   for (const [label, values] of [["ERROR_CODES", codes], ["STATUS_CODES", statusNames]]) {
     for (const value of new Set(values.filter((v, i) => values.indexOf(v) !== i))) {
       violations.push({ file: REGISTRY_REL, line: 0, message: `${label}: 重复登记的码 ${value}` });
@@ -385,6 +441,8 @@ function runSelfTest(asJson) {
     steps.push(`baseline: exit=${baseline.status}, ok=${baseline.parsed?.ok}`);
     const table = readFallbackTable();
     steps.push(`兜底表: ${table.prefixes.length} 个前缀族 / ${new Set(table.categories).size} 种类别`);
+    const tag = previousTagRegistry();
+    steps.push(`兼容 diff: ${tag ? tag.tag : "无 tag"}`);
     if (baseline.status !== 0 || !baseline.parsed?.ok) {
       throw new Error("基线检查未通过，先修登记表或源码");
     }
