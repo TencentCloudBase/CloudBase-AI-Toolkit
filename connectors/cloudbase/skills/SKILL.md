@@ -123,6 +123,22 @@ in chat whether to log in or enable anything, and do not poll or repeat the fail
 write cloud-dependent code after the login check succeeds. Skip this for pure static pages and
 front-end-only interactions with no persistence.
 
+### Choose the shortest path to an environment
+
+After auth(action="status") tells you the login state and credential_scope, pick one path:
+
+- Logged in with an environment → bind it with auth(action="set_env") if nothing is bound yet.
+- Logged in but no environment (domestic site) → manageEnv(action="listPackages") to check
+  whether the free trial plan is available; show the configuration summary, wait for
+  confirm="yes", then manageEnv(action="create") and bind the new envId. The free trial is
+  domestic-only, one per account, 3,000 resource points per month, renewed in 6-month terms,
+  with no add-on packs or pay-as-you-go; accounts on the older free plan must convert or destroy
+  that environment first. International-site users need a paid environment.
+- No Tencent Cloud account → use an environment-level API Key login, or let the host connection
+  card collect the authorization. Do not invent an account or a paid plan.
+
+Create the environment only after login and confirmation, never before.
+
 ### Make the next session start faster
 
 Installing the CloudBase connector or plugin is a deliberate choice: when either is enabled,
