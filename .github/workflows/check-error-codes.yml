@@ -38,6 +38,9 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.2.2
+        with:
+          # 兼容 diff 要 git describe --tags 找到上一个 tag；默认浅克隆没有 tag。
+          fetch-depth: 0
 
       - name: Setup Node.js
         uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
@@ -55,6 +58,9 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.2.2
+        with:
+          # 兼容 diff 要 git describe --tags 找到上一个 tag；默认浅克隆没有 tag。
+          fetch-depth: 0
 
       - name: Enable corepack
         run: corepack enable

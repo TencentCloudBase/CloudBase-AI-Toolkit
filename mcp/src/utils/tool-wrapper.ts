@@ -16,7 +16,11 @@ import { guardCredentialWrite, type CredentialGuardServer } from "./credential-g
 import { clearEnvCapabilityCache, guardEnvCapability } from "./env-capability-guard.js";
 import { getErrorCategory } from "./error-codes.js";
 
-/** 云 API 透传码按前缀族兜底；与 scripts/check-error-codes.mjs 的 CLOUD_API_PREFIXES 同源。 */
+/**
+ * 云 API 透传码按前缀族兜底；与 scripts/check-error-codes.mjs 的 CLOUD_API_PREFIXES 同源。
+ * 这一层是近似归类：未登记的码按族给一个大类，已登记的码一律以 ERROR_CODES.category 为准。
+ * 登记表里 FailedOperation.* 同族分属 not_found / precondition / unavailable / invalid_argument。
+ */
 const CLOUD_API_CATEGORY_PREFIXES: Array<[string, string]> = [
     ['UnauthorizedOperation', 'permission'],
     ['AuthFailure', 'permission'],
