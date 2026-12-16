@@ -637,7 +637,7 @@ Cloud builds use the environment-bound registry, platform-generated tag, and pla
 <tr><td><code>func</code></td><td>object</td><td></td><td>Function configuration for createFunction operation</td></tr>
 <tr><td><code>func.name</code></td><td>string</td><td>Yes</td><td>Function name</td></tr>
 <tr><td><code>func.type</code></td><td>string</td><td></td><td>Function type. Allowed values: "Event", "HTTP"</td></tr>
-<tr><td><code>func.protocolType</code></td><td>string</td><td></td><td>HTTP cloud function protocol type. Allowed values: "HTTP", "WS"</td></tr>
+<tr><td><code>func.protocolType</code></td><td>string</td><td></td><td>HTTP cloud function access protocol. Only WebSockets is supported; the value is WS (with protocolParams.wsParams). Omit this field for ordinary HTTP functions; other values (e.g. HTTP) fail with InvalidParameterValue.ProtocolType. Allowed values: "WS"</td></tr>
 <tr><td><code>func.protocolParams</code></td><td>object</td><td></td><td></td></tr>
 <tr><td><code>func.protocolParams.wsParams</code></td><td>object</td><td></td><td></td></tr>
 <tr><td><code>func.protocolParams.wsParams.idleTimeOut</code></td><td>number</td><td></td><td>WebSocket idle timeout (seconds)</td></tr>
