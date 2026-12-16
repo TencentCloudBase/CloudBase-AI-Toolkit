@@ -134,8 +134,14 @@ After auth(action="status") tells you the login state and credential_scope, pick
   domestic-only, one per account, 3,000 resource points per month, renewed in 6-month terms,
   with no add-on packs or pay-as-you-go; accounts on the older free plan must convert or destroy
   that environment first. International-site users need a paid environment.
-- No Tencent Cloud account → use an environment-level API Key login, or let the host connection
-  card collect the authorization. Do not invent an account or a paid plan.
+- No account, but the user holds an environment-level API Key → do not retry the WeChat scan
+  page and do not send the user to sign up. On a GUI machine use `tcb login --flow web` (the
+  page offers 使用 API Key 登录), or `tcb login --cloudbase-api-key <key> -e <envId>`; ask the
+  user to paste the key, never invent one or write the real value into a stored artifact.
+- No account and no key → let the host start the login / authorization flow
+  (auth(action="start_auth") or the connection card). On the domestic site a newly authorized
+  account can open one free trial environment (3,000 resource points per month), then bind it
+  with auth(action="set_env"). Do not invent credentials or a paid plan.
 
 Create the environment only after login and confirmation, never before.
 
