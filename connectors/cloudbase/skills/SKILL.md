@@ -143,7 +143,9 @@ After auth(action="status") tells you the login state and credential_scope, pick
   account can open one free trial environment (3,000 resource points per month), then bind it
   with auth(action="set_env"). Do not invent credentials or a paid plan.
 
-Create the environment only after login and confirmation, never before.
+Create the environment only after login and confirmation, never before. Tell the user in one
+short sentence which path you took and whether it uses the free trial (3,000 resource points
+per month, one per account); never let a billable choice appear without their confirmation.
 
 ### Make the next session start faster
 
