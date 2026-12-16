@@ -132,6 +132,16 @@ When working with domain-related tasks, use the correct tool based on the requir
 - Task mentions "关闭/禁用静态托管默认域名" / `*.tcloudbaseapp.com` → `queryGateway(listRoutes)` then `manageGateway(disableRoute)` with that STATIC_STORE domain; never invent `ModifyGatewayRoute`
 - Task asks about the **whole onboarding flow** (能不能绑、要等多久、解析怎么配、备案是不是前置) or a bound domain is not reachable → follow `../cloud-api-operations/references/recipes/custom-domain.md`: run the read-only `VerifyHTTPServiceRoute` pre-check first, then bind, then poll `Status` / `DNSStatus`. That recipe also covers why domain registration / DNS / ICP calls may return `UnauthorizedOperation` for an account-level identity.
 
+### Gateway authentication (path level)
+
+HTTP authentication is a switch on each route (`Routes[].EnableAuth`), not an environment-wide login mode. When the environment already has an enterprise identity source or authentication enabled on existing paths:
+
+- Before adding or changing a route, read current paths with `queryGateway(action="listRoutes")` and keep their authentication setting. `updateRoute` keeps `EnableAuth` when `auth` is omitted; do not pass `auth: false` only to make a browser request work.
+- Do not build a second login page in the app. With authentication enabled, a browser visiting the path is redirected to the hosted login page and returns after sign-in; a server-side call without credentials returns `MISSING_CREDENTIALS` and needs an `accessToken` from the Web SDK in the `Authorization` header.
+- Which paths require sign-in is the user's decision. Do not enable authentication on every new route (static assets, health checks and callback endpoints often need to stay public), and do not disable it on a protected path.
+
+See https://docs.cloudbase.net/service/authentication.
+
 ### Error Code Troubleshooting: Route Through Official Docs
 
 When a CloudBase tool call fails and the error message contains a specific error code (pattern `Category.Code`, e.g. `OperationDenied.FreePackageDenied`, `ResourceNotFound.*`), **always route through the official docs before acting — do not guess the meaning, do not hardcode fix recipes here**:
