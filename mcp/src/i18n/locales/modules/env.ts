@@ -134,7 +134,7 @@ export const env = defineModule(
     // ---- 登录后环境准备 ----
     "prepare.envReady": "当前已登录，环境: {envId}",
     "prepare.autoBound": "当前已登录，已自动绑定唯一环境: {envId}",
-    "prepare.multipleEnvs": "当前已登录，但存在多个可用环境，请先选择环境。",
+    "prepare.multipleEnvs": "当前已登录，但存在多个可用环境。请把 env_candidates 中的候选取前几个列给用户，让他选一个别名或 envId，不要替他选；选定后调 auth(action=\"set_env\", envId=...)，再调一次 auth(action=\"status\") 确认。",
     "prepare.noEnv":
       "当前账号还没有 CloudBase 环境。每个账号都可以免费开通 1 个体验环境，也可以按需创建多个。\n请在控制台开通：{helpUrl}\n开通完成后回来对我说一句「已开通」，我会重新检查并继续绑定。控制台若提示实名认证或开通 CloudBase 服务，按页面提示完成即可。",
 
@@ -504,7 +504,7 @@ export const env = defineModule(
     "prepare.envReady": "Logged in. Environment: {envId}",
     "prepare.autoBound": "Logged in. Automatically bound the only environment: {envId}",
     "prepare.multipleEnvs":
-      "Logged in, but multiple environments are available. Please select an environment first.",
+      "Logged in, but multiple environments are available. Show the user a few options from env_candidates and let them pick an alias or envId; do not pick for them. Then call auth(action=\"set_env\", envId=...) and check auth(action=\"status\") again.",
     "prepare.noEnv":
       "This account has no CloudBase environment yet. Every account can activate one free trial environment, and you can create more on demand.\nActivate it in the console: {helpUrl}\nWhen it is ready, come back and say \"done\" — I will re-check and continue binding. If the console asks for real-name verification or CloudBase activation, follow the on-screen steps.",
 

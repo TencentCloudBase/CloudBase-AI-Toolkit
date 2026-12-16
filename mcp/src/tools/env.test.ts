@@ -531,6 +531,7 @@ describe("env tools - auth", () => {
       tool: "auth",
       action: "set_env",
     });
+    expect(payload.message).toContain('auth(action="set_env"');
   });
 
   it("auth(action=status) should stop at console guidance when the account has no env", async () => {
