@@ -1688,6 +1688,11 @@ CloudBase 云函数统一写入口。支持创建函数、更新代码、更新�
           description: `忽略文件`,
         },
         {
+          name: "installDependency",
+          type: "boolean",
+          description: `是否由云端安装依赖；代码包已自带 node_modules 时设为 false，不传则由运行时默认行为决定`,
+        },
+        {
           name: "isWaitInstall",
           type: "boolean",
           description: `是否等待依赖安装`,
@@ -1875,7 +1880,7 @@ CloudBase 云函数统一写入口。支持创建函数、更新代码、更新�
     {
       name: "code",
       type: "object",
-      description: `ZIP 两段式部署阶段 B：代码包已通过 queryFunctions action=getFunctionUploadUrl 上传。按该 action 返回值原样透传 code：服务端签发的 tempCosObjectName 直接使用该 action 返回值原样透传，cosBucketRegion 可省略。传入 code 后 createFunction/updateFunctionCode 不再读取本地目录（functionRootPath/zipFile 均不需要），默认不触发云端依赖安装（可用 func.installDependency 覆盖）。`,
+      description: `ZIP 两段式部署阶段 B：代码包已通过 queryFunctions action=getFunctionUploadUrl 上传。按该 action 返回值原样透传 code：服务端签发的 tempCosObjectName 直接使用该 action 返回值原样透传，cosBucketRegion 可省略。传入 code 后 createFunction/updateFunctionCode 不再读取本地目录（functionRootPath/zipFile 均不需要），云端是否安装依赖由 func.installDependency 指定。`,
       children: [
         {
           name: "tempCosObjectName",
