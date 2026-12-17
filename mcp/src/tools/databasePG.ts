@@ -1977,7 +1977,7 @@ const PG_UNRECOVERABLE_REASON =
 function buildPgUnrecoverablePayload(context: PgDbContext, error: unknown): PgToolPayload {
   return {
     success: false,
-    errorCode: "PG_NOT_READY",
+    errorCode: "PG_CALL_NOT_RETRYABLE",
     message: t("databasePG.runtime.notReadyUnrecoverable", { reason: errorMessageOf(error) }),
     nextActions: [
       buildNextAction("auth", "status", t("databasePG.runtime.checkLoginState"), { action: "status" }),

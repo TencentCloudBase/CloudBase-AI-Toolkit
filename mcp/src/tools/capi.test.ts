@@ -125,6 +125,29 @@ describe("buildCapiErrorMessage", () => {
     expect(message).toContain("queryPermissions");
   });
 
+  it("keeps structured details when a plain error object is thrown", () => {
+    const message = buildCapiErrorMessage("tcb", "ModifyResourcePermission", {
+      Code: "InvalidParameter",
+      statusCode: 400,
+      RequestId: "req-1",
+    });
+
+    expect(message).toContain("InvalidParameter");
+    expect(message).toContain("statusCode=400");
+    expect(message).toContain("req-1");
+    expect(message).not.toContain("[object Object]");
+  });
+
+  it("matches PG-type guidance from a plain error object with a message", () => {
+    const message = buildCapiErrorMessage("tcb", "ModifyResourcePermission", {
+      message: "[ModifyResourcePermission] The current API does not support PostgreSQL type environments.",
+      Code: "FailedOperation",
+    });
+
+    expect(message).toContain("getPolicy");
+    expect(message).not.toContain("[object Object]");
+  });
+
   it("shows param hints for known tcb actions", () => {
     const message = buildCapiErrorMessage(
       "tcb",

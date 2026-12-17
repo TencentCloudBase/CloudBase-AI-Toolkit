@@ -7,6 +7,7 @@ import { assertEnvIdAllowed } from "../utils/bound-env.js";
 import {
   CAM_AUTH_ERROR_PATTERN,
   classifyCredentialFailure,
+  errorMessageOf,
   resolveErrorCode,
   resolveRequestId,
 } from "../utils/error-guidance.js";
@@ -414,7 +415,7 @@ export function buildCapiErrorMessage(
     error: unknown,
     credentialScope: CredentialScope = "account",
 ): string {
-    const baseMessage = error instanceof Error ? error.message : String(error);
+    const baseMessage = errorMessageOf(error);
     const suggestions: string[] = [];
     const tcbEntry = service === "tcb" ? findTcbActionEntry(action) : undefined;
     const hasInvalidActionError = /invalid or not found|does not exist|not recognized/i.test(baseMessage);
