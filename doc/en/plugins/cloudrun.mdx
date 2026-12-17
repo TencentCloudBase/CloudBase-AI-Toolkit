@@ -4,10 +4,6 @@ CloudBase AI ToolKit includes built-in support for CloudRun development and depl
 
 This plugin is enabled by default—you just need to describe what you want to do in natural language.
 
-## New: AI Agent Development
-
-You can now develop AI agents based on **function-mode CloudRun**, making it easy to create and deploy personalized AI applications.
-
 ## When should you use CloudRun?
 
 Use CloudRun when you need:
@@ -15,7 +11,6 @@ Use CloudRun when you need:
 - **Real-time communication**: WebSocket, SSE, streaming responses
 - **Long-running tasks**: background processing
 - **Multiple languages**: Java, Go, PHP, Python, Node.js, etc.
-- **AI agents**: personalized AI application development
 
 ## Which mode should you choose?
 
@@ -49,12 +44,6 @@ Run my-service locally on port 3000
 Deploy my-service with public access, CPU 0.5 core, memory 1GB
 ```
 
-### 5) Create an AI agent
-
-```
-Create an agent named my-agent for customer support chat
-```
-
 ## Common Scenarios
 
 ### Mini Program backend
@@ -85,12 +74,6 @@ Deploy a Python service to process data on a schedule and generate reports
 
 ```
 Deploy a Laravel app and expose a full admin backend
-```
-
-### AI agent app
-
-```
-Create an agent to handle user inquiries and provide personalized services
 ```
 
 ## Access your service
@@ -126,43 +109,4 @@ const res = await app.callContainer({
 
 ```bash
 curl https://your-service-domain.com
-```
-
-## AI Agent Development
-
-### Create an agent
-
-```
-Create an agent named customer-service for customer support chat
-```
-
-### Run an agent locally
-
-```
-Run the customer-service agent locally on port 3000
-```
-
-### Call an agent
-
-```js
-// Call from a Web app
-const app = cloudbase.init({ env: "your-env-id" });
-const ai = app.ai();
-
-const res = await ai.bot.sendMessage({
-  botId: "ibot-customer-service-demo",
-  msg: "Hello, I need help"
-});
-
-for await (let x of res.textStream) {
-  console.log(x);
-}
-```
-
-```bash
-# CLI test
-curl 'http://127.0.0.1:3000/v1/aibot/bots/ibot-customer-service-demo/send-message' \
-  -H 'Accept: text/event-stream' \
-  -H 'Content-Type: application/json' \
-  --data-raw '{"msg":"Hello"}'
 ```
