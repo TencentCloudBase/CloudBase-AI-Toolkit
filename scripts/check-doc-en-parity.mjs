@@ -11,12 +11,46 @@
  * 跑生成不会清理这里。新增或修改中文页时，同路径的英文页要一起改。
  *
  * 对位失败是 ERROR（退出码 1）；结构和残留先按 WARN 报，不阻塞。
+ * 传入本次改动路径时启用棘轮：改动过的页面不允许再出现结构差异或中文残留，
+ * 存量差异仍只 WARN，避免一次性把全仓历史欠账变成红灯。
  *
  * 用法：node scripts/check-doc-en-parity.mjs
+ *       node scripts/check-doc-en-parity.mjs --changed doc/prompts/foo.mdx
+ *       node scripts/check-doc-en-parity.mjs --changed-list /tmp/changed.txt
  */
 
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join, relative } from "node:path";
+
+/** doc/ 与 doc/en/ 的对位路径统一成相对 doc 根的形态。 */
+function normalizeChanged(input) {
+  const p = input.trim().replace(/\\/g, "/").replace(/^\.\//, "");
+  if (p.startsWith("doc/en/")) return p.slice("doc/en/".length);
+  if (p.startsWith("doc/")) return p.slice("doc/".length);
+  return "";
+}
+
+function collectChangedPaths(argv) {
+  const out = new Set();
+  for (let i = 0; i < argv.length; i++) {
+    if (argv[i] === "--changed" && argv[i + 1]) {
+      const f = normalizeChanged(argv[++i]);
+      if (f) out.add(f);
+    } else if (argv[i] === "--changed-list" && argv[i + 1]) {
+      for (const line of readFileSync(argv[++i], "utf8").split("\n")) {
+        const f = normalizeChanged(line);
+        if (f) out.add(f);
+      }
+    }
+  }
+  return out;
+}
+
+const changedPaths = collectChangedPaths(process.argv.slice(2));
+const report = (msg, file) => {
+  if (changedPaths.has(file)) errors.push(`[棘轮] ${msg}`);
+  else warns.push(msg);
+};
 
 const ROOT = "doc";
 const EN = join(ROOT, "en");
@@ -76,22 +110,23 @@ for (const f of zhFiles) {
   const a = stats(zh);
   const b = stats(en);
   if (a.headings !== b.headings) {
-    warns.push(`标题数不一致 ${f}：中 ${a.headings} / 英 ${b.headings}`);
+    report(`标题数不一致 ${f}：中 ${a.headings} / 英 ${b.headings}`, f);
   }
   if (a.fences !== b.fences) {
-    warns.push(`代码块数不一致 ${f}：中 ${a.fences} / 英 ${b.fences}`);
+    report(`代码块数不一致 ${f}：中 ${a.fences} / 英 ${b.fences}`, f);
   }
   const left = unlocalizedLines(en);
   if (left.length) {
     const sample = left.slice(0, 3).map((x) => `L${x.line} ${x.text}`).join(" | ");
-    warns.push(`英文文件有 ${left.length} 行几乎全中文 ${f}：${sample}`);
+    report(`英文文件有 ${left.length} 行几乎全中文 ${f}：${sample}`, f);
   }
 }
 
 console.log(`doc 文件数 ${zhFiles.length} / doc/en 文件数 ${enFiles.length}`);
+if (changedPaths.size) console.log(`棘轮范围：${changedPaths.size} 个本次改动路径`);
 
 if (errors.length) {
-  console.error(`\n✗ ${errors.length} 处对位问题：`);
+  console.error(`\n✗ ${errors.length} 处问题（对位或棘轮）：`);
   for (const e of errors) console.error("  " + e);
 }
 if (warns.length) {
@@ -101,7 +136,7 @@ if (warns.length) {
 }
 
 if (errors.length) {
-  console.error("\n对位检查未通过。补齐 doc/en/ 后重试。");
+  console.error("\n检查未通过。补齐 doc/en/ 对位，或同步本次改动页面的中英结构后重试。");
   process.exit(1);
 }
 console.log("\n✓ doc/en 与 doc 对位检查通过");

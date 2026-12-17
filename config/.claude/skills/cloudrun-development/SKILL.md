@@ -1,6 +1,6 @@
 ---
 name: cloudrun-development
-description: CloudBase Run backend development rules (Function mode/Container mode). Use this skill when deploying backend services that require long connections, multi-language support, custom environments, AI agent development, or migrating existing/GitHub apps that need VPC access to MySQL/PostgreSQL/Redis. Also use when diagnosing CloudRun container deploy failures (deploy_failed, readiness/probe failed, image won't start, docker.io pull loops) or a deploy stuck behind a running deploy task. For stateless HTTP services, prefer HTTP cloud functions.
+description: CloudBase Run backend development rules (Function mode/Container mode). Use this skill when deploying backend services that require long connections, multi-language support, custom environments, or migrating existing/GitHub apps that need VPC access to MySQL/PostgreSQL/Redis. Also use when diagnosing CloudRun container deploy failures (deploy_failed, readiness/probe failed, image won't start, docker.io pull loops) or a deploy stuck behind a running deploy task. For stateless HTTP services, prefer HTTP cloud functions.
 version: 2.39.0
 license: MIT
 alwaysApply: false
@@ -24,7 +24,6 @@ If a referenced sibling skill file is missing from this environment, ask the use
 
 - The task is to initialize, run, deploy, inspect, or debug a CloudBase Run service.
 - The request needs a long-lived HTTP service, SSE, WebSocket, custom system dependencies, or container-style deployment.
-- The task is to create or run an Agent service on CloudBase Run.
 - The task migrates an **existing / GitHub / third-party** backend that uses classic `DATABASE_URL` / TCP database clients.
 - The service requires a **stable independent process** (long connections, custom runtime, VPC database access) — see the 「云托管 vs HTTP 云函数」 decision section below. A Dockerfile alone is **not** a strong trigger.
 
@@ -110,7 +109,6 @@ Use CloudBase Run when the task needs a deployed backend service rather than a s
 - 长连接：WebSocket、SSE 长连接、服务端推送
 - 需要常驻的独立进程：后台任务循环、常驻缓存 / 连接池、自管端口的服务
 - VPC 内数据库 / Redis 访问（`VpcConf` 私有网络连通）
-- Agent 服务（Function mode CloudRun）
 - 迁移已有 / GitHub / 第三方应用
 
 **语言不是上云托管的条件**：非标准语言（Java / Rust / C++ / PHP / .NET 等）或需要自定义系统依赖时，只要服务仍是「请求进来 → 响应」且无长连接，打成镜像用 Custom Image HTTP Function，就还是函数；只有再叠加常驻 / 长连接 / VPC 才上云托管。
@@ -155,23 +153,22 @@ Use CloudBase Run when the task needs a deployed backend service rather than a s
 - Custom runtime environments or system libraries
 - Arbitrary languages or frameworks
 - Stable external service endpoints with elastic scaling
-- AI Agent deployment on Function mode CloudRun
 - Migrating existing containerized or multi-language apps that need VPC access to databases
 
 ## Mode selection
 
 | Dimension | Function mode | Container mode |
 | --- | --- | --- |
-| Best for | Fast start, Node.js service patterns, built-in framework, Agent flows | Existing containers, arbitrary runtimes, custom system dependencies |
+| Best for | Fast start, Node.js service patterns, built-in framework | Existing containers, arbitrary runtimes, custom system dependencies |
 | Port model | The function framework binds the platform port itself — **your code must not call `app.listen()`** | App must listen on the injected `PORT` |
 | Dockerfile | Not required | Required — but a Dockerfile alone does **not** mean CloudRun; first check whether the service needs long connections / custom runtime. Stateless HTTP services with a Dockerfile may fit HTTP cloud functions better. |
 | Local run through tools | Supported | Not supported |
-| Typical use | Streaming APIs, low-latency backend, Agent service | Custom language stack, migrated container app |
+| Typical use | Streaming APIs, low-latency backend | Custom language stack, migrated container app |
 
 ## How to use this skill (for a coding agent)
 
 1. **Choose mode first**
-   - Function mode -> quickest path for HTTP/SSE/WebSocket or Agent scenarios
+   - Function mode -> quickest path for HTTP/SSE/WebSocket
    - Container mode -> use when Docker/custom runtime is a real requirement
 
 2. **Follow mandatory runtime rules**
@@ -428,8 +425,7 @@ PID 1 往往是监督进程，不是 HTTP 应用。用两次日志找子进程�
 3. Use environment variables for secrets and per-environment configuration — **read them server-side only; never return them in HTTP responses**. CloudBase API Keys come from `manageAppAuth(action="createApiKey")`, not from a local client login file.
 4. Verify configuration before and after deployment with `queryCloudRun(action="detail")`.
 5. Keep startup work small to reduce cold-start impact.
-6. For Agent scenarios, use the Agent SDK skill for protocol and adapter details instead of duplicating them here.
-7. For smoke tests, return a fixed `{ "ok": true }` / health payload — never deploy httpbin or any service that reflects request headers.
+6. For smoke tests, return a fixed `{ "ok": true }` / health payload — never deploy httpbin or any service that reflects request headers.
 
 ## Troubleshooting hints
 

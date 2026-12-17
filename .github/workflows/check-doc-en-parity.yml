@@ -1,0 +1,65 @@
+name: Doc EN Parity
+
+# doc/en/ 是手工维护的：生成器只写 doc/。
+# 这个门禁做两件事：
+#   1) 文件对位：doc/ 与 doc/en/ 不能有单边文件，一直都是硬失败。
+#   2) 棘轮：本次改动过的页面，标题数 / 代码块数 / 中文残留必须清零；
+#      没改动的存量差异仍只 WARN，避免一次性把历史欠账变成红灯。
+# 检查脚本：scripts/check-doc-en-parity.mjs
+
+on:
+  pull_request:
+    paths:
+      - 'doc/**'
+      - 'scripts/check-doc-en-parity.mjs'
+      - 'tests/check-doc-en-parity.test.js'
+      - '.github/workflows/check-doc-en-parity.yml'
+  push:
+    branches:
+      - main
+    paths:
+      - 'doc/**'
+      - 'scripts/check-doc-en-parity.mjs'
+
+permissions:
+  contents: read
+
+jobs:
+  parity:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.2.2
+        with:
+          fetch-depth: 0
+
+      - name: Enable corepack
+        run: corepack enable
+
+      - name: Setup Node.js
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: '22'
+          cache: 'pnpm'
+          cache-dependency-path: 'pnpm-lock.yaml'
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Collect changed doc paths
+        if: github.event_name == 'pull_request'
+        run: |
+          git fetch origin "${{ github.base_ref }}" --depth=1
+          git diff --name-only "origin/${{ github.base_ref }}...HEAD" -- doc > /tmp/changed-docs.txt
+          cat /tmp/changed-docs.txt
+
+      - name: Check parity (ratchet on changed pages)
+        if: github.event_name == 'pull_request'
+        run: node scripts/check-doc-en-parity.mjs --changed-list /tmp/changed-docs.txt
+
+      - name: Check parity (pairing only)
+        if: github.event_name == 'push'
+        run: node scripts/check-doc-en-parity.mjs
+
+      - name: Run ratchet tests
+        run: pnpm exec vitest run tests/check-doc-en-parity.test.js
