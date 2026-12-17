@@ -113,6 +113,18 @@ describe("buildCapiErrorMessage", () => {
     expect(message).toContain("`CreateEnv`");
   });
 
+  it("explains PostgreSQL-type environment rejections instead of telling callers to retry", () => {
+    const message = buildCapiErrorMessage(
+      "tcb",
+      "ModifyResourcePermission",
+      new Error("[ModifyResourcePermission] The current API does not support PostgreSQL type environments."),
+    );
+
+    expect(message).toContain("PostgreSQL");
+    expect(message).toContain("重试同一个 Action");
+    expect(message).toContain("queryPermissions");
+  });
+
   it("shows param hints for known tcb actions", () => {
     const message = buildCapiErrorMessage(
       "tcb",

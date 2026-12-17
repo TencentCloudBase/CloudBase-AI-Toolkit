@@ -257,6 +257,26 @@ describe("PG database tools", () => {
       expect(mockQueryEnvRuntimeBackends).toHaveBeenCalledTimes(1);
     });
 
+    it("does not call an unrecoverable account error an initializing instance", async () => {
+      const { server, tools } = createMockServer();
+      registerPGDatabaseTools(server, {
+        createClient: vi.fn(() =>
+          createFakeClient(async () => {
+            throw connectError("[DescribeEnvInfo] user not exist");
+          }),
+        ),
+      });
+
+      const payload = buildToolPayload(
+        await tools.queryPgDatabase.handler({ action: "objects", limit: 5 }),
+      );
+
+      expect(payload.errorCode).toBe("PG_NOT_READY");
+      expect(payload.message).not.toMatch(/稍后重试|retry later/);
+      expect(payload.message).toMatch(/重试当前调用不会成功|retrying the same call/);
+      expect(mockQueryEnvRuntimeBackends).not.toHaveBeenCalled();
+    });
+
     it("does not let an env A failure change env B", async () => {
       const serverA = createMockServer().server;
       serverA.cloudBaseOptions = { envId: "env-a", region: "ap-guangzhou" };

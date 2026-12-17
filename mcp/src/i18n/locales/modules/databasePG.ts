@@ -99,6 +99,9 @@ export const databasePG = defineModule(
     "realtime.failed": "PostgreSQL Realtime 操作失败：{reason}",
     "runtime.probeFailed": "PostgreSQL 在 {maxAttempts} 次探测后仍未就绪。最近错误：{reason}",
     "runtime.notReady": "CloudBase PostgreSQL 尚未就绪，实例可能仍在初始化，请稍后重试。{reason}",
+    "runtime.notReadyUnrecoverable":
+      "这次失败不是实例初始化中，重试当前调用不会成功：{reason}。先用 auth(action=\"status\") 复核登录态，再用 queryEnv(action=\"info\") 确认环境是否可用，按结果换凭据或换环境。",
+    "runtime.checkLoginState": "复核当前登录态与凭据形态。",
     "runtime.queryEnvInfo": "检查当前环境 PostgreSQL 实例状态。",
     "runtime.notProvisioned":
       "环境 {envId} 未开通 CloudBase PostgreSQL（EnvInfo.RuntimeBackends.postgresql=false），queryPgDatabase / managePgDatabase 的所有 action 均不可用。请先为该环境开通 PostgreSQL，或改用该环境实际可用的数据后端；在开通前不要重试 PG 工具。",
@@ -400,6 +403,9 @@ export const databasePG = defineModule(
     "runtime.probeFailed":
       "PostgreSQL is not ready after {maxAttempts} attempts. Last error: {reason}",
     "runtime.notReady": "CloudBase PostgreSQL is not ready. The instance may still be initializing; retry later. {reason}",
+    "runtime.notReadyUnrecoverable":
+      "This failure is not an instance that is still initializing; retrying the same call will not succeed: {reason}. Check the login state with auth(action=\"status\") and confirm the environment with queryEnv(action=\"info\") before changing credentials or switching environments.",
+    "runtime.checkLoginState": "Review the current login state and credential shape.",
     "runtime.queryEnvInfo":
       "Check the current environment's PostgreSQL instance status.",
     "runtime.notProvisioned":

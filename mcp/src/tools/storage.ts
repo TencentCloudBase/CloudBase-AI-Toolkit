@@ -5,6 +5,7 @@ import { z } from "zod";
 import { getCloudBaseManager, getEnvId } from '../cloudbase-manager.js';
 import type { ExtendedMcpServer } from '../server-contract.js';
 import { buildJsonToolResult } from '../utils/tool-result.js';
+import { errorMessageOf } from '../utils/error-guidance.js';
 import { t } from "../i18n/index.js";
 
 const MAX_INLINE_TEXT_BYTES = 256 * 1024;
@@ -426,7 +427,7 @@ export function registerStorageTools(server: ExtendedMcpServer) {
           throw new Error(t("storage.unsupportedAction", { action: input.action }));
       }
     } catch (error) {
-      const message = error instanceof Error ? error.message : String(error);
+      const message = errorMessageOf(error);
       if (STORAGE_NOT_SUPPORTED_PATTERN.test(message)) {
         return buildStorageNotSupportedResult(input.action, input.cloudPath);
       }
@@ -666,7 +667,7 @@ export function registerStorageTools(server: ExtendedMcpServer) {
           throw new Error(t("storage.unsupportedAction", { action: input.action }));
       }
     } catch (error) {
-      const message = error instanceof Error ? error.message : String(error);
+      const message = errorMessageOf(error);
       if (STORAGE_NOT_SUPPORTED_PATTERN.test(message)) {
         // manageStorage is a write surface: recommend the upload plan, not the
         // read-only bucket summary.

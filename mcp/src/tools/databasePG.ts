@@ -12,7 +12,7 @@ import { requireProjectRoot } from "../utils/project-config.js";
 import { getCloudModeDenial } from "../utils/runtime-capabilities.js";
 import { isCloudMode } from "../utils/cloud-mode.js";
 import { buildJsonToolResult, ToolNextStep } from "../utils/tool-result.js";
-import { isCredentialExpiredError, isCredentialScopeLimitedError } from "../utils/error-guidance.js";
+import { errorMessageOf, isCredentialExpiredError, isCredentialScopeLimitedError } from "../utils/error-guidance.js";
 import {
   getSqlVerb,
   isDestructiveSql,
@@ -1970,6 +1970,25 @@ function buildPgNotReadyPayload(context: PgDbContext, error: unknown): PgToolPay
   };
 }
 
+/** 明确不是「实例还在初始化」的失败：重试同一个调用不会改变结果。 */
+const PG_UNRECOVERABLE_REASON =
+  /user not exist|env not found|无效的身份凭证|当前未登录|SecretId is not found|ECONNREFUSED|invalid.*credential/i;
+
+function buildPgUnrecoverablePayload(context: PgDbContext, error: unknown): PgToolPayload {
+  return {
+    success: false,
+    errorCode: "PG_NOT_READY",
+    message: t("databasePG.runtime.notReadyUnrecoverable", { reason: errorMessageOf(error) }),
+    nextActions: [
+      buildNextAction("auth", "status", t("databasePG.runtime.checkLoginState"), { action: "status" }),
+      buildNextAction("queryEnv", "info", t("databasePG.runtime.queryEnvInfo"), {
+        action: "info",
+        envId: context.envId,
+      }),
+    ],
+  };
+}
+
 function buildPgNotProvisionedPayload(snapshot: EnvRuntimeBackendSnapshot): PgToolPayload {
   return {
     success: false,
@@ -2021,6 +2040,11 @@ async function classifyPgInfrastructureFailure(
       message: t("credential.scopeLimited.pg", { reason }),
       nextActions: [],
     };
+  }
+  // 账号/环境不存在、登录态无效、网络不可达都不是「实例初始化中」。
+  // 先分流，否则上面的文案会让调用方一直重试同一个必然失败的调用。
+  if (PG_UNRECOVERABLE_REASON.test(errorMessageOf(error))) {
+    return buildPgUnrecoverablePayload(context, error);
   }
   try {
     const snapshot = await queryEnvRuntimeBackends(cloudBaseOptions, context.envId);

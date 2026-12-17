@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   enhanceErrorMessage,
+  errorMessageOf,
   findErrorGuidance,
   resolveErrorCode,
   resolveRequestId,
@@ -17,6 +18,24 @@ function apiError(message: string, fields: Record<string, unknown> = {}) {
 }
 
 describe("error-guidance", () => {
+  describe("errorMessageOf", () => {
+    it("keeps code, status and request id when a plain object is thrown", () => {
+      const message = errorMessageOf({
+        statusCode: 404,
+        Code: "NoSuchKey",
+        RequestId: "req-1",
+      });
+      expect(message).toContain("NoSuchKey");
+      expect(message).toContain("statusCode=404");
+      expect(message).toContain("req-1");
+      expect(message).not.toContain("[object Object]");
+    });
+
+    it("still prefers an Error message", () => {
+      expect(errorMessageOf(new Error("file not found"))).toBe("file not found");
+    });
+  });
+
   describe("findErrorGuidance", () => {
     it("never guesses from the Message alone", () => {
       // 关键回归：Message 是云 API 声明「可能随时变更、不应依赖」的字段。

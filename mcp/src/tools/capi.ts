@@ -486,6 +486,10 @@ export function buildCapiErrorMessage(
         }
     }
 
+    if (/does not support PostgreSQL type environments/i.test(baseMessage)) {
+        suggestions.push(t("capi.errorPgTypeUnsupported"));
+    }
+
     if (/ECONNRESET|socket hang up|ETIMEDOUT|ENOTFOUND/i.test(baseMessage)) {
         suggestions.push(t("capi.errorNetwork", { service }));
     }
