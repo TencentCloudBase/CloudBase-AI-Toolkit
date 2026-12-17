@@ -34,12 +34,14 @@ If a referenced sibling skill file is missing from this environment, ask the use
    **second-level** commands reject `--help` (`error: unknown option '--help'`), while some accept `-h`, and
    `tcb help <cmd>` only works one level deep. Try `-h`, then `tcb help <cmd>`, then
    `tcb docs search "<keyword>"` — never conclude a command does not exist from a help error.
-   `tcb --help` itself is a **hand-maintained static list**, so absence from it says nothing about
-   lifecycle: `init --without-template`, `new`, `open`, `rollback`, `self-update`, `monitor`, `integration`,
-   `service` and `run:deprecated` are all registered yet unlisted.
-   **Absence from help ≠ deprecated**, and **"no marker" ≠ endorsed** — the statuses differ:
-   `tcb monitor` / `tcb integration` are **officially supported** (recommend normally), while
-   `tcb service` is **not recommended** (product decision, no code marker). Full status table: `references/core.md`.
+   `tcb --help` lists only the registry's **primary** commands (generated from
+   `command-visibility.ts` since 3.9.5), so absence from it says nothing about lifecycle:
+   `init --without-template`, `new`, `open`, `rollback`, `self-update`, `monitor`, `integration` and
+   `run:deprecated` are registered yet unlisted. `tcb gateway` is a primary command and appears in
+   help; the old gateway families (`routes`, `domains`, `cors`, `service`, `policy`) are `legacy`
+   (deprecated since 3.10.0 / 3.10.1, removed in 4.0.0) and are not listed.
+   **Absence from help ≠ deprecated**, and **"no marker" ≠ endorsed** — check the authoritative
+   lifecycle table in `references/core.md` before recommending a command.
 
 2. **Confirm the site (国内站 / 国际站) as well as the envId.**
    A credential from one site does not work on the other, and the failure looks like an auth error.
@@ -84,7 +86,7 @@ Use when the user wants to manage CloudBase resources via command line, **or** w
 - Deploy/debug cloud functions, static hosting, CloudRun services (via domain refs — not `tcb deploy`)
 - Manage storage, hosting, databases (NoSQL / MySQL / PostgreSQL), data models and migrations
 - Manage environments (create / package / renew / destroy, API Keys, login policy, safe domains, usage)
-- Configure resource authorization (`tcb policy`), roles, users, CORS, domains, routing
+- Configure resource authorization (`tcb gateway policy`), roles, users; HTTP gateway domains, routing, cache, CORS and security protection (`tcb gateway …`)
 - Search logs and read monitoring metrics
 - Manage sandbox, agent and integration instances
 - CI/CD scripting, batch operations, terminal-based resource management
@@ -126,9 +128,9 @@ Use when the user wants to manage CloudBase resources via command line, **or** w
 | Data model definitions, `sync-model-dts`, PostgreSQL migrations | `references/schema.md` |
 | Search logs (CLS: functions / CloudRun / database / auth / LLM / gateway) | `references/logs.md` |
 | Metric monitoring (functions, CloudRun, DB, hosting, auth, gateway…) | `references/monitor.md` |
-| Resource authorization (`tcb policy`), roles, users | `references/permission.md` |
-| CORS, custom domains, CDN cache purge, routing rules (`tcb routes`) | `references/access.md` |
-| `tcb service` (HTTP 访问服务) — ⚠️ **not recommended**; read `access.md` for the `routes`/`domains` equivalent | `references/access.md` |
+| Resource authorization (`tcb gateway policy`), roles, users | `references/permission.md` |
+| HTTP gateway: CORS / safe domains, custom domains, routing rules, cache rules & purge, security protection (`tcb gateway …`) | `references/access.md` |
+| Legacy `tcb service` / `tcb routes` / `tcb domains` / `tcb cors` / `tcb policy` — deprecated since 3.10.x → use `tcb gateway *` | `references/access.md` / `references/permission.md` |
 | WeDa / 微搭 low-code apps and components (`tcb lowcode`) | `references/lowcode.md` |
 | Sandbox tools / instances / API keys | `references/sandbox.md` |
 | Agent create / update / delete | `references/agent.md` |
