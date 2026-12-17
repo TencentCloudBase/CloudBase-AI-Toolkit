@@ -1,0 +1,40 @@
+name: Doc EN Parity
+
+# doc/en/ 是手工维护的英文树，generate-prompts.mjs / generate-tools-doc.mjs 只写 doc/。
+# 中文页改了英文页没跟，cloudbase-docs 每周同步会把两棵树原样镜像下来，
+# 直到发布线的 i18n 检查才拦下（#1415 的两节差异漏了 13 天）。
+# 这里在上游 PR 就跑对位检查，避免漂移进入 main。
+# 脚本只用 node: 内置模块，不装依赖，秒级完成。
+
+on:
+  pull_request:
+    paths:
+      - 'doc/**'
+      - 'scripts/check-doc-en-parity.mjs'
+      - '.github/workflows/doc-en-parity.yml'
+  push:
+    branches:
+      - main
+    paths:
+      - 'doc/**'
+      - 'scripts/check-doc-en-parity.mjs'
+      - '.github/workflows/doc-en-parity.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  parity:
+    name: doc/en 与 doc 对位
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.2.2
+
+      - name: Setup Node.js
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: '22'
+
+      - name: Check doc/en parity
+        run: node scripts/check-doc-en-parity.mjs

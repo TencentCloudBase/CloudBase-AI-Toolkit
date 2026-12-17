@@ -10,7 +10,11 @@
  * doc/en/ 是手工维护的：generate-prompts.mjs / generate-tools-doc.mjs 只写 doc/，
  * 跑生成不会清理这里。新增或修改中文页时，同路径的英文页要一起改。
  *
- * 对位失败是 ERROR（退出码 1）；结构和残留先按 WARN 报，不阻塞。
+ * 对位失败是 ERROR（退出码 1）。结构对位按目录分级：
+ *   - plugins/ 手工维护、没有 <details> 里 SKILL.md 原文的噪声，标题数或代码块数
+ *     不一致直接判 ERROR。#1415 删中文页两节没同步删英文页，就是这样漏过 13 天。
+ *   - prompts/ 是生成产物，<details> 中英混排会让统计有偏差，仍按 WARN 报。
+ * 中文残留一律 WARN。
  *
  * 用法：node scripts/check-doc-en-parity.mjs
  */
@@ -75,11 +79,13 @@ for (const f of zhFiles) {
   const en = readFileSync(join(EN, f), "utf8");
   const a = stats(zh);
   const b = stats(en);
+  // plugins/ 是手工维护页，结构差异就是中文改了英文没跟，直接阻断。
+  const bucket = f.startsWith("plugins/") ? errors : warns;
   if (a.headings !== b.headings) {
-    warns.push(`标题数不一致 ${f}：中 ${a.headings} / 英 ${b.headings}`);
+    bucket.push(`标题数不一致 ${f}：中 ${a.headings} / 英 ${b.headings}`);
   }
   if (a.fences !== b.fences) {
-    warns.push(`代码块数不一致 ${f}：中 ${a.fences} / 英 ${b.fences}`);
+    bucket.push(`代码块数不一致 ${f}：中 ${a.fences} / 英 ${b.fences}`);
   }
   const left = unlocalizedLines(en);
   if (left.length) {
