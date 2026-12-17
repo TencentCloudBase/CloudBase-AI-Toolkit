@@ -24,6 +24,8 @@
 | Task | Read |
 |------|------|
 | Create / modify / renew / destroy an environment, API Keys, login policy, safe domains | `env.md` |
+| CORS / custom domains / routes / cache / security protection (`tcb gateway …`) | `access.md` |
+| Authorization policy (`tcb gateway policy`), roles, users | `permission.md` |
 | `tcb config` (CLI settings, `cloudbaserc.json` sync), `tcb init --without-template` / `validate` / `self-update` | `config.md` |
 | Log search | `logs.md` |
 | Metric monitoring | `monitor.md` |
@@ -362,11 +364,13 @@ Help shows API doc link?
 > So when help fails: try `-h`, then `tcb help <cmd>`, and only after that fall back to
 > `tcb docs search "<keyword>"`. **Never** conclude a command is missing because its `--help` errored.
 
-> ⚠️ **`tcb --help` is a hand-maintained static list, not an enumeration of what exists** (the CLI
-> source has a hardcoded `COMMAND_LINES` array). Commands absent from it are **not** deprecated — this
-> group includes `tcb init --without-template`, `tcb new`, `tcb open`, `tcb rollback`, `tcb self-update`,
-> `tcb monitor`, `tcb integration`, `tcb service` and
-> `tcb run:deprecated`.
+> ⚠️ **`tcb --help` lists only the primary commands generated from the CLI registry**
+> (`src/constants/command-visibility.ts`, since 3.9.5), not an enumeration of what exists. `tcb gateway`
+> is a primary command and appears there; deprecated families (`routes`, `domains`, `cors`, `service`,
+> `policy`, `permission`) are `legacy` and are not listed. Commands absent from `tcb --help` are **not**
+> automatically deprecated — hidden-but-supported commands include `tcb init --without-template`,
+> `tcb new`, `tcb open`, `tcb rollback`, `tcb self-update`, `tcb monitor`, `tcb integration` and
+> `tcb run:deprecated` (use `tcb help --all` to list hidden ones).
 >
 > **Two different things must not be conflated:**
 >
@@ -389,20 +393,26 @@ Absence/presence in `tcb --help` is **not** the criterion — the table below is
 | `tcb integration` | ✗ | — | ✅ **Officially supported** — recommend it normally |
 | `tcb init --without-template` / `new` / `open` / `rollback` / `self-update` | ✗ | — | ✅ Normal commands, just not listed |
 | `tcb ai` / `lowcode` / `sync-model-dts` / `validate` | ✓ | — | ✅ Normal |
-| `tcb service` | ✗ | — | 🚫 **Not recommended** (product decision, no marker) → use `tcb routes` / `tcb domains` |
-| `tcb permission` | ✓ | `[已下线]` | ⛔ Offline — calling it only prints a migration notice → use `tcb policy` |
+| `tcb gateway` (`domain` / `route` / `cache` / `cors` / `security` / `policy`) | ✓ | — | ✅ **Officially supported** — `domain`/`route`/`cache` since 3.10.0; `cors`/`security`/`policy` since 3.10.1 |
+| `tcb routes` (list/add/edit/delete) | ✗ | `deprecated` since 3.10.0, removeIn 4.0.0 | ⚠️ Deprecated → `tcb gateway route list/add/update/delete` |
+| `tcb domains` (ls/add/edit/rm + `domains cache purge/task`) | ✗ | `deprecated` since 3.10.0, removeIn 4.0.0 | ⚠️ Deprecated → `tcb gateway domain list/add/update/delete` / `tcb gateway cache purge/task` |
+| `tcb cors` (list/add/rm) | ✗ | `deprecated` since 3.10.1, removeIn 4.0.0 | ⚠️ Deprecated → `tcb gateway cors list/add/delete` |
+| `tcb policy` (list/get/set) | ✗ | `deprecated` since 3.10.1, removeIn 4.0.0 | ⚠️ Deprecated → `tcb gateway policy get/set/reset` |
+| `tcb service` (create/delete/list/switch/auth switch/domain list/unbind) | ✗ | `deprecated` since 3.10.0, removeIn 4.0.0 | ⚠️ Deprecated → `tcb gateway route` / `tcb gateway domain` (no env-level switch; toggle per route) |
+| `tcb permission` (get/set) | ✗ | `[已下线]` (retired since 3.5.10) | ⛔ Offline — calling it only prints a migration notice → `tcb gateway policy get/set` |
 | `tcb pull` | ✗ | `已废弃` | ⛔ Offline since 2026-11 — only prints a migration notice, exits `1` → `tcb ai --template <name>` or clone the examples repo |
 | `tcb init` without `--without-template`, and `tcb init --template <name>` | ✗ | `--template` 标 `已废弃` | ⛔ Template branch offline — exits `1` → `tcb ai --template <name>`, or `tcb init --without-template` for an empty project |
 | `tcb new <appName>` with no Git URL | ✗ | — | ⛔ Built-in template branch offline — exits `1` → `tcb new <appName> <git-url>`, or `tcb ai --template <name>` |
 | `tcb framework` / `tcb run` / `tcb run:deprecated` | ✗ | `[已废弃]` | ⚠️ Deprecated, will be removed → `tcb app deploy` / `tcb cloudrun` |
 | `tcb fn config` / `tcb fn log` | ✓ | `已废弃` | ⚠️ Deprecated → `tcb config update fn` / `tcb logs search` |
 
-> ⚠️ The three states are distinct — do not merge them:
-> **not recommended** (still works, don't steer users to it) vs **deprecated** (marked, will be removed)
-> vs **offline** (the command body does nothing).
+> ⚠️ The states are distinct — do not merge them:
+> **deprecated** (marked, still works, will be removed in 4.0.0) vs **offline** (retired: the command
+> body does nothing) vs **not recommended** (still works, no code marker; product decision — none in
+> the table currently, legacy `tcb service` is now properly deprecated).
 >
-> ⚠️ The "not recommended" rows cannot be derived from code — they came from the product owner. If you
-> hit another command whose status is unclear, **ask** rather than inferring from source or `--help`.
+> ⚠️ "Not recommended" status cannot be derived from code. If you hit a command whose status is
+> unclear, **ask** rather than inferring from source or `--help`.
 
 ### --dry-run Safety Mechanism
 
@@ -416,7 +426,7 @@ command registry). Anywhere else it fails with `error: unknown option '--dry-run
 | Area | Commands that accept `--dry-run` |
 |------|----------------------------------|
 | Deletes | `app delete`, `cloudrun delete`, `env delete`, `fn delete`, `hosting delete`, `agent delete`, `storage rm` |
-| Domains / routes / CORS | `domains rm`, `domains edit`, `cors rm`, `routes delete` |
+| HTTP gateway | `gateway domain add/update/delete`, `gateway route add/update/delete`, `gateway cache set`, `gateway cors add/delete`, `gateway security set` (deprecated equivalents: `domains rm/edit`, `cors rm`, `routes delete`) |
 | DB migrations | `db pg migration fetch`, `db pg migration up`, `db pg migration repair` |
 | Other | `tcb deploy` (declarative all-in-one), `cloudrun run` (validate code loads, do not start) |
 

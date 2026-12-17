@@ -13,13 +13,13 @@ plus the per-environment sub-resources the CLI exposes under `tcb env`.
 - Inspecting environment detail / resource configuration / usage
 - Managing environment API Keys (`tcb env apikey`)
 - Configuring login methods and MFA (`tcb env login`)
-- Managing environment safe domains (`tcb env domain`) — this is the **same capability** as `tcb cors`
+- Managing environment safe domains (`tcb env domain`) — this is the **same capability** as `tcb gateway cors` (preferred; old `tcb cors` is deprecated since 3.10.1)
 
 ## Do NOT use for
 
 - Picking / switching the working environment → `core.md`
 - Resource-level operations inside an env (functions, storage, database) → their own references
-- Custom domain binding, routing rules, CDN cache → `access.md`
+- Custom domain binding, routing rules, cache, security protection, CORS via `tcb gateway …` → `access.md`
 - Migrating data out of a database → `mysql.md` / `nosql.md`
 
 ---
@@ -248,8 +248,8 @@ tcb env login set --env-id <envId> \
 > `TRUE`/`FALSE`. Do not assume one form works for the other.
 
 > ⚠️ Turning on `--anonymous-login` opens the environment to unauthenticated access. Confirm with the
-> user before enabling it, and make sure the `tcb policy` authorization policy (see `permission.md`)
-> is reviewed at the same time.
+> user before enabling it, and make sure the `tcb gateway policy` authorization policy (see
+> `permission.md`; old `tcb policy` is deprecated since 3.10.1) is reviewed at the same time.
 
 ---
 
@@ -261,13 +261,15 @@ tcb env domain create "example.com/example.cn" --env-id <envId>   # multiple spl
 tcb env domain delete --env-id <envId>
 ```
 
-> ⚠️ **`tcb env domain` and `tcb cors` are the same capability** (both call `getEnvAuthDomains` /
-> `createEnvDomain` / `deleteEnvDomain`) — but they split multiple domains differently:
-> - `tcb cors add "a.com,b.com"` → **comma**
+> ⚠️ **`tcb env domain` and `tcb gateway cors` (old `tcb cors`) are the same capability** (both call
+> `getEnvAuthDomains` / `createEnvDomain` / `deleteEnvDomain`) — they only split multiple domains
+> differently:
+> - `tcb gateway cors add "a.com,b.com"` (or space-separated) → **comma or space**
 > - `tcb env domain create "a.com/b.com"` → **slash**
 >
-> Pick one pair and stay consistent; do not mix the separator. For CORS flows and local-dev
-> whitelisting, `access.md` uses `tcb cors`.
+> Pick one pair and stay consistent; do not mix the separator. `tcb env domain` is **not** deprecated,
+> but for CORS flows and local-dev whitelisting, prefer `tcb gateway cors` (see `access.md`); old
+> `tcb cors` is deprecated since 3.10.1 (removeIn 4.0.0).
 
 ---
 
@@ -286,7 +288,7 @@ tcb env rename <alias> --env-id <id>         # Change alias
 tcb env delete --env-id <id> [--dry-run]     # Destroy
 tcb env apikey list|create|delete            # Environment API Keys
 tcb env login list|get|create|update|set     # Login methods / MFA
-tcb env domain list|create|delete            # Safe domains (same as tcb cors)
+tcb env domain list|create|delete            # Safe domains (same as tcb gateway cors; tcb cors deprecated)
 ```
 
 **Global flags:** `-e/--env-id <envId>`, `--platform-id <platformId>`, `--json`, `--yes`, `--dry-run` (delete).
@@ -302,7 +304,7 @@ tcb env domain list|create|delete            # Safe domains (same as tcb cors)
 | Package change not applied | Used `env create` flags on `env modify` | `env modify` takes `--package`, not the create-only flags |
 | `env usage` returns nothing | Sub-account lacks billing permission, or wrong date range | Use platform mode dates, or ask the user |
 | API Key immediately invalid | `--expire` below 7200 s | Minimum validity is `7200` seconds; use `0` for no expiry |
-| Safe domain add silently partial | Mixed separators (`,` vs `/`) | `tcb cors` splits on `,`; `tcb env domain` splits on `/` |
+| Safe domain add silently partial | Mixed separators (`,` vs `/`) | `tcb gateway cors` splits on `,`/space; `tcb env domain` splits on `/` |
 
 ---
 
