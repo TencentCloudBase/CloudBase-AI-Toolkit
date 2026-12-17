@@ -131,8 +131,8 @@
 | 参数 | 说明 |
 | --- | --- |
 | `domain` | 必填。普通域名；控制台也接受 `*.example.com` 这种通配写法 |
-| `certificateId` | 建议显式传（先在 B 里确认真实证书 ID）。不传时按域名调 `ssl/DescribeCertificates(SearchKey=<domain>)`：单张自动选用、**没有则报错**、多张返回选择指引 —— MCP 侧没有交互，多张时得自己决定 |
-| `accessType` | 默认 `DIRECT`（云开发接入、不开启边缘加速，普通绑定就用这个）。`EO` = 云开发接入 + 边缘加速；`CUSTOM` = 用户自有 CDN / WAF（要传 `customCname`）；`CDN` = 云开发 CDN（**存量接入方式，官方已不再支持**，只给了存量迁移路径）—— 新建不要用，后果见下方 |
+| `certificateId` | 建议显式传（先在 B 里确认真实证书 ID）。不传时按域名调 `ssl/DescribeCertificates(SearchKey=<domain>)`：单张自动选用、**没有则报错**、多张返回选择指引 —— MCP 侧没有交互，多张时得自己决定。**`accessType="NONE"` 例外：继承泛域名不需要证书 ID，传入的值会被忽略** |
+| `accessType` | 默认 `DIRECT`（云开发接入、不开启边缘加速，普通绑定就用这个）。`NONE` = 继承已接入的泛域名，精准子域名复用父级证书、协议与解析，**不需要也不接受 `certificateId` / `protocol`**（仅单环境可用）；`EO` = 云开发接入 + 边缘加速；`CUSTOM` = 用户自有 CDN / WAF（要传 `customCname`）；`CDN` = 云开发 CDN（**存量接入方式，官方已不再支持**，只给了存量迁移路径）—— 新建不要用，后果见下方 |
 | `customCname` | 仅 `accessType="CUSTOM"` 时必填，值来自 CDN / WAF 控制台分配的 CNAME。**它不是用户域名要解析到的那个 CNAME** |
 
 `createRoute` / `bindCustomDomain` 创建前都会再跑一次 `VerifyHTTPServiceRoute`（探测 → 创建），失败时返回 `data.checks` 与同一份 TXT 指引。
