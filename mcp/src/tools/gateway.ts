@@ -13,6 +13,7 @@ import {
 } from "../utils/gateway-access-urls.js";
 import { jsonContent } from "../utils/json-content.js";
 import type {
+  HTTPServiceDomain,
   HTTPServiceDomainParam,
   VerifyHttpServiceRouteCheckItem,
   VerifyHttpServiceRouteRes,
@@ -24,6 +25,7 @@ const QUERY_GATEWAY_ACTIONS = [
   "listCustomDomains",
   "getPrivilege",
   "cachePurgeTask",
+  "getSecurity",
 ] as const;
 
 const MANAGE_GATEWAY_ACTIONS = [
@@ -37,6 +39,7 @@ const MANAGE_GATEWAY_ACTIONS = [
   "enableService",
   "authSwitch",
   "purgeCache",
+  "setSecurity",
 ] as const;
 
 /** DomainType of the environment default HTTP service (gateway) domain. */
@@ -65,6 +68,54 @@ const CACHE_TYPES = ["CDN", "EO"] as const;
 
 const PURGE_TYPES = ["PURGE_URL", "PURGE_PREFIX", "PURGE_HOST"] as const;
 
+const SECURITY_RULE_TYPES = ["BASIC", "PRECISE"] as const;
+
+const SECURITY_RULE_ACTIONS = ["DENY", "OBSERVE", "ALLOW"] as const;
+
+/**
+ * Targets accepted by the gateway security API (aligned with CLI 3.10.1).
+ * HEADER exists in the SDK type but is not open in this release.
+ */
+const SECURITY_RULE_TARGETS = [
+  "URL_PATH",
+  "FULL_URI",
+  "METHOD",
+  "HOST",
+  "CLIENT_IP",
+  "REFERER",
+  "UA",
+] as const;
+
+const SECURITY_RULE_MATCH_TYPES = [
+  "EQ",
+  "NE",
+  "WILDCARD_MATCH",
+  "WILDCARD_NOT_MATCH",
+  "EMPTY",
+  "NOT_EMPTY",
+  "EXISTS",
+  "NOT_EXISTS",
+] as const;
+
+/** Match types that require a non-empty `values` array. */
+const SECURITY_VALUE_MATCH_TYPES: readonly SecurityRuleMatchType[] = [
+  "EQ",
+  "NE",
+  "WILDCARD_MATCH",
+  "WILDCARD_NOT_MATCH",
+];
+
+const SECURITY_METHOD_VALUES = [
+  "GET",
+  "POST",
+  "HEAD",
+  "PUT",
+  "DELETE",
+  "TRACE",
+  "OPTIONS",
+  "CONNECT",
+] as const;
+
 const HEADER_ADD_ACTIONS = [
   "APPEND_IF_EXISTS_OR_ADD",
   "ADD_IF_ABSENT",
@@ -79,6 +130,10 @@ type DomainProtocol = (typeof DOMAIN_PROTOCOLS)[number];
 type CacheType = (typeof CACHE_TYPES)[number];
 type PurgeType = (typeof PURGE_TYPES)[number];
 type HeaderAddAction = (typeof HEADER_ADD_ACTIONS)[number];
+type SecurityRuleType = (typeof SECURITY_RULE_TYPES)[number];
+type SecurityRuleAction = (typeof SECURITY_RULE_ACTIONS)[number];
+type SecurityRuleTarget = (typeof SECURITY_RULE_TARGETS)[number];
+type SecurityRuleMatchType = (typeof SECURITY_RULE_MATCH_TYPES)[number];
 
 type GatewayToolEnvelope = {
   success: boolean;
@@ -105,6 +160,8 @@ type QueryGatewayInput = {
   endTime?: string;
   offset?: number;
   limit?: number;
+  /** getSecurity only */
+  ruleType?: SecurityRuleType;
 };
 
 type HeaderToAddInput = {
@@ -145,9 +202,32 @@ type CacheRuleInput = {
   }>;
 };
 
+type SecurityConditionInput = {
+  target?: SecurityRuleTarget;
+  matchType?: SecurityRuleMatchType;
+  values?: string[];
+};
+
+type SecurityRuleInput = {
+  description?: string;
+  enable?: boolean;
+  ruleType?: SecurityRuleType;
+  action?: SecurityRuleAction;
+  priority?: number;
+  conditions?: SecurityConditionInput[];
+};
+
 type ExtensionInput = {
   headersHandler?: HeadersHandlerInput;
   cache?: { rules?: CacheRuleInput[] };
+};
+
+type DomainExtensionInput = ExtensionInput & {
+  security?: {
+    /** Scoped replace: only replace this rule type and keep the other type. Omit to replace all rules. */
+    ruleType?: SecurityRuleType;
+    rules?: SecurityRuleInput[];
+  };
 };
 
 type PathRewriteInput = {
@@ -171,7 +251,7 @@ type ManageGatewayInput = {
   pathRewrite?: PathRewriteInput;
   qpsPolicy?: QpsPolicyInput;
   extension?: ExtensionInput;
-  /** Domain-level Extension (HeadersHandler / Cache), applies to createRoute/updateRoute/bindCustomDomain. */
+  /** Domain-level Extension (HeadersHandler / Cache), applies to createRoute/updateRoute. */
   domainExtension?: ExtensionInput;
   /** Domain-level Protocol, applies to createRoute/updateRoute/bindCustomDomain. */
   protocol?: DomainProtocol;
@@ -197,6 +277,9 @@ type ManageGatewayInput = {
   cacheType?: CacheType;
   purgeType?: PurgeType;
   targets?: string[];
+  /** setSecurity only */
+  ruleType?: SecurityRuleType;
+  rules?: SecurityRuleInput[];
 };
 
 /** HTTP 网关总开关与访问鉴权状态（DescribeCloudBaseGWPrivilege）。 */
@@ -281,6 +364,21 @@ const cacheRuleSchema = z.object({
       }),
     ).max(20)
     .describe("gateway.schema.manage.extension.cacheActions"),
+});
+
+const securityConditionSchema = z.object({
+  target: z.enum(SECURITY_RULE_TARGETS).optional(),
+  matchType: z.enum(SECURITY_RULE_MATCH_TYPES).optional(),
+  values: z.array(z.string()).optional(),
+});
+
+const securityRuleSchema = z.object({
+  description: z.string().optional(),
+  enable: z.boolean().optional(),
+  ruleType: z.enum(SECURITY_RULE_TYPES).optional(),
+  action: z.enum(SECURITY_RULE_ACTIONS).optional(),
+  priority: z.number().int().min(0).max(100).optional(),
+  conditions: z.array(securityConditionSchema).optional(),
 });
 
 const extensionSchema = z.object({
@@ -388,6 +486,338 @@ function toCacheSet(input?: { rules?: CacheRuleInput[] }) {
   };
 }
 
+const SECURITY_IPV4_REG =
+  /^((25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)\.){3}(25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)$/;
+
+const SECURITY_IPV6_REG = new RegExp(
+  `^(${[
+    "(?:[0-9A-Fa-f]{1,4}:){7}[0-9A-Fa-f]{1,4}",
+    "(?:[0-9A-Fa-f]{1,4}:){1,7}:",
+    "(?:[0-9A-Fa-f]{1,4}:){1,6}:[0-9A-Fa-f]{1,4}",
+    "(?:[0-9A-Fa-f]{1,4}:){1,5}(?::[0-9A-Fa-f]{1,4}){1,2}",
+    "(?:[0-9A-Fa-f]{1,4}:){1,4}(?::[0-9A-Fa-f]{1,4}){1,3}",
+    "(?:[0-9A-Fa-f]{1,4}:){1,3}(?::[0-9A-Fa-f]{1,4}){1,4}",
+    "(?:[0-9A-Fa-f]{1,4}:){1,2}(?::[0-9A-Fa-f]{1,4}){1,5}",
+    "[0-9A-Fa-f]{1,4}:(?:(?::[0-9A-Fa-f]{1,4}){1,6})",
+    ":(?:(?::[0-9A-Fa-f]{1,4}){1,7}|:)",
+  ].join("|")})$`,
+);
+
+/** IPv4 / IPv6 / CIDR; all-zero with `/0` is rejected (aligned with CLI). */
+function isValidSecurityClientIp(value: string): boolean {
+  const [ip, mask] = value.split("/");
+  const isV4 = SECURITY_IPV4_REG.test(ip);
+  const isV6 = SECURITY_IPV6_REG.test(ip);
+  if (!isV4 && !isV6) {
+    return false;
+  }
+  if (mask === undefined) {
+    return true;
+  }
+  if (!/^\d+$/.test(mask)) {
+    return false;
+  }
+  const bits = Number(mask);
+  if (bits > (isV4 ? 32 : 128)) {
+    return false;
+  }
+  if (bits === 0) {
+    const allZero = isV4 ? ip === "0.0.0.0" : /^0*$/.test(ip.replace(/:/g, ""));
+    if (allZero) {
+      return false;
+    }
+  }
+  return true;
+}
+
+/** Absolute path starting with `/` and without `//`; FULL_URI may add ?query / #anchor. */
+function isValidSecurityUrlPath(value: string, allowQuery: boolean): boolean {
+  const pathPart = value.split("?")[0];
+  if (pathPart.includes("//")) {
+    return false;
+  }
+  return allowQuery
+    ? /^\/(?:[^?]*(?:\/[^?]*)*)?(?:\?[^#]*)?(?:#.*)?$/.test(value)
+    : /^\/(?:(?!\/\/)[^?#]*(?:\/[^?#]*)*)?$/.test(value);
+}
+
+const SECURITY_TARGET_MATCH_TYPES: Record<
+  SecurityRuleType,
+  Partial<Record<SecurityRuleTarget, readonly SecurityRuleMatchType[]>>
+> = {
+  BASIC: {
+    CLIENT_IP: ["EQ", "NE"],
+    REFERER: SECURITY_RULE_MATCH_TYPES,
+    UA: SECURITY_RULE_MATCH_TYPES,
+  },
+  PRECISE: {
+    HOST: ["EQ", "NE", "WILDCARD_MATCH", "WILDCARD_NOT_MATCH"],
+    CLIENT_IP: ["EQ", "NE"],
+    METHOD: ["EQ", "NE"],
+    UA: ["EQ", "NE", "WILDCARD_MATCH", "WILDCARD_NOT_MATCH"],
+    URL_PATH: ["EQ", "NE", "WILDCARD_MATCH", "WILDCARD_NOT_MATCH"],
+    FULL_URI: [
+      "EQ",
+      "NE",
+      "WILDCARD_MATCH",
+      "WILDCARD_NOT_MATCH",
+      "EMPTY",
+      "NOT_EXISTS",
+    ],
+    REFERER: [
+      "EQ",
+      "NE",
+      "WILDCARD_MATCH",
+      "WILDCARD_NOT_MATCH",
+      "EMPTY",
+      "NOT_EXISTS",
+    ],
+  },
+};
+
+/** Validate the whole security rule set (aligned with CLI 3.10.1) and collect all errors. */
+function validateSecurityRules(rules: SecurityRuleInput[]): void {
+  const errors: string[] = [];
+
+  rules.forEach((rule, index) => {
+    const path = `rules[${index}]`;
+
+    if (
+      !rule.description ||
+      Buffer.byteLength(rule.description, "utf-8") > 128
+    ) {
+      errors.push(t("gateway.security.error.description", { path }));
+    }
+    if (!rule.ruleType) {
+      errors.push(t("gateway.security.error.ruleType", { path }));
+      return;
+    }
+    const ruleType = rule.ruleType;
+
+    if (ruleType === "BASIC" && rule.priority !== undefined) {
+      errors.push(t("gateway.security.error.priorityBasic", { path }));
+    }
+
+    const conditions = rule.conditions ?? [];
+    if (conditions.length === 0) {
+      errors.push(t("gateway.security.error.conditionsEmpty", { path }));
+      return;
+    }
+    if (ruleType === "BASIC" && conditions.length !== 1) {
+      errors.push(t("gateway.security.error.basicConditionCount", { path }));
+    }
+    if (ruleType === "PRECISE" && conditions.length > 20) {
+      errors.push(t("gateway.security.error.preciseConditionCount", { path }));
+    }
+
+    conditions.forEach((condition, conditionIndex) => {
+      const conditionPath = `${path}.conditions[${conditionIndex}]`;
+      const { target, matchType } = condition;
+      if (!target || !matchType) {
+        errors.push(
+          t("gateway.security.error.conditionIncomplete", { path: conditionPath }),
+        );
+        return;
+      }
+      const allowed = SECURITY_TARGET_MATCH_TYPES[ruleType][target];
+      if (!allowed) {
+        errors.push(
+          t("gateway.security.error.targetUnsupported", {
+            path: conditionPath,
+            ruleType,
+            target,
+          }),
+        );
+        return;
+      }
+      if (!allowed.includes(matchType)) {
+        errors.push(
+          t("gateway.security.error.matchTypeUnsupported", {
+            path: conditionPath,
+            ruleType,
+            target,
+            matchType,
+          }),
+        );
+      }
+
+      const values = condition.values ?? [];
+      if (!SECURITY_VALUE_MATCH_TYPES.includes(matchType)) {
+        if (values.length > 0) {
+          errors.push(
+            t("gateway.security.error.valuesForbidden", {
+              path: conditionPath,
+              matchType,
+            }),
+          );
+        }
+        return;
+      }
+      if (values.length === 0) {
+        errors.push(
+          t("gateway.security.error.valuesRequired", {
+            path: conditionPath,
+            matchType,
+          }),
+        );
+        return;
+      }
+      if (values.length > 30) {
+        errors.push(t("gateway.security.error.valuesTooMany", { path: conditionPath }));
+      }
+
+      values.forEach((value, valueIndex) => {
+        const valuePath = `${conditionPath}.values[${valueIndex}]`;
+        const length = Buffer.byteLength(value, "utf-8");
+        if (length < 1 || length > 1024) {
+          errors.push(t("gateway.security.error.valueLength", { path: valuePath }));
+          return;
+        }
+        if (target === "CLIENT_IP" && !isValidSecurityClientIp(value)) {
+          errors.push(t("gateway.security.error.invalidClientIp", { path: valuePath }));
+        }
+        if (
+          target === "METHOD" &&
+          !SECURITY_METHOD_VALUES.includes(
+            value.toUpperCase() as (typeof SECURITY_METHOD_VALUES)[number],
+          )
+        ) {
+          errors.push(
+            t("gateway.security.error.invalidMethod", { path: valuePath, value }),
+          );
+        }
+        if (target === "URL_PATH" && !isValidSecurityUrlPath(value, false)) {
+          errors.push(t("gateway.security.error.invalidUrlPath", { path: valuePath }));
+        }
+        if (target === "FULL_URI" && !isValidSecurityUrlPath(value, true)) {
+          errors.push(t("gateway.security.error.invalidFullUri", { path: valuePath }));
+        }
+      });
+    });
+  });
+
+  const basicCount = rules.filter((rule) => rule.ruleType === "BASIC").length;
+  const preciseCount = rules.filter((rule) => rule.ruleType === "PRECISE").length;
+  if (basicCount > 50) {
+    errors.push(
+      t("gateway.security.error.basicTooMany", { count: String(basicCount) }),
+    );
+  }
+  if (preciseCount > 5) {
+    errors.push(
+      t("gateway.security.error.preciseTooMany", { count: String(preciseCount) }),
+    );
+  }
+
+  if (errors.length > 0) {
+    throw new Error(
+      t("gateway.security.error.summary", { errors: errors.join("\n") }),
+    );
+  }
+}
+
+/**
+ * Domain-level security rules; `rules: []` explicitly clears all rules.
+ * Aligned with CLI `mapRuleToApi` (explicit Enable / Action / Conditions defaults).
+ */
+function toSecuritySet(
+  input?: { ruleType?: SecurityRuleType; rules?: SecurityRuleInput[] },
+  existingRules?: Array<Record<string, unknown>>,
+) {
+  if (!input || input.rules === undefined) {
+    return undefined;
+  }
+  const scopeType = input.ruleType;
+  if (scopeType) {
+    // Same as CLI --rule-type: an explicit ruleType must match the scoped type.
+    const mismatchIndex = input.rules.findIndex(
+      (rule) => rule.ruleType && rule.ruleType !== scopeType,
+    );
+    if (mismatchIndex >= 0) {
+      throw new Error(
+        t("gateway.security.error.ruleTypeMismatch", {
+          path: `rules[${mismatchIndex}]`,
+          actual: input.rules[mismatchIndex]?.ruleType ?? "",
+          expected: scopeType,
+        }),
+      );
+    }
+  }
+  const normalizedRules: SecurityRuleInput[] = scopeType
+    ? input.rules.map((rule) => ({ ...rule, ruleType: scopeType }))
+    : input.rules;
+  validateSecurityRules(normalizedRules);
+  // Same storage order as CLI `toStorageOrder`: BASIC first, PRECISE second.
+  const orderedRules = [
+    ...normalizedRules.filter((rule) => rule.ruleType !== "PRECISE"),
+    ...normalizedRules.filter((rule) => rule.ruleType === "PRECISE"),
+  ];
+  const targetRules = orderedRules.map((rule) => ({
+    RuleType: rule.ruleType,
+    Description: rule.description ?? "",
+    Enable: rule.enable !== false,
+    Action: rule.action ?? "DENY",
+    ...(rule.ruleType === "PRECISE" && rule.priority !== undefined
+      ? { Priority: rule.priority }
+      : {}),
+    Conditions: (rule.conditions ?? []).map((condition) => ({
+      Target: condition.target,
+      MatchType: condition.matchType,
+      Values: (condition.values ?? []).map((value) =>
+        condition.target === "METHOD" ? value.toUpperCase() : value,
+      ),
+    })),
+  }));
+  if (!scopeType) {
+    return { Rules: targetRules };
+  }
+  // Same as CLI scoped merge: keep the other type's raw rules untouched.
+  const current = existingRules ?? [];
+  const currentBasic = current.filter(
+    (rule) => (rule.RuleType ?? "BASIC") !== "PRECISE",
+  );
+  const currentPrecise = current.filter((rule) => rule.RuleType === "PRECISE");
+  return {
+    Rules:
+      scopeType === "BASIC"
+        ? [...targetRules, ...currentPrecise]
+        : [...currentBasic, ...targetRules],
+  };
+}
+
+/** API rule (PascalCase) → MCP input rule (camelCase), aligned with CLI `mapRuleFromApi`. */
+function fromSecurityRuleApi(rule: Record<string, unknown>): SecurityRuleInput {
+  const ruleType: SecurityRuleType = rule.RuleType === "PRECISE" ? "PRECISE" : "BASIC";
+  const conditions = Array.isArray(rule.Conditions) ? rule.Conditions : [];
+  return {
+    description: typeof rule.Description === "string" ? rule.Description : "",
+    enable: rule.Enable !== false,
+    ruleType,
+    action: (rule.Action as SecurityRuleAction | undefined) ?? "DENY",
+    ...(ruleType === "PRECISE" && rule.Priority !== undefined
+      ? { priority: rule.Priority as number }
+      : {}),
+    conditions: conditions.map((condition) => {
+      const item = condition as Record<string, unknown>;
+      return {
+        target: item.Target as SecurityRuleTarget,
+        matchType: item.MatchType as SecurityRuleMatchType,
+        values: Array.isArray(item.Values) ? (item.Values as string[]) : [],
+      };
+    }),
+  };
+}
+
+function getSecurityRulesFromExtension(extension: unknown): SecurityRuleInput[] {
+  const rules = (extension as { Security?: { Rules?: unknown[] } } | undefined)
+    ?.Security?.Rules;
+  if (!Array.isArray(rules)) {
+    return [];
+  }
+  return rules.map((rule) => fromSecurityRuleApi(rule as Record<string, unknown>));
+}
+
+/** Route-level extension: custom headers and cache rules only. */
 function toExtension(input?: ExtensionInput) {
   if (!input) {
     return undefined;
@@ -400,6 +830,43 @@ function toExtension(input?: ExtensionInput) {
   const cache = toCacheSet(input.cache);
   if (cache) {
     output.Cache = cache;
+  }
+  return Object.keys(output).length ? output : undefined;
+}
+
+/**
+ * Domain-level extension: start from the existing domain Extension (same as
+ * CLI `submitRules` merging `record.Extension`) so partial updates such as
+ * setting security rules do not wipe cache / headers already configured.
+ */
+function resolveDomainExtension(
+  input?: DomainExtensionInput,
+  existing?: Record<string, unknown>,
+) {
+  const output: Record<string, unknown> = { ...(existing ?? {}) };
+  if (!input) {
+    return Object.keys(output).length ? output : undefined;
+  }
+  if (input.headersHandler) {
+    const headersHandler = toHeadersHandler(input.headersHandler);
+    if (headersHandler) {
+      output.HeadersHandler = headersHandler;
+    }
+  }
+  if (input.cache) {
+    const cache = toCacheSet(input.cache);
+    if (cache) {
+      output.Cache = cache;
+    }
+  }
+  if (input.security) {
+    const existingSecurity = existing?.Security as
+      | { Rules?: Array<Record<string, unknown>> }
+      | undefined;
+    const security = toSecuritySet(input.security, existingSecurity?.Rules);
+    if (security) {
+      output.Security = security;
+    }
   }
   return Object.keys(output).length ? output : undefined;
 }
@@ -867,6 +1334,8 @@ export function registerGatewayTools(server: ExtendedMcpServer) {
   const listHttpServiceRoutes = async (options?: {
     domain?: string;
     domainType?: string;
+    offset?: number;
+    limit?: number;
   }) => {
     const filters: Array<{
       Name: "Domain" | "Path" | "DomainType" | "UpstreamResourceType";
@@ -882,11 +1351,68 @@ export function registerGatewayTools(server: ExtendedMcpServer) {
     const cloudbase = await getManager();
     const result = await cloudbase.env.describeHttpServiceRoute({
       EnvId: await resolveEnvId(),
-      Limit: 1000,
+      Limit: options?.limit ?? 1000,
+      ...(options?.offset !== undefined ? { Offset: options.offset } : {}),
       ...(filters.length ? { Filters: filters } : {}),
     });
     logCloudBaseResult(server.logger, result);
     return result;
+  };
+
+  /**
+   * Find a domain record (custom or default) by exact Domain match.
+   * Re-filters client-side because some SDKs/mocks ignore Filters.
+   */
+  const findHttpServiceDomainRecord = async (
+    domain: string,
+  ): Promise<HTTPServiceDomain | undefined> => {
+    const find = (result: { Domains?: HTTPServiceDomain[] }) =>
+      (result.Domains ?? []).find(
+        (item) =>
+          typeof item.Domain === "string" &&
+          item.Domain.toLowerCase() === domain.toLowerCase(),
+      );
+    let record = find(await listHttpServiceRoutes({ domain }));
+    if (!record) {
+      // 域名下暂时没有路由时筛 Domain 可能查不到，退回全量再找一次。
+      record = find(await listHttpServiceRoutes());
+    }
+    return record;
+  };
+
+  /** Paginate all DomainType=HTTPSERVICE records for custom domain overviews. */
+  const listAllCustomHttpDomains = async (): Promise<HTTPServiceDomain[]> => {
+    const pageSize = 1000;
+    const maxPages = 10;
+    const domains: HTTPServiceDomain[] = [];
+    let offset = 0;
+    for (let pageIndex = 0; pageIndex < maxPages; pageIndex += 1) {
+      const result = await listHttpServiceRoutes({
+        domainType: HTTP_SERVICE_DOMAIN_TYPE,
+        offset,
+        limit: pageSize,
+      });
+      const rawPage = result.Domains ?? [];
+      domains.push(...rawPage);
+      offset += rawPage.length;
+      const totalCount =
+        typeof result.TotalCount === "number" ? result.TotalCount : offset;
+      if (rawPage.length === 0 || offset >= totalCount) {
+        break;
+      }
+    }
+    return domains.filter((item) => item.IsDefault !== true);
+  };
+
+  /** Existing domain-level Extension (incl. Security rules) for merge-on-write. */
+  const resolveExistingDomainExtension = async (
+    domain: string,
+  ): Promise<Record<string, unknown> | undefined> => {
+    const result = await listHttpServiceRoutes({ domain });
+    const record = (result.Domains ?? []).find(
+      (item) => item.Domain === domain,
+    ) as { Extension?: Record<string, unknown> } | undefined;
+    return record?.Extension;
   };
 
   const flattenRoutes = (result: {
@@ -1184,14 +1710,11 @@ export function registerGatewayTools(server: ExtendedMcpServer) {
       route.Enable = routeEnable;
     }
 
-    const domainExtension = toExtension(input.domainExtension);
-
     return {
       EnvId: await resolveEnvId(),
       Domain: {
         Domain: domain,
         ...(input.protocol ? { Protocol: input.protocol } : {}),
-        ...(domainExtension ? { Extension: domainExtension } : {}),
         Routes: [route],
       },
       resolved: {
@@ -1521,6 +2044,73 @@ export function registerGatewayTools(server: ExtendedMcpServer) {
           t("gateway.query.cachePurgeTask", { count: tasks.length }),
         );
       }
+      case "getSecurity": {
+        if (input.ruleType && !input.domain) {
+          throw new Error(t("gateway.security.queryRuleTypeRequiresDomain"));
+        }
+        if (!input.domain) {
+          const domains = await listAllCustomHttpDomains();
+          const overview = domains.map((item) => {
+            const rules = getSecurityRulesFromExtension(item.Extension);
+            const basic = rules.filter((rule) => rule.ruleType !== "PRECISE");
+            const precise = rules.filter((rule) => rule.ruleType === "PRECISE");
+
+            return {
+              domain: item.Domain,
+              status: item.Status,
+              accessType: item.AccessType,
+              updateTime: item.UpdateTime,
+              basic: {
+                total: basic.length,
+                enabled: basic.filter((rule) => rule.enable !== false).length,
+              },
+              precise: {
+                total: precise.length,
+                enabled: precise.filter((rule) => rule.enable !== false).length,
+              },
+            };
+          });
+
+          return buildEnvelope(
+            {
+              action: input.action,
+              domains: overview,
+              total: overview.length,
+            },
+            t("gateway.security.queryOverview", { count: overview.length }),
+          );
+        }
+
+        const record = await findHttpServiceDomainRecord(input.domain);
+        if (!record) {
+          throw new Error(
+            t("gateway.security.error.domainNotFound", { domain: input.domain }),
+          );
+        }
+        const allRules = getSecurityRulesFromExtension(record.Extension);
+        const rules = input.ruleType
+          ? allRules.filter((rule) => rule.ruleType === input.ruleType)
+          : allRules;
+        const basic = allRules.filter((rule) => rule.ruleType !== "PRECISE");
+        const precise = allRules.filter((rule) => rule.ruleType === "PRECISE");
+        const domain = record.Domain ?? input.domain;
+
+        return buildEnvelope(
+          {
+            action: input.action,
+            domain,
+            ...(input.ruleType ? { ruleType: input.ruleType } : {}),
+            rules,
+            total: rules.length,
+            basic: { total: basic.length },
+            precise: { total: precise.length },
+            raw:
+              (record.Extension as { Security?: unknown } | undefined)?.Security ??
+              null,
+          },
+          t("gateway.security.queryDomain", { domain, count: rules.length }),
+        );
+      }
       default:
         throw new Error(t("gateway.error.unsupportedAction", { action: input.action }));
     }
@@ -1533,6 +2123,15 @@ export function registerGatewayTools(server: ExtendedMcpServer) {
       case "createRoute": {
         const cloudbase = await getManager();
         const payload = await normalizeRoutePayload(input);
+        if (input.domainExtension) {
+          const domainExtension = resolveDomainExtension(
+            input.domainExtension,
+            await resolveExistingDomainExtension(payload.resolved.domain),
+          );
+          if (domainExtension) {
+            payload.Domain.Extension = domainExtension;
+          }
+        }
 
         // 上游目标存在性校验（F1）：平台侧不校验 UpstreamResourceName，不存在的目标也会
         // 真实落库形成悬空路由并返回 success。能证明不存在就拒绝，校验不了就放行（fail-open）。
@@ -1687,6 +2286,17 @@ export function registerGatewayTools(server: ExtendedMcpServer) {
         );
         if (!payload.Domain.Protocol && existing.domainRecord?.Protocol) {
           payload.Domain.Protocol = existing.domainRecord.Protocol as DomainProtocol;
+        }
+        const domainExtension = resolveDomainExtension(
+          input.domainExtension,
+          (
+            existing.domainRecord as
+              | { Extension?: Record<string, unknown> }
+              | undefined
+          )?.Extension,
+        );
+        if (domainExtension) {
+          payload.Domain.Extension = domainExtension;
         }
         const result = await cloudbase.env.modifyHttpServiceRoute({
           EnvId: payload.EnvId,
@@ -2165,6 +2775,87 @@ export function registerGatewayTools(server: ExtendedMcpServer) {
           ],
         );
       }
+      case "setSecurity": {
+        if (!input.domain) {
+          throw new Error(t("gateway.security.error.domainRequired"));
+        }
+        if (input.rules === undefined) {
+          throw new Error(t("gateway.security.error.rulesRequired"));
+        }
+        if (isDefaultHttpServiceDomain(input.domain)) {
+          throw new Error(
+            t("gateway.security.error.defaultDomain", { domain: input.domain }),
+          );
+        }
+
+        const record = await findHttpServiceDomainRecord(input.domain);
+        if (!record) {
+          throw new Error(
+            t("gateway.security.error.domainNotFound", { domain: input.domain }),
+          );
+        }
+        if (record.IsDefault === true) {
+          throw new Error(
+            t("gateway.security.error.defaultDomain", { domain: input.domain }),
+          );
+        }
+
+        const extension = resolveDomainExtension(
+          { security: { ruleType: input.ruleType, rules: input.rules } },
+          record.Extension as unknown as Record<string, unknown> | undefined,
+        );
+        const writtenRules =
+          (
+            extension?.Security as
+              | { Rules?: Array<{ RuleType?: string }> }
+              | undefined
+          )?.Rules ?? [];
+        const basicCount = writtenRules.filter(
+          (rule) => rule.RuleType !== "PRECISE",
+        ).length;
+        const preciseCount = writtenRules.filter(
+          (rule) => rule.RuleType === "PRECISE",
+        ).length;
+
+        const domainParam: HTTPServiceDomainParam = {
+          Domain: record.Domain ?? input.domain,
+          ...(record.AccessType ? { AccessType: record.AccessType } : {}),
+          ...(record.CertId ? { CertId: record.CertId } : {}),
+          ...(record.Enable !== undefined ? { Enable: record.Enable } : {}),
+          ...(record.Protocol ? { Protocol: record.Protocol } : {}),
+          Extension: (extension ?? {}) as HTTPServiceDomainParam["Extension"],
+        };
+        const cloudbase = await getManager();
+        const result = await cloudbase.env.modifyHttpServiceRoute({
+          EnvId: await resolveEnvId(),
+          Domain: domainParam,
+        } as any);
+        logCloudBaseResult(server.logger, result);
+
+        return buildEnvelope(
+          {
+            action: input.action,
+            domain: domainParam.Domain,
+            mode: input.ruleType ? "scoped" : "full",
+            ...(input.ruleType ? { ruleType: input.ruleType } : {}),
+            basic: { total: basicCount },
+            precise: { total: preciseCount },
+            raw: result,
+          },
+          t("gateway.security.setMessage", {
+            domain: domainParam.Domain,
+            basic: basicCount,
+            precise: preciseCount,
+          }),
+          [
+            {
+              tool: "queryGateway",
+              action: "getSecurity",
+              reason: t("gateway.security.verifyReason"),
+            },
+          ],
+        );
+      }
       default:
         throw new Error(t("gateway.error.unsupportedAction", { action: input.action }));
     }
@@ -2195,6 +2886,10 @@ export function registerGatewayTools(server: ExtendedMcpServer) {
           .enum(PURGE_TYPES)
           .optional()
           .describe("gateway.schema.query.purgeType"),
+        ruleType: z
+          .enum(SECURITY_RULE_TYPES)
+          .optional()
+          .describe("gateway.schema.query.ruleType"),
         startTime: z.string().optional().describe("gateway.schema.query.startTime"),
         endTime: z.string().optional().describe("gateway.schema.query.endTime"),
         offset: z.number().int().min(0).optional().describe("gateway.schema.query.offset"),
@@ -2316,6 +3011,14 @@ export function registerGatewayTools(server: ExtendedMcpServer) {
           .array(z.string()).max(200)
           .optional()
           .describe("gateway.schema.manage.targets"),
+        ruleType: z
+          .enum(SECURITY_RULE_TYPES)
+          .optional()
+          .describe("gateway.schema.manage.ruleType"),
+        rules: z
+          .array(securityRuleSchema)
+          .optional()
+          .describe("gateway.schema.manage.rules"),
       },
       annotations: {
         readOnlyHint: false,
