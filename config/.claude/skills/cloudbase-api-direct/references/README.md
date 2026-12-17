@@ -1,6 +1,6 @@
 # CloudBase API 文档索引
 
-爬取时间: 2026-12-16T13:27:15.681Z
+爬取时间: 2026-12-17T08:23:15.112Z
 
 ## 文档列表
 
@@ -40,6 +40,7 @@
 - [云开发 CloudBase 根据环境ID查询环境详情_腾讯云](./876-140606-云开发-CloudBase-根据环境ID查询环境详情_腾讯云.md)
 - [云开发 CloudBase 查询环境访问控制配置（域名来源）_腾](./876-141033-云开发-CloudBase-查询环境访问控制配置-域名来源-_腾.md)
 - [云开发 CloudBase 修改环境访问控制配置（域名来源）_腾](./876-141032-云开发-CloudBase-修改环境访问控制配置-域名来源-_腾.md)
+- [云开发 CloudBase 删除合法域名_腾讯云](./876-128960-云开发-CloudBase-删除合法域名_腾讯云.md)
 - [云开发 CloudBase 删除tcb用户_腾讯云](./876-127960-云开发-CloudBase-删除tcb用户_腾讯云.md)
 - [云开发 CloudBase 创建tcb用户_腾讯云](./876-127961-云开发-CloudBase-创建tcb用户_腾讯云.md)
 - [云开发 CloudBase 查询tcb用户列表_腾讯云](./876-127959-云开发-CloudBase-查询tcb用户列表_腾讯云.md)
@@ -71,22 +72,20 @@
 - [云开发 CloudBase 列出自定义OAuth Provide](./876-142132-云开发-CloudBase-列出自定义OAuth-Provide.md)
 - [云开发 CloudBase 修改Auth配置_腾讯云](./876-142131-云开发-CloudBase-修改Auth配置_腾讯云.md)
 - [云开发 CloudBase 恢复默认邮件模板_腾讯云](./876-142130-云开发-CloudBase-恢复默认邮件模板_腾讯云.md)
-- [云开发 CloudBase 创建HTTP访问服务路由_腾讯云](./876-129800-云开发-CloudBase-创建HTTP访问服务路由_腾讯云.md)
 - [云开发 CloudBase 校验HTTP访问服务路由_腾讯云](./876-135630-云开发-CloudBase-校验HTTP访问服务路由_腾讯云.md)
+- [云开发 CloudBase 创建HTTP访问服务路由_腾讯云](./876-129800-云开发-CloudBase-创建HTTP访问服务路由_腾讯云.md)
 - [云开发 CloudBase 删除HTTP访问服务路由_腾讯云](./876-129799-云开发-CloudBase-删除HTTP访问服务路由_腾讯云.md)
-- [云开发 CloudBase 查询HTTP访问服务路由信息_腾讯云](./876-129798-云开发-CloudBase-查询HTTP访问服务路由信息_腾讯云.md)
 - [云开发 CloudBase 修改HTTP访问服务路由_腾讯云](./876-129797-云开发-CloudBase-修改HTTP访问服务路由_腾讯云.md)
-- [云开发 CloudBase 查询HTTP访问服务缓存清除任务_腾](./876-137742-云开发-CloudBase-查询HTTP访问服务缓存清除任务_腾.md)
-- [云开发 CloudBase 查询平台HTTP访问服务缓存清除任务](./876-141918-云开发-CloudBase-查询平台HTTP访问服务缓存清除任务.md)
+- [云开发 CloudBase 查询HTTP访问服务路由信息_腾讯云](./876-129798-云开发-CloudBase-查询HTTP访问服务路由信息_腾讯云.md)
 - [云开发 CloudBase 清除HTTP服务域名缓存_腾讯云](./876-137741-云开发-CloudBase-清除HTTP服务域名缓存_腾讯云.md)
-- [云开发 CloudBase 清除平台下HTTP服务域名缓存_腾讯](./876-141917-云开发-CloudBase-清除平台下HTTP服务域名缓存_腾讯.md)
-- [云开发 CloudBase 创建平台HTTP访问服务路由_腾讯云](./876-138911-云开发-CloudBase-创建平台HTTP访问服务路由_腾讯云.md)
+- [云开发 CloudBase 查询HTTP访问服务缓存清除任务_腾](./876-137742-云开发-CloudBase-查询HTTP访问服务缓存清除任务_腾.md)
 - [云开发 CloudBase 校验平台HTTP访问服务路由_腾讯云](./876-138907-云开发-CloudBase-校验平台HTTP访问服务路由_腾讯云.md)
+- [云开发 CloudBase 创建平台HTTP访问服务路由_腾讯云](./876-138911-云开发-CloudBase-创建平台HTTP访问服务路由_腾讯云.md)
 - [云开发 CloudBase 删除平台HTTP访问服务路由_腾讯云](./876-138910-云开发-CloudBase-删除平台HTTP访问服务路由_腾讯云.md)
-- [云开发 CloudBase 查询平台HTTP访问服务路由信息_腾](./876-138909-云开发-CloudBase-查询平台HTTP访问服务路由信息_腾.md)
 - [云开发 CloudBase 修改平台HTTP访问服务路由_腾讯云](./876-138908-云开发-CloudBase-修改平台HTTP访问服务路由_腾讯云.md)
-- [云开发 CloudBase 查询网关版本信息_腾讯云](./876-129795-云开发-CloudBase-查询网关版本信息_腾讯云.md)
-- [云开发 CloudBase 删除合法域名_腾讯云](./876-128960-云开发-CloudBase-删除合法域名_腾讯云.md)
+- [云开发 CloudBase 查询平台HTTP访问服务路由信息_腾](./876-138909-云开发-CloudBase-查询平台HTTP访问服务路由信息_腾.md)
+- [云开发 CloudBase 清除平台HTTP服务域名缓存_腾讯云](./876-141917-云开发-CloudBase-清除平台HTTP服务域名缓存_腾讯云.md)
+- [云开发 CloudBase 查询平台HTTP访问服务缓存清除任务](./876-141918-云开发-CloudBase-查询平台HTTP访问服务缓存清除任务.md)
 - [云开发 CloudBase 查询云托管服务版本的详情_腾讯云](./876-49739-云开发-CloudBase-查询云托管服务版本的详情_腾讯云.md)
 - [云开发 CloudBase 获取云托管代码上传和下载url_腾讯](./876-48345-云开发-CloudBase-获取云托管代码上传和下载url_腾讯.md)
 - [云开发 CloudBase 创建环境_腾讯云](./876-128592-云开发-CloudBase-创建环境_腾讯云.md)
@@ -98,6 +97,7 @@
 - [云开发 CloudBase 获取平台版资源点用量_腾讯云](./876-138301-云开发-CloudBase-获取平台版资源点用量_腾讯云.md)
 - [云开发 CloudBase 获取平台版资源点用量明细_腾讯云](./876-138300-云开发-CloudBase-获取平台版资源点用量明细_腾讯云.md)
 - [云开发 CloudBase 查询平台版资源用量_腾讯云](./876-138299-云开发-CloudBase-查询平台版资源用量_腾讯云.md)
+- [云开发 CloudBase 查询网关版本信息_腾讯云](./876-129795-云开发-CloudBase-查询网关版本信息_腾讯云.md)
 - [云开发 CloudBase 修改文档型数据库权限_腾讯云](./876-34819-云开发-CloudBase-修改文档型数据库权限_腾讯云.md)
 - [云开发 CloudBase 获取文档型数据库权限_腾讯云](./876-34821-云开发-CloudBase-获取文档型数据库权限_腾讯云.md)
 - [云开发 CloudBase 创建文档型数据库表_腾讯云](./876-127968-云开发-CloudBase-创建文档型数据库表_腾讯云.md)
