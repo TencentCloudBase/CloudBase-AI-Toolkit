@@ -195,6 +195,7 @@ describe("gateway tools", () => {
       "listCustomDomains",
       "getPrivilege",
       "cachePurgeTask",
+      "getSecurity",
     ]);
     expect(manageActions).toEqual([
       "createRoute",
@@ -207,6 +208,7 @@ describe("gateway tools", () => {
       "enableService",
       "authSwitch",
       "purgeCache",
+      "setSecurity",
     ]);
     expect(schema.targetType).toBeUndefined();
     expect(schema.type).toBeUndefined();
@@ -223,6 +225,43 @@ describe("gateway tools", () => {
     expect(schema.qpsPolicy).toBeDefined();
     expect(schema.extension).toBeDefined();
     expect(schema.domainExtension).toBeDefined();
+    const domainExtensionShape = schema.domainExtension.unwrap().shape;
+    expect(domainExtensionShape.security).toBeUndefined();
+    const securityRuleShape = schema.rules.unwrap().element.shape;
+    expect(securityRuleShape.ruleType.unwrap().options).toEqual([
+      "BASIC",
+      "PRECISE",
+    ]);
+    expect(securityRuleShape.action.unwrap().options).toEqual([
+      "DENY",
+      "OBSERVE",
+      "ALLOW",
+    ]);
+    expect(schema.ruleType.unwrap().options).toEqual([
+      "BASIC",
+      "PRECISE",
+    ]);
+    const securityConditionShape =
+      securityRuleShape.conditions.unwrap().element.shape;
+    expect(securityConditionShape.target.unwrap().options).toEqual([
+      "URL_PATH",
+      "FULL_URI",
+      "METHOD",
+      "HOST",
+      "CLIENT_IP",
+      "REFERER",
+      "UA",
+    ]);
+    expect(securityConditionShape.matchType.unwrap().options).toEqual([
+      "EQ",
+      "NE",
+      "WILDCARD_MATCH",
+      "WILDCARD_NOT_MATCH",
+      "EMPTY",
+      "NOT_EMPTY",
+      "EXISTS",
+      "NOT_EXISTS",
+    ]);
     expect(schema.protocol.unwrap().options).toEqual([
       "HTTP",
       "HTTPS",
@@ -237,6 +276,9 @@ describe("gateway tools", () => {
       "PURGE_HOST",
     ]);
     expect(tools.queryGateway.meta.inputSchema.targetType).toBeUndefined();
+    expect(
+      tools.queryGateway.meta.inputSchema.ruleType.unwrap().options,
+    ).toEqual(["BASIC", "PRECISE"]);
   });
 
   it("manageGateway schema should cover function / CloudRun / static hosting upstreams", () => {
@@ -1870,6 +1912,613 @@ describe("gateway tools", () => {
         }),
       }),
     );
+  });
+
+  it("queryGateway(action=getSecurity) should return camelCase rules for a domain and filter by ruleType", async () => {
+    mockDescribeHttpServiceRoute.mockResolvedValue({
+      OriginDomain: "origin.service.tcloudbase.com",
+      TotalCount: 1,
+      Domains: [
+        {
+          Domain: "api.example.com",
+          DomainType: "CUSTOM",
+          AccessType: "DIRECT",
+          IsDefault: false,
+          Enable: true,
+          Status: "SUCCESS",
+          Extension: {
+            Security: {
+              Rules: [
+                {
+                  RuleType: "BASIC",
+                  Description: "IP 黑名单",
+                  Enable: true,
+                  Action: "DENY",
+                  Conditions: [
+                    { Target: "CLIENT_IP", MatchType: "EQ", Values: ["1.2.3.4"] },
+                  ],
+                },
+                {
+                  RuleType: "PRECISE",
+                  Description: "放行 GET",
+                  Enable: false,
+                  Action: "ALLOW",
+                  Priority: 10,
+                  Conditions: [
+                    { Target: "METHOD", MatchType: "EQ", Values: ["GET"] },
+                  ],
+                },
+              ],
+            },
+          },
+          Routes: [],
+        },
+      ],
+      RequestId: "req-security-get",
+    });
+
+    const all = await tools.queryGateway.handler({
+      action: "getSecurity",
+      domain: "api.example.com",
+    });
+    const allPayload = JSON.parse(all.content[0].text);
+    expect(allPayload.success).toBe(true);
+    expect(allPayload.data.total).toBe(2);
+    expect(allPayload.data.basic.total).toBe(1);
+    expect(allPayload.data.precise.total).toBe(1);
+    expect(allPayload.data.rules[0]).toEqual({
+      description: "IP 黑名单",
+      enable: true,
+      ruleType: "BASIC",
+      action: "DENY",
+      conditions: [
+        { target: "CLIENT_IP", matchType: "EQ", values: ["1.2.3.4"] },
+      ],
+    });
+    expect(allPayload.data.rules[1]).toEqual({
+      description: "放行 GET",
+      enable: false,
+      ruleType: "PRECISE",
+      action: "ALLOW",
+      priority: 10,
+      conditions: [{ target: "METHOD", matchType: "EQ", values: ["GET"] }],
+    });
+
+    const precise = await tools.queryGateway.handler({
+      action: "getSecurity",
+      domain: "api.example.com",
+      ruleType: "PRECISE",
+    });
+    const precisePayload = JSON.parse(precise.content[0].text);
+    expect(precisePayload.data.ruleType).toBe("PRECISE");
+    expect(precisePayload.data.total).toBe(1);
+    expect(precisePayload.data.rules).toHaveLength(1);
+    expect(precisePayload.data.rules[0].ruleType).toBe("PRECISE");
+    expect(precisePayload.data.basic.total).toBe(1);
+    expect(precisePayload.data.precise.total).toBe(1);
+  });
+
+  it("queryGateway(action=getSecurity) should return a custom domain overview when domain is omitted", async () => {
+    mockDescribeHttpServiceRoute.mockResolvedValue({
+      OriginDomain: "origin.service.tcloudbase.com",
+      TotalCount: 2,
+      Domains: [
+        {
+          Domain: "env-test.service.tcloudbase.com",
+          DomainType: "HTTPSERVICE",
+          IsDefault: true,
+          Enable: true,
+          Status: "SUCCESS",
+          Routes: [],
+        },
+        {
+          Domain: "api.example.com",
+          DomainType: "CUSTOM",
+          AccessType: "CDN",
+          IsDefault: false,
+          Enable: true,
+          Status: "SUCCESS",
+          UpdateTime: "2026-12-01 10:00:00",
+          Extension: {
+            Security: {
+              Rules: [
+                {
+                  RuleType: "BASIC",
+                  Description: "IP 黑名单",
+                  Enable: true,
+                  Action: "DENY",
+                  Conditions: [
+                    { Target: "CLIENT_IP", MatchType: "EQ", Values: ["1.2.3.4"] },
+                  ],
+                },
+                {
+                  RuleType: "PRECISE",
+                  Description: "停用规则",
+                  Enable: false,
+                  Action: "OBSERVE",
+                  Conditions: [{ Target: "UA", MatchType: "EMPTY" }],
+                },
+              ],
+            },
+          },
+          Routes: [],
+        },
+      ],
+      RequestId: "req-security-overview",
+    });
+
+    const result = await tools.queryGateway.handler({ action: "getSecurity" });
+    const payload = JSON.parse(result.content[0].text);
+    expect(payload.success).toBe(true);
+    expect(payload.data.total).toBe(1);
+    expect(payload.data.domains).toEqual([
+      expect.objectContaining({
+        domain: "api.example.com",
+        basic: { total: 1, enabled: 1 },
+        precise: { total: 1, enabled: 0 },
+      }),
+    ]);
+  });
+
+  it("queryGateway(action=getSecurity) should reject ruleType without domain", async () => {
+    const result = await tools.queryGateway.handler({
+      action: "getSecurity",
+      ruleType: "BASIC",
+    });
+    const payload = JSON.parse(result.content[0].text);
+    expect(payload.success).toBe(false);
+    expect(payload.message).toContain("domain");
+  });
+
+  it("manageGateway(action=setSecurity) should pass security rules based on the existing domain record", async () => {
+    mockDescribeHttpServiceRoute.mockResolvedValue({
+      OriginDomain: "origin.service.tcloudbase.com",
+      TotalCount: 1,
+      Domains: [
+        {
+          Domain: "api.example.com",
+          DomainType: "CUSTOM",
+          AccessType: "DIRECT",
+          IsDefault: false,
+          Enable: true,
+          Status: "SUCCESS",
+          CertId: "cert-1",
+          Protocol: "HTTP_AND_HTTPS",
+          Routes: [],
+        },
+      ],
+      RequestId: "req-security",
+    });
+
+    const result = await tools.manageGateway.handler({
+      action: "setSecurity",
+      domain: "api.example.com",
+      rules: [
+        {
+          ruleType: "PRECISE",
+          description: "放行 GET",
+          action: "ALLOW",
+          priority: 10,
+          enable: false,
+          conditions: [
+            { target: "METHOD", matchType: "EQ", values: ["get"] },
+          ],
+        },
+        {
+          ruleType: "BASIC",
+          description: "IP 黑名单",
+          conditions: [
+            { target: "CLIENT_IP", matchType: "EQ", values: ["1.2.3.4"] },
+          ],
+        },
+      ],
+    });
+
+    expect(mockModifyHttpServiceRoute).toHaveBeenCalledWith({
+      EnvId: "env-test",
+      Domain: {
+        Domain: "api.example.com",
+        AccessType: "DIRECT",
+        CertId: "cert-1",
+        Enable: true,
+        Protocol: "HTTP_AND_HTTPS",
+        Extension: {
+          Security: {
+            Rules: [
+              {
+                RuleType: "BASIC",
+                Description: "IP 黑名单",
+                Enable: true,
+                Action: "DENY",
+                Conditions: [
+                  { Target: "CLIENT_IP", MatchType: "EQ", Values: ["1.2.3.4"] },
+                ],
+              },
+              {
+                RuleType: "PRECISE",
+                Description: "放行 GET",
+                Enable: false,
+                Action: "ALLOW",
+                Priority: 10,
+                Conditions: [
+                  { Target: "METHOD", MatchType: "EQ", Values: ["GET"] },
+                ],
+              },
+            ],
+          },
+        },
+      },
+    });
+    const payload = JSON.parse(result.content[0].text);
+    expect(payload.success).toBe(true);
+    expect(payload.data.mode).toBe("full");
+    expect(payload.data.basic.total).toBe(1);
+    expect(payload.data.precise.total).toBe(1);
+  });
+
+  it("manageGateway(action=setSecurity) should preserve existing domain extension when setting security rules", async () => {
+    mockDescribeHttpServiceRoute.mockResolvedValue({
+      OriginDomain: "origin.service.tcloudbase.com",
+      TotalCount: 1,
+      Domains: [
+        {
+          Domain: "api.example.com",
+          DomainType: "CUSTOM",
+          AccessType: "DIRECT",
+          IsDefault: false,
+          Enable: true,
+          Status: "SUCCESS",
+          Extension: {
+            Cache: { Rules: [{ Description: "existing cache" }] },
+          },
+          Routes: [],
+        },
+      ],
+      RequestId: "req-existing-ext",
+    });
+
+    await tools.manageGateway.handler({
+      action: "setSecurity",
+      domain: "api.example.com",
+      rules: [
+        {
+          ruleType: "BASIC",
+          description: "IP 黑名单",
+          conditions: [
+            { target: "CLIENT_IP", matchType: "EQ", values: ["1.2.3.4"] },
+          ],
+        },
+      ],
+    });
+
+    expect(mockModifyHttpServiceRoute).toHaveBeenCalledWith(
+      expect.objectContaining({
+        Domain: expect.objectContaining({
+          Domain: "api.example.com",
+          Extension: {
+            Cache: { Rules: [{ Description: "existing cache" }] },
+            Security: {
+              Rules: [
+                {
+                  RuleType: "BASIC",
+                  Description: "IP 黑名单",
+                  Enable: true,
+                  Action: "DENY",
+                  Conditions: [
+                    { Target: "CLIENT_IP", MatchType: "EQ", Values: ["1.2.3.4"] },
+                  ],
+                },
+              ],
+            },
+          },
+        }),
+      }),
+    );
+  });
+
+  it("manageGateway(action=setSecurity) should allow clearing domain security rules with an empty list", async () => {
+    await tools.manageGateway.handler({
+      action: "setSecurity",
+      domain: "api.example.com",
+      rules: [],
+    });
+
+    expect(mockModifyHttpServiceRoute).toHaveBeenCalledWith(
+      expect.objectContaining({
+        Domain: expect.objectContaining({
+          Domain: "api.example.com",
+          Extension: { Security: { Rules: [] } },
+        }),
+      }),
+    );
+  });
+
+  it("manageGateway(action=setSecurity) should reject security rules on the default domain", async () => {
+    const result = await tools.manageGateway.handler({
+      action: "setSecurity",
+      domain: "env-123.ap-shanghai.app.tcloudbase.com",
+      rules: [
+        {
+          ruleType: "BASIC",
+          description: "UA 为空",
+          conditions: [{ target: "UA", matchType: "EMPTY" }],
+        },
+      ],
+    });
+
+    const payload = JSON.parse(result.content[0].text);
+    expect(payload.success).toBe(false);
+    expect(payload.message).toContain("默认域名不支持安全防护配置");
+    expect(mockModifyHttpServiceRoute).not.toHaveBeenCalled();
+  });
+
+  it("manageGateway(action=setSecurity) should reject a domain that is not connected", async () => {
+    const result = await tools.manageGateway.handler({
+      action: "setSecurity",
+      domain: "missing.example.com",
+      rules: [],
+    });
+
+    const payload = JSON.parse(result.content[0].text);
+    expect(payload.success).toBe(false);
+    expect(payload.message).toContain("尚未接入");
+    expect(mockModifyHttpServiceRoute).not.toHaveBeenCalled();
+  });
+
+  it("manageGateway(action=setSecurity) should require rules", async () => {
+    const result = await tools.manageGateway.handler({
+      action: "setSecurity",
+      domain: "api.example.com",
+    });
+
+    const payload = JSON.parse(result.content[0].text);
+    expect(payload.success).toBe(false);
+    expect(payload.message).toContain("rules");
+    expect(mockModifyHttpServiceRoute).not.toHaveBeenCalled();
+  });
+
+  it("manageGateway(action=setSecurity) should reject invalid security rules before calling the API", async () => {
+    const result = await tools.manageGateway.handler({
+      action: "setSecurity",
+      domain: "api.example.com",
+      rules: [
+        {
+          ruleType: "BASIC",
+          description: "bad",
+          priority: 1,
+          conditions: [
+            { target: "CLIENT_IP", matchType: "EQ", values: ["999.1.1.1"] },
+            { target: "UA", matchType: "EMPTY" },
+          ],
+        },
+      ],
+    });
+
+    const payload = JSON.parse(result.content[0].text);
+    expect(payload.success).toBe(false);
+    expect(payload.message).toContain("rules[0].priority");
+    expect(payload.message).toContain("rules[0].conditions BASIC");
+    expect(payload.message).toContain("rules[0].conditions[0].values[0]");
+    expect(mockModifyHttpServiceRoute).not.toHaveBeenCalled();
+  });
+
+  it("manageGateway(action=setSecurity) should scoped-replace security rules and preserve other extension config", async () => {
+    const existingPreciseRule = {
+      RuleType: "PRECISE",
+      Description: "旧 PRECISE",
+      Enable: true,
+      Action: "DENY",
+      Priority: 1,
+      Conditions: [{ Target: "METHOD", MatchType: "EQ", Values: ["POST"] }],
+    };
+    mockDescribeHttpServiceRoute.mockResolvedValue({
+      OriginDomain: "origin.service.tcloudbase.com",
+      TotalCount: 1,
+      Domains: [
+        {
+          Domain: "api.example.com",
+          DomainType: "CUSTOM",
+          AccessType: "DIRECT",
+          IsDefault: false,
+          Enable: true,
+          Status: "SUCCESS",
+          Protocol: "HTTP_AND_HTTPS",
+          Extension: {
+            Cache: { Rules: [{ Description: "existing cache" }] },
+            Security: {
+              Rules: [
+                {
+                  RuleType: "BASIC",
+                  Description: "旧 BASIC",
+                  Enable: true,
+                  Action: "DENY",
+                  Conditions: [
+                    { Target: "CLIENT_IP", MatchType: "EQ", Values: ["1.1.1.1"] },
+                  ],
+                },
+                existingPreciseRule,
+              ],
+            },
+          },
+          Routes: [
+            {
+              Path: "/api",
+              UpstreamResourceType: "CBR",
+              UpstreamResourceName: "svc",
+              Enable: true,
+            },
+          ],
+        },
+      ],
+      RequestId: "req-scoped",
+    });
+
+    const result = await tools.manageGateway.handler({
+      action: "setSecurity",
+      domain: "api.example.com",
+      ruleType: "BASIC",
+      rules: [
+        {
+          description: "新 BASIC",
+          action: "ALLOW",
+          conditions: [{ target: "UA", matchType: "EMPTY" }],
+        },
+      ],
+    });
+
+    expect(mockModifyHttpServiceRoute).toHaveBeenCalledWith(
+      expect.objectContaining({
+        Domain: expect.objectContaining({
+          Extension: {
+            Cache: { Rules: [{ Description: "existing cache" }] },
+            Security: {
+              Rules: [
+                {
+                  RuleType: "BASIC",
+                  Description: "新 BASIC",
+                  Enable: true,
+                  Action: "ALLOW",
+                  Conditions: [
+                    { Target: "UA", MatchType: "EMPTY", Values: [] },
+                  ],
+                },
+                existingPreciseRule,
+              ],
+            },
+          },
+        }),
+      }),
+    );
+    const payload = JSON.parse(result.content[0].text);
+    expect(payload.success).toBe(true);
+    expect(payload.data.mode).toBe("scoped");
+    expect(payload.data.ruleType).toBe("BASIC");
+  });
+
+  it("manageGateway(action=setSecurity) full replace should keep existing HeadersHandler but replace all security rules", async () => {
+    mockDescribeHttpServiceRoute.mockResolvedValue({
+      OriginDomain: "origin.service.tcloudbase.com",
+      TotalCount: 1,
+      Domains: [
+        {
+          Domain: "api.example.com",
+          DomainType: "CUSTOM",
+          AccessType: "DIRECT",
+          IsDefault: false,
+          Enable: true,
+          Status: "SUCCESS",
+          Protocol: "HTTP_AND_HTTPS",
+          Extension: {
+            HeadersHandler: {
+              ResponseHeadersToAdd: [{ Key: "X-Test", Value: "1" }],
+            },
+            Security: {
+              Rules: [
+                {
+                  RuleType: "PRECISE",
+                  Description: "旧 PRECISE",
+                  Enable: true,
+                  Action: "DENY",
+                  Conditions: [
+                    { Target: "METHOD", MatchType: "EQ", Values: ["POST"] },
+                  ],
+                },
+              ],
+            },
+          },
+          Routes: [
+            {
+              Path: "/api",
+              UpstreamResourceType: "CBR",
+              UpstreamResourceName: "svc",
+              Enable: true,
+            },
+          ],
+        },
+      ],
+      RequestId: "req-full",
+    });
+
+    await tools.manageGateway.handler({
+      action: "setSecurity",
+      domain: "api.example.com",
+      rules: [
+        {
+          ruleType: "BASIC",
+          description: "新 BASIC",
+          conditions: [{ target: "UA", matchType: "EMPTY" }],
+        },
+      ],
+    });
+
+    expect(mockModifyHttpServiceRoute).toHaveBeenCalledWith(
+      expect.objectContaining({
+        Domain: expect.objectContaining({
+          Extension: {
+            HeadersHandler: {
+              ResponseHeadersToAdd: [{ Key: "X-Test", Value: "1" }],
+            },
+            Security: {
+              Rules: [
+                {
+                  RuleType: "BASIC",
+                  Description: "新 BASIC",
+                  Enable: true,
+                  Action: "DENY",
+                  Conditions: [
+                    { Target: "UA", MatchType: "EMPTY", Values: [] },
+                  ],
+                },
+              ],
+            },
+          },
+        }),
+      }),
+    );
+  });
+
+  it("manageGateway(action=setSecurity) should reject a scoped security ruleType mismatch", async () => {
+    mockDescribeHttpServiceRoute.mockResolvedValue({
+      OriginDomain: "origin.service.tcloudbase.com",
+      TotalCount: 1,
+      Domains: [
+        {
+          Domain: "api.example.com",
+          DomainType: "CUSTOM",
+          AccessType: "DIRECT",
+          IsDefault: false,
+          Enable: true,
+          Status: "SUCCESS",
+          Routes: [
+            {
+              Path: "/api",
+              UpstreamResourceType: "CBR",
+              UpstreamResourceName: "svc",
+              Enable: true,
+            },
+          ],
+        },
+      ],
+      RequestId: "req-mismatch",
+    });
+
+    const result = await tools.manageGateway.handler({
+      action: "setSecurity",
+      domain: "api.example.com",
+      ruleType: "BASIC",
+      rules: [
+        {
+          ruleType: "PRECISE",
+          description: "错配",
+          conditions: [{ target: "METHOD", matchType: "EQ", values: ["GET"] }],
+        },
+      ],
+    });
+
+    const payload = JSON.parse(result.content[0].text);
+    expect(payload.success).toBe(false);
+    expect(payload.message).toContain("ruleType");
+    expect(mockModifyHttpServiceRoute).not.toHaveBeenCalled();
   });
 
   it("manageGateway(action=updateRoute) should carry over untouched route and domain fields", async () => {

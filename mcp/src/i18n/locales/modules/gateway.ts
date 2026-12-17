@@ -4,10 +4,10 @@ export const gateway = defineModule(
   {
     "query.title": "查询 CloudBase 网关",
     "query.description":
-      "CloudBase HTTP 网关统一只读入口（Domain/Route）。查询域名下路径路由及其上游：WEB_SCF/SCF=云函数，CBR=云托管，STATIC_STORE=静态托管，STORAGE=云存储，LH=轻量应用服务器。主键为 Domain + Path；listRoutes / getRoute / listCustomDomains / getPrivilege / cachePurgeTask。getPrivilege 查询 HTTP 网关总开关（enableService）与访问鉴权（enableAuth）状态。cachePurgeTask 查询域名缓存清除任务（先 manageGateway purgeCache 拿 TaskId）。实现自定义域名访问前，先 listCustomDomains：若已有自定义域名，优先 createRoute 挂路由（无需证书 ID）；仅在没有可用自定义域名时才 bindCustomDomain。",
+      "CloudBase HTTP 网关统一只读入口（Domain/Route）。查询域名下路径路由及其上游：WEB_SCF/SCF=云函数，CBR=云托管，STATIC_STORE=静态托管，STORAGE=云存储，LH=轻量应用服务器。主键为 Domain + Path；listRoutes / getRoute / listCustomDomains / getPrivilege / cachePurgeTask。getPrivilege 查询 HTTP 网关总开关（enableService）与访问鉴权（enableAuth）状态。cachePurgeTask 查询域名缓存清除任务（先 manageGateway purgeCache 拿 TaskId）。实现自定义域名访问前，先 listCustomDomains：若已有自定义域名，优先 createRoute 挂路由（无需证书 ID）；仅在没有可用自定义域名时才 bindCustomDomain。getSecurity 查询自定义域名安全防护规则：传 domain 查该域名（可用 ruleType 过滤），不传 domain 返回自定义域名规则概览。",
     "manage.title": "管理 CloudBase 网关",
     "manage.description":
-      "CloudBase HTTP 网关统一写入口（Domain/Route）。createRoute/updateRoute/deleteRoute 把域名下的 path 转到上游；enableRoute/disableRoute 启用或禁用已有路由（底层 ModifyHTTPServiceRoute 的 Routes[].Enable，不是 ModifyGatewayRoute）；bindCustomDomain/deleteCustomDomain 管理自定义域名；enableService/authSwitch 开关 HTTP 网关总开关与访问鉴权；purgeCache 清除域名缓存（返回 TaskId 后用 queryGateway cachePurgeTask 查进度）。未传 domain 时用 DomainType=HTTPSERVICE 的 IsDefault 默认 HTTP 域名（形如 *.{region}.app.tcloudbase.com），不会使用静态托管 CDN 域名（*.tcloudbaseapp.com，DomainType=STATIC_STORE）。这是网关默认域上的路径路由，不是 STATIC_STORE 上游绑定；STATIC_STORE 上游必须显式传 upstreamResourceType=STATIC_STORE。关闭静态托管默认域名（*.tcloudbaseapp.com）：先 queryGateway(listRoutes) 找到 DomainType=STATIC_STORE 且 IsDefault=true 的 domain，再 manageGateway(action=\"disableRoute\", domain=该域名, path=\"/\")；勿用 manageHosting。创建后可用 queryGateway(action=\"listRoutes\") 核对 Domain / DomainType / Path / UpstreamResourceType。上游类型只用一个参数 upstreamResourceType（也可写在 route.upstreamResourceType，route 优先）：WEB_SCF=HTTP云函数，SCF=Event云函数，CBR=云托管，STATIC_STORE=静态托管，STORAGE=云存储，LH=轻量应用服务器；配合 targetName 或 route.serviceName 指定上游实例。createRoute 只建网关入口，不改上游权限。⚠️ 自定义域名访问：若环境已有自定义域名（先 queryGateway listCustomDomains），优先 createRoute 并显式传入该 domain，无需 certificateId；仅首次绑定全新自定义域名时用 bindCustomDomain。createRoute / bindCustomDomain 创建前会调用 VerifyHTTPServiceRoute 做归属权等预检；失败时返回 data.checks 与 DNS TXT 指引，配置后重试。CORS/安全域名（浏览器跨域白名单，与本工具的网关自定义域名无关）用 manageEnv(action=addSecurityDomain/removeSecurityDomain)。createRoute 后若访问报 HTTPSERVICE_NONACTIVATED，通常是总开关未开启（用 queryGateway getPrivilege 查询、enableService 开启）。updateRoute 只传要改的字段即可，未传的 CORS/重写/限频/扩展配置会保持原值。",
+      "CloudBase HTTP 网关统一写入口（Domain/Route）。createRoute/updateRoute/deleteRoute 把域名下的 path 转到上游；enableRoute/disableRoute 启用或禁用已有路由（底层 ModifyHTTPServiceRoute 的 Routes[].Enable，不是 ModifyGatewayRoute）；bindCustomDomain/deleteCustomDomain 管理自定义域名；enableService/authSwitch 开关 HTTP 网关总开关与访问鉴权；purgeCache 清除域名缓存（返回 TaskId 后用 queryGateway cachePurgeTask 查进度）。未传 domain 时用 DomainType=HTTPSERVICE 的 IsDefault 默认 HTTP 域名（形如 *.{region}.app.tcloudbase.com），不会使用静态托管 CDN 域名（*.tcloudbaseapp.com，DomainType=STATIC_STORE）。这是网关默认域上的路径路由，不是 STATIC_STORE 上游绑定；STATIC_STORE 上游必须显式传 upstreamResourceType=STATIC_STORE。关闭静态托管默认域名（*.tcloudbaseapp.com）：先 queryGateway(listRoutes) 找到 DomainType=STATIC_STORE 且 IsDefault=true 的 domain，再 manageGateway(action=\"disableRoute\", domain=该域名, path=\"/\")；勿用 manageHosting。创建后可用 queryGateway(action=\"listRoutes\") 核对 Domain / DomainType / Path / UpstreamResourceType。上游类型只用一个参数 upstreamResourceType（也可写在 route.upstreamResourceType，route 优先）：WEB_SCF=HTTP云函数，SCF=Event云函数，CBR=云托管，STATIC_STORE=静态托管，STORAGE=云存储，LH=轻量应用服务器；配合 targetName 或 route.serviceName 指定上游实例。createRoute 只建网关入口，不改上游权限。⚠️ 自定义域名访问：若环境已有自定义域名（先 queryGateway listCustomDomains），优先 createRoute 并显式传入该 domain，无需 certificateId；仅首次绑定全新自定义域名时用 bindCustomDomain。createRoute / bindCustomDomain 创建前会调用 VerifyHTTPServiceRoute 做归属权等预检；失败时返回 data.checks 与 DNS TXT 指引，配置后重试。CORS/安全域名（浏览器跨域白名单，与本工具的网关自定义域名无关）用 manageEnv(action=addSecurityDomain/removeSecurityDomain)。createRoute 后若访问报 HTTPSERVICE_NONACTIVATED，通常是总开关未开启（用 queryGateway getPrivilege 查询、enableService 开启）。updateRoute 只传要改的字段即可，未传的 CORS/重写/限频/扩展配置会保持原值。setSecurity 设置域名级安全防护规则（domain 与 rules 必填；传 ruleType 时只替换该类型，省略时全量替换；rules: [] 清空；仅支持自定义域名，写入时保留域名 Extension 中已有其他配置）。",
     "verify.failWithDns":
       "HTTP 服务域名配置预检未通过：域名归属权校验失败。请按 data.checks 中 ownership.dnsRecords 配置 DNS TXT 记录后重试。",
     "verify.fail":
@@ -173,8 +173,10 @@ export const gateway = defineModule(
       "任务结束时间（仅 cachePurgeTask，可选）。格式 YYYY-MM-DD HH:mm:ss",
     "schema.query.offset": "分页偏移（仅 cachePurgeTask，可选）",
     "schema.query.limit": "返回数量上限（仅 cachePurgeTask，可选）",
+    "schema.query.ruleType":
+      "安全规则类型过滤（仅 getSecurity，可选，需配合 domain）：BASIC=基础访问管控，PRECISE=精准匹配规则",
     "schema.manage.action":
-      "写操作。createRoute/updateRoute 必须提供 upstreamResourceType；enableRoute/disableRoute 需 path（建议显式传 domain），会先定位已有路由，通常不必重填上游；enableService/authSwitch 需配合 enable；purgeCache 需 domain 与 targets。自定义域名接入说明：https://docs.cloudbase.net/service/custom-domain",
+      "写操作。createRoute/updateRoute 必须提供 upstreamResourceType；enableRoute/disableRoute 需 path（建议显式传 domain），会先定位已有路由，通常不必重填上游；enableService/authSwitch 需配合 enable；purgeCache 需 domain 与 targets；setSecurity 需 domain 与 rules（自定义域名）。自定义域名接入说明：https://docs.cloudbase.net/service/custom-domain",
     "schema.manage.targetName":
       "上游资源名称（UpstreamResourceName），与 route.serviceName 二选一（route 优先）。" +
       "云函数=函数名；云托管=服务名；静态托管=实例名（常见 staticstore）。不会自动推断上游类型。",
@@ -214,7 +216,7 @@ export const gateway = defineModule(
       "缓存动作数组：type=Cache 配 cache{followOrigin,noCache,cacheTime,maxAgeTime}（三者互斥，需开启其一）；" +
       "type=CacheKey 配 cacheKey{fullUrlCache,queryStringSwitch,queryStringAction,queryStringValues}",
     "schema.manage.domainExtension":
-      "域名级扩展，作用于整个域名（含所有路径），结构同 extension。缓存规则通常配在域名级；仅 createRoute/updateRoute/bindCustomDomain 生效。⚠️ 同 extension：默认域不支持自定义响应头。",
+      "域名级扩展，作用于整个域名（含所有路径），结构同 extension（自定义头与缓存规则）；仅 createRoute/updateRoute 生效。⚠️ 同 extension：默认域不支持自定义响应头。",
     "schema.manage.protocol":
       "域名协议，仅 createRoute/updateRoute/bindCustomDomain 生效。省略则沿用域名现有配置；" +
       "accessType=NONE（继承泛域名）时会被忽略，协议跟随父级泛域名。",
@@ -265,14 +267,58 @@ export const gateway = defineModule(
       "清除方式（仅 purgeCache，默认 PURGE_URL）：PURGE_URL=按完整 URL、PURGE_PREFIX=按路径前缀、PURGE_HOST=整个域名",
     "schema.manage.targets":
       "清除目标（仅 purgeCache，必填）：PURGE_URL 传 https://域名/路径 形式；PURGE_PREFIX 传 /static/ 这样的前缀；PURGE_HOST 传域名本身",
+    "schema.manage.ruleType":
+      "安全规则作用域（仅 setSecurity，可选）：传 BASIC / PRECISE 时只替换该类型规则、保留另一类型；省略时为全量替换（每条 rule 必须显式声明 ruleType）。",
+    "schema.manage.rules":
+      "安全防护规则数组（仅 setSecurity，必填，仅自定义域名）。传 ruleType 时只替换该类型（保留另一类型），省略则全量替换（每条须声明 ruleType）；[] 清空。" +
+      "BASIC ≤50 条（每规则 1 条件，target 限 CLIENT_IP/REFERER/UA）；PRECISE ≤5 条（1-20 条件 AND，含 HOST/METHOD/URL_PATH/FULL_URI 等，priority 0-100）。写入保留 Extension 其他配置。",
+    "security.queryRuleTypeRequiresDomain":
+      "getSecurity 传 ruleType 时必须同时传 domain",
+    "security.queryOverview": "已获取 {count} 个自定义域名的安全防护规则概览",
+    "security.queryDomain": "已获取域名 [{domain}] 的安全防护规则 {count} 条",
+    "security.setMessage":
+      "域名 [{domain}] 安全防护规则已提交（基础访问管控 {basic} 条，精准匹配规则 {precise} 条），预计 10–20 分钟生效。",
+    "security.verifyReason": "复核域名安全防护规则是否已生效",
+    "security.error.summary": "安全规则校验失败：\n{errors}",
+    "security.error.domainRequired": "setSecurity 必须提供 domain（自定义域名）",
+    "security.error.rulesRequired":
+      "setSecurity 必须提供 rules（传 [] 表示清空规则）",
+    "security.error.domainNotFound":
+      "域名 [{domain}] 尚未接入 HTTP 网关或不是自定义域名；请先用 queryGateway(action=\"listCustomDomains\") 确认",
+    "security.error.defaultDomain":
+      "默认域名不支持安全防护配置：{domain}，请先绑定自定义域名",
+    "security.error.description": "{path}.description 必填且不超过 128 字节",
+    "security.error.ruleType": "{path}.ruleType 必填：BASIC 或 PRECISE",
+    "security.error.ruleTypeMismatch":
+      "{path} 的 ruleType 是 {actual}，与 ruleType {expected} 不一致",
+    "security.error.priorityBasic": "{path}.priority 仅 PRECISE 支持",
+    "security.error.conditionsEmpty": "{path}.conditions 不能为空",
+    "security.error.basicConditionCount": "{path}.conditions BASIC 必须恰好 1 条",
+    "security.error.preciseConditionCount": "{path}.conditions PRECISE 最多 20 条",
+    "security.error.conditionIncomplete": "{path} 必须同时提供 target 与 matchType",
+    "security.error.targetUnsupported": "{path}.target {ruleType} 不支持 {target}",
+    "security.error.matchTypeUnsupported":
+      "{path}.matchType 与 {ruleType} {target} 不兼容：{matchType}",
+    "security.error.valuesForbidden": "{path}.values 空值类（{matchType}）不能传值",
+    "security.error.valuesRequired": "{path}.values 值匹配类（{matchType}）不能为空",
+    "security.error.valuesTooMany": "{path}.values 最多 30 条",
+    "security.error.valueLength": "{path} 长度必须在 1–1024 字节",
+    "security.error.invalidClientIp": "{path} 不是合法的 IP 或 CIDR",
+    "security.error.invalidMethod": "{path} 不支持的请求方法：{value}",
+    "security.error.invalidUrlPath":
+      "{path} 请输入合法的请求路径，如：/example/foo.jpg",
+    "security.error.invalidFullUri":
+      "{path} 请输入合法的请求 URL，如：/example/foo.jpg?a=1",
+    "security.error.basicTooMany": "BASIC 规则最多 50 条，当前 {count} 条",
+    "security.error.preciseTooMany": "PRECISE 规则最多 5 条，当前 {count} 条",
   },
   {
     "query.title": "Query CloudBase Gateway",
     "query.description":
-      "Unified read-only entry for the CloudBase HTTP gateway (Domain/Route). Query path routes under a domain and their upstreams: WEB_SCF/SCF=cloud functions, CBR=CloudRun, STATIC_STORE=static hosting, STORAGE=cloud storage, LH=Lighthouse. The primary key is Domain + Path; listRoutes / getRoute / listCustomDomains / getPrivilege / cachePurgeTask. getPrivilege queries the HTTP gateway master switch (enableService) and access auth (enableAuth) status. cachePurgeTask queries cache purge tasks for a domain (use the TaskId from manageGateway purgeCache). Before setting up custom domain access, run listCustomDomains first: if a custom domain already exists, prefer createRoute to attach a route (no certificate ID needed); use bindCustomDomain only when no usable custom domain exists.",
+      "Unified read-only entry for the CloudBase HTTP gateway (Domain/Route). Query path routes under a domain and their upstreams: WEB_SCF/SCF=cloud functions, CBR=CloudRun, STATIC_STORE=static hosting, STORAGE=cloud storage, LH=Lighthouse. The primary key is Domain + Path; listRoutes / getRoute / listCustomDomains / getPrivilege / cachePurgeTask. getPrivilege queries the HTTP gateway master switch (enableService) and access auth (enableAuth) status. cachePurgeTask queries cache purge tasks for a domain (use the TaskId from manageGateway purgeCache). Before setting up custom domain access, run listCustomDomains first: if a custom domain already exists, prefer createRoute to attach a route (no certificate ID needed); use bindCustomDomain only when no usable custom domain exists. getSecurity queries domain-level security protection rules: pass domain for one domain (optionally filtered by ruleType), or omit domain for an overview of custom domains.",
     "manage.title": "Manage CloudBase Gateway",
     "manage.description":
-      "Unified write entry for the CloudBase HTTP gateway (Domain/Route). createRoute/updateRoute/deleteRoute forward a path under a domain to an upstream; enableRoute/disableRoute enable or disable existing routes (Routes[].Enable of ModifyHTTPServiceRoute underneath, not ModifyGatewayRoute); bindCustomDomain/deleteCustomDomain manage custom domains; enableService/authSwitch toggle the HTTP gateway master switch and access auth; purgeCache clears domain cache (returns a TaskId; check progress with queryGateway cachePurgeTask). When domain is omitted, the IsDefault default HTTP domain with DomainType=HTTPSERVICE (like *.{region}.app.tcloudbase.com) is used; static-hosting CDN domains (*.tcloudbaseapp.com, DomainType=STATIC_STORE) are never used. These are path routes on the gateway default domain, not STATIC_STORE upstream bindings; a STATIC_STORE upstream must pass upstreamResourceType=STATIC_STORE explicitly. To disable the static-hosting default domain (*.tcloudbaseapp.com): first queryGateway(listRoutes) to find the domain with DomainType=STATIC_STORE and IsDefault=true, then manageGateway(action=\"disableRoute\", domain=that domain, path=\"/\"); do not use manageHosting. After creation, verify Domain / DomainType / Path / UpstreamResourceType via queryGateway(action=\"listRoutes\"). The upstream type uses a single parameter upstreamResourceType (or route.upstreamResourceType, route wins), together with targetName or route.serviceName for the upstream instance. createRoute only creates the gateway entry and does not change upstream permissions. ⚠️ Custom domain access: if the env already has a custom domain (queryGateway listCustomDomains first), prefer createRoute with that domain explicitly, no certificateId needed; use bindCustomDomain only when binding a brand-new custom domain for the first time. createRoute / bindCustomDomain run VerifyHTTPServiceRoute ownership pre-checks before creation; on failure, data.checks and DNS TXT guidance are returned; configure and retry. CORS/security domains (browser cross-origin allowlist, unrelated to the gateway custom domains of this tool) use manageEnv(action=addSecurityDomain/removeSecurityDomain). If access returns HTTPSERVICE_NONACTIVATED after createRoute, the master switch is usually off (query via queryGateway getPrivilege, enable via enableService). updateRoute only needs the fields you want to change — untouched CORS/rewrite/QPS/extension settings are carried over from the live route.",
+      "Unified write entry for the CloudBase HTTP gateway (Domain/Route). createRoute/updateRoute/deleteRoute forward a path under a domain to an upstream; enableRoute/disableRoute enable or disable existing routes (Routes[].Enable of ModifyHTTPServiceRoute underneath, not ModifyGatewayRoute); bindCustomDomain/deleteCustomDomain manage custom domains; enableService/authSwitch toggle the HTTP gateway master switch and access auth; purgeCache clears domain cache (returns a TaskId; check progress with queryGateway cachePurgeTask). When domain is omitted, the IsDefault default HTTP domain with DomainType=HTTPSERVICE (like *.{region}.app.tcloudbase.com) is used; static-hosting CDN domains (*.tcloudbaseapp.com, DomainType=STATIC_STORE) are never used. These are path routes on the gateway default domain, not STATIC_STORE upstream bindings; a STATIC_STORE upstream must pass upstreamResourceType=STATIC_STORE explicitly. To disable the static-hosting default domain (*.tcloudbaseapp.com): first queryGateway(listRoutes) to find the domain with DomainType=STATIC_STORE and IsDefault=true, then manageGateway(action=\"disableRoute\", domain=that domain, path=\"/\"); do not use manageHosting. After creation, verify Domain / DomainType / Path / UpstreamResourceType via queryGateway(action=\"listRoutes\"). The upstream type uses a single parameter upstreamResourceType (or route.upstreamResourceType, route wins), together with targetName or route.serviceName for the upstream instance. createRoute only creates the gateway entry and does not change upstream permissions. ⚠️ Custom domain access: if the env already has a custom domain (queryGateway listCustomDomains first), prefer createRoute with that domain explicitly, no certificateId needed; use bindCustomDomain only when binding a brand-new custom domain for the first time. createRoute / bindCustomDomain run VerifyHTTPServiceRoute ownership pre-checks before creation; on failure, data.checks and DNS TXT guidance are returned; configure and retry. CORS/security domains (browser cross-origin allowlist, unrelated to the gateway custom domains of this tool) use manageEnv(action=addSecurityDomain/removeSecurityDomain). If access returns HTTPSERVICE_NONACTIVATED after createRoute, the master switch is usually off (query via queryGateway getPrivilege, enable via enableService). updateRoute only needs the fields you want to change — untouched CORS/rewrite/QPS/extension settings are carried over from the live route. setSecurity sets domain-level security protection rules (domain and rules required; pass ruleType to replace only that type, omit it for a full replace; rules: [] clears; custom domains only; other domain Extension config is preserved on write).",
     "verify.failWithDns":
       "HTTP service domain pre-check failed: domain ownership verification failed. Configure the DNS TXT records per ownership.dnsRecords in data.checks, then retry.",
     "verify.fail":
@@ -447,8 +493,10 @@ export const gateway = defineModule(
       "Task end time (cachePurgeTask only, optional). Format YYYY-MM-DD HH:mm:ss",
     "schema.query.offset": "Pagination offset (cachePurgeTask only, optional)",
     "schema.query.limit": "Max records to return (cachePurgeTask only, optional)",
+    "schema.query.ruleType":
+      "Security rule type filter (getSecurity only, optional, requires domain): BASIC=basic access control, PRECISE=precise match rules",
     "schema.manage.action":
-      "Write action. createRoute/updateRoute must provide upstreamResourceType; enableRoute/disableRoute need path (passing domain explicitly is recommended) and locate the existing route first, so the upstream usually does not need to be repeated; enableService/authSwitch require enable; purgeCache requires domain and targets. Custom domain setup guide: https://docs.cloudbase.net/service/custom-domain",
+      "Write action. createRoute/updateRoute must provide upstreamResourceType; enableRoute/disableRoute need path (passing domain explicitly is recommended) and locate the existing route first, so the upstream usually does not need to be repeated; enableService/authSwitch require enable; purgeCache requires domain and targets; setSecurity requires domain and rules (custom domains only). Custom domain setup guide: https://docs.cloudbase.net/service/custom-domain",
     "schema.manage.targetName":
       "Upstream resource name (UpstreamResourceName); use either this or route.serviceName (route wins). " +
       "Cloud function=function name; CloudRun=service name; static hosting=instance name (commonly staticstore). The upstream type is never inferred automatically.",
@@ -489,7 +537,7 @@ export const gateway = defineModule(
       "Cache action list: type=Cache with cache{followOrigin,noCache,cacheTime,maxAgeTime} (mutually exclusive — enable one); " +
       "type=CacheKey with cacheKey{fullUrlCache,queryStringSwitch,queryStringAction,queryStringValues}",
     "schema.manage.domainExtension":
-      "Domain-level extension applied to the whole domain (all paths), same shape as extension. Cache rules usually belong here; only effective for createRoute/updateRoute/bindCustomDomain. ⚠️ Same as extension: the default domain rejects custom response headers.",
+      "Domain-level extension applied to the whole domain (all paths), same shape as extension (custom headers and cache rules); effective for createRoute/updateRoute only. ⚠️ Same as extension: the default domain rejects custom response headers.",
     "schema.manage.protocol":
       "Domain protocol, effective for createRoute/updateRoute/bindCustomDomain only. Omit to keep the domain's current setting; " +
       "ignored when accessType=NONE (inherit wildcard domain), where the protocol follows the parent wildcard domain.",
@@ -540,5 +588,62 @@ export const gateway = defineModule(
       "Purge type (purgeCache only, default PURGE_URL): PURGE_URL=by full URL, PURGE_PREFIX=by path prefix, PURGE_HOST=whole domain",
     "schema.manage.targets":
       "Purge targets (purgeCache only, required): full https://domain/path URLs for PURGE_URL; prefixes such as /static/ for PURGE_PREFIX; the domain itself for PURGE_HOST",
+    "schema.manage.ruleType":
+      "Security rule scope (setSecurity only, optional): pass BASIC / PRECISE to replace only that type and keep the other type; omit for a full replace (every rule must declare ruleType).",
+    "schema.manage.rules":
+      "Security rule array (setSecurity only, required, custom domains only). ruleType scopes replacement (other type kept); omit for full replace (rules must declare ruleType); [] clears. " +
+      "BASIC ≤50 (1 condition); PRECISE ≤5 (1-20 AND conditions, priority 0-100).",
+    "security.queryRuleTypeRequiresDomain":
+      "ruleType requires domain for getSecurity",
+    "security.queryOverview":
+      "Retrieved the security rule overview for {count} custom domain(s)",
+    "security.queryDomain":
+      "Retrieved {count} security protection rule(s) for domain [{domain}]",
+    "security.setMessage":
+      "Security protection rules submitted for domain [{domain}] (basic access control: {basic}, precise match rules: {precise}); changes usually take effect in 10-20 minutes.",
+    "security.verifyReason":
+      "Verify whether the domain security protection rules have taken effect",
+    "security.error.summary": "Security rule validation failed:\n{errors}",
+    "security.error.domainRequired":
+      "setSecurity requires domain (a custom domain)",
+    "security.error.rulesRequired":
+      "setSecurity requires rules (pass [] to clear all rules)",
+    "security.error.domainNotFound":
+      "Domain [{domain}] is not connected to the HTTP gateway or is not a custom domain; confirm with queryGateway(action=\"listCustomDomains\") first",
+    "security.error.defaultDomain":
+      "The default domain does not support security protection rules: {domain}. Bind a custom domain first.",
+    "security.error.description":
+      "{path}.description is required and must be at most 128 bytes",
+    "security.error.ruleType": "{path}.ruleType is required: BASIC or PRECISE",
+    "security.error.ruleTypeMismatch":
+      "{path} ruleType is {actual}, which does not match ruleType {expected}",
+    "security.error.priorityBasic": "{path}.priority is only supported by PRECISE",
+    "security.error.conditionsEmpty": "{path}.conditions must not be empty",
+    "security.error.basicConditionCount":
+      "{path}.conditions must contain exactly 1 condition for BASIC",
+    "security.error.preciseConditionCount":
+      "{path}.conditions allows at most 20 conditions for PRECISE",
+    "security.error.conditionIncomplete":
+      "{path} must provide both target and matchType",
+    "security.error.targetUnsupported":
+      "{path}.target {target} is not supported by {ruleType}",
+    "security.error.matchTypeUnsupported":
+      "{path}.matchType {matchType} is not compatible with {ruleType} {target}",
+    "security.error.valuesForbidden":
+      "{path}.values must be omitted for empty match type {matchType}",
+    "security.error.valuesRequired":
+      "{path}.values is required for value match type {matchType}",
+    "security.error.valuesTooMany": "{path}.values allows at most 30 items",
+    "security.error.valueLength": "{path} must be 1-1024 bytes",
+    "security.error.invalidClientIp": "{path} is not a valid IP or CIDR",
+    "security.error.invalidMethod": "{path} unsupported HTTP method: {value}",
+    "security.error.invalidUrlPath":
+      "{path} must be a valid request path, e.g. /example/foo.jpg",
+    "security.error.invalidFullUri":
+      "{path} must be a valid request URL, e.g. /example/foo.jpg?a=1",
+    "security.error.basicTooMany":
+      "BASIC rules allow at most 50 per domain, got {count}",
+    "security.error.preciseTooMany":
+      "PRECISE rules allow at most 5 per domain, got {count}",
   },
 );

@@ -483,6 +483,7 @@
     "action=listCustomDomains": true,
     "action=getPrivilege": true,
     "action=cachePurgeTask": true,
+    "action=getSecurity": true,
     "action=<outside allowed>": false,
     "cacheType=CDN": true,
     "cacheType=EO": true,
@@ -490,7 +491,10 @@
     "purgeType=PURGE_URL": true,
     "purgeType=PURGE_PREFIX": true,
     "purgeType=PURGE_HOST": true,
-    "purgeType=<outside allowed>": false
+    "purgeType=<outside allowed>": false,
+    "ruleType=BASIC": true,
+    "ruleType=PRECISE": true,
+    "ruleType=<outside allowed>": false
   },
   "manageGateway": {
     "required": true,
@@ -504,6 +508,7 @@
     "action=enableService": true,
     "action=authSwitch": true,
     "action=purgeCache": true,
+    "action=setSecurity": true,
     "action=<outside allowed>": false,
     "upstreamResourceType=SCF": true,
     "upstreamResourceType=WEB_SCF": true,
@@ -534,7 +539,10 @@
     "purgeType=PURGE_URL": true,
     "purgeType=PURGE_PREFIX": true,
     "purgeType=PURGE_HOST": true,
-    "purgeType=<outside allowed>": false
+    "purgeType=<outside allowed>": false,
+    "ruleType=BASIC": true,
+    "ruleType=PRECISE": true,
+    "ruleType=<outside allowed>": false
   },
   "queryAppAuth": {
     "required": true,

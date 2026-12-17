@@ -3204,7 +3204,8 @@
             "getRoute",
             "listCustomDomains",
             "getPrivilege",
-            "cachePurgeTask"
+            "cachePurgeTask",
+            "getSecurity"
           ]
         },
         "targetName": {
@@ -3235,6 +3236,13 @@
             "PURGE_URL",
             "PURGE_PREFIX",
             "PURGE_HOST"
+          ]
+        },
+        "ruleType": {
+          "type": "string",
+          "enum": [
+            "BASIC",
+            "PRECISE"
           ]
         },
         "startTime": {
@@ -3287,7 +3295,8 @@
             "deleteCustomDomain",
             "enableService",
             "authSwitch",
-            "purgeCache"
+            "purgeCache",
+            "setSecurity"
           ]
         },
         "targetName": {
@@ -4087,6 +4096,86 @@
           "type": "array",
           "items": {
             "type": "string"
+          }
+        },
+        "ruleType": {
+          "type": "string",
+          "enum": [
+            "BASIC",
+            "PRECISE"
+          ]
+        },
+        "rules": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "description": {
+                "type": "string"
+              },
+              "enable": {
+                "type": "boolean"
+              },
+              "ruleType": {
+                "type": "string",
+                "enum": [
+                  "BASIC",
+                  "PRECISE"
+                ]
+              },
+              "action": {
+                "type": "string",
+                "enum": [
+                  "DENY",
+                  "OBSERVE",
+                  "ALLOW"
+                ]
+              },
+              "priority": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 100
+              },
+              "conditions": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "target": {
+                      "type": "string",
+                      "enum": [
+                        "URL_PATH",
+                        "FULL_URI",
+                        "METHOD",
+                        "HOST",
+                        "CLIENT_IP",
+                        "REFERER",
+                        "UA"
+                      ]
+                    },
+                    "matchType": {
+                      "type": "string",
+                      "enum": [
+                        "EQ",
+                        "NE",
+                        "WILDCARD_MATCH",
+                        "WILDCARD_NOT_MATCH",
+                        "EMPTY",
+                        "NOT_EMPTY",
+                        "EXISTS",
+                        "NOT_EXISTS"
+                      ]
+                    },
+                    "values": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    }
+                  }
+                }
+              }
+            }
           }
         },
         "envId": {
