@@ -204,14 +204,24 @@ export function resolveErrorCode(error: unknown): string | undefined {
   return undefined;
 }
 
-function errorMessageOf(error: unknown): string {
+export function errorMessageOf(error: unknown): string {
   if (error instanceof Error) {
     return error.message;
   }
   if (error && typeof error === "object") {
-    const message = (error as Record<string, unknown>).message;
-    if (typeof message === "string") {
-      return message;
+    const record = error as Record<string, unknown>;
+    if (typeof record.message === "string" && record.message.trim()) {
+      return record.message;
+    }
+    // COS / SDK 回调有时 reject 一个没有 message 的普通对象：直接 String(error)
+    // 会得到 "[object Object]"，把状态码、错误码和 RequestId 全丢掉。
+    const parts = [
+      resolveErrorCode(error),
+      typeof record.statusCode === "number" ? `statusCode=${record.statusCode}` : "",
+      resolveRequestId(error),
+    ].filter(Boolean);
+    if (parts.length > 0) {
+      return parts.join(" ");
     }
   }
   return String(error ?? "");

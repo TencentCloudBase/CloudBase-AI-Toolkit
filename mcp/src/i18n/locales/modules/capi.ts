@@ -50,6 +50,8 @@ export const capi = defineModule(
       "网络请求异常，建议稍后重试，并检查本地网络/代理设置。请求发往 https://{service}.tencentcloudapi.com（该 service 已在白名单内），若目标地域的域名不可达也会表现为解析失败，请一并核对 region。",
     errorGenericFallback:
       "请检查 service/action/params 是否与官方 API 文档一致后重试。",
+    errorPgTypeUnsupported:
+      "当前是 PostgreSQL 类型环境，该 Action 在这类环境不被支持，属于环境能力边界而不是参数或登录态问题：重试同一个 Action、改参数、重新登录都不会成功。PG 环境的权限走 RLS / OPA policy，请用 queryPermissions(action=\"getPolicy\") 查看、managePermissions(action=\"setPolicy\") 设置；getResourcePermission 等传统资源权限 action 在 PG 环境会被就地拒绝。也可换用非 PostgreSQL 类型的环境。",
     errorBuild:
       "[{service}/{action}] 调用失败: {baseMessage}\n建议：{suggestions}\n参考文档：CloudBase API 概览 {controlPlaneUrl}\n云开发依赖资源接口指引 {dependencyUrl}",
     "schema.service":
@@ -113,6 +115,8 @@ export const capi = defineModule(
       "Network request failed; retry later and check local network/proxy settings. The request goes to https://{service}.tencentcloudapi.com (the service is in the allow-list), so an unreachable regional endpoint also surfaces as a lookup failure — check region as well.",
     errorGenericFallback:
       "Check service/action/params against the official API docs and retry.",
+    errorPgTypeUnsupported:
+      "This is a PostgreSQL-type environment and the Action is not supported there. It is an environment capability boundary, not a parameter or login problem: retrying the same Action, changing params, or signing in again will not succeed. PG environments use RLS / OPA policies: inspect with queryPermissions(action=\"getPolicy\") and update with managePermissions(action=\"setPolicy\"); legacy resource-permission actions such as getResourcePermission are rejected there. Switching to a non-PostgreSQL environment is the other option.",
     errorBuild:
       "[{service}/{action}] call failed: {baseMessage}\nSuggestions: {suggestions}\nReferences: CloudBase API overview {controlPlaneUrl}\nDependent-resource API guide {dependencyUrl}",
     "schema.service":

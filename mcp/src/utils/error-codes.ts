@@ -120,6 +120,7 @@ export const ERROR_CODES = {
   "NO_CODING_BUILD_FOR_IMAGE_DEPLOY": { category: "precondition", origin: "self", since: "legacy", note: "云托管 · 镜像部署没有编码构建产物，资源状态不满足" },
   "OBJECT_NOT_FOUND": { category: "not_found", origin: "self", since: "legacy", note: "PG · 目标资源不存在" },
   "PACKAGE_LIST_FAILED": { category: "internal", origin: "self", since: "legacy", note: "环境/登录 · 服务端执行失败" },
+  "PG_CALL_NOT_RETRYABLE": { category: "action_required", origin: "self", since: "next", note: "PG · 需换凭据或换环境后重来，重试当前调用不会成功" },
   "PG_HAS_NO_DATA_MODEL": { category: "precondition", origin: "self", since: "next", note: "数据模型 · PG 环境不具备数据模型能力，改工具或改写法" },
   "PG_NOT_PROVISIONED": { category: "precondition", origin: "self", since: "legacy", note: "PG · 环境或资源状态不满足" },
   "PG_NOT_READY": { category: "precondition", origin: "self", since: "legacy", note: "PG · 环境或资源状态不满足" },
