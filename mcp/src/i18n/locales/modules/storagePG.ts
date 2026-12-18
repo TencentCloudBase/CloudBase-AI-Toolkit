@@ -19,6 +19,8 @@ export const storagePG = defineModule(
     bucketRequired: "查询 PostgreSQL 存储时必须提供 bucket。",
     bucketsNote:
       "MCP 中 PG 环境存储以元数据与实现方案的形式暴露。应用侧数据面上传/下载请使用 SDK 或 HTTP API 代码。",
+    volumeMountNote:
+      "这里的 bucket / bucketId 是 storage.buckets 表的一行，不是 COS 桶名，不能填进 manageCloudRun 的 serverConfig.VolumesConf.BucketName。云托管要持久化本地目录请用真实 COS 桶名（queryEnv(action=info) 的 EnvInfo.Storages[0].Bucket）或 CFS 挂载；要读写 PG 存储请改代码走 Storage API，不做挂载。",
     bucketsSuccess:
       "已获取 PostgreSQL 存储能力摘要。应用侧上传实现请使用 uploadPlan。",
     createBucketRequired: "创建 PG 存储 bucket 时必须提供 bucket 名称。",
@@ -61,6 +63,8 @@ export const storagePG = defineModule(
     bucketRequired: "Provide bucket when querying PostgreSQL storage.",
     bucketsNote:
       "PG environment storage is exposed as metadata and implementation plans in MCP. Application data-plane upload/download should use SDK or HTTP API code.",
+    volumeMountNote:
+      "bucket / bucketId here is a row in storage.buckets, not a COS bucket name, and must not be used as serverConfig.VolumesConf.BucketName in manageCloudRun. For CloudRun durable directories, mount a real COS bucket (EnvInfo.Storages[0].Bucket from queryEnv(action=info)) or CFS; to read/write PG storage, use the Storage API in application code instead of mounting.",
     bucketsSuccess:
       "Resolved PostgreSQL storage capability summary. Use uploadPlan for application-side upload implementation.",
     createBucketRequired: "Provide bucket name to create a PG storage bucket.",

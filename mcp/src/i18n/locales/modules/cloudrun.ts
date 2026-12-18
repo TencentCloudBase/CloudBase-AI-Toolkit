@@ -351,25 +351,25 @@ export const cloudrun = defineModule(
     "schema.manage.serverConfig.vpcConf.subnetId":
       "子网ID，格式如 subnet-xxxxxxxx。云托管实例将占用该子网 IP，需确保有足够可用 IP",
     "schema.manage.serverConfig.volumesConf":
-      "存储挂载配置数组，按 Type 二选一：COS（对象存储桶）或 CFS（文件存储实例），两者必填字段不同",
+      "存储挂载配置数组，按 Type 二选一：COS（云开发对象存储桶）或 CFS（文件存储实例），两者必填字段不同。挂载的是真实 COS 桶/CFS 实例，与环境 RuntimeMode 无关；PG 环境照样能挂真实桶。PG 模式云存储的 bucket 是 storage.buckets 表的一行，不能挂，改用 Storage API。控制台一次只允许 1 项，配置变更会触发新版本部署，部署后用 queryCloudRun detail 复核",
     "schema.manage.serverConfig.volumesConf.type":
-      "挂载类型：COS=对象存储，CFS=云文件存储。Type 不同，需要的字段也不同",
+      "挂载类型：COS=云开发对象存储，CFS=云文件存储。Type 不同，需要的字段也不同",
     "schema.manage.serverConfig.volumesConf.bucketName":
-      "COS 存储桶名称，仅 Type=COS 时必填",
+      "真实 COS 桶名称，仅 Type=COS 时必填。用 queryEnv(action=info) 的 EnvInfo.Storages[0].Bucket，共享桶取 ExternalStorage.BucketName。不要填 queryPgStorage 的 bucket / app.storage.from() 的 bucketId（那是 PG 存储元数据，不是桶名）；PG 环境同样适用",
     "schema.manage.serverConfig.volumesConf.endpoint":
-      "COS 访问域名（Endpoint），仅 Type=COS 时可选填，不填走默认区域域名",
+      "COS 访问域名（Endpoint），仅 Type=COS 时可选填，控制台默认 cos.ap-shanghai.myqcloud.com",
     "schema.manage.serverConfig.volumesConf.dstPath":
-      "容器内的挂载目标路径，例如 /mnt/data",
+      "容器内的挂载目标路径（必填），例如 /mnt/data。不能挂 /、/proc、/sys、/dev、/var/run、/app/cert",
     "schema.manage.serverConfig.volumesConf.srcPath":
-      "远端源路径，留空表示挂载整个桶或实例根目录",
+      "存储侧源路径（必填）：COS 目录或 CFS 源路径，根目录填 /",
     "schema.manage.serverConfig.volumesConf.readOnly":
-      "是否只读挂载，默认读写",
+      "是否只读挂载，仅 Type=CFS 时必填，默认 false（读写）",
     "schema.manage.serverConfig.volumesConf.instanceId":
-      "CFS 文件存储实例 ID，仅 Type=CFS 时必填",
+      "CFS 文件存储实例 ID，仅 Type=CFS 时必填；先用 callCloudApi 调 cfs/DescribeCfsFileSystems 查询 NFS 协议的文件系统",
     "schema.manage.serverConfig.volumesConf.mountIP":
-      "CFS 挂载 IP，仅 Type=CFS 时可选填",
+      "CFS 挂载 IP，仅 Type=CFS 时必填；用 cfs/DescribeMountTargets 查询，且需先配 VpcConf",
     "schema.manage.serverConfig.volumesConf.keyID":
-      "CFS 访问密钥 ID，仅 Type=CFS 时可选填",
+      "连接管理里的腾讯云 API 密钥 ID（authTypeCode=cloud-api），仅 Type=COS 时必填。挂载走 COS 直连，需要账号密钥做签名，服务配置只存 ID 不存 SecretID/SecretKey。CFS 走 NFS/VPC，不需要此字段。可从 tcb/GetUserKeyList 获取，或控制台「资源连接 > 连接管理」新增后取 ID",
     "schema.manage.serverConfig.publicNetConf": "公网访问配置",
     "schema.manage.serverConfig.publicNetConf.publicNetStatus":
       "公网访问开关，取值 ENABLE=开启公网访问、DISABLE=关闭公网访问",
@@ -750,25 +750,25 @@ export const cloudrun = defineModule(
     "schema.manage.serverConfig.vpcConf.subnetId":
       "Subnet ID, format: subnet-xxxxxxxx. CloudRun instances consume IPs from this subnet, so make sure enough IPs are available",
     "schema.manage.serverConfig.volumesConf":
-      "Volume mount config, selected by Type: COS (object storage bucket) or CFS (cloud file storage instance). The required fields differ",
+      "Volume mount config, selected by Type: COS (CloudBase object storage bucket) or CFS (file storage instance). The required fields differ. Mounts target a real COS bucket / CFS instance and are independent of RuntimeMode; a PostgreSQL environment can still mount its real bucket. A PG-mode storage bucket is a row in storage.buckets and cannot be mounted — use the Storage API instead. The console allows one entry at a time; changes trigger a new version deploy, so verify ServerConfig with queryCloudRun detail afterwards",
     "schema.manage.serverConfig.volumesConf.type":
-      "Mount type: COS=object storage, CFS=cloud file storage. Different Type requires different fields",
+      "Mount type: COS=CloudBase object storage, CFS=cloud file storage. Different Type requires different fields",
     "schema.manage.serverConfig.volumesConf.bucketName":
-      "COS bucket name, required when Type=COS",
+      "Real COS bucket name, required when Type=COS. Take it from queryEnv(action=info) EnvInfo.Storages[0].Bucket, or ExternalStorage.BucketName for shared buckets. Do NOT use queryPgStorage's bucket / app.storage.from() bucketId (PG storage metadata, not a bucket name); this applies to PostgreSQL environments too",
     "schema.manage.serverConfig.volumesConf.endpoint":
-      "COS endpoint, optional when Type=COS; defaults to the regional endpoint",
+      "COS endpoint, optional when Type=COS; the console defaults to cos.ap-shanghai.myqcloud.com",
     "schema.manage.serverConfig.volumesConf.dstPath":
-      "Mount path inside the container, for example /mnt/data",
+      "Mount path inside the container (required), for example /mnt/data. Cannot be /, /proc, /sys, /dev, /var/run, /app/cert",
     "schema.manage.serverConfig.volumesConf.srcPath":
-      "Remote source path; leave empty to mount the whole bucket or instance root",
+      "Storage-side source path (required): a COS directory or CFS source path; use / for the root",
     "schema.manage.serverConfig.volumesConf.readOnly":
-      "Mount as read-only; defaults to read-write",
+      "Mount as read-only, required when Type=CFS; defaults to false (read-write)",
     "schema.manage.serverConfig.volumesConf.instanceId":
-      "CFS file storage instance ID, required when Type=CFS",
+      "CFS file storage instance ID, required when Type=CFS; query NFS file systems with callCloudApi cfs/DescribeCfsFileSystems",
     "schema.manage.serverConfig.volumesConf.mountIP":
-      "CFS mount IP, optional when Type=CFS",
+      "CFS mount IP, required when Type=CFS; query it with cfs/DescribeMountTargets and configure VpcConf first",
     "schema.manage.serverConfig.volumesConf.keyID":
-      "CFS access key ID, optional when Type=CFS",
+      "Tencent Cloud API key ID from connection management (authTypeCode=cloud-api), required when Type=COS. COS mounts are direct COS access and need account credentials for request signing; the service config stores only the ID, never SecretID/SecretKey. CFS uses NFS over VPC and does not need it. Get it from tcb/GetUserKeyList or add a key in the console under resource connections > connection management",
     "schema.manage.serverConfig.publicNetConf": "Public access config",
     "schema.manage.serverConfig.publicNetConf.publicNetStatus":
       "Public access switch: ENABLE to turn public access on, DISABLE to turn it off",

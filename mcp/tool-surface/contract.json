@@ -2918,23 +2918,25 @@
                       "BucketName": {
                         "type": "string"
                       },
+                      "SrcPath": {
+                        "type": "string"
+                      },
                       "DstPath": {
+                        "type": "string"
+                      },
+                      "KeyID": {
                         "type": "string"
                       },
                       "Endpoint": {
                         "type": "string"
-                      },
-                      "SrcPath": {
-                        "type": "string"
-                      },
-                      "ReadOnly": {
-                        "type": "boolean"
                       }
                     },
                     "required": [
                       "Type",
                       "BucketName",
-                      "DstPath"
+                      "SrcPath",
+                      "DstPath",
+                      "KeyID"
                     ],
                     "additionalProperties": false
                   },
@@ -2948,25 +2950,25 @@
                       "InstanceId": {
                         "type": "string"
                       },
-                      "DstPath": {
-                        "type": "string"
-                      },
                       "MountIP": {
-                        "type": "string"
-                      },
-                      "KeyID": {
                         "type": "string"
                       },
                       "SrcPath": {
                         "type": "string"
                       },
+                      "DstPath": {
+                        "type": "string"
+                      },
                       "ReadOnly": {
+                        "default": false,
                         "type": "boolean"
                       }
                     },
                     "required": [
                       "Type",
                       "InstanceId",
+                      "MountIP",
+                      "SrcPath",
                       "DstPath"
                     ],
                     "additionalProperties": false

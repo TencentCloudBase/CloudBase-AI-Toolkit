@@ -113,5 +113,10 @@
     "tool": "manageFunctions",
     "path": "/properties/func/properties/installDependency",
     "reason": "Expose an explicit switch for cloud-side dependency installation so self-contained code packages can set it to false."
+  },
+  {
+    "tool": "manageCloudRun",
+    "path": "/properties/serverConfig/properties/VolumesConf/items/oneOf",
+    "reason": "Align the COS and CFS volume variants with the console volume form: COS requires KeyID and SrcPath, CFS requires MountIP, SrcPath and ReadOnly instead of KeyID."
   }
 ]
