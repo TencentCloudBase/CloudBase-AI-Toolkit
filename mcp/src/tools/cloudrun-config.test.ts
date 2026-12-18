@@ -279,7 +279,9 @@ describe("serverConfig 对未知嵌套字段的处理", () => {
       volumes.safeParse([{ Type: "COS", BucketName: "b", DstPath: "/m", VolumeName: "x" }]).success,
     ).toBe(false);
     expect(
-      volumes.safeParse([{ Type: "COS", BucketName: "b", DstPath: "/m" }]).success,
+      volumes.safeParse([
+        { Type: "COS", BucketName: "b", SrcPath: "/", DstPath: "/m", KeyID: "key-1" },
+      ]).success,
     ).toBe(true);
   });
 });
@@ -299,5 +301,52 @@ describe("manageCloudRun serverConfig.InternalAccess schema", () => {
     expect(serverConfig.safeParse({ InternalAccess: "open" }).success).toBe(true);
     expect(serverConfig.safeParse({ InternalAccess: "close" }).success).toBe(true);
     expect(serverConfig.safeParse({ InternalAccess: "true" }).success).toBe(false);
+  });
+});
+
+describe("VolumesConf 字段归属与 DstPath 黑名单（对齐控制台卷表单）", () => {
+  const volumes = (() => {
+    const shape = serverConfigShape();
+    return (shape.VolumesConf as any)?.unwrap?.() ?? shape.VolumesConf;
+  })();
+
+  const cosVolume = {
+    Type: "COS",
+    BucketName: "b",
+    SrcPath: "/",
+    DstPath: "/mnt/data",
+    KeyID: "key-1",
+  };
+  const cfsVolume = {
+    Type: "CFS",
+    InstanceId: "cfs-123",
+    MountIP: "10.0.0.1",
+    SrcPath: "/",
+    DstPath: "/mnt/data",
+    ReadOnly: false,
+  };
+
+  it("COS 必填 KeyID / SrcPath，且不接受 CFS 专属字段", () => {
+    expect(volumes.safeParse([cosVolume]).success).toBe(true);
+    expect(volumes.safeParse([{ ...cosVolume, KeyID: undefined }]).success).toBe(false);
+    expect(volumes.safeParse([{ ...cosVolume, SrcPath: undefined }]).success).toBe(false);
+    expect(volumes.safeParse([{ ...cosVolume, ReadOnly: true }]).success).toBe(false);
+  });
+
+  it("CFS 必填 MountIP / SrcPath / ReadOnly，且不接受 KeyID", () => {
+    expect(volumes.safeParse([cfsVolume]).success).toBe(true);
+    expect(volumes.safeParse([{ ...cfsVolume, MountIP: undefined }]).success).toBe(false);
+    expect(volumes.safeParse([{ ...cfsVolume, SrcPath: undefined }]).success).toBe(false);
+    expect(volumes.safeParse([{ ...cfsVolume, KeyID: "key-1" }]).success).toBe(false);
+    // ReadOnly 有默认值 false，未传也能通过
+    expect(volumes.safeParse([{ ...cfsVolume, ReadOnly: undefined }]).success).toBe(true);
+  });
+
+  it("拒绝控制台禁止挂载的 DstPath", () => {
+    for (const path of ["/", "/proc", "/sys", "/dev", "/var/run", "/app/cert"]) {
+      expect(volumes.safeParse([{ ...cosVolume, DstPath: path }]).success).toBe(false);
+      expect(volumes.safeParse([{ ...cfsVolume, DstPath: path }]).success).toBe(false);
+    }
+    expect(volumes.safeParse([{ ...cosVolume, DstPath: "/mnt/cos" }]).success).toBe(true);
   });
 });

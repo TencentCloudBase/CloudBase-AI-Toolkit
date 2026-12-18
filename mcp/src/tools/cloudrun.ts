@@ -46,6 +46,15 @@ export type CloudRunAccessType = typeof CLOUDRUN_ACCESS_TYPES[number];
 
 // Legacy CreateCloudRunEnv package types. Kept only for the `packageType` input's
 // backward-compatible placeholder; InitializeCloudRunResource has no PackageType param.
+
+// Console formValueUtils.ts ExcludedDstPath — exact match, same as the form validator.
+const VOLUME_EXCLUDED_DST_PATHS = ['/', '/proc', '/sys', '/dev', '/var/run', '/app/cert'];
+const volumeDstPath = z
+  .string()
+  .refine((p) => !VOLUME_EXCLUDED_DST_PATHS.includes(p), {
+    message: `DstPath cannot be one of ${VOLUME_EXCLUDED_DST_PATHS.join(', ')}`,
+  })
+  .describe('cloudrun.schema.manage.serverConfig.volumesConf.dstPath');
 export const CLOUDRUN_PACKAGE_TYPES = ['Trial', 'Standard', 'Professional', 'Enterprise'] as const;
 export type CloudRunPackageType = typeof CLOUDRUN_PACKAGE_TYPES[number];
 
@@ -269,19 +278,18 @@ export const ManageCloudRunInputSchema = {
       z.object({
         Type: z.literal('COS').describe('cloudrun.schema.manage.serverConfig.volumesConf.type'),
         BucketName: z.string().describe('cloudrun.schema.manage.serverConfig.volumesConf.bucketName'),
-        DstPath: z.string().describe('cloudrun.schema.manage.serverConfig.volumesConf.dstPath'),
+        SrcPath: z.string().describe('cloudrun.schema.manage.serverConfig.volumesConf.srcPath'),
+        DstPath: volumeDstPath,
+        KeyID: z.string().describe('cloudrun.schema.manage.serverConfig.volumesConf.keyID'),
         Endpoint: z.string().optional().describe('cloudrun.schema.manage.serverConfig.volumesConf.endpoint'),
-        SrcPath: z.string().optional().describe('cloudrun.schema.manage.serverConfig.volumesConf.srcPath'),
-        ReadOnly: z.boolean().optional().describe('cloudrun.schema.manage.serverConfig.volumesConf.readOnly'),
       }).strict(),
       z.object({
         Type: z.literal('CFS').describe('cloudrun.schema.manage.serverConfig.volumesConf.type'),
         InstanceId: z.string().describe('cloudrun.schema.manage.serverConfig.volumesConf.instanceId'),
-        DstPath: z.string().describe('cloudrun.schema.manage.serverConfig.volumesConf.dstPath'),
-        MountIP: z.string().optional().describe('cloudrun.schema.manage.serverConfig.volumesConf.mountIP'),
-        KeyID: z.string().optional().describe('cloudrun.schema.manage.serverConfig.volumesConf.keyID'),
-        SrcPath: z.string().optional().describe('cloudrun.schema.manage.serverConfig.volumesConf.srcPath'),
-        ReadOnly: z.boolean().optional().describe('cloudrun.schema.manage.serverConfig.volumesConf.readOnly'),
+        MountIP: z.string().describe('cloudrun.schema.manage.serverConfig.volumesConf.mountIP'),
+        SrcPath: z.string().describe('cloudrun.schema.manage.serverConfig.volumesConf.srcPath'),
+        DstPath: volumeDstPath,
+        ReadOnly: z.boolean().default(false).describe('cloudrun.schema.manage.serverConfig.volumesConf.readOnly'),
       }).strict(),
     ])).max(10).optional().describe('cloudrun.schema.manage.serverConfig.volumesConf'),
     PublicNetConf: z.object({

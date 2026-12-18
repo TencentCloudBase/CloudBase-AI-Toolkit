@@ -346,6 +346,33 @@ tcb secrets get --json
 
 ---
 
+## Storage Mounts (`VolumesConf`)
+
+`tcb cloudrun deploy` has **no** mount flag — its full option set is listed above under Env Vars. To configure a durable data directory, use the raw cloud API escape hatch:
+
+```bash
+tcb api tcbr SubmitServerConfigChangeDiff --body '{
+  "EnvId": "<envId>",
+  "ServerName": "<serviceName>",
+  "Items": [{"Key": "VolumesConf", "VolumesConf": [
+    {"Type": "COS", "BucketName": "<real-cos-bucket>", "SrcPath": "/", "DstPath": "/mnt/data", "KeyID": "<connection-key-id>"}
+  ]}]
+}'
+```
+
+`SubmitServerConfigChangeDiff` is not blocked by `api-blacklist.ts`; the console uses the same Action. This is a live service mutation — confirm the Action name and payload against the tcbr API docs before running, and re-check with `tcb cloudrun detail` afterwards.
+
+| `Type` | Required fields | Prerequisites |
+| --- | --- | --- |
+| `COS` | `BucketName`, `SrcPath`, `DstPath`, `KeyID` | Real COS bucket name (`EnvInfo.Storages[0].Bucket` from `queryEnv(action=info)`; shared bucket uses `ExternalStorage.BucketName`) + a Tencent Cloud API key ID from connection management |
+| `CFS` | `InstanceId`, `MountIP`, `SrcPath`, `DstPath`, `ReadOnly` | Same-region VPC/subnet (`--vpc-config` on deploy, `cfs/DescribeCfsFileSystems` with `Protocol=NFS`, `cfs/DescribeMountTargets`) |
+
+`DstPath` cannot be `/`, `/proc`, `/sys`, `/dev`, `/var/run`, `/app/cert`. The console allows one volume at a time, and changing `VolumesConf` triggers a new version deploy.
+
+**PostgreSQL environments:** mounting is independent of the environment's runtime mode — a PG environment can still mount its real COS bucket. A PG storage bucket (`storage.buckets` row, `bucketId`) is **not** a COS bucket name and cannot be mounted; use the Storage API in application code instead. See `../../cloudrun-development/references/storage-mount.md`.
+
+---
+
 ## Command Quick Reference
 
 ```bash

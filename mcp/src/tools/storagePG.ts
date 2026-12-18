@@ -138,6 +138,7 @@ async function handleBuckets(server: ExtendedMcpServer) {
       envId: server.cloudBaseOptions?.envId ?? null,
       supportedActions: ["buckets", "config", "uploadPlan", "objectInfo", "createBucket"],
       note: t("storagePG.bucketsNote"),
+      volumeMountNote: t("storagePG.volumeMountNote"),
     },
     message: t("storagePG.bucketsSuccess"),
   });
@@ -161,6 +162,7 @@ async function handleCreateBucket(args: QueryPgStorageArgs, server: ExtendedMcpS
       action: "createBucket",
       bucket,
       description: t("storagePG.createBucketDescription", { bucket }),
+      volumeMountNote: t("storagePG.volumeMountNote"),
       plans: {
         sql: `INSERT INTO storage.buckets (id, name, public) VALUES ('${bucket}', '${bucket}', false);`,
         httpApi: {
