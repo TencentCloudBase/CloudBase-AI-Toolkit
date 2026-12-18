@@ -1,6 +1,6 @@
 ## 获取table列表
 
-最近更新时间：2026-12-02 01:41:06
+最近更新时间：2026-12-18 01:40:32
 
 -   微信扫一扫 
 -   QQ
@@ -34,7 +34,7 @@ API Explorer 提供了在线调用、签名验证、SDK 代码生成和快速检
 | --- | --- | --- | --- |
 | Action | 是 | String | [公共参数](/document/api/1003/48100) ，本接口取值：DescribeClusterDatabaseTables。 |
 | Version | 是 | String | [公共参数](/document/api/1003/48100) ，本接口取值：2019-01-07。 |
-| Region | 是 | String | [公共参数](/document/api/1003/48100) ，详见产品支持的 [地域列表](/document/api/1003/48100#.E5.9C.B0.E5.9F.9F.E5.88.97.E8.A1.A8) ，本接口仅支持其中的: ap-bangkok, ap-beijing, ap-chengdu, ap-chongqing, ap-guangzhou, ap-hongkong, ap-jakarta, ap-nanjing, ap-seoul, ap-shanghai, ap-shenzhen-fsi, ap-singapore, ap-tokyo, eu-frankfurt, na-ashburn, na-siliconvalley, sa-saopaulo 。 |
+| Region | 是 | String | [公共参数](/document/api/1003/48100) ，详见产品支持的 [地域列表](/document/api/1003/48100#.E5.9C.B0.E5.9F.9F.E5.88.97.E8.A1.A8) ，本接口仅支持其中的: ap-bangkok, ap-beijing, ap-chengdu, ap-chongqing, ap-guangzhou, ap-hongkong, ap-jakarta, ap-johorbahru, ap-nanjing, ap-seoul, ap-shanghai, ap-shenzhen-fsi, ap-singapore, ap-tokyo, eu-frankfurt, na-ashburn, na-siliconvalley, sa-saopaulo 。 |
 | ClusterId | 是 | String | 集群id  
 示例值：cynosdbmysql-ck8fmk11 |
 | Db | 是 | String | 数据库名  
