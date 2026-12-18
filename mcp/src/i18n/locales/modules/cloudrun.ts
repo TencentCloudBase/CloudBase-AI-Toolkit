@@ -365,7 +365,7 @@ export const cloudrun = defineModule(
     "schema.manage.serverConfig.volumesConf.readOnly":
       "是否只读挂载，仅 Type=CFS 时必填，默认 false（读写）",
     "schema.manage.serverConfig.volumesConf.instanceId":
-      "CFS 文件存储实例 ID，仅 Type=CFS 时必填；先用 callCloudApi 调 cfs/DescribeCfsFileSystems（Protocol=NFS）查询",
+      "CFS 文件存储实例 ID，仅 Type=CFS 时必填；先用 callCloudApi 调 cfs/DescribeCfsFileSystems 查询 NFS 协议的文件系统",
     "schema.manage.serverConfig.volumesConf.mountIP":
       "CFS 挂载 IP，仅 Type=CFS 时必填；用 cfs/DescribeMountTargets 查询，且需先配 VpcConf",
     "schema.manage.serverConfig.volumesConf.keyID":
@@ -764,7 +764,7 @@ export const cloudrun = defineModule(
     "schema.manage.serverConfig.volumesConf.readOnly":
       "Mount as read-only, required when Type=CFS; defaults to false (read-write)",
     "schema.manage.serverConfig.volumesConf.instanceId":
-      "CFS file storage instance ID, required when Type=CFS; query it with callCloudApi cfs/DescribeCfsFileSystems (Protocol=NFS)",
+      "CFS file storage instance ID, required when Type=CFS; query NFS file systems with callCloudApi cfs/DescribeCfsFileSystems",
     "schema.manage.serverConfig.volumesConf.mountIP":
       "CFS mount IP, required when Type=CFS; query it with cfs/DescribeMountTargets and configure VpcConf first",
     "schema.manage.serverConfig.volumesConf.keyID":
