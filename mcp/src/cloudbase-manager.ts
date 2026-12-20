@@ -892,6 +892,16 @@ export async function getCloudBaseManager(options: GetManagerOptions = {}): Prom
         };
     }
 
+    // SDK environment-level services read `Environment.envId` at construction,
+    // so the manager must be built with this call's resolved envId too. Copy the
+    // options: they are shared across requests and must not be mutated.
+    // `boundEnvId` rides along so the credential boundary still sees the host's pin.
+    const requestedEnvId = readRequestedEnvId();
+    if (requestedEnvId) {
+        cloudBaseOptions = { ...(cloudBaseOptions ?? {}), envId: requestedEnvId };
+        noteEnvBinding({ envId: requestedEnvId, source: "cloudBaseOptions" });
+    }
+
     const hasDirectCredentials = !!(cloudBaseOptions?.secretId && cloudBaseOptions?.secretKey);
     const hasRequestFn = !!(cloudBaseOptions?.requestFn);
 

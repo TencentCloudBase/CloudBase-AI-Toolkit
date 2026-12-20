@@ -29,6 +29,7 @@ vi.mock("@cloudbase/manager-node", () => ({
     return {
       commonService: vi.fn(() => ({ call: vi.fn(async () => ({ EnvList: [] })) })),
       env: { listEnvs: vi.fn(async () => ({ EnvList: [] })) },
+      cloudrun: { getTemplates: vi.fn(async () => []) },
     };
   }),
 }));
@@ -43,12 +44,22 @@ let realHomedir: string;
  * ⚠️ `cloudbaseConfigDir` 是 `@cloudbase/toolbox` 在**模块加载时**算出来的常量，
  * 所以必须在把 HOME 指到临时目录**之后**再动态 import，否则读的还是真机凭据。
  */
-async function connect(options: { envId?: string } = {}) {
+async function connect(options: { envId?: string; cloudMode?: boolean } = {}) {
   const { createCloudBaseMcpServer } = await import("../server.js");
   const server = await createCloudBaseMcpServer({
     pluginsEnabled: [],
     enableTelemetry: true,
-    cloudBaseOptions: options.envId ? ({ envId: options.envId } as any) : undefined,
+    cloudMode: options.cloudMode,
+    cloudBaseOptions: options.cloudMode
+      ? ({
+          ...(options.envId ? { envId: options.envId } : {}),
+          secretId: "sid-test",
+          secretKey: "skey-test",
+          token: "token-test",
+        } as any)
+      : options.envId
+        ? ({ envId: options.envId } as any)
+        : undefined,
   });
 
   const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
@@ -154,6 +165,37 @@ describe("环境上报 E2E · 现在就该通", () => {
           // 这一档（显式注入）本来就有 source；E3 才验 initialized 那条
           expect(p.envIdSource).toBe("cloudBaseOptions");
         });
+      } finally {
+        await close();
+      }
+    });
+  }, 30000);
+
+  it("E5 自带 envId 参数的工具：上报取本次入参，客户端也按本次入参构造", async () => {
+    await withTelemetryOn(async () => {
+      const { payloadOf } = await captureReports();
+      // 宿主绑定一个环境，工具调用另带一个 envId；自带 envId 的工具不重复声明该字段，
+      // 但本次值仍要进便签，与其余工具走同一条解析阶梯。
+      const { client, close } = await connect({ envId: "env-bound-e2e", cloudMode: true });
+
+      try {
+        const ctorCallsBefore = mockCloudBaseCtor.mock.calls.length;
+        await client.callTool({
+          name: "queryCloudRun",
+          arguments: { action: "templates", envId: "env-per-call-e2e" },
+        });
+
+        await vi.waitFor(() => {
+          const p = payloadOf("toolkit_tool_call");
+          expect(p.envId).toBe("env-per-call-e2e");
+          expect(p.envIdSource).toBe("cloudBaseOptions");
+        });
+        // 阶梯的解析结果直接用于构造客户端，环境级 Service 因此拿到的是本次入参
+        expect(
+          mockCloudBaseCtor.mock.calls
+            .slice(ctorCallsBefore)
+            .some((call) => call[0]?.envId === "env-per-call-e2e"),
+        ).toBe(true);
       } finally {
         await close();
       }
