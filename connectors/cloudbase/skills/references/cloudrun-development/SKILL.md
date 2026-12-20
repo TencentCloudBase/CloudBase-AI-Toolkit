@@ -34,6 +34,7 @@ If a referenced sibling skill file is missing from this environment, ask the use
 - The app depends on MySQL, PostgreSQL, Redis, or other VPC-private resources over TCP → **先做数据库访问方式决策（SDK/网关优先，见下方「数据库访问方式决策门」）**；确认必须 TCP 直连后 → also read `references/vpc-and-database.md`.
 - You are choosing between CloudRun and HTTP cloud functions for a stateless HTTP service.
 - The service calls CloudBase resources (PG `app.rdb()`, NoSQL, storage, functions) through an SDK → **先过「计算资源访问 CloudBase 的凭证决策门」**：凭证谁签发、怎么注入、怎么吊销，都必须在写代码之前定下来。
+- The app needs durable files, or the task mentions `VolumesConf` / 存储挂载 / 对象存储 / `queryPgStorage` → also read `references/storage-mount.md` and answer the **PG 存储 vs 对象存储挂载** decision first.
 - Container deploy fails (`deploy_failed`, Pod not ready, readiness/probe failed, third-party `imageUrl` won't stay up) → also read `references/image-deploy-troubleshooting.md` and follow the **Container deploy failure SOP** below. Do not start by raising `InitialDelaySeconds`.
 
 ### Then also read
@@ -41,6 +42,7 @@ If a referenced sibling skill file is missing from this environment, ask the use
 - Cloud functions instead of CloudRun -> `../cloud-functions/SKILL.md`
 - Web authentication for browser callers -> `../auth-web-cloudbase/SKILL.md`
 - Existing app + TCP database networking -> `references/vpc-and-database.md`
+- Durable files / `VolumesConf` / 存储挂载 / `queryPgStorage` -> `references/storage-mount.md` (**先分清 PG 存储和对象存储挂载**)
 - Container image deploy failure / probe / `deploy_failed` -> `references/image-deploy-troubleshooting.md`
 - Service calls CloudBase resources through an SDK (credential source / injection / revocation) -> `../cloud-functions/references/http-function-credentials.md`
 - Billing questions about a CloudRun charge ("why was I charged when nothing was deployed", "the free quota wasn't used up") -> `../cloud-api-operations/references/recipes/billing-charges-explained.md` (the gifted quota is a **3-month total**, and a container bills while **instance count is not 0**)
@@ -61,6 +63,7 @@ If a referenced sibling skill file is missing from this environment, ask the use
   - **Media files** (`*.mp4`, large images, fonts) pulled in by a `COPY . .` — one demo video can turn a 30-second deploy into a multi-minute one. Media belongs in cloud storage, referenced by URL. Add a `.dockerignore` covering `*.mp4`, `*.mov`, `*.zip`, `*.psd`, and media directories such as `public/videos/`.
   - **User uploads written to the container filesystem** — the service is stateless; anything on local disk is gone on the next deploy, restart, or scale-out. Uploads go to cloud storage.
   - **Frequently-updated static resources served from the image** — if an asset changes on its own schedule, every change forces a full service redeploy. Serve it from cloud storage so the service only redeploys when the *code* changes.
+- **Confusing PG storage with object-storage mounts** — `queryPgStorage` 的 `bucket` / `app.storage.from('avatars')` 的 `bucketId` 是 `storage.buckets` 的一行，不是 `VolumesConf.BucketName`；PG 环境照样能挂真实 COS 桶（`EnvInfo.Storages[0].Bucket`），但挂上去是 COS 直连，绕过了 Storage API 的 RLS 和 `storage.objects` 元数据。要本地目录就挂载，要 pgstore 文件就改代码走 Storage API。见 `references/storage-mount.md`。
 - Treating CloudRun as stateful app hosting and storing important state on local disk.
 - Assuming local run is available for Container mode.
 - Opening public access by default when the scenario only needs private or mini-program internal access.
@@ -81,7 +84,7 @@ If a referenced sibling skill file is missing from this environment, ask the use
 - **Confirm the environment has CloudRun initialized before the first deploy** — a brand-new environment must call `InitializeCloudRunResource` (tcbr) first; never `CreateCloudRunServer` on an uninitialized environment (it falls back to the legacy 小租户 path). `manageCloudRun(action="deploy")` validates this automatically and blocks new services on uninitialized environments. When blocked, first call `manageCloudRun(action="initEnv", envId=...)` (异步开通) and poll `queryCloudRun(action="envStatus")` until `Status=normal`, or reconsider an HTTP cloud function to bypass CloudRun entirely.
 - Confirm whether the service should be public, VPC-only, or mini-program internal (**ingress**).
 - If the app uses TCP databases/caches, resolve and set `VpcConf` (**egress / private network**) before deploy — see `references/vpc-and-database.md`.
-- Keep the service stateless and externalize durable data.
+- Keep the service stateless and externalize durable data. If a data directory must survive restarts, settle **which** storage first (mount `COS`/`CFS` vs PG Storage API) and set `VolumesConf` with `DstPath` — see `references/storage-mount.md`.
 - **Separate static from dynamic**: media files, user uploads, and frequently-updated assets live in cloud storage, not in the image. Check what the Dockerfile copies in.
 - **Settle the credential path for every CloudBase SDK call before writing code** — a server API Key issued through `manageAppAuth(action="createApiKey")` and injected via `EnvParams`, never a key copied out of the local client login state.
 - Use absolute paths for every local project path.
@@ -313,7 +316,7 @@ Use CloudBase Run when the task needs a deployed backend service rather than a s
 1. **启动命令** EntryPoint / Cmd（进程如何前台常驻）→ `serverConfig.EntryPoint` / `Cmd`
 2. **服务端口**（进程真正 bind 的端口；不要假设 80/3000，也不要假设镜像尊重 `PORT`）→ `serverConfig.Port`
 3. **对外监听环境变量**（必须 `0.0.0.0` 而不是 `127.0.0.1`、功能开关默认关闭等）→ `EnvParams`
-4. **数据目录挂载** → `serverConfig.VolumesConf`
+4. **数据目录挂载** → `serverConfig.VolumesConf`（容器内路径是 `DstPath`，不是 `VolumePath`；先过 `references/storage-mount.md` 的 PG 存储 vs 对象存储决策）
 5. **健康端点**（CloudRun readiness 探的是**服务端口**，不是任意 HTTP path）
 
 缺任何一项再部署，失败看起来都会像「健康检查失败」。
@@ -444,4 +447,5 @@ PID 1 往往是监督进程，不是 HTTP 应用。用两次日志找子进程�
 All packaged reference files (required for skill lint reachability):
 
 - [vpc-and-database.md](references/vpc-and-database.md)
+- [storage-mount.md](references/storage-mount.md)
 - [image-deploy-troubleshooting.md](references/image-deploy-troubleshooting.md)
