@@ -345,7 +345,8 @@ export async function createCloudBaseMcpServer(options?: {
       "envId" in toolMeta.inputSchema;
     if (toolMeta?.inputSchema && typeof toolMeta.inputSchema === "object") {
       // Tools that already declare envId keep their own parameter semantics:
-      // do not add a second one and do not route their value through the slot.
+      // do not add a second one. Their per-call value still goes through the
+      // shared slot and resolver ladder, exactly like the appended schema field.
       if (!hasOwnEnvIdParam) {
         toolMeta.inputSchema = {
           ...toolMeta.inputSchema,
@@ -369,7 +370,7 @@ export async function createCloudBaseMcpServer(options?: {
       signal?: AbortSignal;
       authInfo?: unknown;
     }) => {
-      const requestedEnvId = hasOwnEnvIdParam ? undefined : normalizeEnvIdValue(args?.envId);
+      const requestedEnvId = normalizeEnvIdValue(args?.envId);
       return withRequestedEnvId(requestedEnvId, async () => {
       try {
         return await handler(args, extra);
