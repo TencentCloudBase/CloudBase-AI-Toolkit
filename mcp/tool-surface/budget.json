@@ -1,9 +1,9 @@
 {
   "zh": {
     "tools": 40,
-    "wireBytes": 206158,
+    "wireBytes": 207374,
     "toolDescriptionChars": 29258,
-    "paramDescriptionChars": 46040,
+    "paramDescriptionChars": 46797,
     "perTool": {
       "auth": {
         "bytes": 4566,
@@ -126,9 +126,9 @@
         "paramDescriptionChars": 1503
       },
       "manageCloudRun": {
-        "bytes": 20294,
+        "bytes": 21510,
         "toolDescriptionChars": 825,
-        "paramDescriptionChars": 5855
+        "paramDescriptionChars": 6612
       },
       "deployBuild": {
         "bytes": 1423,
@@ -209,9 +209,9 @@
   },
   "en": {
     "tools": 40,
-    "wireBytes": 218798,
+    "wireBytes": 220157,
     "toolDescriptionChars": 55259,
-    "paramDescriptionChars": 92766,
+    "paramDescriptionChars": 94116,
     "perTool": {
       "auth": {
         "bytes": 5130,
@@ -334,9 +334,9 @@
         "paramDescriptionChars": 3351
       },
       "manageCloudRun": {
-        "bytes": 21880,
+        "bytes": 23239,
         "toolDescriptionChars": 1814,
-        "paramDescriptionChars": 14118
+        "paramDescriptionChars": 15468
       },
       "deployBuild": {
         "bytes": 1475,

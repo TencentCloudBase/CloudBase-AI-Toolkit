@@ -4,7 +4,7 @@ Read this when `deploy_failed`, Pod never becomes ready, readiness/probe fails, 
 
 Follow the behavioral SOP in `../SKILL.md` (**docs → runtime logs → config**). This file expands signal tables. Do **not** start from a specific image name.
 
-Official networking/VPC issues belong in [vpc-and-database.md](vpc-and-database.md), not here.
+Official networking/VPC issues belong in [vpc-and-database.md](vpc-and-database.md), not here. Storage mount fields, PG storage vs object storage, and `VolumesConf` prerequisites belong in [storage-mount.md](storage-mount.md).
 
 ## 1. Pre-deploy: five facts from the image's own docs
 
@@ -15,7 +15,7 @@ Before the first `manageCloudRun(action="deploy")` with `imageUrl` (or a `FROM <
 | 1 | Foreground start command | `docker run … <cmd>`, compose `command:`, Dockerfile `ENTRYPOINT`/`CMD` | `serverConfig.EntryPoint`, `serverConfig.Cmd` |
 | 2 | Listen port | `-p host:container`, compose `ports:`, docs "listens on" | `serverConfig.Port` and `EnvParams.PORT` if the app honors `PORT` |
 | 3 | Bind-address / public-listen env | docs saying "set HOST=0.0.0.0" / "API disabled by default" | `serverConfig.EnvParams` |
-| 4 | Required data directory | `-v host:container`, compose `volumes:` | `serverConfig.VolumesConf` (`VolumePath` = container path) |
+| 4 | Required data directory | `-v host:container`, compose `volumes:` | `serverConfig.VolumesConf` (`DstPath` = container path, `SrcPath` = storage-side path); see [storage-mount.md](storage-mount.md) |
 | 5 | Health / ready signal | `/health`, `/ready`, or "probe the listen port" | CloudRun readiness probes the **service port**; a path-only health check does not replace a process that never binds |
 
 Rules:
@@ -119,7 +119,7 @@ This appendix is **one** application of sections 1–5. Do not skip the generic 
 | Cmd | `gateway run` (compose `command: gateway run`) | `Cmd: ["gateway", "run"]` |
 | Port | `8642` (API + health); dashboard `9119` is separate | `Port: 8642` — do not use `3000` |
 | Bind / API env | API is **off** by default; loopback by default | `API_SERVER_ENABLED=true`, `API_SERVER_HOST=0.0.0.0`, `API_SERVER_KEY=…`, optional `API_SERVER_CORS_ORIGINS` |
-| Volume | `-v ~/.hermes:/opt/data` | `VolumesConf` with `VolumePath: "/opt/data"` |
+| Volume | `-v ~/.hermes:/opt/data` | `VolumesConf` with `DstPath: "/opt/data"` |
 | Health | Port 8642 health endpoint once the API server is enabled | Probe succeeds only if the API server is on and bound to `0.0.0.0` |
 
 ### Wrong path (observed)
