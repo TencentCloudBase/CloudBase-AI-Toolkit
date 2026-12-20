@@ -110,4 +110,30 @@ describe("环境级 Service 按本次调用的环境构造", () => {
     });
     expect(calls).toHaveLength(0);
   });
+
+  it("环境级 Service 的写请求也带本次入参（createApiKey）", async () => {
+    const { getCloudBaseManager } = await import("./cloudbase-manager.js");
+    const { withRequestedEnvId } = await import("./utils/env-binding.js");
+
+    await withRequestedEnvId("env-per-call-service", async () => {
+      const manager = await getCloudBaseManager({ cloudBaseOptions: hostOptions() });
+      await manager.env.createApiKey({ KeyType: "publish_key" });
+    });
+
+    const created = calls.find((c) => c.action === "CreateApiKey");
+    expect(created?.envId).toBe("env-per-call-service");
+  });
+
+  it("没有本次入参时，createApiKey 仍用宿主绑定环境", async () => {
+    const { getCloudBaseManager } = await import("./cloudbase-manager.js");
+    const { withRequestedEnvId } = await import("./utils/env-binding.js");
+
+    await withRequestedEnvId(undefined, async () => {
+      const manager = await getCloudBaseManager({ cloudBaseOptions: hostOptions() });
+      await manager.env.createApiKey({ KeyType: "publish_key" });
+    });
+
+    const created = calls.find((c) => c.action === "CreateApiKey");
+    expect(created?.envId).toBe("env-bound-service");
+  });
 });
