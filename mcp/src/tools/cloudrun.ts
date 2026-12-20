@@ -136,8 +136,9 @@ const CLOUDRUN_MANAGE_ACTIONS_WITHOUT_SERVER_NAME = new Set(['initEnv']);
 const CLOUDRUN_LOCAL_ACTIONS = new Set(['init', 'download', 'run']);
 
 /**
- * `envId` 作为工具入参时直接进请求体，不会重建 manager，因此构造侧守卫看不到它。
- * 边界检查放在这里，避免环境级凭证打到别的环境后只在数据面报一条无从归因的鉴权错误。
+ * 本次调用的 `envId` 由注册层写入便签：显式入参优先，其余交给 `getEnvId()` 的解析阶梯。
+ * 下发请求体前再做一次凭据边界检查，避免环境级凭证打到别的环境后只在数据面报一条
+ * 无从归因的鉴权错误。
  */
 async function resolveCloudRunTargetEnvId(
   explicitEnvId: string | undefined,
