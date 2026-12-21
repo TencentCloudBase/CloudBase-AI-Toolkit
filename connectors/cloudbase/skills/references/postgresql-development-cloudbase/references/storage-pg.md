@@ -279,7 +279,7 @@ CREATE POLICY avatars_delete_own ON storage.objects
 
 Key points:
 - `storage.foldername(name)` is a built-in helper that splits `'<uid>/avatar.png'` into `{'<uid>'}`.
-- `auth.uid()` returns the current JWT `sub` as **`text`** (not `uuid`). Path segments are text, so compare directly; do not cast to `uuid` here.
+- On Auth v3, `auth.uid()` returns **`text`**, matching `storage.foldername(name)` path segments directly; on Auth v4 / Supabase-compatible envs where `auth.uid()` returns **`uuid`** (verify via `SELECT pg_typeof(auth.uid());`), cast `auth.uid()::text` when comparing to text path segments.
 - `storage.objects` does **not** need extra `GRANT` — `anon`/`authenticated`/`service_role` already have `ALL`; RLS is the only gate.
 - Do **not** `DELETE FROM storage.objects` directly — a `protect_delete` trigger blocks it. Use SDK / Storage API.
 - For simpler authenticated-only access (not per-user), use `TO authenticated` with `USING (true)` / `WITH CHECK (true)`. The `TO` clause is the role gate; an additional `auth.role()` row predicate is redundant.
@@ -307,7 +307,7 @@ CREATE POLICY objects_owner_delete ON storage.objects
 Key points:
 - `public = true` on `storage.buckets` alone does **not** bypass RLS — the anon SELECT policy above is what makes direct public URLs work.
 - `storage.objects.owner_id` records the uploading user; constrain UPDATE/DELETE with `owner_id = auth.uid()`.
-- `auth.uid()` returns **`text`**; `owner_id` is text — compare directly, no cast.
+- `storage.objects.owner_id` is `text` on Auth v3 (compare directly with `auth.uid()`); on Auth v4 where `auth.uid()` returns `uuid`, verify `owner_id`'s column type and cast `auth.uid()::text` if `owner_id` is `text`.
 
 ### Frontend URL resolution: public bucket vs private bucket
 

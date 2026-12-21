@@ -42,7 +42,7 @@ CREATE POLICY orders_read_own ON public.orders
   USING ((SELECT auth.uid()) = owner_id);
 ```
 
-CloudBase `auth.uid()` returns `text`; keep owner identifiers as `varchar(64)` or `text`. Do not default owner columns to `uuid`. Wrapping stable auth helpers in `SELECT` lets PostgreSQL initialize the value once instead of evaluating it for every row. Table access still needs `GRANT` plus RLS; copy the grant sequence from `../postgresql-development-cloudbase/references/auth-and-rls.md`.
+CloudBase `auth.uid()` return type depends on Auth version (**`text`** on Auth v3; **`uuid`** on Auth v4 / Supabase-compatible PG — verify via `SELECT pg_typeof(auth.uid());`). Match owner columns to the environment's `auth.uid()` return type (`varchar(64)` / `text` on Auth v3; `uuid` on Auth v4) rather than assuming one type across both versions. Wrapping stable auth helpers in `SELECT` lets PostgreSQL initialize the value once instead of evaluating it for every row. Table access still needs `GRANT` plus RLS; copy the grant sequence from `../postgresql-development-cloudbase/references/auth-and-rls.md`.
 
 For updates, use both predicates:
 
