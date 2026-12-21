@@ -43,6 +43,7 @@ Equivalent HTTP API 3.0: `POST /`, `Host: postgres.tencentcloudapi.com` (or `tcb
 - **`CLOUD_HSSD` storage type limitation**: Cloud-disk PG instances (`DBInstanceStorageType=CLOUD_HSSD`) may fail `tencentdb_scf_post` at service discovery (`1004-request timetout` / `SQLSTATE 08006` / `tencentdb_polaris cache is unavailable`). Inspect `DBInstanceStorageType` (`PHYSICAL_LOCAL_SSD` vs `CLOUD_HSSD`) and `tencentdb_polaris.status()` before debugging function code.
 - **Wrong-env API Key**: `401 ACCESS_TOKEN_KID_INVALID` indicates the key stored in `tencentdb_scf.config` was issued for another env; re-issue via `tcb/CreateApiKey` with explicit `EnvId` and re-run `set_cloudbase_api_key`.
 - **`tencentdb_scf_result` returns `NULL`**: Check transaction commit, `tencentdb_scf.request_queue`, or result TTL (6 hours).
+- **Cutover maintenance freeze (fail-closed)**: Before switching production traffic or running final DB catch-up, pause/fence active `pg_cron` write jobs and verify maintenance-mode invocations fail closed so scheduled tasks do not mutate source or target mid-cutover.
 - **Preload reboot risk**: `ModifyDBInstanceParameters` automatically triggers reboot (do NOT call `RestartDBInstance` again); ensure app reconnect logic exists and do not manually `DROP EXTENSION` on install failures. `DescribeTasks` may lag behind actual `pg_settings` / `pg_stat_activity` readiness.
 
 ## Verification

@@ -28,15 +28,19 @@ Equivalent HTTP API 3.0: `POST /`, `Host: tcb.tencentcloudapi.com`, `X-TC-Action
 | 2. Run SQL / inspect extensions & RLS | `tcb` / `ExecutePGSql` / `2018-06-08` | `{"EnvId":"<envId>","Sql":"<single-sql-statement>"}` | Success: returns `Columns`/`Rows`/`AffectedRows` without SQL error. Fail: `42501` permission denied or syntax error. | Same call (`ExecutePGSql` read-only `SELECT`). |
 | 3. Apply schema/data migration | `tcb` / `PushPGUserMigrations` / `2018-06-08` (see API index for exact param schema; equivalent MCP `managePgDatabase(action="applyMigration")` / CLI `tcb db pg migration up -e <envId>`) | Explicit `EnvId` + 14-digit `migrationVersion` + `migrationName` + cleaned SQL | Success: async task reaches `Succeed` and migration appears in history. Fail: `MIGRATION_TASK_FAILED` (e.g. `42501` on `OWNER TO` or `COPY` unsupported). | `tcb` / `ListPGUserMigrations` / `2018-06-08` & `tcb` / `DescribeTaskResult` / `2018-06-08` (equivalent MCP `listMigrations` / `describeMigrationTask`). |
 
-### Import Execution Order (Official URLs Only — Do Not Copy Scripts)
+### Track Selection by Data Scale & Source Topology
 
-Follow exact scripts and SQL from <https://docs.cloudbase.net/quick-start/migration/supabase.md> in strict order:
+1. **Choose database migration track first**:
+   - **Large / production-scale databases** (or multi-schema self-hosted clusters where `--column-inserts` SQL files are impractical): **start with database migration via DTS** (separate DTS replication track; out of scope for this skill's SQL-file workflow). Confirm target PG readiness, table owner/role grants, extensions, and `auth.users` / business-table FK ordering under the DTS plan before cutover.
+   - **Small / medium databases (standard official guide path)**: follow exact scripts and SQL from <https://docs.cloudbase.net/quick-start/migration/supabase.md> in order below.
 
-1. **Users (`#users`)**: Export `auth.users` to `users.json` -> import via `admin.auth.admin.createUser` preserving `id` and `password_hash`. **MUST run before business tables** (foreign keys reference `auth.users`).
-2. **Database (`#database`)**: Export `public` with `pg_dump --schema=public --no-owner --column-inserts` -> clean the 4 platform-managed statement classes -> enable matching extensions in `extensions` schema + `GRANT USAGE ON SCHEMA extensions TO anon, authenticated, service_role` -> apply migration (Cloud API `PushPGUserMigrations` / equivalent MCP `managePgDatabase` in [`../../../postgresql-development-cloudbase/SKILL.md`](../../../postgresql-development-cloudbase/SKILL.md) / CLI `tcb db pg migration` in [`../../../cloudbase-cli/SKILL.md`](../../../cloudbase-cli/SKILL.md)).
+### Import Execution Order (Small / Medium Track — Official URLs Only, Do Not Copy Scripts)
+
+1. **Users (`#users`)**: Export `auth.users` to `users.json` -> import via `admin.auth.admin.createUser` preserving `id` and `password_hash`. On the SQL-file track this MUST run before business tables because `public` foreign keys reference `auth.users`.
+2. **Database (`#database`)**: Export `public` with `pg_dump --schema=public --no-owner --column-inserts` -> clean the 4 platform-managed statement classes -> enable matching extensions in `extensions` schema + `GRANT USAGE ON SCHEMA extensions TO anon, authenticated, service_role` -> apply migration (Cloud API `PushPGUserMigrations` / equivalent MCP `managePgDatabase` in [`../../../postgresql-development-cloudbase/SKILL.md`](../../../postgresql-development-cloudbase/SKILL.md) / CLI `tcb db pg migration` in [`../../../cloudbase-cli/SKILL.md`](../../../cloudbase-cli/SKILL.md)). For self-hosted sources with extra schemas or superuser-owned objects, also check [realtime-and-schema.md](./realtime-and-schema.md).
 3. **Storage (`#storage`)**: Copy objects -> recreate `storage.objects` (and `storage.buckets` if clients call `listBuckets`) RLS policies; see [`../../../postgresql-development-cloudbase/references/storage-pg.md`](../../../postgresql-development-cloudbase/references/storage-pg.md) and [`../../../cloud-storage-web/SKILL.md`](../../../cloud-storage-web/SKILL.md).
 4. **Manual items (`#manual`)**: Dispatch to [index.md](./index.md) before cutover where required for go-live.
-5. **Cutover (`#switch`)**: Replace `createClient` URL & Key (<https://docs.cloudbase.net/quick-start/migration/supabase-compat.md#replace>).
+5. **Cutover (`#switch`)**: Enter a brief maintenance freeze (verify writes and scheduled jobs fail closed during cutover so no split-brain writes occur), then replace `createClient` URL & Key (<https://docs.cloudbase.net/quick-start/migration/supabase-compat.md#replace>).
 
 ## Pitfalls
 
