@@ -1,0 +1,56 @@
+# Supabase Edge Functions -> CloudBase Functions (V2)
+
+## When to use
+
+Use when migrating Supabase Edge Functions (`export default { fetch }`, `Deno.serve`, `deno.json(c)`, `jsr:`/`npm:` specifiers, `withSupabase`, `verify_jwt`) to CloudBase Functions, managing function code/config/`CLOUDBASE_APIKEY` via Cloud API, or diagnosing `/v1/functions/<fn>` auth/CORS failures.
+
+Does NOT cover scheduled triggers ([scheduled-tasks.md](./scheduled-tasks.md)) or generic greenfield function creation ([`../../../cloud-functions/SKILL.md`](../../../cloud-functions/SKILL.md)).
+
+## 前置权限
+
+- Complete [`../_shared/prerequisites.md`](../_shared/prerequisites.md) — MUST finish a **read-only inventory** of entrypoints, auth modes, `verify_jwt`, secret references, and egress targets before selecting a wrapper or migration strategy.
+- Check environment function backend via `tcb/DescribeEnvInfo` (`2018-06-08`): `EnvBaseInfo.Functions[].Backend` (`cbf` = V2, `Nodejs24.11` only, no Deno runtime; `scf` = V1).
+- Read [`../../../cloud-functions/SKILL.md`](../../../cloud-functions/SKILL.md) and [`../../../cloud-functions/references/http-function-credentials.md`](../../../cloud-functions/references/http-function-credentials.md).
+
+## 接口序列
+
+### Cloud API First-Class Actions (`tcb` / `2018-06-08`)
+
+Equivalent HTTP API 3.0: `POST /`, `Host: tcb.tencentcloudapi.com`, `X-TC-Action`, `X-TC-Version: 2018-06-08`, TC3-HMAC-SHA256 signing. Every write MUST pass explicit `EnvId` and read back `Namespace` = `<envId>`. Equivalent channels: MCP `manageFunctions`/`queryFunctions` (with per-call `envId`, fixed in MCP `2.39.2+`; verify `Namespace` on older installs) or CLI `tcb fn deploy --httpFn --dir <dir> --runtime Nodejs24.11 --install-dependency false --json`.
+
+| Step | service / Action / Version | Minimal Request Payload (Placeholders) | Success / Failure Criteria | Read-Only Readback |
+| --- | --- | --- | --- | --- |
+| 0. Check backend & existing functions | `tcb` / `DescribeEnvInfo` & `ListFunctions` / `2018-06-08` | `{"EnvId":"<envId>"}` | Success: confirms `Backend` (`cbf`/`scf`) and existing function inventory in `Namespace=<envId>`. Fail: wrong `Namespace` means env mismatch. | `tcb` / `ListFunctions` / `2018-06-08` |
+| 1. Create function | `tcb` / `CreateFunction` / `2018-06-08` | `{"EnvId":"<envId>","FunctionName":"<fn>","Handler":"scf_bootstrap","Runtime":"Nodejs24.11","MemorySize":1024,"Timeout":10,"Type":"HTTP","InstallDependency":"FALSE","Code":{"ZipFile":"<base64-zip>"}}` | Success: `Status=Active`, `Namespace=<envId>`, `Runtime=Nodejs24.11`, `Type=HTTP`. Fail: `CreateFailed` (inspect `StatusReasons`) or `InvalidParameterValue.EnvironmentSystemProtect`. | `tcb` / `GetFunction` / `2018-06-08` `{"EnvId":"<envId>","FunctionName":"<fn>"}` + `ListFunctions` (`Namespace` check). |
+| 2. Update function code | `tcb` / `UpdateFunctionCode` / `2018-06-08` | `{"EnvId":"<envId>","FunctionName":"<fn>","Handler":"scf_bootstrap","InstallDependency":"FALSE","Code":{"ZipFile":"<base64-zip>"}}` | Success: `Status=Active` after async deploy settles. Fail: `UpdateFailed` or missing `0755` permission on `scf_bootstrap`. | `tcb` / `GetFunction` / `2018-06-08` |
+| 3. Configure env vars / `CLOUDBASE_APIKEY` | `tcb` / `UpdateFunctionConfiguration` / `2018-06-08` | `{"EnvId":"<envId>","FunctionName":"<fn>","Environment":{"Variables":[{"Key":"CLOUDBASE_APIKEY","Value":"<plaintext-api-key>"}]}}` | Success: `Status=Active` and merged variables persisted; triggers automatic pool swap (no code redeploy needed). Fail: `InvalidParameterValue.EnvironmentExceededLimit` or `EnvironmentSystemProtect`. | `tcb` / `GetFunction` / `2018-06-08` (returns `Environment`; `ListFunctions` omits it; `DescribeFunction` is `InvalidAction`). |
+
+### Conversion & Packaging Sequence
+
+1. **Scope unit**: Treat each Edge Function as a complete directory closure (entry file, `_shared/` imports, `deno.json(c)`, `config.toml` function config, secret refs, static files), not a standalone `.ts`.
+2. **Choose function type**:
+   - **HTTP Function (`Type=HTTP`)**: `scf_bootstrap` (`0755`, `#!/bin/bash` + `exec node index.js`) + HTTP server listening on `9000`. Preserves Request/Response, status codes, non-POST, custom headers, SSE, and multipart.
+   - **Event Function (`Type=Event`)**: `exports.main = async (event, context)`. Suitable only when pure JSON-in/JSON-out suffices.
+   - Need VPC, fixed egress IP, persistent process, or custom runtime -> route to [`../../../cloudrun-development/SKILL.md`](../../../cloudrun-development/SKILL.md).
+3. **Build-time transform (no Deno runtime shim)**: Compile TypeScript, rewrite `jsr:` / `npm:` / URL specifiers into `package.json` or bundled JS, map `Deno.env.get` -> `process.env`. Because Node.js 22+ does not support cloud dependency install (`InstallDependency=FALSE`), inline dependencies or package `node_modules` in the zip.
+
+## 踩坑清单
+
+- **Audit entrypoints & wrappers before designing adapters**: New official templates use `export default { fetch }` (optionally with `@supabase/server` `withSupabase`), while legacy converters only handle `Deno.serve`. Audit real entrypoint patterns and auth modes first.
+- **Gateway unified token validation precedes routing**: `https://<envId>.api.tcloudbasegateway.com/v1/functions/<fn>` validates a single **`Authorization: Bearer <Publishable Key | access_token | API Key>`** header before routing. Public endpoints (`verify_jwt=false` / `auth:'none'`) cannot be opened in function code alone — configure an explicit gateway route (`tcb/CreateHTTPServiceRoute` or equivalent `manageGateway`) and, when needed, verify JWTs in code.
+- **Secret injection via request headers**: If source secrets are injected via custom request headers, map them explicitly to target credentials/env vars and verify gateway header forwarding/filtering.
+- **`UpdateFunctionConfiguration` is full-overwrite**: `Environment.Variables` replaces the entire list. MUST call `tcb/GetFunction` first, merge existing custom variables, then submit.
+- **Reserved prefix exemptions**: `TCB_` and `AGS_` are reserved (`TCB_ENV` is auto-injected on V2 HTTP/Event, absent on V1 `Backend=scf`). `CLOUDBASE_` is also reserved EXCEPT `CLOUDBASE_APIKEY` and `CLOUDBASE_API_KEY` are exempted; unexempted reserved keys fail with `InvalidParameterValue.EnvironmentSystemProtect`.
+- **Environment variable size ceiling**: Public product docs specify **≤ 8 KB** total (names + values, including `CLOUDBASE_APIKEY`), while API error `InvalidParameterValue.EnvironmentExceededLimit` notes CBF default **32 KiB** and **≤ 100** Secret references. **Automated validation MUST enforce the conservative 8 KB product-doc ceiling.**
+- **Key rotation has zero grace window for static env vars**: Deleting an API Key breaks functions immediately. Rotate in strict order: `tcb/CreateApiKey` -> `tcb/GetFunction` merge -> `tcb/UpdateFunctionConfiguration` -> wait for `Status=Active` & verify new instance -> delete old Key.
+- **V2 platform limits**: No timer triggers, no layers, no provisioned concurrency, no VPC, no fixed egress IP; multi-concurrency per instance is enabled by default (keep request state inside handler, never module globals).
+- **`supabase-js` CORS header gap**: `@supabase/supabase-js` auth calls send `X-Supabase-Api-Version` automatically; verify gateway `OPTIONS` `Access-Control-Allow-Headers` includes it (otherwise browsers fail CORS even on `204` preflight).
+- **Sensitive runtime data**: MUST NOT write API Keys into `cloudbaserc.json` or repo, MUST NOT call `getFunctionDetail(revealEnvValues=true)`, and MUST NOT echo `req.headers` / `x-cloudbase-context` / `process.env`.
+
+## 验证步骤
+
+1. **Artifact lint**: Zero `Deno` / `jsr:` / `npm:` / `.ts` runtime leftovers; `scf_bootstrap` has `0755` permissions; HTTP handler listens on `9000`.
+2. **Control-plane readback (`tcb/GetFunction` & `tcb/ListFunctions`)**: Confirm `Status=Active`, `Namespace=<envId>`, `Runtime=Nodejs24.11`, and `CLOUDBASE_APIKEY` present with non-zero length (equivalent MCP `getFunctionDetail(revealEnvValues=false)`).
+3. **Gateway invocation**: Confirm unauthenticated request returns gateway `401 MISSING_CREDENTIALS`, and single-header `Authorization: Bearer` returns `200` with expected payload (no secrets echoed).
+4. **Data-plane key check (optional probe)**: Confirm `hasCloudbaseApiKey: true`, length, and `sha256` digest match expected key without logging or returning plaintext.
+5. Close out via [`../_shared/acceptance.md`](../_shared/acceptance.md).
