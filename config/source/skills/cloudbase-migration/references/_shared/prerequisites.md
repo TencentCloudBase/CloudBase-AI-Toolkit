@@ -9,12 +9,16 @@ Complete all checks below in **read-only mode** before modifying any target Clou
   - Interactive session call: `callCloudApi(service="<service>", action="<Action>", version="<Version>", params={...})` (`region` is top-level, never inside `params`).
   - Equivalent HTTP API 3.0 call: `POST /`, `Host: <service>.tencentcloudapi.com`, `X-TC-Action: <Action>`, `X-TC-Version: <Version>`, signed with TC3-HMAC-SHA256 (keys participate in signature only, never in request body).
   - **API first boundary**: If an Action is not in the official API index or product API docs, MUST NOT guess Action names.
-- **Equivalent MCP / CLI channels**: Where verified to honor target `EnvId`, dedicated MCP tools or `tcb` CLI ([`../../../cloudbase-cli/SKILL.md`](../../../cloudbase-cli/SKILL.md)) MAY be used as equivalent channels (refer to `cloudbase` entry guideline's `tooling-fallback.md` when MCP is unavailable).
+- **Equivalent MCP / CLI channels**:
+  - Dedicated MCP tools or `tcb` CLI ([`../../../cloudbase-cli/SKILL.md`](../../../cloudbase-cli/SKILL.md)) MAY be used as equivalent channels where verified to honor target `EnvId` (refer to `cloudbase` entry guideline's `tooling-fallback.md` when MCP is unavailable).
+  - **CLI hard rules**: Before any CLI write, run `tcb env list` to confirm the credential-bound environment, and pass global `-e <envId>` on every command to avoid `ENV_ID_MISMATCH` / `ENV_TYPE_UNKNOWN`. Read `tcb <subcommand> --help` when an environment-specific command is rejected (use documented replacement subcommands instead of marking `blocked`).
+  - **Credential hygiene in shell**: Pass database URLs, API Keys, and tokens via environment variables, never inline in CLI command arguments (avoids shell history and process-list exposure).
 
-## 2. Target Environment Hard Checks
+## 2. Target Environment Hard Checks & Early-Stop Gate
 
 - Resolve any alias/nickname to the canonical full `EnvId`; MUST pass `EnvId` explicitly on every `tcb` write and read back `Namespace` / target env metadata to verify writes landed in the intended environment.
-- Confirm required backend capabilities (database engine, auth version, storage, compute tier) match the source guide's prerequisites before starting writes.
+- **Executable capability probe & early stop**: Run the source guide's read-only capability probe before attempting any write. If a required platform endpoint returns `ENV_FEATURE_NOT_SUPPORTED` (or equivalent capability refusal), stop early on dependent stages rather than running doomed write attempts, and evaluate documented native/equivalent channels before marking any stage `blocked`.
+- **Dry-run & resumable stages**: Preview schema/destructive actions before applying (plan/dry-run mode), preserve existing target objects by default (MUST NOT `TRUNCATE` or drop target data unless explicitly approved), and run migration in independently resumable stages (`database` -> `storage` -> `compute`).
 - Complete safety & security protocol checks:
   - [`../../../cloudbase-platform/references/protocols/change-safety-protocol.md`](../../../cloudbase-platform/references/protocols/change-safety-protocol.md)
   - [`../../../cloudbase-platform/references/protocols/deployment-gate.md`](../../../cloudbase-platform/references/protocols/deployment-gate.md)

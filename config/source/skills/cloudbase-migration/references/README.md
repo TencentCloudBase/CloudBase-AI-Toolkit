@@ -13,4 +13,5 @@ This index follows the status-tiering and 5-section topic conventions defined in
 ## Shared Pointers
 
 - [Preflight (`_shared/prerequisites.md`)](./_shared/prerequisites.md)
-- [Acceptance (`_shared/acceptance.md`)](./_shared/acceptance.md)
+- [Acceptance & Cleanup (`_shared/acceptance.md`)](./_shared/acceptance.md)
+- [Target Backend Matrix (`supabase/index.md`)](./supabase/index.md#target-backend-compatibility-matrix)

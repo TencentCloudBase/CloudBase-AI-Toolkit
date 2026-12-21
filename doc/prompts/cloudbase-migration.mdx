@@ -73,7 +73,7 @@ Use ONLY when the user explicitly asks to migrate or import an existing project 
 ### MUST
 
 1. **Explicit intent & Stage 0 read-only preflight**: Even on clients that ignore `disable-model-invocation: true`, you MUST NOT execute any write/deploy/migration call until the user explicitly confirms migration intent and target `EnvId`. Always start with `./references/_shared/prerequisites.md`.
-2. **Cloud API first-class channel & explicit canonical `EnvId`**: Resolve aliases to canonical `EnvId` first. For control-plane writes and readbacks, use documented Tencent Cloud APIs (`callCloudApi` or TC3-HMAC-SHA256 HTTP API 3.0) with explicit `EnvId` on every `tcb` write and verify `Namespace` on readback; treat MCP dedicated tools and `tcb` CLI as equivalent channels, not overrides for missing `EnvId` propagation.
+2. **Cloud API first-class channel & explicit canonical `EnvId`**: Resolve aliases to canonical `EnvId` first. For control-plane writes and readbacks, use documented Tencent Cloud APIs (`callCloudApi` or TC3-HMAC-SHA256 HTTP API 3.0) with explicit `EnvId` on every `tcb` write and verify `Namespace` on readback; when using CLI as an equivalent channel, check bound env (`tcb env list`) and pass global `-e <envId>` on every command. Pass credentials via environment variables, never inline in shell arguments.
 3. **Progressive disclosure**: Read only the source index and the topic file(s) matching the active symptom in the routing table below.
 4. **Official docs as source of truth**: Read official migration doc URLs for copy-paste scripts and exact import steps; this skill orchestrates order, Cloud API contracts, manual-handling dispatch, pitfalls, and acceptance only.
 5. **Pairwise acceptance**: Before declaring a migration step complete, verify against `./references/_shared/acceptance.md`.
@@ -85,6 +85,7 @@ Use ONLY when the user explicitly asks to migrate or import an existing project 
 3. **MUST NOT reuse masked API Keys**: `DescribeApiKeyList` / `DescribeApiKeyTokens` / `listApiKeys` return masked `ApiKey` values (~18 chars with `*`); only the one-time plaintext from `CreateApiKey` is usable.
 4. **MUST NOT guess cloud API actions or parameters**: if an Action is absent from the official API index (<https://docs.cloudbase.net/ai/cloudbase-ai-toolkit/api-reference.md>) or product API docs (`../cloud-api-operations/SKILL.md`), do NOT invent it.
 5. **MUST NOT skip read-only inventory**: do not assume all functions share one entrypoint, wrapper, auth mode, or network path before scanning.
+6. **MUST NOT mark a stage `blocked` before exhausting equivalent channels**: before classifying any step as blocked by platform limits, exhaust documented Cloud API Actions from the official index, explicit `-e <envId>` CLI equivalents, and documented replacement commands; if alternatives were not tried, record `manual` or `unknown` instead.
 
 ### SHOULD
 

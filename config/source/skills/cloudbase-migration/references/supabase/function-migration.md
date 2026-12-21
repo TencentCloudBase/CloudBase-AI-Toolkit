@@ -27,7 +27,16 @@ Equivalent HTTP API 3.0: `POST /`, `Host: tcb.tencentcloudapi.com`, `X-TC-Action
 
 ### Conversion & Packaging Sequence
 
-1. **Scope unit**: Treat each Edge Function as a complete directory closure (entry file, `_shared/` imports, `deno.json(c)`, `config.toml` function config, secret refs, static files), not a standalone `.ts`.
+```mermaid
+flowchart TD
+    S["Edge Function Inventory<br/>(entry, auth, secrets, egress)"] --> N{"Needs VPC, fixed egress IP,<br/>persistent process, or custom runtime?"}
+    N -->|"Yes"| CR["Route to CloudRun (VpcConf)"]
+    N -->|"No"| T{"Needs raw HTTP / SSE /<br/>non-POST / custom status or headers?"}
+    T -->|"Yes (default)"| HTTP["Type=HTTP (scf_bootstrap 0755 + port 9000)<br/>V2 cbf: direct path | V1 scf: ?webfn=true / X-Tcb-Webfn"]
+    T -->|"No (pure JSON-in/JSON-out)"| EVT["Type=Event (Handler=index.main, exports.main)"]
+```
+
+1. **Scope unit**: Treat each Edge Function as a complete directory closure (entry file, `_shared/` imports, `deno.json(c)`, `config.toml` function config, secret refs, static files), not a standalone `.ts`. See the unified V1/V2 backend matrix in [index.md](./index.md).
 2. **Choose function type**:
    - **HTTP Function (`Type=HTTP`, default)**: Supabase Edge Functions are natively HTTP (`Request -> Response`). Use `scf_bootstrap` (`0755`, `#!/bin/bash` + `exec node index.js`) + HTTP server listening on `9000` to preserve Request/Response, status codes, non-POST, custom headers, SSE streaming, and multipart.
    - **Event Function (`Type=Event`, downgrade only)**: `exports.main = async (event, context)` (`Handler: "index.main"`). Use only when an endpoint can be simplified to pure JSON-in/JSON-out without raw HTTP semantics, custom status codes, or streaming.
