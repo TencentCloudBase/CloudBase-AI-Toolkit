@@ -59,22 +59,25 @@ Fix:
 
 ## `ERROR: operator does not exist: uuid = text` (or `uid = text`) when creating RLS
 
-Cause: CloudBase `auth.uid()` returns **`text`**, not `uuid` (unlike Supabase). Comparing `auth.uid()` to a `uuid` column has no matching operator.
+Cause: `auth.uid()` return type does not match the compared column — **Auth v3** returns **`text`**, while **Auth v4** (Supabase-compatible PG) returns **`uuid`**. Check the live type with `SELECT pg_typeof(auth.uid());`.
 
 Fix:
 
-1. **Preferred**: define owner columns as `varchar(64)` or `text` so they match `auth.uid()` directly:
-   ```sql
-   author_id varchar(64) not null default auth.uid()
-   -- ...
-   USING (author_id = auth.uid())
-   ```
-2. **If the column must stay `uuid`**: cast the helper (only when JWT `sub` is a valid UUID):
-   ```sql
-   USING (author_id = auth.uid()::uuid)
-   WITH CHECK (author_id = auth.uid()::uuid)
-   ```
-3. Do **not** use `uuid` owner columns when identity may be WeChat `openid` or another non-UUID string — keep those columns as `text` / `varchar`.
+1. **Auth v3 (`auth.uid()` returns `text`)**:
+   - **Preferred**: define owner columns as `varchar(64)` or `text` so they match `auth.uid()` directly:
+     ```sql
+     author_id varchar(64) not null default auth.uid()
+     -- ...
+     USING (author_id = auth.uid())
+     ```
+   - **If the column must stay `uuid`**: cast `auth.uid()::uuid` (only when JWT `sub` is a valid UUID; never cast for WeChat `openid` or non-UUID strings):
+     ```sql
+     USING (author_id = auth.uid()::uuid)
+     WITH CHECK (author_id = auth.uid()::uuid)
+     ```
+2. **Auth v4 (`auth.uid()` returns `uuid`)**:
+   - **Preferred**: define owner columns as `uuid` (`user_id uuid not null default auth.uid()`) so they match `auth.uid()` directly.
+   - **If comparing against a `text` column** (e.g. `storage.foldername(name)` or legacy `text` owner column): cast `auth.uid()::text`.
 
 ## Permissions pass in MCP but fail in browser
 
