@@ -1,6 +1,6 @@
 # Developer Tools: Migration Guide (Supabase)
 
-Migrate or import an existing Supabase project into CloudBase (PostgreSQL + Auth v4), orchestrating official migration docs, Cloud API first-class control-plane actions, six manual-handling items, and pairwise acceptance gates
+Migrate or import an existing Supabase project into CloudBase (PostgreSQL + Auth v4), orchestrating official migration docs, Cloud API first-class control-plane actions, six manual-handling items, and staged E2E acceptance gates (explicitly invoke with `/cloudbase-migration` because migration mutates target environments)
 
 ## How to Use
 
@@ -8,11 +8,11 @@ See [How to Use Skill](./how-to-use) for detailed usage.
 
 ### Test Skill
 
-You can use the following prompts to test:
+You can use the following prompts to test (prefix with `/cloudbase-migration` to guarantee activation when `disable-model-invocation: true` is enforced):
 
-- "Help me migrate my existing Supabase project to a CloudBase environment, starting with a read-only inventory"
-- "How should Supabase Edge Functions, pg_cron, and Realtime be handled when migrating to CloudBase?"
-- "How do I import supabase.sql into CloudBase PostgreSQL and verify RLS policies?"
+- "/cloudbase-migration Help me migrate my existing Supabase project to CloudBase env <envId>, starting with a read-only inventory and scale assessment"
+- "/cloudbase-migration Assess and migrate Supabase Edge Functions, pg_cron, and Realtime to CloudBase env <envId>"
+- "/cloudbase-migration Import supabase.sql into CloudBase PostgreSQL env <envId> and run staged E2E and RLS verification"
 
 import AIDevelopmentPrompt from '../components/AIDevelopmentPrompt';
 
