@@ -150,7 +150,8 @@
               "ai/cloudbase-ai-toolkit/prompts/cloudbase-mcp",
               "ai/cloudbase-ai-toolkit/prompts/cloudbase-code-review",
               "ai/cloudbase-ai-toolkit/prompts/ops-inspector",
-              "ai/cloudbase-ai-toolkit/prompts/issue-report"
+              "ai/cloudbase-ai-toolkit/prompts/issue-report",
+              "ai/cloudbase-ai-toolkit/prompts/cloudbase-migration"
             ]
           }
         ]

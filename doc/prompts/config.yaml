@@ -370,6 +370,18 @@ rules:
       - "云函数调用量突然变成 0 了，帮我排查原因"
       - "帮我解读 CPU 使用率告警并给出处理建议"
 
+  - id: cloudbase-migration
+    title: 开发工具：迁移指南（Supabase）
+    description: 将现有 Supabase 项目迁移/导入到 CloudBase（PostgreSQL + 身份认证 v4），串联官方迁移文档、云 API 一等控制面动作、六项手动处理分派与成对验收门禁
+    shortDescription: Supabase 项目迁移编排与验收
+    category: tools
+    order: 7
+    weight: normal
+    prompts:
+      - "帮我把现有 Supabase 项目迁移到 CloudBase 环境，先做只读盘点"
+      - "Supabase Edge Functions、pg_cron 和 Realtime 迁移到 CloudBase 怎么处理？"
+      - "怎么把 supabase.sql 导入 CloudBase PostgreSQL 并完成 RLS 验收？"
+
   - id: ai-model-web
     title: 在 Web 应用中集成 AI 功能
     description: 在浏览器/Web 应用中使用 CloudBase AI 模型，支持文本生成和流式响应
