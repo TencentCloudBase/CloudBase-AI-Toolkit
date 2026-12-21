@@ -6,13 +6,13 @@ Use when migrating Supabase JWT signing keys / publishable & secret API keys, br
 
 Does NOT cover basic `auth.users` email/password import ([data-migration.md](./data-migration.md)) or generic Web login UI ([`../../../auth-web-cloudbase/SKILL.md`](../../../auth-web-cloudbase/SKILL.md)).
 
-## 前置权限
+## Prerequisites
 
 - Complete [`../_shared/prerequisites.md`](../_shared/prerequisites.md) and confirm target Auth version via `tcb/DescribeEnvInfo` (`2018-06-08`).
 - Read [`../../../auth-tool-cloudbase/SKILL.md`](../../../auth-tool-cloudbase/SKILL.md) (keep management `auth` separate from app-side `queryAppAuth` / `manageAppAuth`).
 - For Node.js Ticket issuance, read [`../../../auth-nodejs-cloudbase/SKILL.md`](../../../auth-nodejs-cloudbase/SKILL.md); for language-agnostic HTTP auth exchange, read [`../../../http-api-cloudbase/SKILL.md`](../../../http-api-cloudbase/SKILL.md).
 
-## 接口序列
+## API & Execution Sequence
 
 ### Cloud API First-Class Actions (`tcb` / `2018-06-08`)
 
@@ -37,9 +37,9 @@ Equivalent HTTP API 3.0: `POST /`, `Host: tcb.tencentcloudapi.com`, `X-TC-Action
    - **Check custom claims requirements**: `@cloudbase/node-sdk` `app.auth().createTicket(customUserId)` accepts `customUserId` (4–32 chars) and expiry/refresh options only — it has **no custom `claims` or app-scope parameter**. If RLS policies require custom claims, use a controlled server-side identity mapping table (`service_role` write-only + `SECURITY DEFINER` lookup) or an OIDC provider with `CustomClaimsAllowList.N` rather than expecting `createTicket()` to inject claims.
    - Only when Node.js is the backend stack, target Auth version/exchange path is verified, and `customUserId` alone satisfies authorization, use `app.auth().createTicket(customUserId)` ([`../../../auth-nodejs-cloudbase/SKILL.md`](../../../auth-nodejs-cloudbase/SKILL.md)); otherwise sign the RS256 Ticket explicitly against the `/auth/v1/signin/custom` contract.
 
-## 踩坑清单
+## Pitfalls
 
-- **Ticket format discrepancy (explicit warning)**: `POST /auth/v1/signin/custom` accepts **`<private_key_id>/@@/<JWT>`**（实测） with `RS256`. The `CreateCustomLoginKey` API doc (`876/130046`) describes `ProviderToken` as `{KeyID}/{algorithm}/{signedJWT}` — do NOT "correct" working `/@@/` Tickets to `/{algorithm}/` without live endpoint verification.
+- **Ticket format discrepancy (explicit warning)**: `POST /auth/v1/signin/custom` accepts **`<private_key_id>/@@/<JWT>`** (verified) with `RS256`. The `CreateCustomLoginKey` API doc (`876/130046`) describes `ProviderToken` as `{KeyID}/{algorithm}/{signedJWT}` — do NOT "correct" working `/@@/` Tickets to `/{algorithm}/` without live endpoint verification.
 - **Millisecond timestamps in Ticket payload**: `iat`, `exp`, and `expire` are **milliseconds** (not standard JWT seconds). Passing seconds causes immediate expiry rejection; omitting `exp` or setting `0` risks non-expiring replayable tickets; disable automatic second-based `exp` checks in generic JWT libraries when constructing/inspecting Tickets.
 - **`uid` format constraint**: `customUserId` MUST be 4–32 characters matching the documented allowed character set (`auth-nodejs-cloudbase/SKILL.md`).
 - **RSA 1024-bit key size**: `CreateCustomLoginKey` generates an RSA **1024-bit** PKCS#1 key pair. Node.js 18+ crypto/JWT libraries require `allowInsecureKeySizes` for <2048-bit RSA keys; assess 1024-bit compliance requirements and define key rotation cadence in your ops SOP.
@@ -47,7 +47,7 @@ Equivalent HTTP API 3.0: `POST /`, `Host: tcb.tencentcloudapi.com`, `X-TC-Action
 - **Do not hardcode `access_token` TTL**: Rely on `expires_in` returned by `/auth/v1/signin/custom` and implement refresh handling rather than assuming a fixed TTL.
 - **Private key boundary**: Never bundle `tcb_custom_login.json` / `PrivateKey` into frontend code, logs, or git repos.
 
-## 验证步骤
+## Verification
 
 1. Confirm target JWKS endpoint (`https://<envId>.api.tcloudbasegateway.com/auth/v1/.well-known/jwks.json`) returns active RS256 signing `kid`(s).
 2. For custom login: mint a short-lived Ticket server-side -> exchange via `POST /auth/v1/signin/custom` -> confirm `200` with `access_token` and pass an RLS-protected read using that Bearer token.

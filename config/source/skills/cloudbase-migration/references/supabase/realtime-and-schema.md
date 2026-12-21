@@ -6,20 +6,20 @@ Use when rebuilding Supabase `supabase_realtime` Postgres Changes publications o
 
 Does NOT cover `public` schema import ([data-migration.md](./data-migration.md)) or generic Realtime SDK usage ([`../../../postgresql-development-cloudbase/references/realtime.md`](../../../postgresql-development-cloudbase/references/realtime.md)).
 
-## 前置权限
+## Prerequisites
 
 - Complete [`../_shared/prerequisites.md`](../_shared/prerequisites.md).
 - Realtime Postgres Changes requires a **dedicated PostgreSQL instance** (`TenantType` dedicated). Check via `tcb/DescribeEnvInfo` (`2018-06-08`); if currently `SHARED`, upgrade first via `tcb/UpgradePGInstanceToDedicated` ([`../../../cloud-api-operations/references/recipes/pg-instance-spec.md`](../../../cloud-api-operations/references/recipes/pg-instance-spec.md)).
 - Read [`../../../postgresql-development-cloudbase/references/realtime.md`](../../../postgresql-development-cloudbase/references/realtime.md) and [`../../../postgresql-development-cloudbase/references/auth-and-rls.md`](../../../postgresql-development-cloudbase/references/auth-and-rls.md).
 
-## 接口序列
+## API & Execution Sequence
 
 ### Cloud API & Equivalent Control Channels
 
 - **API first note on Realtime service enablement**: As of the official API index (<https://docs.cloudbase.net/ai/cloudbase-ai-toolkit/api-reference.md>), Realtime service enablement has **no public `tcb` Cloud API Action** — MUST NOT guess an Action name. Use one of the three documented equivalent entrypoints (only after explicit user confirmation):
   - MCP: `managePgDatabase(action="describeRealtime")` (read-only) / `managePgDatabase(action="enableRealtime")`
   - CLI: `tcb db pg realtime enable -e <envId>`
-  - Console: CloudBase Console -> **PostgreSQL > 实时推送**
+  - Console: CloudBase Console -> **PostgreSQL > Realtime**
 - **Database-side SQL setup & readback (Cloud API first-class)**:
 
 | Step | service / Action / Version | Minimal Request Payload (Placeholders) | Success / Failure Criteria | Read-Only Readback |
@@ -36,7 +36,7 @@ Official refs: <https://docs.cloudbase.net/database/postgresql/realtime> and <ht
 2. **Client bind order**: Bind `channel.on("postgres_changes", ...)` **before** calling `subscribe()`; wait ~10 seconds after adding a table to the publication before testing.
 3. **Non-`public` client access**: Supabase-compatible REST endpoints expose **`public` only** (`supabase.md#manual`: other schemas return `PGRST106` / `DATABASE_PGRST205`). Expose needed operations via `public` views/RPC functions or server-side Cloud Functions / CloudRun.
 
-## 踩坑清单
+## Pitfalls
 
 - **Do NOT hardcode publication name**: The publication name is **tenant-configurable** (`realtime.md`). MUST run `SELECT pubname FROM pg_publication;` first to confirm the target publication name (default `cloudbase_realtime`) before running `CREATE PUBLICATION` / `ALTER PUBLICATION`.
 - **Do NOT add business tables to `cloudbase_realtime_messages_publication`**: That system publication serves Broadcast/Presence (`realtime.messages` only); adding business tables there breaks Postgres Changes CDC.
@@ -50,7 +50,7 @@ Official refs: <https://docs.cloudbase.net/database/postgresql/realtime> and <ht
 - **Missing `GRANT USAGE ON SCHEMA`**: Migrating a non-`public` schema with table `GRANT SELECT` alone fails under `authenticated` with `permission denied for schema <name> (SQLSTATE 42501)`.
 - **Degenerate RLS fallback expressions**: Avoid `col = coalesce(nullif(current_setting(...), ''), col)` — when claim is empty and `col` is non-null, `col = col` evaluates true and exposes all rows. Always verify with empty claim, matching claim, and mismatched claim.
 
-## 验证步骤
+## Verification
 
 1. Read back via `tcb/ExecutePGSql`: `pg_publication`, `pg_publication_tables` for `<pubname>`, and `information_schema.role_table_grants` for `cloudbase_realtime_admin` and `authenticated`.
 2. For non-`public` schemas, verify role-scoped execution (`managePgDatabase(action="execute", role="authenticated")`) returns authorized rows only and 0 rows on unauthorized/empty claims; confirm compatible REST returns expected `public`-only boundary behavior.

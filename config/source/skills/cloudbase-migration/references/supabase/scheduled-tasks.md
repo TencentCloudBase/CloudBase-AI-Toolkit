@@ -6,12 +6,12 @@ Use when rebuilding Supabase `pg_cron` jobs or `pg_net` database webhooks in Clo
 
 Does NOT cover generic CloudBase PostgreSQL schema design ([`../../../postgresql-development-cloudbase/SKILL.md`](../../../postgresql-development-cloudbase/SKILL.md)) or unrelated control-plane APIs ([`../../../cloud-api-operations/SKILL.md`](../../../cloud-api-operations/SKILL.md)).
 
-## 前置权限
+## Prerequisites
 
 - Complete [`../_shared/prerequisites.md`](../_shared/prerequisites.md), including `sts/GetCallerIdentity` (`2018-08-13`) to confirm account-level identity with PostgreSQL CAM permissions (`TCB_QcsRole` and environment API Key cannot call `postgres/*` control-plane APIs; see [`../../../cloud-api-operations/references/calling-methods.md`](../../../cloud-api-operations/references/calling-methods.md)).
 - Confirm target PG instance is **dedicated**, `DBKernelVersion ≥ v17.10_r1.19`, and inspect `DBInstanceStorageType` (`PHYSICAL_LOCAL_SSD` vs `CLOUD_HSSD`) via `postgres/DescribeDBInstanceAttribute` (`2017-03-12`).
 
-## 接口序列
+## API & Execution Sequence
 
 ### Cloud API First-Class Actions (`postgres/2017-03-12` & `tcb/2018-06-08`)
 
@@ -31,7 +31,7 @@ Equivalent HTTP API 3.0: `POST /`, `Host: postgres.tencentcloudapi.com` (or `tcb
 - **PG -> CloudBase Function HTTP POST** (`/v1/functions/<fn>`): Dedicated `PHYSICAL_LOCAL_SSD` PG + `pg_cron` + `tencentdb_scf` (<https://docs.cloudbase.net/database/postgresql/tencentdb-scf>, <https://cloud.tencent.com/document/product/409/134632>).
 - **External arbitrary URLs, non-POST methods, custom filtered headers, or `CLOUD_HSSD` PG**: Replace `pg_net` / webhook logic with CloudBase Functions ([`../../../cloud-functions/SKILL.md`](../../../cloud-functions/SKILL.md)) or CloudRun ([`../../../cloudrun-development/SKILL.md`](../../../cloudrun-development/SKILL.md)), per `supabase.md#manual`.
 
-## 踩坑清单
+## Pitfalls
 
 - **5-field vs 7-field cron**: `pg_cron` uses standard **5-field** cron; CloudBase V1 function timer triggers use **7-field** cron, and V2 functions do **not** support timer triggers. Never copy expressions across systems blindly.
 - **`pg_net` is unsupported**: CloudBase PG cannot enable `pg_net`; migrate webhooks to Cloud Functions / CloudRun or `tencentdb_scf` (only when POST to `/v1/functions/<fn>` suffices).
@@ -45,9 +45,9 @@ Equivalent HTTP API 3.0: `POST /`, `Host: postgres.tencentcloudapi.com` (or `tcb
 - **`tencentdb_scf_result` returns `NULL`**: Check transaction commit, `tencentdb_scf.request_queue`, or result TTL (6 hours).
 - **Preload reboot risk**: `ModifyDBInstanceParameters` automatically triggers reboot (do NOT call `RestartDBInstance` again); ensure app reconnect logic exists and do not manually `DROP EXTENSION` on install failures. `DescribeTasks` may lag behind actual `pg_settings` / `pg_stat_activity` readiness.
 
-## 验证步骤
+## Verification
 
 1. Confirm via `tcb/ExecutePGSql`: `pg_settings` (`shared_preload_libraries`), `pg_extension` (4 extensions), and `pg_stat_activity` (`pg_cron launcher` & `tencentdb_scf launcher`).
-2. Confirm `tencentdb_scf.tencentdb_scf_result(<req_id>)` returns **`status_code = 200 AND error_msg IS NULL AND timed_out = false`**（实测）.
+2. Confirm `tencentdb_scf.tencentdb_scf_result(<req_id>)` returns **`status_code = 200 AND error_msg IS NULL AND timed_out = false`** (verified).
 3. Confirm `cron.job` (`active = true`) and `cron.job_run_details` (`status = 'succeeded'`) align with `200` rows in `tencentdb_scf._http_response` (scheduler `succeeded` alone does not prove target function returned `200`).
 4. Close out via [`../_shared/acceptance.md`](../_shared/acceptance.md).

@@ -6,13 +6,13 @@ Use when migrating Supabase Edge Functions (`export default { fetch }`, `Deno.se
 
 Does NOT cover scheduled triggers ([scheduled-tasks.md](./scheduled-tasks.md)) or generic greenfield function creation ([`../../../cloud-functions/SKILL.md`](../../../cloud-functions/SKILL.md)).
 
-## 前置权限
+## Prerequisites
 
 - Complete [`../_shared/prerequisites.md`](../_shared/prerequisites.md) — MUST finish a **read-only inventory** of entrypoints, auth modes, `verify_jwt`, secret references, and egress targets before selecting a wrapper or migration strategy.
 - Check environment function backend via `tcb/DescribeEnvInfo` (`2018-06-08`): `EnvBaseInfo.Functions[].Backend` (`cbf` = V2, `Nodejs24.11` only, no Deno runtime; `scf` = V1).
 - Read [`../../../cloud-functions/SKILL.md`](../../../cloud-functions/SKILL.md) and [`../../../cloud-functions/references/http-function-credentials.md`](../../../cloud-functions/references/http-function-credentials.md).
 
-## 接口序列
+## API & Execution Sequence
 
 ### Cloud API First-Class Actions (`tcb` / `2018-06-08`)
 
@@ -34,7 +34,7 @@ Equivalent HTTP API 3.0: `POST /`, `Host: tcb.tencentcloudapi.com`, `X-TC-Action
    - Need VPC, fixed egress IP, persistent process, or custom runtime -> route to [`../../../cloudrun-development/SKILL.md`](../../../cloudrun-development/SKILL.md).
 3. **Build-time transform (no Deno runtime shim)**: Compile TypeScript, rewrite `jsr:` / `npm:` / URL specifiers into `package.json` or bundled JS, map `Deno.env.get` -> `process.env`. Because Node.js 22+ does not support cloud dependency install (`InstallDependency=FALSE`), inline dependencies or package `node_modules` in the zip.
 
-## 踩坑清单
+## Pitfalls
 
 - **Audit entrypoints & wrappers before designing adapters**: New official templates use `export default { fetch }` (optionally with `@supabase/server` `withSupabase`), while legacy converters only handle `Deno.serve`. Audit real entrypoint patterns and auth modes first.
 - **Gateway unified token validation precedes routing**: `https://<envId>.api.tcloudbasegateway.com/v1/functions/<fn>` validates a single **`Authorization: Bearer <Publishable Key | access_token | API Key>`** header before routing. Public endpoints (`verify_jwt=false` / `auth:'none'`) cannot be opened in function code alone — configure an explicit gateway route (`tcb/CreateHTTPServiceRoute` or equivalent `manageGateway`) and, when needed, verify JWTs in code.
@@ -47,7 +47,7 @@ Equivalent HTTP API 3.0: `POST /`, `Host: tcb.tencentcloudapi.com`, `X-TC-Action
 - **`supabase-js` CORS header gap**: `@supabase/supabase-js` auth calls send `X-Supabase-Api-Version` automatically; verify gateway `OPTIONS` `Access-Control-Allow-Headers` includes it (otherwise browsers fail CORS even on `204` preflight).
 - **Sensitive runtime data**: MUST NOT write API Keys into `cloudbaserc.json` or repo, MUST NOT call `getFunctionDetail(revealEnvValues=true)`, and MUST NOT echo `req.headers` / `x-cloudbase-context` / `process.env`.
 
-## 验证步骤
+## Verification
 
 1. **Artifact lint**: Zero `Deno` / `jsr:` / `npm:` / `.ts` runtime leftovers; `scf_bootstrap` has `0755` permissions; HTTP handler listens on `9000`.
 2. **Control-plane readback (`tcb/GetFunction` & `tcb/ListFunctions`)**: Confirm `Status=Active`, `Namespace=<envId>`, `Runtime=Nodejs24.11`, and `CLOUDBASE_APIKEY` present with non-zero length (equivalent MCP `getFunctionDetail(revealEnvValues=false)`).

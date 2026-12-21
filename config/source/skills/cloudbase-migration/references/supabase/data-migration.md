@@ -6,7 +6,7 @@ Use when importing `auth.users`, `public` tables/data/RLS/functions, or `storage
 
 Does NOT cover Edge Functions ([function-migration.md](./function-migration.md)), `pg_cron`/`pg_net` ([scheduled-tasks.md](./scheduled-tasks.md)), non-`public` schemas/Realtime ([realtime-and-schema.md](./realtime-and-schema.md)), or large-volume DTS full-database replication (out of scope for the migration-file path).
 
-## 前置权限
+## Prerequisites
 
 - Complete [`../_shared/prerequisites.md`](../_shared/prerequisites.md) (including `sts/GetCallerIdentity` `2018-08-13` for control-plane identity).
 - Target env MUST have **PostgreSQL enabled** and **Auth v4**; verify via `tcb/DescribeEnvInfo` (`2018-06-08`).
@@ -15,7 +15,7 @@ Does NOT cover Edge Functions ([function-migration.md](./function-migration.md))
   - **API Key** -> maps to `service_role` key (bypasses RLS; MUST stay in local/server scripts only).
 - Source credentials needed from user (never persisted): Supabase DB connection string and `service_role` key.
 
-## 接口序列
+## API & Execution Sequence
 
 ### Cloud API First-Class Control-Plane Actions (`tcb` / `2018-06-08`)
 
@@ -38,7 +38,7 @@ Follow exact scripts and SQL from <https://docs.cloudbase.net/quick-start/migrat
 4. **Manual items (`#manual`)**: Dispatch to [index.md](./index.md) before cutover where required for go-live.
 5. **Cutover (`#switch`)**: Replace `createClient` URL & Key (<https://docs.cloudbase.net/quick-start/migration/supabase-compat.md#replace>).
 
-## 踩坑清单
+## Pitfalls
 
 - **`COPY` format fails**: Default `pg_dump` emits `COPY FROM stdin`, which SQL-string migration channels reject. MUST use `--column-inserts`.
 - **`ALTER ... OWNER TO` fails with `SQLSTATE 42501`**: Migration execution role is non-superuser (`must be able to SET ROLE "postgres"`). Always pass `--no-owner` AND strip residual `ALTER ... OWNER TO` and `\restrict`/`\unrestrict` lines before pushing migrations.
@@ -50,7 +50,7 @@ Follow exact scripts and SQL from <https://docs.cloudbase.net/quick-start/migrat
 - **API Key quota**: Per-env `api_key` quota is 5 (6th fails with `[CreateApiKey] apikey token limited 5`, and deletion may not release quota instantaneously).
 - **DTS is out of scope**: For very large databases where `pg_dump --column-inserts` + migration files are impractical, use a separate DTS track rather than treating migration files as a bulk replication channel.
 
-## 验证步骤
+## Verification
 
 1. **Database readback (`tcb/ExecutePGSql`)**: Compare table list, row counts, sequence `last_value`, and RLS policy definitions between source and target.
 2. **Role-scoped RLS verification**: Test reads/writes as `anon` and `authenticated` (valid, mismatched, and absent claims) — privileged `ExecutePGSql` bypasses RLS and cannot prove policy correctness.
