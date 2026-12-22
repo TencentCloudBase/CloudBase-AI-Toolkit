@@ -1,0 +1,118 @@
+[API 中心](/document/api)
+
+## 删除实例数据备份
+
+最近更新时间：2026-04-01 01:52:51
+
+-   微信扫一扫 
+-   QQ
+-   新浪微博
+-   复制链接
+    
+    链接复制成功
+    
+
+_我的收藏_
+
+## 1\. 接口描述
+
+接口请求域名： postgres.tencentcloudapi.com 。
+
+本接口（DeleteBaseBackup）用于删除实例指定数据备份。
+
+默认接口请求频率限制：100次/秒。
+
+推荐使用 API Explorer
+
+[点击调试](https://console.cloud.tencent.com/api/explorer?Product=postgres&Version=2017-03-12&Action=DeleteBaseBackup)
+
+API Explorer 提供了在线调用、签名验证、SDK 代码生成和快速检索接口等能力。您可查看每次调用的请求内容和返回结果以及自动生成 SDK 调用示例。
+
+## 2\. 输入参数
+
+以下请求参数列表仅列出了接口请求参数和部分公共参数，完整公共参数列表见 [公共请求参数](/document/api/409/16764) 。
+
+| 参数名称 | 必选 | 类型 | 描述 |
+| --- | --- | --- | --- |
+| Action | 是 | String | [公共参数](/document/api/409/16764) ，本接口取值：DeleteBaseBackup。 |
+| Version | 是 | String | [公共参数](/document/api/409/16764) ，本接口取值：2017-03-12。 |
+| Region | 是 | String | [公共参数](/document/api/409/16764) ，详见产品支持的 [地域列表](/document/api/409/16764#.E5.9C.B0.E5.9F.9F.E5.88.97.E8.A1.A8) 。 |
+| DBInstanceId | 是 | String | 实例ID。可通过 [DescribeDBInstances](https://cloud.tencent.com/document/api/409/16773) 接口获取  
+示例值：postgres-apzvwncr |
+| BaseBackupId | 是 | String | 数据备份ID。可通过 [DescribeBaseBackups](https://cloud.tencent.com/document/api/409/89022) 接口获取。7天内自动备份集不允许删除。  
+示例值：4c144959-aca8-5266-bb96-7fb7aa2ca409 |
+
+## 3\. 输出参数
+
+| 参数名称 | 类型 | 描述 |
+| --- | --- | --- |
+| RequestId | String | 唯一请求 ID，由服务端生成，每次请求都会返回（若请求因其他原因未能抵达服务端，则该次请求不会获得 RequestId）。定位问题时需要提供该次请求的 RequestId。 |
+
+## 4\. 示例
+
+### 示例1 删除实例数据备份
+
+#### 输入示例
+
+```
+POST / HTTP/1.1
+Host: postgres.tencentcloudapi.com
+Content-Type: application/json
+X-TC-Action: DeleteBaseBackup
+<公共请求参数>
+
+{
+    "BaseBackupId": "88d3a71e-b822-5728-9d41-d8cfc0d0556e",
+    "DBInstanceId": "postgres-9n26zs6n"
+}
+```
+
+#### 输出示例
+
+```json
+{
+    "Response": {
+        "RequestId": "e468f289-2313-4117-a5f0-f406faaefa24"
+    }
+}
+```
+
+## 5\. 开发者资源
+
+### 腾讯云 API 平台
+
+[腾讯云 API 平台](https://cloud.tencent.com/api) 是综合 API 文档、错误码、API Explorer 及 SDK 等资源的统一查询平台，方便您从同一入口查询及使用腾讯云提供的所有 API 服务。
+
+### API Inspector
+
+用户可通过 [API Inspector](https://cloud.tencent.com/document/product/1278/49361) 查看控制台每一步操作关联的 API 调用情况，并自动生成各语言版本的 API 代码，也可前往 [API Explorer](https://cloud.tencent.com/document/product/1278/46697) 进行在线调试。
+
+### SDK
+
+云 API 3.0 提供了配套的开发工具集（SDK），支持多种编程语言，能更方便的调用 API。
+
+-   Tencent Cloud SDK 3.0 for Python: [CNB](https://cnb.cool/tencent/cloud/api/sdk/tencentcloud-sdk-python/-/blob/master/tencentcloud/postgres/v20170312/postgres_client.py), [GitHub](https://github.com/TencentCloud/tencentcloud-sdk-python/blob/master/tencentcloud/postgres/v20170312/postgres_client.py), [Gitee](https://gitee.com/TencentCloud/tencentcloud-sdk-python/blob/master/tencentcloud/postgres/v20170312/postgres_client.py)
+-   Tencent Cloud SDK 3.0 for Java: [CNB](https://cnb.cool/tencent/cloud/api/sdk/tencentcloud-sdk-java/-/blob/master/src/main/java/com/tencentcloudapi/postgres/v20170312/PostgresClient.java), [GitHub](https://github.com/TencentCloud/tencentcloud-sdk-java/blob/master/src/main/java/com/tencentcloudapi/postgres/v20170312/PostgresClient.java), [Gitee](https://gitee.com/TencentCloud/tencentcloud-sdk-java/blob/master/src/main/java/com/tencentcloudapi/postgres/v20170312/PostgresClient.java)
+-   Tencent Cloud SDK 3.0 for PHP: [CNB](https://cnb.cool/tencent/cloud/api/sdk/tencentcloud-sdk-php/-/blob/master/src/TencentCloud/Postgres/V20170312/PostgresClient.php), [GitHub](https://github.com/TencentCloud/tencentcloud-sdk-php/blob/master/src/TencentCloud/Postgres/V20170312/PostgresClient.php), [Gitee](https://gitee.com/TencentCloud/tencentcloud-sdk-php/blob/master/src/TencentCloud/Postgres/V20170312/PostgresClient.php)
+-   Tencent Cloud SDK 3.0 for Go: [CNB](https://cnb.cool/tencent/cloud/api/sdk/tencentcloud-sdk-go/-/blob/master/tencentcloud/postgres/v20170312/client.go), [GitHub](https://github.com/TencentCloud/tencentcloud-sdk-go/blob/master/tencentcloud/postgres/v20170312/client.go), [Gitee](https://gitee.com/TencentCloud/tencentcloud-sdk-go/blob/master/tencentcloud/postgres/v20170312/client.go)
+-   Tencent Cloud SDK 3.0 for Node.js: [CNB](https://cnb.cool/tencent/cloud/api/sdk/tencentcloud-sdk-nodejs/-/blob/master/src/services/postgres/v20170312/postgres_client.ts), [GitHub](https://github.com/TencentCloud/tencentcloud-sdk-nodejs/blob/master/src/services/postgres/v20170312/postgres_client.ts), [Gitee](https://gitee.com/TencentCloud/tencentcloud-sdk-nodejs/blob/master/src/services/postgres/v20170312/postgres_client.ts)
+-   Tencent Cloud SDK 3.0 for.NET: [CNB](https://cnb.cool/tencent/cloud/api/sdk/tencentcloud-sdk-dotnet/-/blob/master/TencentCloud/Postgres/V20170312/PostgresClient.cs), [GitHub](https://github.com/TencentCloud/tencentcloud-sdk-dotnet/blob/master/TencentCloud/Postgres/V20170312/PostgresClient.cs), [Gitee](https://gitee.com/TencentCloud/tencentcloud-sdk-dotnet/blob/master/TencentCloud/Postgres/V20170312/PostgresClient.cs)
+-   Tencent Cloud SDK 3.0 for C++: [CNB](https://cnb.cool/tencent/cloud/api/sdk/tencentcloud-sdk-cpp/-/blob/master/postgres/src/v20170312/PostgresClient.cpp), [GitHub](https://github.com/TencentCloud/tencentcloud-sdk-cpp/blob/master/postgres/src/v20170312/PostgresClient.cpp), [Gitee](https://gitee.com/TencentCloud/tencentcloud-sdk-cpp/blob/master/postgres/src/v20170312/PostgresClient.cpp)
+-   Tencent Cloud SDK 3.0 for Ruby: [CNB](https://cnb.cool/tencent/cloud/api/sdk/tencentcloud-sdk-ruby/-/blob/master/tencentcloud-sdk-postgres/lib/v20170312/client.rb), [GitHub](https://github.com/TencentCloud/tencentcloud-sdk-ruby/blob/master/tencentcloud-sdk-postgres/lib/v20170312/client.rb), [Gitee](https://gitee.com/TencentCloud/tencentcloud-sdk-ruby/blob/master/tencentcloud-sdk-postgres/lib/v20170312/client.rb)
+
+### 命令行工具
+
+-   [Tencent Cloud CLI 3.0](https://cloud.tencent.com/document/product/440/6176)
+
+## 6\. 错误码
+
+以下仅列出了接口业务逻辑相关的错误码，其他错误码详见 [公共错误码](/document/api/409/30770#.E5.85.AC.E5.85.B1.E9.94.99.E8.AF.AF.E7.A0.81) 。
+
+| 错误码 | 描述 |
+| --- | --- |
+| FailedOperation.DatabaseAffectedError | 数据操作失败，请联系客服进行处理。 |
+| FailedOperation.FailedOperationError | 操作失败，请稍后重试。 |
+| InvalidParameterValue.InvalidParameterValueError | 参数值有误。 |
+| OperationDenied.CamDeniedError | 当前操作被限制。 |
+| OperationDenied.DeleteRunningBackupTaskErr | 禁止删除运行中的备份 |
+| ResourceNotFound.InstanceNotFoundError | 实例不存在。 |
