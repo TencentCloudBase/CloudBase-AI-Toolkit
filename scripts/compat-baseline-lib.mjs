@@ -16,7 +16,8 @@ export const BASELINE_FILE = path.join(
   "compat-baseline.json",
 );
 
-const STRICT_HASH_EXTENSIONS = new Set([".json", ".toml"]);
+// 随 skill 分发的可执行单文件也必须严格校验哈希，不能当提示词文本忽略内容漂移。
+const STRICT_HASH_EXTENSIONS = new Set([".json", ".toml", ".mjs"]);
 const TEXT_SURFACE_EXTENSIONS = new Set([".md", ".mdc", ".mdr", ".yaml", ".yml"]);
 
 // skill 包自带一份无扩展名的许可原文（LICENSE），随 skill 镜像分发给用户。

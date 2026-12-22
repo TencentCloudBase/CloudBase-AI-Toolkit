@@ -11,8 +11,8 @@
 
 ## Scope Declaration (Align Explicitly at Stage 0)
 
-- **In-scope**: 6-anchor Supabase import orchestration (`#prepare` -> `#switch`), small/medium SQL migration-file import (`public` schema), Cloud API first-class control-plane actions, manual-handling dispatch, and staged E2E verification + cleanup.
-- **Out-of-scope**: Large/production full-volume DTS replication (separate DTS track), automated bulk Edge Function code-conversion toolchains, and non-Supabase migration sources (Phase 1 is Supabase only).
+- **In-scope**：六步迁移编排、schema/data/auth/realtime/cron/functions 工具自动化、可选 DTS 文档流程、Storage/网络/登录人工分派与 CP1–CP4 验收。
+- **Out-of-scope**：非 Supabase 来源的具体实现、DTS API 自动编排、任意 Deno 能力的无损自动转换。不做 pg_dump 编排。
 - **Workflow vs data-volume boundary**: Completing the 6-anchor workflow on a representative subset does **not** equal full-estate sign-off; explicitly declare in Stage 0 whether the active run covers full data/functions/policies or a defined subset.
 
 ## Stage 0 Executable Capability Probe & Decision Flow
@@ -27,9 +27,9 @@ Start with [`../_shared/prerequisites.md`](../_shared/prerequisites.md), then ru
 flowchart TD
     P0["Stage 0 Probes: DescribeEnvInfo + GET /supabase/auth/v1/health + JWKS"] --> P1{"Compat endpoint 200?"}
     P1 -->|"403 ENV_FEATURE_NOT_SUPPORTED"| STOP["Early stop on /supabase compat;<br/>provision Auth v4 PG env or evaluate native CloudBase APIs"]
-    P1 -->|"200 OK (Auth v4 + PG)"| P2{"Data Scale & Downtime Gate"}
-    P2 -->|"Large / online sync / >10min SQL / multi-schema"| DTS["Database first via DTS (separate track)<br/>then dispatch Auth / Functions / Cron / Realtime / Network"]
-    P2 -->|"Small/medium / brief freeze OK"| SQL["supabase.md 6-anchor track:<br/>#prepare -> #users -> #database -> #storage -> #manual -> #switch"]
+    P1 -->|"200 OK (Auth v4 + PG)"| P2{"优先推荐 DTS，用户确认数据路径"}
+    P2 -->|"选择 DTS"| DTS["按 DTS 文档执行数据库迁移<br/>再处理 Auth / Functions / Cron / Realtime / Network"]
+    P2 -->|"明确不用 DTS"| SQL["COPY 或 SQL API 工具路径<br/>schema / data / auth 与后置验收"]
     DTS --> E2E["Staged E2E Checkpoints CP1-CP4 + Cleanup (_shared/acceptance.md)"]
     SQL --> E2E
 ```
@@ -52,22 +52,22 @@ Use `DescribeEnvInfo` (`Functions[].Backend`, `Auth`) and the probe above to pla
 | **Edge Function Calls** | Public `https://<project>.supabase.co/functions/v1/<fn>` + `verify_jwt` | Often internal non-TLS gateway aliases (e.g. internal gateway port `8000`) and custom reverse-proxy routing |
 | **Storage Backend** | Managed Storage API (stream via SDK / HTTP API / TUS) | Local / S3 / MinIO backend; verify bucket & object sync path accordingly |
 
-### Data Scale: Migration-File Track vs DTS Track
+### 数据路径决策
 
-Decide the database migration track using these four observable criteria:
+先推荐 [DTS](../_shared/dts.md)，确认规模、停机窗口、逻辑复制权限与可达性，但不默认购买或启动。用户明确不用时再选工具 COPY / SQL API。
 
-| Decision Criterion | Standard SQL Migration-File Track (`supabase.md`) | Production / Large-Scale DTS Track |
+| 条件 | 工具回退路径 | DTS 路径 |
 | --- | --- | --- |
-| **Cutover downtime & incremental sync** | Brief write-freeze offline dump is acceptable (one-shot snapshot, no incremental CDC) | Production workload requires continuous online replication (full + incremental) and minimal cutover window |
-| **SQL payload size & 10-min task ceiling** | `--column-inserts` SQL fits comfortably within `applyMigration`'s non-incremental payload and **10-minute** async task limit (`taskPollTimeoutMs` ≤ `600000`) | High row counts / large `--column-inserts` dumps (tens of MB+ or hundreds of thousands of rows) where row-by-row `INSERT` risks timing out |
-| **Schema & object complexity** | Primarily `public` schema with manageable tables, functions, and policies | Many non-`public` schemas, cross-schema dependency closures, or large object/policy estates needing database-level consistency checks |
-| **Network & logical-replication prerequisites** | Source DB only needs `pg_dump` access (no DTS connectivity or `wal_level=logical` required) | Source DB is network-reachable by Tencent Cloud DTS and supports logical replication privileges |
+| 一次性/增量 | 快照 + COPY；无目标直连时 SQL API 适合小数据，不提供 CDC | 全量 + 增量，切换前确认复制追平 |
+| SQL 限制 | DDL migration API 需考虑 10 分钟任务限制；大数据勿逐行 SQL 导入 | 按服务容量与源负载评估 |
+| 多 schema/依赖 | pg_catalog 自省与对象改写，逐项记录 gap | 确认角色、RLS、扩展与复制范围，勿覆盖平台管理对象 |
+| 网络 | 源库直连必需；目标直连或 AK/SK API | 源/目标双方对 DTS 可达，具备复制前提 |
 
-## Standard Track Order (`supabase.md`, Small / Medium Scale)
+## 六步迁移顺序（对应官方主题，不复制脚本）
 
 1. `#prepare` — Provision PG + Auth v4 env; issue Publishable Key & API Key via `tcb/CreateApiKey` (API Key for local/server scripts only); gather source connection details via env vars.
-2. `#users` — Export `auth.users` -> import via `admin.auth.admin.createUser` preserving IDs and password hashes (precedes `#database` on the SQL-file track to satisfy `auth.users` FKs).
-3. `#database` — Export `public` schema with `--column-inserts` -> clean non-SQL/platform statements -> enable extensions in `extensions` schema + grant usage -> preview (`PreviewPGUserMigrations` / `planMigration`) -> push migration (`tcb/PushPGUserMigrations` or equivalent MCP `managePgDatabase` / CLI `tcb db pg migration`).
+2. `#users` — 工具 auth 模块保留受支持密码哈希与 ID，重写 aud；或按官方用户导入 API 执行。会话/第三方登录另行处理。
+3. `#database` — 用工具自省 schema 并执行 pre/data/auth/post（确保外键收口在用户导入后），或按 DTS 范围迁移。扩展/角色权限另核验。目标无直连时 schema 使用 migration API，数据 SQL API 仅小量兜底。
 4. `#storage` — Stream bucket objects via SDK or native PG Storage HTTP API / TUS (do NOT split `storage.objects` SQL from object bytes) -> recreate `storage.objects` / `storage.buckets` Policies.
 5. `#manual` — Dispatch the 6 manual-handling items using the table below.
 6. `#switch` — Freeze writes/cron (maintenance fail-closed check), replace `createClient` URL & Key (`supabase-compat#replace`), run [`../_shared/acceptance.md`](../_shared/acceptance.md) CP1–CP4 & cleanup.
@@ -76,7 +76,7 @@ Decide the database migration track using these four observable criteria:
 
 Every path below resolves to a local sibling file in this skill pack:
 
-- **Core data, scale branching (DTS vs SQL file), storage (SDK/HTTP API/TUS) & cutover** -> [data-migration.md](./data-migration.md)
+- **数据库工具、DTS 数据路径, storage (SDK/HTTP API/TUS) & cutover** -> [data-migration.md](./data-migration.md)
 - **PG direct TCP, VPC subnet network access (`CreateDBInstanceNetworkAccess`), CAM & egress** -> [network.md](./network.md)
 
 | # | Official `#manual` Item | Migration Topic File | Sibling Capability Skill(s) |

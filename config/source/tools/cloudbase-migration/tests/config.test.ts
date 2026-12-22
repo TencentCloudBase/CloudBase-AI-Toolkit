@@ -1,0 +1,98 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { loadConfig, enabledModules } from '../src/config.ts';
+
+test('loadConfig 解析标准 source/target 入参并填充默认值', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'cb-mig-cfg-'));
+  try {
+    process.env.TEST_SRC_DB = 'postgres://user@host/source';
+    process.env.TEST_TGT_DB = 'postgres://user@host/target';
+    const p = join(dir, 'unit.yaml');
+    writeFileSync(
+      p,
+      `id: unit-1
+source:
+  apiUrl: https://abc.supabase.co
+  serviceRoleKey: sb_secret_demo
+  databaseUrlEnv: TEST_SRC_DB
+target:
+  envId: env-abc
+  region: ap-shanghai
+  databaseUrlEnv: TEST_TGT_DB
+  auth:
+    cli: false
+`,
+    );
+    const cfg = loadConfig(p);
+    assert.equal(cfg.source.apiUrl, 'https://abc.supabase.co');
+    assert.equal(cfg.source.serviceRoleKey, 'sb_secret_demo');
+    assert.equal(cfg.source.databaseUrl, 'postgres://user@host/source');
+    assert.equal(cfg.target.envId, 'env-abc');
+    assert.equal(cfg.target.region, 'ap-shanghai');
+    assert.equal(cfg.target.databaseUrl, 'postgres://user@host/target');
+    assert.deepEqual(enabledModules(cfg), ['schema', 'data', 'auth', 'realtime', 'cron', 'functions']);
+    assert.equal(cfg.modules.data.transport, 'copy');
+    assert.equal(cfg.modules.data.fastLoad, true);
+    assert.equal(cfg.statePath, join(dir, '.migration-state.sqlite'));
+  } finally {
+    delete process.env.TEST_SRC_DB;
+    delete process.env.TEST_TGT_DB;
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('loadConfig 用标准环境变量与 CLI 参数覆盖，且 CLI 优先', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'cb-mig-cfg-'));
+  try {
+    process.env.SUPABASE_URL = 'https://env.supabase.co';
+    process.env.SUPABASE_SERVICE_ROLE_KEY = 'env-key';
+    process.env.CLOUDBASE_ENV_ID = 'env-from-env';
+    process.env.CLOUDBASE_REGION = 'ap-guangzhou';
+    const cfg = loadConfig(undefined, { targetRegion: 'ap-shanghai' });
+    assert.equal(cfg.source.apiUrl, 'https://env.supabase.co');
+    assert.equal(cfg.source.serviceRoleKey, 'env-key');
+    assert.equal(cfg.target.envId, 'env-from-env');
+    assert.equal(cfg.target.region, 'ap-shanghai');
+  } finally {
+    delete process.env.SUPABASE_URL;
+    delete process.env.SUPABASE_SERVICE_ROLE_KEY;
+    delete process.env.CLOUDBASE_ENV_ID;
+    delete process.env.CLOUDBASE_REGION;
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('loadConfig 缺少核心必填入参时报错', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'cb-mig-cfg-'));
+  try {
+    const p = join(dir, 'unit.yaml');
+    writeFileSync(p, `source:\n  apiUrl: https://x.supabase.co\n  serviceRoleKey: k\n`);
+    assert.throws(() => loadConfig(p), /target\.envId/);
+    writeFileSync(p, `source:\n  serviceRoleKey: k\ntarget:\n  envId: e\n  region: r\n`);
+    assert.throws(() => loadConfig(p), /source\.apiUrl/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('未知 transport 校验，secretId/secretKey 必须成对', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'cb-mig-cfg-'));
+  try {
+    const p = join(dir, 'unit.yaml');
+    writeFileSync(
+      p,
+      `source:\n  apiUrl: https://x.supabase.co\n  serviceRoleKey: k\ntarget:\n  envId: e\n  region: r\n  auth:\n    secretId: id\nmodules:\n  data:\n    transport: bad\n`,
+    );
+    assert.throws(() => loadConfig(p), /transport/);
+    writeFileSync(
+      p,
+      `source:\n  apiUrl: https://x.supabase.co\n  serviceRoleKey: k\ntarget:\n  envId: e\n  region: r\n  auth:\n    secretId: id\n`,
+    );
+    assert.throws(() => loadConfig(p), /成对/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

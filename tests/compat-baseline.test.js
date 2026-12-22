@@ -26,6 +26,17 @@ afterEach(() => {
 });
 
 describe("compat baseline tiers", () => {
+  test("迁移工具脚本随 skill 分发，内容漂移必须阻断", () => {
+    const compatDir = createCompatDir();
+    const manifest = buildCompatBaselineManifest(compatDir);
+    const relative = '.agents/skills/cloudbase-migration/scripts/cloudbase-migrate.mjs';
+    expect(manifest.groups.machine.files[relative]).toBeTruthy();
+    fs.appendFileSync(path.join(compatDir, relative), '\n// 测试漂移\n');
+    const result = compareCompatBaseline(manifest, compatDir);
+    expect(result.hasBlockingDiff).toBe(true);
+    expect(result.groups.machine.blockingChanged).toContain(relative);
+  });
+
   test("machine config drift remains blocking", () => {
     const compatDir = createCompatDir();
     const manifest = buildCompatBaselineManifest(compatDir);

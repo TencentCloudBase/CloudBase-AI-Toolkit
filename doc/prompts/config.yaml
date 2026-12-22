@@ -372,7 +372,7 @@ rules:
 
   - id: cloudbase-migration
     title: 开发工具：迁移指南（Supabase）
-    description: 将现有 Supabase 项目迁移/导入到 CloudBase（PostgreSQL + 身份认证 v4），串联官方迁移文档、云 API 一等控制面动作、六项手动处理分派与分阶段 E2E 验收门禁（因涉及写目标环境，建议用 /cloudbase-migration 显式激活）
+    description: 将现有 Supabase 项目迁移到 CloudBase（PostgreSQL + 身份认证 v4），使用免安装依赖的单文件工具，结合 Stage 0、可选 DTS、HTTP/Event 函数迁移与 CP1–CP4 验收（建议用 /cloudbase-migration 显式激活）
     shortDescription: Supabase 项目迁移编排与验收
     category: tools
     order: 7
@@ -380,7 +380,7 @@ rules:
     prompts:
       - "/cloudbase-migration 帮我把现有 Supabase 项目迁移到 CloudBase 环境 <envId>，先做只读盘点与规模评估"
       - "/cloudbase-migration 评估并迁移 Supabase Edge Functions、pg_cron 和 Realtime 到 CloudBase 环境 <envId>"
-      - "/cloudbase-migration 把 supabase.sql 导入 CloudBase PostgreSQL 环境 <envId> 并完成分阶段 E2E 与 RLS 验收"
+      - "/cloudbase-migration 使用随 skill 分发的单文件工具迁移 Supabase 到 <envId>，先推荐 DTS，再按确认的数据路径执行并验证 RLS"
 
   - id: ai-model-web
     title: 在 Web 应用中集成 AI 功能

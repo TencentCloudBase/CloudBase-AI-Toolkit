@@ -2,6 +2,22 @@
   "version": 1,
   "comment": "Hand-maintained skill-inject matching data. build-skill-manifest reads this first. Sync scripts must not modify this file. When adding a skill, copy plugin/cloudbase/skill-metadata.template.json into skills below (key = plugin/cloudbase/skills/<dir>).",
   "skills": {
+    "cloudbase-migration": {
+      "priority": 7,
+      "promptSignals": {
+        "phrases": ["cloudbase-migration", "cloudbase-migrate", "Supabase 迁移", "迁移到 CloudBase", "migration.yaml"],
+        "allOf": [["Supabase", "迁移"], ["CloudBase", "迁入"]],
+        "anyOf": ["DTS", "pg_cron", "Edge Functions", "Realtime"],
+        "noneOf": [],
+        "minScore": 6
+      },
+      "retrieval": {
+        "aliases": ["统一迁移", "Supabase 迁移"],
+        "intents": ["迁移已有应用到 CloudBase", "迁移校验与报告", "评估 DTS 数据路径"],
+        "entities": ["Supabase", "cloudbase-migrate", "migration.yaml"],
+        "examples": ["/cloudbase-migration 把 Supabase 项目迁入 CloudBase，先只读盘点", "迁移 Edge Functions、pg_cron 和 Realtime 并验收"]
+      }
+    },
     "ai-model-nodejs": {
       "priority": 5,
       "promptSignals": {
