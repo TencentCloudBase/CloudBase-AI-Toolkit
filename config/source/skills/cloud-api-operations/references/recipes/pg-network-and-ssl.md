@@ -4,7 +4,7 @@
 
 要给云开发环境的 PostgreSQL 实例调整**网络接入、SSL 加密、安全组或临时开发公网**时：
 
-- 需要把 PG 实例接入同 VPC 下的第二个子网（例如云托管独立子网、经典 TCP 客户端所在子网）
+- 需要给 PG 实例新增一套同账号、同地域的业务 `VpcId` + `SubnetId` 网络接入（每实例支持 1–2 套网络并存，既可用于同 VPC 独立子网，也可直接挂接另一个业务 VPC，无需迁移或删除原有默认网络）
 - 需要为 PG 直连 5432 开通或变更 SSL 加密并下载根证书（`CAUrl`）
 - 需要查看或绑定 PG 实例的安全组规则以放通 5432 端口
 - 临时需要开通 PG 公网地址做开发/辅助排查，并在完成后关闭收口
@@ -41,13 +41,15 @@
 | 4 | DescribeDBInstanceSSLConfig | `postgres` / `2017-03-12` | `{ "DBInstanceId": "<dbInstanceId>" }` | `SSLEnabled`、`ConnectAddress`、`CAUrl` |
 | 5 | DescribeDBInstanceSecurityGroups | `postgres` / `2017-03-12` | `{ "DBInstanceId": "<dbInstanceId>" }` | 当前已绑定的安全组 ID 列表（后续变更须全量合并） |
 
-### B1. 新增同 VPC 子网网络访问（如给云托管子网放通）
+### B1. 新增 VPC + 子网网络访问（每实例最多 2 套，保留原默认网络）
 
 | 步 | Action | service / version | 关键参数 | 取什么 |
 | --- | --- | --- | --- | --- |
-| 6 | CreateDBInstanceNetworkAccess | `postgres` / `2017-03-12` | `{ "DBInstanceId": "<dbInstanceId>", "VpcId": "<vpcId>", "SubnetId": "<subnetId>", "IsAssignVip": false }` | `FlowId`（异步） |
+| 6 | CreateDBInstanceNetworkAccess | `postgres` / `2017-03-12` | `{ "DBInstanceId": "<dbInstanceId>", "VpcId": "<vpcId>", "SubnetId": "<subnetId>", "IsAssignVip": false }` | `FlowId` / `TaskId`（异步） |
 
-`IsAssignVip` 为 `false` 表示自动分配 VIP，`true` 时可另传 `"Vip": "<ip>"`。提交后实例状态短暂进入 `network changing` → 回到 `running`（实测），`DBInstanceNetInfo[]` 新增一条 `Status = "opened"` 的私网 5432 条目。不再需要时用 `DeleteDBInstanceNetworkAccess` 清理。
+- 每台实例允许 **1–2 套**网络配置（官方说明见 https://cloud.tencent.com/document/product/409/70581 ），`VpcId` + `SubnetId` 可以是同 VPC 下的另一个子网，也可以是**同账号、同地域的另一个业务 VPC 与子网**。
+- **严禁删除 CloudBase 平台侧原有默认网络**（避免破坏网关/PostgREST/管理链路）；保留原网络并追加第 2 套业务网络即可并存。`IsAssignVip` 为 `false` 表示自动分配 VIP，`true` 时可另传 `"Vip": "<ip>"`。
+- 提交后实例状态短暂进入 `network changing` → 回到 `running`（实测），`DBInstanceNetInfo[]` 新增一条 `Status = "opened"` 的私网 5432 条目。不再需要第 2 套网络时用 `DeleteDBInstanceNetworkAccess` 清理。
 
 ### B2. 开通或修改实例 SSL
 
@@ -86,7 +88,8 @@
 | --- | --- | --- |
 | `ModifyDBInstanceSecurityGroups` 漏传存量安全组 | 只传了新安全组 ID，导致实例原有规则被清空、现有服务断连 | `SecurityGroupIdSet` 为全量替换；务必先跑 `DescribeDBInstanceSecurityGroups` 合并存量再提交 |
 | 开 SSL 漏传或传错 `ConnectAddress` | `InvalidParameter` 或客户端 `verify-full` 证书主机名不匹配 | `ConnectAddress` 在开启/变更 SSL 时必填，且只能填一条从 `DBInstanceNetInfo` 取出的真实内网或外网地址；多子网 VIP 场景需确认证书保护的是目标连接地址 |
-| 把 `ModifyEnvAccessControl` 的来源 VPC 白名单当成打通 PG 网络 | 配了 `VPCWhiteList` 后仍无法直连 5432 | `ModifyEnvAccessControl` 只限制环境访问来源、不建立 VPC 路由；新增 PG 子网连通走 `CreateDBInstanceNetworkAccess` |
+| 把 `ModifyEnvAccessControl` 的来源 VPC 白名单当成打通 PG 网络 | 配了 `VPCWhiteList` 后仍无法直连 5432 | `ModifyEnvAccessControl` 只限制环境访问来源、不建立 VPC 路由；同账号同地域新增 VPC+子网走 `CreateDBInstanceNetworkAccess` |
+| 超过 2 套网络上限或目标 VPC 不在同账号 | 报 `FailedOperation.NetworkNumLimitError` 或 `InvalidParameter.VpcNotFoundError` | 单实例最多 2 套网络（不要误删 CloudBase 原默认网络）；目标业务 VPC 在不同腾讯云账号下时，需走云联网（CCN）/ VPC 对等连接 / PrivateLink 并配合安全组放通 `5432` |
 | 公网地址用完未关 | 开发排查开启公网后长期裸露 5432 | 生产业务走内网/VPC；临时开发公网完成后必须调用 `CloseDBExtranetAccess` 收口，并回读确认外网条目关闭 |
 | `region` 写进 `params` | `Region is not recognized` | `postgres` 接口的地域放在 `callCloudApi` 顶层 `region`，不要塞进 `params` |
 | 先调 `tcb` 产品 API 再查 CAM | 账号级登录被自动切到 `TCB_QcsRole` 后报无权限 | 先做 `sts/GetCallerIdentity` 与 CAM 授权，再调 `tcb` / `postgres` 接口 |
