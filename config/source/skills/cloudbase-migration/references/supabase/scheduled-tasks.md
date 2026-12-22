@@ -9,7 +9,7 @@ Does NOT cover generic CloudBase PostgreSQL schema design ([`../../../postgresql
 ## Prerequisites
 
 - Complete [`../_shared/prerequisites.md`](../_shared/prerequisites.md), including `sts/GetCallerIdentity` (`2018-08-13`) to confirm account-level identity with PostgreSQL CAM permissions (`TCB_QcsRole` and environment API Key cannot call `postgres/*` control-plane APIs; see [`../../../cloud-api-operations/references/calling-methods.md`](../../../cloud-api-operations/references/calling-methods.md)).
-- Confirm target PG instance is **dedicated**, `DBKernelVersion ≥ v17.10_r1.19`, and inspect `DBInstanceStorageType` (`PHYSICAL_LOCAL_SSD` vs `CLOUD_HSSD`) via `postgres/DescribeDBInstanceAttribute` (`2017-03-12`).
+- Probe live PG capability on the target instance before assuming availability: inspect `TenantType` (`tcb/DescribeEnvInfo`), `DBInstanceStorageType` (`PHYSICAL_LOCAL_SSD` vs `CLOUD_HSSD`) & `DBKernelVersion` (`≥ v17.10_r1.19` for `tencentdb_scf` + `tencentdb_polaris`) via `postgres/DescribeDBInstanceAttribute` (`2017-03-12`), and verify `pg_cron`/`tencentdb_scf` appear in `pg_available_extensions` and `DescribeDBInstanceParameters` (`shared_preload_libraries` enum). Dedicated PG is confirmed to support `pg_cron`; if a `SHARED` instance lacks preload/extension support, upgrade via `tcb/UpgradePGInstanceToDedicated` ([`../../../cloud-api-operations/references/recipes/pg-instance-spec.md`](../../../cloud-api-operations/references/recipes/pg-instance-spec.md)).
 
 ## API & Execution Sequence
 

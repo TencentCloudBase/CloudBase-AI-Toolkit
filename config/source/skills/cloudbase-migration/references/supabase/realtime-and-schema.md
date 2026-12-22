@@ -9,7 +9,7 @@ Does NOT cover `public` schema import ([data-migration.md](./data-migration.md))
 ## Prerequisites
 
 - Complete [`../_shared/prerequisites.md`](../_shared/prerequisites.md).
-- Realtime Postgres Changes requires a **dedicated PostgreSQL instance** (`TenantType` dedicated). Check via `tcb/DescribeEnvInfo` (`2018-06-08`); if currently `SHARED`, upgrade first via `tcb/UpgradePGInstanceToDedicated` ([`../../../cloud-api-operations/references/recipes/pg-instance-spec.md`](../../../cloud-api-operations/references/recipes/pg-instance-spec.md)).
+- Probe live Realtime availability on the target environment first (`managePgDatabase(action="describeRealtime")` + `pg_namespace` for `realtime`, and `tcb/DescribeEnvInfo` for `TenantType`). While official docs list a **dedicated PostgreSQL instance** as the standard prerequisite (`supabase-compat#realtime`), certain editions (e.g. Platform Edition) may enable Realtime directly; if Realtime is unavailable on a `SHARED` instance, upgrade first via `tcb/UpgradePGInstanceToDedicated` ([`../../../cloud-api-operations/references/recipes/pg-instance-spec.md`](../../../cloud-api-operations/references/recipes/pg-instance-spec.md)).
 - Read [`../../../postgresql-development-cloudbase/references/realtime.md`](../../../postgresql-development-cloudbase/references/realtime.md) and [`../../../postgresql-development-cloudbase/references/auth-and-rls.md`](../../../postgresql-development-cloudbase/references/auth-and-rls.md).
 
 ## API & Execution Sequence
