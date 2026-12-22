@@ -25,28 +25,41 @@ Equivalent HTTP API 3.0: `POST /`, `Host: tcb.tencentcloudapi.com`, `X-TC-Action
 | 2. Update function code | `tcb` / `UpdateFunctionCode` / `2018-06-08` | `{"EnvId":"<envId>","FunctionName":"<fn>","Handler":"scf_bootstrap","InstallDependency":"FALSE","Code":{"ZipFile":"<base64-zip>"}}` | Success: `Status=Active` after async deploy settles. Fail: `UpdateFailed` or missing `0755` permission on `scf_bootstrap`. | `tcb` / `GetFunction` / `2018-06-08` |
 | 3. Configure env vars / `CLOUDBASE_APIKEY` | `tcb` / `UpdateFunctionConfiguration` / `2018-06-08` | `{"EnvId":"<envId>","FunctionName":"<fn>","Environment":{"Variables":[{"Key":"CLOUDBASE_APIKEY","Value":"<plaintext-api-key>"}]}}` | Success: `Status=Active` and merged variables persisted; triggers automatic pool swap (no code redeploy needed). Fail: `InvalidParameterValue.EnvironmentExceededLimit` or `EnvironmentSystemProtect`. | `tcb` / `GetFunction` / `2018-06-08` (returns `Environment`; `ListFunctions` omits it; `DescribeFunction` is `InvalidAction`). |
 
-### Conversion & Packaging Sequence
+### Conversion, Quota & Architecture Decision Sequence
 
 ```mermaid
 flowchart TD
-    S["Edge Function Inventory<br/>(entry, auth, secrets, egress)"] --> N{"Needs VPC, fixed egress IP,<br/>persistent process, or custom runtime?"}
+    S["Edge Function Inventory<br/>(count, entry, auth, secrets, egress)"] --> Q{"Function count exceeds env quota<br/>(50 trial / 200 paid)?"}
+    Q -->|"Yes"| AGG["Consolidate by domain/security boundary into HTTP router functions,<br/>or request ticket quota bump / CloudRun / multi-env"]
+    Q -->|"No"| N
+    AGG --> N{"Needs fixed egress IP, persistent process,<br/>custom runtime, or unavailable VPC?"}
     N -->|"Yes"| CR["Route to CloudRun (VpcConf)"]
     N -->|"No"| T{"Needs raw HTTP / SSE /<br/>non-POST / custom status or headers?"}
-    T -->|"Yes (default)"| HTTP["Type=HTTP (scf_bootstrap 0755 + port 9000)<br/>V2 cbf: direct path | V1 scf: ?webfn=true / X-Tcb-Webfn"]
+    T -->|"Yes (default)"| HTTP["Type=HTTP (scf_bootstrap 0755 + port 9000)<br/>V2 cbf: direct path + live VpcConfig check | V1 scf: ?webfn=true / X-Tcb-Webfn"]
     T -->|"No (pure JSON-in/JSON-out)"| EVT["Type=Event (Handler=index.main, exports.main)"]
 ```
 
-1. **Scope unit**: Treat each Edge Function as a complete directory closure (entry file, `_shared/` imports, `deno.json(c)`, `config.toml` function config, secret refs, static files), not a standalone `.ts`. See the unified V1/V2 backend matrix in [index.md](./index.md).
-2. **Choose function type**:
+1. **Function count quota & architecture consolidation** (official limits: <https://docs.cloudbase.net/cloud-function/v2/limits>):
+   - Per-environment limits are **50 functions (trial)** and **200 functions (paid plans; higher limits via support ticket)**; each V2 function supports up to **100 MB compressed / 500 MB uncompressed / 20,000 files**, **1–4 GB RAM**, **900s timeout**, and default multi-concurrency.
+   - **Avoid blind 1:1 nano-function migration when count > quota**: Supabase Edge Functions are small single-route isolates (256 MB RAM / 2s CPU / 5–20 MB bundle), whereas a CloudBase V2 HTTP function behaves like a lightweight Serverless microservice.
+   - **Preferred strategy — Domain-level HTTP Router Functions**: Group stateless endpoints sharing the same domain and security/credential boundary into one `Type=HTTP` router function (native `http` / Express / Hono) behind gateway routes (`CreateHTTPServiceRoute`). This bypasses the 200-function limit while reducing cold starts and packaging duplication.
+   - **Split boundaries (do NOT merge across these)**:
+     1. *Distinct security / credential boundaries*: isolate `service_role` / privileged admin handlers from public / `anon` endpoints (also prevents exceeding the 8 KB per-function env var ceiling).
+     2. *Divergent resource / timeout profiles*: separate heavy/long-running/SSE (2C4G, long timeout) from high-QPS light JSON handlers (0.5C1G).
+     3. *Critical failure / release domains*: isolate core auth/payment handlers from frequently changing experimental endpoints.
+   - **Alternative strategies**: Submit a quota-increase ticket when strict 1:1 isolation is required within reasonable scale; or move to [`../../../cloudrun-development/SKILL.md`](../../../cloudrun-development/SKILL.md) (no 200-function or 8 KB env ceiling) / split across environments by business domain when scale or runtime requirements exceed V2 limits.
+   - **Post-migration architecture**: Apply BaaS-first (`app.rdb()` + RLS + PG RPC for standard CRUD -> zero functions), keeping environments to ~5–30 domain-level HTTP functions rather than hundreds of single-route functions.
+2. **Scope unit**: Treat each Edge Function as a complete directory closure (entry file, `_shared/` imports, `deno.json(c)`, `config.toml` function config, secret refs, static files), not a standalone `.ts`. See the unified V1/V2 backend matrix in [index.md](./index.md).
+3. **Choose function type**:
    - **HTTP Function (`Type=HTTP`, default)**: Supabase Edge Functions are natively HTTP (`Request -> Response`). Use `scf_bootstrap` (`0755`, `#!/bin/bash` + `exec node index.js`) + HTTP server listening on `9000` to preserve Request/Response, status codes, non-POST, custom headers, SSE streaming, and multipart.
    - **Event Function (`Type=Event`, downgrade only)**: `exports.main = async (event, context)` (`Handler: "index.main"`). Use only when an endpoint can be simplified to pure JSON-in/JSON-out without raw HTTP semantics, custom status codes, or streaming.
-   - Need VPC, fixed egress IP, persistent process, or custom runtime -> route to [`../../../cloudrun-development/SKILL.md`](../../../cloudrun-development/SKILL.md).
-3. **Detect self-hosted internal gateway URLs & in-function `supabase-js` calls**:
+   - **VPC & CloudRun boundary**: Check live V2 `VpcConfig` availability in the target environment (`tcb/UpdateFunctionConfiguration` `VpcConfig` / <https://docs.cloudbase.net/cloud-function/v2/limits>). Use V2 `VpcConfig` when enabled for the target env; otherwise — or whenever **fixed egress IP**, persistent processes, WebSocket long connections, or non-Node.js runtimes are required — route to [`../../../cloudrun-development/SKILL.md`](../../../cloudrun-development/SKILL.md).
+4. **Detect self-hosted internal gateway URLs & in-function `supabase-js` calls**:
    - During read-only inventory, flag hardcoded or default internal gateway URLs (e.g. non-TLS self-hosted container aliases on port `8000`) and in-function `@supabase/supabase-js` `createClient(...)` usage.
    - Reference target paths (choose one; do NOT build an open-URL forwarding proxy):
      1. **CloudBase gateway REST / compatible endpoint**: replace the internal gateway base URL with `https://${process.env.TCB_ENV}.api.tcloudbasegateway.com` (point `@supabase/supabase-js` to `/supabase`, or call `/v1/rdb/rest/<table>`, `/auth/v1/*`, `/v1/functions/<fn>` directly; note `supabase.functions` is unsupported on `/supabase` and must call `/v1/functions/<fn>`).
      2. **CloudBase Node SDK internal path**: for same-env DB/storage access, switch to `@cloudbase/node-sdk` 4.x (`tcb.init({ env: tcb.SYMBOL_CURRENT_ENV })` + `CLOUDBASE_APIKEY`), which uses internal networking without public egress traffic.
-4. **Build-time transform (no Deno runtime shim)**: Compile TypeScript, rewrite `jsr:` / `npm:` / URL specifiers into `package.json` or bundled JS, map `Deno.env.get` -> `process.env`. Because Node.js 22+ does not support cloud dependency install (`InstallDependency=FALSE`), inline dependencies or package `node_modules` in the zip.
+5. **Build-time transform (no Deno runtime shim)**: Compile TypeScript, rewrite `jsr:` / `npm:` / URL specifiers into `package.json` or bundled JS, map `Deno.env.get` -> `process.env`. Because Node.js 22+ does not support cloud dependency install (`InstallDependency=FALSE`), inline dependencies or package `node_modules` in the zip.
 
 ## Pitfalls
 
@@ -57,7 +70,7 @@ flowchart TD
 - **Reserved prefix exemptions**: `TCB_` and `AGS_` are reserved (`TCB_ENV` is auto-injected on V2 HTTP/Event, absent on V1 `Backend=scf`). `CLOUDBASE_` is also reserved EXCEPT `CLOUDBASE_APIKEY` and `CLOUDBASE_API_KEY` are exempted; unexempted reserved keys fail with `InvalidParameterValue.EnvironmentSystemProtect`.
 - **Environment variable size ceiling**: Public product docs specify **≤ 8 KB** total (names + values, including `CLOUDBASE_APIKEY`), while API error `InvalidParameterValue.EnvironmentExceededLimit` notes CBF default **32 KiB** and **≤ 100** Secret references. **Automated validation MUST enforce the conservative 8 KB product-doc ceiling.**
 - **Key rotation has zero grace window for static env vars**: Deleting an API Key breaks functions immediately. Rotate in strict order: `tcb/CreateApiKey` -> `tcb/GetFunction` merge -> `tcb/UpdateFunctionConfiguration` -> wait for `Status=Active` & verify new instance -> delete old Key.
-- **V2 platform limits**: No timer triggers, no layers, no provisioned concurrency, no VPC, no fixed egress IP; multi-concurrency per instance is enabled by default (keep request state inside handler, never module globals).
+- **V2 platform limits**: Per-env function quota is **50 (trial) / 200 (paid; ticket for higher)**; package ≤ **100 MB compressed / 500 MB uncompressed / 20,000 files**; no timer triggers, no layers, no provisioned concurrency, no fixed egress IP; verify live V2 `VpcConfig` support on the target env before falling back to CloudRun for VPC; multi-concurrency per instance is enabled by default (keep request state inside handler, never module globals).
 - **`supabase-js` CORS header gap**: `@supabase/supabase-js` auth calls send `X-Supabase-Api-Version` automatically; verify gateway `OPTIONS` `Access-Control-Allow-Headers` includes it (otherwise browsers fail CORS even on `204` preflight).
 - **Sensitive runtime data**: MUST NOT write API Keys into `cloudbaserc.json` or repo, MUST NOT call `getFunctionDetail(revealEnvValues=true)`, and MUST NOT echo `req.headers` / `x-cloudbase-context` / `process.env`.
 

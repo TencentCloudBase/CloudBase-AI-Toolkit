@@ -26,7 +26,7 @@ Equivalent HTTP API 3.0: `POST /`, `Host: postgres.tencentcloudapi.com` (or `tcb
 
 ### Compute Networking Selection
 
-- **CloudBase Functions V2**: Supports public outbound HTTPS with **non-fixed egress IP**; **does NOT support VPC or fixed egress IP**.
+- **CloudBase Functions V2**: Supports public outbound HTTPS with **non-fixed egress IP** (no fixed egress IP). Check live V2 `VpcConfig` availability on the target environment (`tcb/UpdateFunctionConfiguration` `VpcConfig` / <https://docs.cloudbase.net/cloud-function/v2/limits>) before falling back to CloudRun solely for VPC access.
 - **CloudBase Run (CloudRun)**: Supports `serverConfig.VpcConf` (`VpcId`, `SubnetId`) for private VPC DB/Redis/CVM access (same region, dedicated subnet recommended, security group allowing CloudRun subnet CIDR to port `5432`; public egress from a VPC-attached service requires NAT gateway). See [`../../../cloudrun-development/references/vpc-and-database.md`](../../../cloudrun-development/references/vpc-and-database.md).
 - **Classic TCP from V1/legacy functions**: See [`../../../cloud-functions/references/vpc-and-tcp-database.md`](../../../cloud-functions/references/vpc-and-tcp-database.md).
 

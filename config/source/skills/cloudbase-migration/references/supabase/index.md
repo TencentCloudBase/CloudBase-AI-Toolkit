@@ -6,6 +6,7 @@
 - Supabase-compatible endpoint (Public Beta): <https://docs.cloudbase.net/quick-start/migration/supabase-compat.md>
 - PG Storage migration from Supabase: <https://docs.cloudbase.net/storage/pg/migrate-from-supabase>
 - PG Storage TUS resumable upload (>200 MB): <https://docs.cloudbase.net/storage/pg/tus-upload>
+- Cloud Functions V2 quotas & limits: <https://docs.cloudbase.net/cloud-function/v2/limits>
 - Migration overview: <https://docs.cloudbase.net/quick-start/migration/> (EN: <https://docs.cloudbase.net/en/quick-start/migration/>)
 - Official CloudBase Cloud API index: <https://docs.cloudbase.net/ai/cloudbase-ai-toolkit/api-reference.md>
 
@@ -14,6 +15,23 @@
 - **In-scope**: 6-anchor Supabase import orchestration (`#prepare` -> `#switch`), small/medium SQL migration-file import (`public` schema), Cloud API first-class control-plane actions, manual-handling dispatch, and staged E2E verification + cleanup.
 - **Out-of-scope**: Large/production full-volume DTS replication (separate DTS track), automated bulk Edge Function code-conversion toolchains, and non-Supabase migration sources (Phase 1 is Supabase only).
 - **Workflow vs data-volume boundary**: Completing the 6-anchor workflow on a representative subset does **not** equal full-estate sign-off; explicitly declare in Stage 0 whether the active run covers full data/functions/policies or a defined subset.
+
+## Day-0 Environment Provisioning Checklist
+
+### Irreversible at Creation (Set Correctly Once)
+
+- **PostgreSQL + Auth v4**: Provision a new PG-enabled Auth v4 env for `/supabase` compatibility, `pgstore`, and UUID `auth.uid()` (legacy non-PG or Auth v3 envs cannot upgrade in place).
+- **Site & Region**: Confirm domestic vs international site and choose a region matching target VPC, PG, and container registries (TCR).
+- **Dedicated PG & Storage Type**: Production migrations needing `pg_cron`, Realtime, private `5432` TCP, or kernel parameter tuning should start with a dedicated PG instance; confirm storage type (`PHYSICAL_LOCAL_SSD` vs `CLOUD_HSSD`) at purchase time if `tencentdb_scf` is required.
+- **Function Backend & Quota Plan**: Confirm V2 (`Backend=cbf`) and compare source Edge Function count against per-env limits (50 trial / 200 paid — see [function-migration.md](./function-migration.md)); if exceeding quota, decide upfront between domain-level HTTP router consolidation, support-ticket quota increase, CloudRun, or multi-env split.
+
+### Verify & Enable Before First Write (While DB Is Empty)
+
+- **CLS Log Service**: Check current status first (`DescribeEnvInfo.EnvBaseInfo.LogServices` or `queryLogs(action="checkLogService")` — some editions such as Platform Edition may have CLS pre-enabled). If disabled and needed, enable before deploying functions (`tcb/CreateEnvResource` `Resources: ["log"]` or `manageLogs(createLogService)`); CLS is async, billed separately, and does not backfill prior logs.
+- **PG `shared_preload_libraries` & `extensions` Schema**: Append needed preload libraries (`pg_cron,tencentdb_polaris,tencentdb_scf`) while the database is empty so the automatic parameter reboot does not impact live traffic; enable required extensions in `extensions` schema and run `GRANT USAGE ON SCHEMA extensions TO anon, authenticated, service_role`.
+- **Keys & Quota Allocation**: Generate the Publishable Key and budget the 5 `api_key` slots per env (e.g. migration script, function runtime, `tencentdb_scf`) before running debug scripts.
+- **Auth Providers & Custom Login**: Configure required login methods / email-confirmation settings (`DescribeLoginConfig`) and mint custom-login keys early if needed (creating a new key starts a 2-hour expiry window on older non-expiring keys).
+- **Conditional Services**: Initialize CloudRun (`manageCloudRun(action="initEnv")` -> `Status=normal`) before any container deploy; enable Realtime & verify tenant publication name early if using CDC; whitelist frontend security domains and add COS lifecycle rules for TUS fragments (`Tus-Complete=false`) if migrating >200 MB objects.
 
 ## Stage 0 Executable Capability Probe & Decision Flow
 
