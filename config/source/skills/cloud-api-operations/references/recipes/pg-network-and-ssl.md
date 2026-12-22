@@ -23,9 +23,15 @@
 | `tcb` | `2018-06-08` | 查环境 PG 实例 ID（`DescribeEnvInfo` / `DescribeEnvs`） |
 | `postgres` | `2017-03-12` | 查询与变更实例网络、SSL、安全组、公网地址与异步任务 |
 
-**凭据身份：账号级。** `TCB_QcsRole` 与环境 API Key 无法调用 `postgres` 管控面写接口。先用 `sts/GetCallerIdentity` 确认账号级身份；若 `callCloudApi` 返回 `ENV_REQUIRED`，先 `auth(action="set_env", envId="<envId>")`。`postgres` 接口的地域走 `callCloudApi` **顶层 `region`**，不得写进 `params`。
+**凭据身份分流（先用 `sts/GetCallerIdentity` 确认当前身份）：**
 
-遇 `UnauthorizedOperation` 时按账号级身份补 `QcloudPostgreSQLFullAccess`（仅只读排查补 `QcloudPostgreSQLReadOnlyAccess`），授权链接与身份三分见 [calling-methods.md §3](../calling-methods.md)。
+- **账号级身份**（腾讯云密钥 / 子账号 / device 登录）：只读排查需 `QcloudPostgreSQLReadOnlyAccess`，写操作需 `QcloudPostgreSQLFullAccess`。缺权限时由主账号给**该账号级身份**追加策略，**不要点下方角色链接**。
+- **CLI / MCP 用 `TCB_QcsRole` 服务角色换临时密钥**：权限挂在角色上，先试最小只读，确需写操作再补全量写。一键授权链接（以 `TCB_QcsRole` 为例，`principal` 为该角色载体 base64）：
+  - 只读：`https://console.cloud.tencent.com/cam/role/grant?roleName=TCB_QcsRole&policyName=QcloudPostgreSQLReadOnlyAccess&principal=eyJzZXJ2aWNlIjpbInRjYi5jbG91ZC50ZW5jZW50LmNvbSJdfQ%3D%3D`
+  - 写操作：`https://console.cloud.tencent.com/cam/role/grant?roleName=TCB_QcsRole&policyName=QcloudPostgreSQLFullAccess&principal=eyJzZXJ2aWNlIjpbInRjYi5jbG91ZC50ZW5jZW50LmNvbSJdfQ%3D%3D`
+- **环境级 API Key**（`credential_scope: single_env`）：无渠道追加任意 CAM 策略，不能用于 `postgres/*` 写操作，需换账号级身份或由管理员操作。
+
+若 `callCloudApi` 返回 `ENV_REQUIRED`，先 `auth(action="set_env", envId="<envId>")`；`postgres` 接口地域走 `callCloudApi` **顶层 `region`**，不得写进 `params`。链接拼法与角色权限边界见 [calling-methods.md §3.2](../calling-methods.md)。
 
 官方接口指引：云开发依赖资源接口指引（PostgreSQL 段）https://cloud.tencent.com/document/product/876/34808 ；云数据库 PostgreSQL API 概览 https://cloud.tencent.com/document/api/409/16761 。
 

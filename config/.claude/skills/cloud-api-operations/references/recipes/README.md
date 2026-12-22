@@ -31,6 +31,8 @@
 | 11 | 计费口径自查：为什么这笔费用会出现 | [billing-charges-explained.md](./billing-charges-explained.md) | 🟡 文档核对，未实跑（2026-10-15）：三套计费体系的口径（云托管免费额度为 3 个月总量、实例数不为 0 即计费、次日扣费；云开发资源点抵扣顺序；成长计划 Token 的来源限制）逐条取自官方文档；**未对真实账单逐项复算**，先按「验证步骤」只读自检再用 |
 | 12 | 拉取 PostgreSQL 监控数据 | [pg-monitor-data.md](./pg-monitor-data.md) | 🟡 文档核对，未实跑（2026-10-27）：`GetMonitorData` 的调用形状（命名空间 `QCE/POSTGRES`、独享/共享两套维度与指标清单、Period 支持列表、ISO8601 带时区时间）取自官方指标文档与控制台前端实现；**未在 `callCloudApi` 上实跑**，先按「验证步骤」只读自检再用 |
 | 13 | 封装企业专属 MCP | [enterprise-mcp-wrapper.md](./enterprise-mcp-wrapper.md) | 🟡 部分实证（2026-10-27）：协议层五断言（握手 / 裁剪 6→2 / enum 剪除 / 越权拒绝 / 合法转发）已用本地 probe 跑通；**未跑**——真凭证换证链路（`credential_scope=single_env` 全序列）、三例真实部署与域名访问 |
+| 14 | PostgreSQL 网络接入、SSL 与安全组配置 | [pg-network-and-ssl.md](./pg-network-and-ssl.md) | 🟡 部分实证（2026-12-22）：`CreateDBInstanceNetworkAccess`（同 VPC 新增子网与同账号跨业务 VPC 追加第 2 套网络）及 `DescribeDBInstanceAttribute`（`network changing` → `running`）回读、`ModifyDBInstanceSSLConfig`（切换 `ConnectAddress` 匹配新私网 VIP SAN）与 `DescribeDBInstanceSSLConfig`（拉取 `CAUrl` 完整 CA 链）、以及 `DescribeDBInstanceSecurityGroups` 只读查询均已跑通；**未跑**——`ModifyDBInstanceSecurityGroups`、`OpenDBExtranetAccess` / `CloseDBExtranetAccess` 写操作实跑 |
+| 15 | PostgreSQL 预加载扩展改参重启 | [pg-preload-parameters.md](./pg-preload-parameters.md) | 🟡 部分实证（2026-12-22）：`DescribeDBInstanceParameters` 与 `ModifyDBInstanceParameters` 追加 `pg_cron`/`tencentdb_polaris`/`tencentdb_scf`、自动重启生效及 `pg_settings` 回读已跑通；**未跑**——跨地域实例参数回滚与云盘版 `tencentdb_scf` 联通 |
 
 ## 没有独立 recipe 的场景
 
