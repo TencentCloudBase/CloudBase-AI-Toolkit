@@ -2,7 +2,7 @@
 
 > - 数据源：[API 概览](https://cloud.tencent.com/document/api/876/34809) · [依赖产品接口指引](https://cloud.tencent.com/document/api/876/34808)
 > - 所有接口均为腾讯云 API 3.0 管控面接口，支持各语言官方 SDK 调用；也可通过 CloudBase MCP 的 `callCloudApi` 工具或 [API Explorer](https://console.cloud.tencent.com/api/explorer) 直接调用
-> - 最近同步：2026-12-21
+> - 最近同步：2026-12-22
 
 ## API 概览
 
@@ -226,6 +226,93 @@
 云开发支持的所有接口信息，请参见 [API 概览](https://cloud.tencent.com/document/product/876/34809)。
 
 ### 云开发依赖资源接口指引
+
+#### PostgreSQL 数据库
+
+> **说明**：调用以下 PostgreSQL 接口时，需要传入数据库实例 ID（`DBInstanceId`，形如 `postgres-xxxxxxxx`）。您可以调用云开发接口 [DescribeEnvs](https://cloud.tencent.com/document/product/876/34820) 查询环境列表，获取返回值中的 `EnvList[].PostgreSQL[].InstanceName` 字段作为 `DBInstanceId` 的值（可用于查询实例详情、可用区、VPC、存储类型等信息）。
+
+##### 实例管理
+
+| 接口名称 | 接口功能 |
+| --- | --- |
+| [DescribeDBInstances](https://cloud.tencent.com/document/api/409/16773) | 查询实例列表 |
+| [DescribeDBInstanceAttribute](https://cloud.tencent.com/document/api/409/16772) | 查询实例详情 |
+| [ModifyDBInstanceSpec](https://cloud.tencent.com/document/api/409/63689) | 修改实例规格 |
+| [RestartDBInstance](https://cloud.tencent.com/document/api/409/18097) | 重启实例 |
+| [UpgradeDBInstanceKernelVersion](https://cloud.tencent.com/document/api/409/89029) | 升级实例内核版本号 |
+| [ModifySwitchTimePeriod](https://cloud.tencent.com/document/api/409/59030) | 修改变更配置切换时间 |
+| [DescribeMaintainTimeWindow](https://cloud.tencent.com/document/api/409/115531) | 查询维护时间窗口 |
+| [ModifyMaintainTimeWindow](https://cloud.tencent.com/document/api/409/115530) | 修改维护时间窗口 |
+| [DescribeDBInstanceSSLConfig](https://cloud.tencent.com/document/api/409/116172) | 查询实例SSL配置 |
+| [ModifyDBInstanceSSLConfig](https://cloud.tencent.com/document/api/409/116171) | 修改实例SSL配置 |
+
+##### 规格管理
+
+| 接口名称 | 接口功能 |
+| --- | --- |
+| [DescribeZones](https://cloud.tencent.com/document/api/409/16769) | 查询售卖可用区 |
+| [DescribeDBVersions](https://cloud.tencent.com/document/api/409/89018) | 查询支持的数据库版本 |
+| [DescribeClasses](https://cloud.tencent.com/document/api/409/89019) | 查询售卖规格 |
+| [DescribeProductConfig](https://cloud.tencent.com/document/api/409/16776) | 查询售卖规格配置（早期接口，已停止迭代，推荐使用 DescribeClasses） |
+
+##### 只读实例管理
+
+| 接口名称 | 接口功能 |
+| --- | --- |
+| [CreateReadOnlyGroup](https://cloud.tencent.com/document/api/409/52601) | 创建只读组 |
+| [DescribeReadOnlyGroups](https://cloud.tencent.com/document/api/409/52599) | 查询只读组列表 |
+| [DeleteReadOnlyGroup](https://cloud.tencent.com/document/api/409/52600) | 删除只读组 |
+| [CreateReadOnlyDBInstance](https://cloud.tencent.com/document/api/409/52602) | 创建只读实例 |
+
+##### 参数管理
+
+| 接口名称 | 接口功能 |
+| --- | --- |
+| [DescribeDBInstanceParameters](https://cloud.tencent.com/document/api/409/63344) | 查询实例参数 |
+| [ModifyDBInstanceParameters](https://cloud.tencent.com/document/api/409/63342) | 修改实例参数 |
+
+##### 网络管理
+
+| 接口名称 | 接口功能 |
+| --- | --- |
+| [CreateDBInstanceNetworkAccess](https://cloud.tencent.com/document/api/409/70581) | 创建实例网络 |
+| [DeleteDBInstanceNetworkAccess](https://cloud.tencent.com/document/api/409/70579) | 删除实例网络 |
+| [OpenDBExtranetAccess](https://cloud.tencent.com/document/api/409/18099) | 开通实例公网地址 |
+| [CloseDBExtranetAccess](https://cloud.tencent.com/document/api/409/18105) | 关闭实例公网地址 |
+
+##### 安全组管理
+
+| 接口名称 | 接口功能 |
+| --- | --- |
+| [DescribeDBInstanceSecurityGroups](https://cloud.tencent.com/document/api/409/84064) | 查询实例安全组 |
+| [ModifyDBInstanceSecurityGroups](https://cloud.tencent.com/document/api/409/84063) | 修改实例的安全组 |
+
+##### 账号管理
+
+| 接口名称 | 接口功能 |
+| --- | --- |
+| [CreateAccount](https://cloud.tencent.com/document/api/409/109071) | 创建数据库账号 |
+| [DescribeAccounts](https://cloud.tencent.com/document/api/409/18109) | 查询实例的数据库账号列表 |
+| [ModifyAccountRemark](https://cloud.tencent.com/document/api/409/18108) | 修改账号备注 |
+| [ResetAccountPassword](https://cloud.tencent.com/document/api/409/18107) | 重置账户密码 |
+| [DeleteAccount](https://cloud.tencent.com/document/api/409/109070) | 删除数据库账号 |
+
+##### 备份与回档
+
+| 接口名称 | 接口功能 |
+| --- | --- |
+| [DescribeBackupPlans](https://cloud.tencent.com/document/api/409/68069) | 查询备份计划 |
+| [CreateBaseBackup](https://cloud.tencent.com/document/api/409/89028) | 创建实例数据备份 |
+| [DescribeBaseBackups](https://cloud.tencent.com/document/api/409/89022) | 查询数据备份列表 |
+| [DeleteBaseBackup](https://cloud.tencent.com/document/api/409/89027) | 删除实例数据备份 |
+| [DescribeAvailableRecoveryTime](https://cloud.tencent.com/document/api/409/68070) | 查询实例可恢复的时间范围 |
+| [RestoreDBInstanceObjects](https://cloud.tencent.com/document/api/409/107100) | 恢复数据库对象 |
+
+##### 任务与数据库管理
+
+| 接口名称 | 接口功能 |
+| --- | --- |
+| [DescribeTasks](https://cloud.tencent.com/document/api/409/116177) | 查询任务列表 |
 
 #### MySQL 数据库
 
