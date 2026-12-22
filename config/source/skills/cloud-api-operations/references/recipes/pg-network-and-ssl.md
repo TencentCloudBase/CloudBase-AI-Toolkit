@@ -88,6 +88,7 @@
 | --- | --- | --- |
 | `ModifyDBInstanceSecurityGroups` 漏传存量安全组 | 只传了新安全组 ID，导致实例原有规则被清空、现有服务断连 | `SecurityGroupIdSet` 为全量替换；务必先跑 `DescribeDBInstanceSecurityGroups` 合并存量再提交 |
 | 开 SSL 漏传或传错 `ConnectAddress` | `InvalidParameter` 或客户端 `verify-full` 证书主机名不匹配 | `ConnectAddress` 在开启/变更 SSL 时必填，且只能填一条从 `DBInstanceNetInfo` 取出的真实内网或外网地址；多子网 VIP 场景需确认证书保护的是目标连接地址 |
+| `verify-ca` / `verify-full` 报 `unable to get local issuer certificate`（错误码 20） | 服务端握手仅下发叶子证书，客户端用了缺少对应代际中间证书或不同代际的泛用根证书文件 | 一律从该实例 `DescribeDBInstanceSSLConfig.CAUrl` 下载官方 CA 包（`ca.pem` 含完整中间证书 + 根证书链）；多套环境并存不同代际 CA 时，将多套完整 CA 链合并进客户端 `sslrootcert` 文件 |
 | 把 `ModifyEnvAccessControl` 的来源 VPC 白名单当成打通 PG 网络 | 配了 `VPCWhiteList` 后仍无法直连 5432 | `ModifyEnvAccessControl` 只限制环境访问来源、不建立 VPC 路由；同账号同地域新增 VPC+子网走 `CreateDBInstanceNetworkAccess` |
 | 超过 2 套网络上限或目标 VPC 不在同账号 | 报 `FailedOperation.NetworkNumLimitError` 或 `InvalidParameter.VpcNotFoundError` | 单实例最多 2 套网络（不要误删 CloudBase 原默认网络）；目标业务 VPC 在不同腾讯云账号下时，需走云联网（CCN）/ VPC 对等连接 / PrivateLink 并配合安全组放通 `5432` |
 | 公网地址用完未关 | 开发排查开启公网后长期裸露 5432 | 生产业务走内网/VPC；临时开发公网完成后必须调用 `CloseDBExtranetAccess` 收口，并回读确认外网条目关闭 |
