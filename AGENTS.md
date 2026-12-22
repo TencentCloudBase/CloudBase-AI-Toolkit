@@ -56,18 +56,18 @@ alwaysApply: true
 
 2. AGENTS 文件约定
    - `AGENTS.md` 为项目及子目录的唯一可信源
-   - `CLAUDE.md`、`CODEBUDDY.md` 均为指向 `AGENTS.md` 的软链
-   - 新增子目录时，只需创建 `AGENTS.md`，用软链补齐 `CLAUDE.md`
+   - `CODEBUDDY.md` 为指向 `AGENTS.md` 的软链（不再维护 `CLAUDE.md` 软链）
+   - 新增子目录时，只需创建 `AGENTS.md`（按需补齐 `CODEBUDDY.md` 软链，不再补齐 `CLAUDE.md`）
 
 3. Skills & Rules 目录约定
-   - `.agents/skills` 为 skills 的唯一可信源，`.codebuddy/skills`、`.claude/skills` 软链至此
+   - `.agents/skills` 为 skills 的唯一可信源，`.codebuddy/skills` 软链至此（不再维护 `.claude/skills` 投影）
    - `.agents/rules` 为 rules 的唯一可信源（尚未创建时以 `.agents/rules` 为目标）
    - 新增 skills 请直接添加到 `skills/` 目录，`.agents/skills/` 下的软链会自动关联
    - 如果使用 `npx skills` 命令添加 skills 时保留 `Universal` 选项，不用重复添加 `claude` 和 `codebuddy` 选项
-   - 某个目录中只要有 `AGENTS.md`、`CLAUDE.md` 和 `.agents/skills`、`.claude/skills` 中的任意一个，就需要自动补齐
+   - 某个目录中只要有 `AGENTS.md` 或 `.agents/skills`，以中立文件为唯一源；不再自动补齐 `CLAUDE.md` 或 `.claude/skills`
 
 4. 项目子目录规则
-   - `dsh-plugin/` 已有自己的 `AGENTS.md`（源）+ `CLAUDE.md`、`CODEBUDDY.md` 软链；新增子包照此补齐
+   - `dsh-plugin/` 已有自己的 `AGENTS.md`（源）+ `CODEBUDDY.md` 软链；新增子包照此补齐
    - `mcp/` **不设**自己的 `AGENTS.md` —— mcp 包的约定已全部写在根文件里（`mcp_tool_schema_rules`、`add_aiide`、`ide_mcp_upgrade`、`cloud_api_backend_rules` 等段都是针对它的），该目录下不得出现任何 IDE 兼容产物
 </project_rules>
 
@@ -95,7 +95,7 @@ alwaysApply: true
 | `.cursor/plans/` | Cursor 的计划文件 | IDE 本地状态；正文里带本机绝对路径与未公开的计划内容 |
 | `.codebuddy/` | IDE 本地状态：`automations/`、`artifacts/`、`settings.local.json` | 同上；`artifacts/` 里是内部审视与改稿提案 |
 
-`specs/` 全量忽略、无例外：`plugin-marketplace-listing/` 是渠道 BD 台账，2026-10-21 整体退出；`npm-supply-chain-security-hardening/` 的指南已于 2026-10-27 并入本文件 `<supply_chain_security>` 段，spec 目录随之删除。`.workbuddy/` 全量忽略。`.codebuddy/` 里只有 `skills/`（指向 `.agents/skills` 的软链投影，与 `.claude/skills` 对称）入库。`.cursor/rules/` 是项目规范，同样有意保留。
+`specs/` 全量忽略、无例外：`plugin-marketplace-listing/` 是渠道 BD 台账，2026-10-21 整体退出；`npm-supply-chain-security-hardening/` 的指南已于 2026-10-27 并入本文件 `<supply_chain_security>` 段，spec 目录随之删除。`.workbuddy/` 全量忽略。`.codebuddy/` 里只有 `skills/`（指向 `.agents/skills` 的软链投影）入库。`.cursor/rules/` 是项目规范，同样有意保留。
 
 `docs/` 走的是相反的白名单：只放对外文档（`enterprise-auth-with-feishu.md`、`research-codex-plugin-enterprise-auth.md`），其余一律当内部工作件——门禁报告、platform-kit spec 与能力对齐表都在此列。`dsh-plugin/community/SUBMISSION.md`、`dsh-plugin/scripts/t9-results.md`、`mcp/scripts/wxide-mcp-e2e-test.md` 三个开发过程记录同理：本地保留、不入库。这几类的门禁由 `scripts/git-guard-internal.sh` 与 CI 的 Internal Docs Guard 同时把关。
 
