@@ -1,13 +1,12 @@
 {
   "version": 2,
-  "generatedAt": "2026-12-23T06:08:51.063Z",
+  "generatedAt": "2026-12-23T06:28:51.818Z",
   "groups": {
     "machine": {
       "description": "Machine-consumable configuration files. Missing, extra, or content drift blocks CI.",
       "existenceMode": "blocking",
       "hashMode": "blocking",
       "roots": [
-        ".agent",
         ".agents",
         ".claude",
         ".codebuddy",
@@ -19,17 +18,14 @@
         ".kiro",
         ".mcp.json",
         ".opencode.json",
-        ".qoder",
         ".qwen",
         ".roo",
         ".trae",
         ".vscode",
         "codebuddy-plugin",
-        "mcp.json",
-        "rules"
+        "mcp.json"
       ],
       "files": {
-        ".agent/rules/cloudbase-migration/scripts/cloudbase-migrate.mjs": "115e212863ab623e2b4c35987bdb4df7ebddc45d537d17f6450a20f0558f5124",
         ".agents/skills/cloudbase-migration/scripts/cloudbase-migrate.mjs": "115e212863ab623e2b4c35987bdb4df7ebddc45d537d17f6450a20f0558f5124",
         ".claude/settings.local.json": "deab0c27b9361033dad3512ffa7afda962146361715e0760257acb84052e95f9",
         ".claude/skills/cloudbase-migration/scripts/cloudbase-migrate.mjs": "115e212863ab623e2b4c35987bdb4df7ebddc45d537d17f6450a20f0558f5124",
@@ -37,22 +33,18 @@
         ".codex/config.toml": "8c65d9287c4434098b10faacce985db491ab1e3b6198682c656867a69a54e151",
         ".comate/mcp.json": "652435b3235551ced23d793e79e0d634cc3003b38a77854cbcab49361c4a8681",
         ".cursor/mcp.json": "f73839821a1de40d4d919f0b03dfd95c011abc396adfda0b56fd8751363e96fc",
-        ".cursor/rules/cloudbase-migration/scripts/cloudbase-migrate.mjs": "115e212863ab623e2b4c35987bdb4df7ebddc45d537d17f6450a20f0558f5124",
         ".gemini/settings.json": "08aa06e1e31cf557dfbd2ccd3ea0c66a2fc1c4782e013b9f8757ce40cdae9d18",
         ".iflow/settings.json": "f9cfd4e2d68e7e690ed486a8c8350b00316df7f5c51374525b81e4de6d019270",
         ".kiro/settings/mcp.json": "13e490e5e6214fcc65fff84f66116fa9b7a9a0431c74d821977eaac1a784cdf5",
         ".mcp.json": "d4ca1b6eda6926595f2fc63b26de5e122ec723085465f03a558b79d828b76256",
         ".opencode.json": "46e77642a29a52f590bd70283564fb642bc20cd47a89cfc905e1fa0aa903d391",
-        ".qoder/rules/cloudbase-migration/scripts/cloudbase-migrate.mjs": "115e212863ab623e2b4c35987bdb4df7ebddc45d537d17f6450a20f0558f5124",
         ".qwen/settings.json": "cf04800953e09e9d871a1a72db3b107fb802e3d26205dbc616c784bb02a48432",
         ".roo/mcp.json": "b2c659c89fc1241ff053b1d7c88724bbaf5423bed58131c4c982d287c54ae94e",
-        ".trae/rules/cloudbase-migration/scripts/cloudbase-migrate.mjs": "115e212863ab623e2b4c35987bdb4df7ebddc45d537d17f6450a20f0558f5124",
         ".trae/skills/cloudbase-migration/scripts/cloudbase-migrate.mjs": "115e212863ab623e2b4c35987bdb4df7ebddc45d537d17f6450a20f0558f5124",
         ".vscode/mcp.json": "d5cab85f26f1c699e996e30594e371839bd7fcd5e18a4e74c17922cd1a7a4ac6",
         ".vscode/settings.json": "0da45fb6ddfb825ee572420af3553f8c38ed742953594da4fa62c6b16ede4fda",
         "codebuddy-plugin/.codebuddy-plugin/plugin.json": "af2e61e3f6f993da22e949841e989efe52b947b7970554c72aa46d3bf969b7aa",
-        "mcp.json": "8a0691497c70ce16e6a7d72e2014954e84a0d2841b3bc7b42c2bbfe99fd30230",
-        "rules/cloudbase-migration/scripts/cloudbase-migrate.mjs": "115e212863ab623e2b4c35987bdb4df7ebddc45d537d17f6450a20f0558f5124"
+        "mcp.json": "8a0691497c70ce16e6a7d72e2014954e84a0d2841b3bc7b42c2bbfe99fd30230"
       }
     },
     "textSurface": {

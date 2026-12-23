@@ -8,6 +8,7 @@ import {
   cleanStaleSkills,
   collectExpectedSkills,
   formatSkillSyncIssues,
+  isTemplateExcludedSubpath,
 } from '../scripts/sync-config.mjs';
 
 // 与 sync-config.mjs 中 MINIPROGRAM_ONLY_SKILLS 保持一致的 web 模板过滤集合
@@ -186,4 +187,12 @@ test('集成：真实 compat 产物中，web 模板的僵尸 skill 被清理且�
   // 断言只看实际存在的 skills 目录（其余目录由复制逻辑负责），此处限定 .claude/skills
   const claudeExpected = new Map([['.claude/skills', expectedClaudeSkills]]);
   expect(assertSkillsInSync(target, claudeExpected).ok).toBe(true);
+}, 30_000);
+
+test('isTemplateExcludedSubpath 跳过新项目模板中的迁移脚本目录，同时保留迁移文档供 searchKnowledgeBase 检索', () => {
+  expect(isTemplateExcludedSubpath('.claude/skills/cloudbase-migration/scripts')).toBe(true);
+  expect(isTemplateExcludedSubpath('.agents/skills/cloudbase-migration/scripts/cloudbase-migrate.mjs')).toBe(true);
+  expect(isTemplateExcludedSubpath('.codebuddy/skills/cloudbase-migration/scripts/cloudbase-migrate.mjs')).toBe(true);
+  expect(isTemplateExcludedSubpath('.claude/skills/cloudbase-migration/SKILL.md')).toBe(false);
+  expect(isTemplateExcludedSubpath('.claude/skills/cloudbase-migration/references/_shared/dts.md')).toBe(false);
 });
