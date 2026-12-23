@@ -110,6 +110,29 @@ describe("rag tools", () => {
     expect(roots).toEqual([generatedSkills, sourceSkills, cacheSkills]);
   });
 
+  it("resolveSkillSearchRoots prefers cached .agents/skills before .claude/skills and works when only .agents/skills exists", async () => {
+    const tempRoot = await fs.mkdtemp(path.join(os.tmpdir(), "rag-agents-skills-"));
+    const cliEntryPath = path.join(tempRoot, "no-repo", "dist", "cli.cjs");
+    const agentsCache = path.join(tempRoot, ".cloudbase-mcp", "web-template", ".agents", "skills");
+    const claudeCache = path.join(tempRoot, ".cloudbase-mcp", "web-template", ".claude", "skills");
+
+    await fs.mkdir(agentsCache, { recursive: true });
+    await fs.mkdir(claudeCache, { recursive: true });
+
+    const bothRoots = await resolveSkillSearchRoots({
+      cliEntryPath,
+      homeDir: tempRoot,
+    });
+    expect(bothRoots).toEqual([agentsCache, claudeCache]);
+
+    await fs.rm(claudeCache, { recursive: true, force: true });
+    const agentsOnlyRoots = await resolveSkillSearchRoots({
+      cliEntryPath,
+      homeDir: tempRoot,
+    });
+    expect(agentsOnlyRoots).toEqual([agentsCache]);
+  });
+
   it("searchKnowledgeBase should no longer expose the retired vector mode", async () => {
     const { server, tools } = createMockServer();
 
@@ -323,8 +346,11 @@ describe("rag tools", () => {
       "fs/promises",
     );
     const missingSkillRoots = [
+      `${path.sep}.generated${path.sep}compat-config${path.sep}.agents${path.sep}skills`,
+      `${path.sep}.generated${path.sep}compat-config${path.sep}.claude${path.sep}skills`,
       `${path.sep}.generated${path.sep}compat-config${path.sep}.codebuddy${path.sep}skills`,
       `${path.sep}config${path.sep}source${path.sep}skills`,
+      `${path.sep}.cloudbase-mcp${path.sep}web-template${path.sep}.agents${path.sep}skills`,
       `${path.sep}.cloudbase-mcp${path.sep}web-template${path.sep}.claude${path.sep}skills`,
     ];
 

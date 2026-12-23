@@ -134,6 +134,7 @@ interface ResolveSkillSearchRootsOptions {
   cliEntryPath?: string;
   homeDir?: string;
   fallbackSkillsRoot?: string;
+  fallbackSkillsRoots?: string[];
 }
 
 // Process-level state on the hosted path (nothing else is added):
@@ -228,7 +229,9 @@ export async function resolveSkillSearchRoots(
       ? path.join(repoRoot, ".generated", "compat-config", ".codebuddy", "skills")
       : undefined,
     repoRoot ? path.join(repoRoot, "config", "source", "skills") : undefined,
+    ...(options.fallbackSkillsRoots ?? []),
     options.fallbackSkillsRoot,
+    path.join(homeDir, ".cloudbase-mcp", "web-template", ".agents", "skills"),
     path.join(homeDir, ".cloudbase-mcp", "web-template", ".claude", "skills"),
   ]);
 }
@@ -800,7 +803,7 @@ export function isDocsHtmlFallback(content: string): boolean {
 export async function registerRagTools(server: ExtendedMcpServer) {
   let openapis: OpenAPIInfo[] = [];
   let skills: SkillInfo[] = [];
-  let fallbackSkillsRoot: string | undefined;
+  let fallbackSkillsRoots: string[] | undefined;
 
   // 云端（hosted）模式：openapi 不下载 yaml 文件，直接返回远程 URL
   const cloudMode = isCloudMode();
@@ -818,7 +821,10 @@ export async function registerRagTools(server: ExtendedMcpServer) {
     } else {
       openapis = openAPIDocs;
     }
-    fallbackSkillsRoot = path.join(webTemplateDir, ".claude", "skills");
+    fallbackSkillsRoots = [
+      path.join(webTemplateDir, ".agents", "skills"),
+      path.join(webTemplateDir, ".claude", "skills"),
+    ];
   } catch (error) {
     warn("[downloadResources] Failed to download resources", {
       error,
@@ -834,7 +840,7 @@ export async function registerRagTools(server: ExtendedMcpServer) {
 
   try {
     const skillRoots = await resolveSkillSearchRoots({
-      fallbackSkillsRoot,
+      fallbackSkillsRoots,
     });
     skills = await loadSkillIndex(skillRoots);
   } catch (error) {
