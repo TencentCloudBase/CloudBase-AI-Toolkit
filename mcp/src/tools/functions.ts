@@ -750,6 +750,9 @@ const CREATE_FUNCTION_SCHEMA = z.object({
     .optional()
     .describe("functions.schema.create.buildStrategy"),
   imageConfig: IMAGE_CONFIG_SCHEMA.optional().describe("functions.schema.create.imageConfig"),
+  role: z.string().optional().describe("functions.schema.create.role"),
+  clsLogsetId: z.string().optional().describe("functions.schema.create.clsLogsetId"),
+  clsTopicId: z.string().optional().describe("functions.schema.create.clsTopicId"),
   triggers: z.array(TRIGGER_SCHEMA).max(20).optional().describe("functions.schema.create.triggers"),
   handler: z.string().optional().describe("functions.schema.create.handler"),
   ignore: z.union([z.string(), z.array(z.string()).max(200)]).optional().describe("functions.schema.create.ignore"),
@@ -768,6 +771,59 @@ const CREATE_FUNCTION_SCHEMA = z.object({
     .optional()
     .describe("functions.schema.create.layers"),
 });
+
+/**
+ * SCF-only function identity fields. The SDK injects defaults for the SCF backend
+ * (TCB_QcsRole and the environment's CLS pair); explicit tool arguments and these
+ * env vars override them via configToParams' field whitelist. CBF (function_v2)
+ * does not inject or accept these fields.
+ */
+const FUNCTION_IDENTITY_ENV_KEYS = {
+  role: "CLOUDBASE_FUNCTION_ROLE",
+  clsLogsetId: "CLOUDBASE_CLS_LOGSET_ID",
+  clsTopicId: "CLOUDBASE_CLS_TOPIC_ID",
+} as const;
+
+function normalizeOptionalIdentityValue(value: unknown): string | undefined {
+  if (typeof value !== "string") {
+    return undefined;
+  }
+  const trimmed = value.trim();
+  return trimmed.length > 0 ? trimmed : undefined;
+}
+
+function applyFunctionIdentityOverrides<T extends object>(func: T): T {
+  const resolved = { ...func } as Record<string, unknown>;
+  for (const [key, envKey] of Object.entries(FUNCTION_IDENTITY_ENV_KEYS)) {
+    const explicit = normalizeOptionalIdentityValue(resolved[key]);
+    const fromEnv = normalizeOptionalIdentityValue(process.env[envKey]);
+    const finalValue = explicit ?? fromEnv;
+    if (finalValue !== undefined) {
+      resolved[key] = finalValue;
+    } else {
+      delete resolved[key];
+    }
+  }
+  return resolved as T;
+}
+
+/** Fail before the API call: function_v2 rejects SCF-only params, and CLS IDs must be paired. */
+function assertScfOnlyIdentityFields(func: object, backend: string): void {
+  const record = func as Record<string, unknown>;
+  const used = Object.keys(FUNCTION_IDENTITY_ENV_KEYS).filter(
+    (key) => record[key] !== undefined,
+  );
+  if (backend === "function_v2" && used.length > 0) {
+    throw new Error(
+      t("functions.identityFieldsNotSupportedOnV2", { fields: used.join(", ") }),
+    );
+  }
+  const hasLogset = record.clsLogsetId !== undefined;
+  const hasTopic = record.clsTopicId !== undefined;
+  if (hasLogset !== hasTopic) {
+    throw new Error(t("functions.clsPairRequired"));
+  }
+}
 
 const MANAGE_LAYER_SCHEMA = z.object({
   layerName: z.string().describe("functions.schema.manageLayer.name"),
@@ -2488,7 +2544,7 @@ export function registerFunctionTools(server: ExtendedMcpServer) {
     };
 
     const runFunctionImageDeploy = async (strategy: "cloud" | "local" | "image"): Promise<FunctionToolEnvelope> => {
-      const func = input.func ?? {};
+      const func = applyFunctionIdentityOverrides(input.func ?? {});
       const { buildStrategy: _strategy, localFallback: _fallback, ...imageConfig } = getImageConfig(input) ?? {};
       const functionName = String(input.functionName ?? func.name ?? "");
       if (!functionName) {
@@ -2511,6 +2567,8 @@ export function registerFunctionTools(server: ExtendedMcpServer) {
         "vpc",
         "layers",
         "role",
+        "clsLogsetId",
+        "clsTopicId",
         "codeSecret",
         "public",
         "path",
@@ -2562,6 +2620,10 @@ export function registerFunctionTools(server: ExtendedMcpServer) {
       const cloudbase = await getManager();
       const deployEnvId =
         cloudBaseOptions?.envId ?? (await getEnvId(cloudBaseOptions));
+      assertScfOnlyIdentityFields(
+        func,
+        await detectFunctionBackend(cloudbase as any, deployEnvId),
+      );
       const context = {
         envId: deployEnvId,
         functionPath: input.functionRootPath?.trim()
@@ -2652,7 +2714,7 @@ export function registerFunctionTools(server: ExtendedMcpServer) {
       }
       const cloudbase = await getManager();
 
-      const func = { ...input.func };
+      const func = applyFunctionIdentityOverrides({ ...input.func });
       const functionName = String(func.name);
       debug(
         `[createFunction] name=${functionName}, type=${String(func.type || "Event")}`,
@@ -2693,6 +2755,7 @@ export function registerFunctionTools(server: ExtendedMcpServer) {
           cloudbase as any,
           imageEnvId,
         );
+        assertScfOnlyIdentityFields(imageFunc, imageBackend);
         const resolvedImageMemory = resolveFunctionMemorySize(
           imageFunc.memorySize,
           imageBackend,
@@ -2775,6 +2838,7 @@ export function registerFunctionTools(server: ExtendedMcpServer) {
           cloudbase as any,
           storage.envId,
         );
+        assertScfOnlyIdentityFields(codeFunc, functionBackend);
         if (codeFunc.type !== "HTTP" || functionBackend === "function_v2") {
           codeFunc.runtime = resolveEventFunctionRuntime(
             codeFunc.runtime,
@@ -2843,6 +2907,7 @@ export function registerFunctionTools(server: ExtendedMcpServer) {
         cloudbase as any,
         envIdForBackend,
       );
+      assertScfOnlyIdentityFields(func, functionBackend);
 
       if (func.type !== "HTTP" || functionBackend === "function_v2") {
         const originalRuntime = typeof func.runtime === "string" ? func.runtime : undefined;

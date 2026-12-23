@@ -118,5 +118,20 @@
     "tool": "manageCloudRun",
     "path": "/properties/serverConfig/properties/VolumesConf/items/oneOf",
     "reason": "Align the COS and CFS volume variants with the console volume form: COS requires KeyID and SrcPath, CFS requires MountIP, SrcPath and ReadOnly instead of KeyID."
+  },
+  {
+    "tool": "manageFunctions",
+    "path": "/properties/func/properties/role",
+    "reason": "Expose the SCF execution role so platform editions can pass a per-environment CAM role instead of the SDK-injected TCB_QcsRole."
+  },
+  {
+    "tool": "manageFunctions",
+    "path": "/properties/func/properties/clsLogsetId",
+    "reason": "Expose the SCF CLS logset ID so it can be overridden alongside a custom role."
+  },
+  {
+    "tool": "manageFunctions",
+    "path": "/properties/func/properties/clsTopicId",
+    "reason": "Expose the SCF CLS log topic ID so it can be overridden alongside a custom role."
   }
 ]

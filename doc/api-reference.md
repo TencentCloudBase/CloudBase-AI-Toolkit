@@ -382,6 +382,8 @@
 >     3.  服务授权对象勾选 **SCF（云函数）** 和 **CLS（日志服务）**；
 >     4.  关联策略 **`QcloudCLSFullAccess`**；
 >     5.  记录角色名称（例如 `SCF_CLSFullAccess`），并将其作为 `Role` 参数的值传入。
+>
+>     `Stamp` 与 `Role` 仅适用于 **SCF 底座（云函数 v1）**；`function_v2` / CBF 底座不注入也不接受这两个参数。通过 CloudBase MCP 部署时，`manageFunctions(action="createFunction")` 的 `func.role` / `func.clsLogsetId` / `func.clsTopicId` 可显式覆盖 SDK 默认值，也可用 `CLOUDBASE_FUNCTION_ROLE` 等环境变量统一设置；不传时 SDK 注入 `TCB_QcsRole` 与当前环境的 CLS 日志对。走 `callCloudApi(service="scf", action="CreateFunction")` 时需自行带上 `Stamp`、`Role`、`ClsLogsetId`、`ClsTopicId`。
 
 | 接口名称 | 接口功能 |
 | --- | --- |
