@@ -29,6 +29,7 @@
 - **CLI / MCP 用 `TCB_QcsRole` 服务角色换临时密钥**：权限挂在角色上，先试最小只读，确需写操作再补全量写。一键授权链接（以 `TCB_QcsRole` 为例，`principal` 为该角色载体 base64）：
   - 只读：`https://console.cloud.tencent.com/cam/role/grant?roleName=TCB_QcsRole&policyName=QcloudPostgreSQLReadOnlyAccess&principal=eyJzZXJ2aWNlIjpbInRjYi5jbG91ZC50ZW5jZW50LmNvbSJdfQ%3D%3D`
   - 写操作：`https://console.cloud.tencent.com/cam/role/grant?roleName=TCB_QcsRole&policyName=QcloudPostgreSQLFullAccess&principal=eyJzZXJ2aWNlIjpbInRjYi5jbG91ZC50ZW5jZW50LmNvbSJdfQ%3D%3D`
+  - **生产环境最小权限建议**：`QcloudPostgreSQLFullAccess` 包含删库/重置实例等高危权限；如企业安全基线不允许全量策略，请改为自建 CAM 自定义策略，仅授予本配方所需 Action（如 `postgres:Describe*`、`postgres:CreateDBInstanceNetworkAccess`、`postgres:ModifyDBInstanceSSLConfig`、`postgres:ModifyDBInstanceSecurityGroups`、`postgres:OpenDBExtranetAccess`、`postgres:CloseDBExtranetAccess`）并限定目标实例资源 ARN。
 - **环境级 API Key**（`credential_scope: single_env`）：无渠道追加任意 CAM 策略，不能用于 `postgres/*` 写操作，需换账号级身份或由管理员操作。
 
 若 `callCloudApi` 返回 `ENV_REQUIRED`，先 `auth(action="set_env", envId="<envId>")`；`postgres` 接口地域走 `callCloudApi` **顶层 `region`**，不得写进 `params`。链接拼法与角色权限边界见 [calling-methods.md §3.2](../calling-methods.md)。
