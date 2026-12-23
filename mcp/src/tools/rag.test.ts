@@ -14,7 +14,10 @@ const { mockGetCloudBaseManager, mockCreateCloudBaseManagerWithOptions } = vi.ho
 const skillTestState = vi.hoisted(() => ({ home: "" }));
 
 // 让测试可以模拟 Windows 上删目录失败（EPERM），其余 fs 调用照常落到真实文件系统。
-const fsTestState = vi.hoisted(() => ({ failRmWhen: null as string | null }));
+const fsTestState = vi.hoisted(() => ({
+  failRmWhen: null as string | null,
+  failLeftoverScan: false,
+}));
 
 vi.mock("os", async (importOriginal) => {
   const actual = await importOriginal<typeof import("os")>();
@@ -38,6 +41,18 @@ vi.mock("fs/promises", async (importOriginal) => {
       }
       return actual.rm(target, options);
     },
+    readdir: ((target: Parameters<typeof actual.readdir>[0], options?: any) => {
+      if (
+        fsTestState.failLeftoverScan &&
+        options?.withFileTypes === true &&
+        String(target).includes(".cloudbase-mcp")
+      ) {
+        return Promise.reject(
+          Object.assign(new Error("EACCES: permission denied"), { code: "EACCES" }),
+        );
+      }
+      return (actual.readdir as (t: unknown, o?: unknown) => Promise<unknown>)(target, options);
+    }) as typeof actual.readdir,
   };
 });
 
@@ -879,6 +894,7 @@ describe("hosted resource download and skill index", () => {
   afterEach(() => {
     skillTestState.home = "";
     fsTestState.failRmWhen = null;
+    fsTestState.failLeftoverScan = false;
     __resetResourceDownloadStateForTests();
     __setBeforeDirectorySwapForTests(null);
     globalThis.fetch = originalFetch;
@@ -1210,5 +1226,23 @@ describe("hosted resource download and skill index", () => {
       "web-template.replacing",
     ]);
     expect(dirs.some((name) => /^web-template\.(replacing|staging)-/.test(name))).toBe(false);
+  });
+
+  it("keeps the download successful when the leftover scan itself fails", async () => {
+    const base = path.join(home, ".cloudbase-mcp");
+    const template = path.join(base, "web-template");
+    await fs.mkdir(template, { recursive: true });
+    await fs.writeFile(path.join(template, "marker.txt"), "old", "utf8");
+    fsTestState.failLeftoverScan = true;
+    mockTemplateFetch(await zipWithMarker("next"));
+    const fetchMock = vi.mocked(globalThis.fetch);
+
+    await warmupHostedResources();
+    expect(await fs.readFile(path.join(template, "marker.txt"), "utf8")).toBe("next");
+    const meta = JSON.parse(await fs.readFile(path.join(base, "cache-meta.json"), "utf8"));
+    expect(Date.now() - meta.timestamp).toBeLessThan(60_000);
+
+    await warmupHostedResources();
+    expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 });

@@ -412,21 +412,27 @@ async function removeBestEffort(dir: string): Promise<void> {
  * Older builds named each backup with a pid/timestamp, so a failed removal left
  * an unbounded number of full template trees behind. Reclaim those while the
  * download lock is held; the fixed-name backup has no trailing dash and is
- * never matched. No retries here: a large leftover set should fail fast and be
- * revisited on the next download instead of blocking the first tool call.
+ * never matched. The whole scan is best-effort, so a failed readdir cannot
+ * reach the download's failure branch. No retries here: a large leftover set
+ * should fail fast and be revisited on the next download instead of blocking
+ * the first tool call.
  */
 async function cleanupStaleSwapDirs(): Promise<void> {
   const base = cacheBaseDir();
-  const entries = await fs.readdir(base, { withFileTypes: true }).catch(() => []);
-  for (const entry of entries) {
-    if (!entry.isDirectory() || !STALE_SWAP_DIR_PATTERN.test(entry.name)) {
-      continue;
+  try {
+    const entries = await fs.readdir(base, { withFileTypes: true });
+    for (const entry of entries) {
+      if (!entry.isDirectory() || !STALE_SWAP_DIR_PATTERN.test(entry.name)) {
+        continue;
+      }
+      try {
+        await fs.rm(path.join(base, entry.name), { recursive: true, force: true });
+      } catch (error) {
+        warn("[downloadResources] 历史模板目录清理失败", { dir: entry.name, error });
+      }
     }
-    try {
-      await fs.rm(path.join(base, entry.name), { recursive: true, force: true });
-    } catch (error) {
-      warn("[downloadResources] 历史模板目录清理失败", { dir: entry.name, error });
-    }
+  } catch (error) {
+    warn("[downloadResources] 历史模板目录扫描失败", { error });
   }
 }
 
