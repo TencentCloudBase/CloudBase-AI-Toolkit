@@ -4,7 +4,7 @@
 
 Use when importing `auth.users`, `public` tables/data/RLS/functions, or `storage` buckets/objects/policies from Supabase into CloudBase PG, issuing target API Keys, or switching `@supabase/supabase-js` `createClient` to CloudBase.
 
-Does NOT cover Edge Functions ([function-migration.md](./function-migration.md)), `pg_cron`/`pg_net` ([scheduled-tasks.md](./scheduled-tasks.md)), non-`public` schemas/Realtime ([realtime-and-schema.md](./realtime-and-schema.md)), or large-volume DTS full-database replication (out of scope for the migration-file path).
+Does NOT cover Edge Functions ([function-migration.md](./function-migration.md)), `pg_cron`/`pg_net` ([scheduled-tasks.md](./scheduled-tasks.md)), non-`public` schemas/Realtime ([realtime-and-schema.md](./realtime-and-schema.md)), or large-volume DTS execution details (see [`../_shared/dts-postgresql.md`](../_shared/dts-postgresql.md)).
 
 ## Prerequisites
 
@@ -33,7 +33,7 @@ Equivalent HTTP API 3.0: `POST /`, `Host: tcb.tencentcloudapi.com`, `X-TC-Action
 ### Track Selection by Data Scale & Source Topology
 
 1. **Choose database migration track first** (4-criterion table in [index.md](./index.md)):
-   - **Large / production-scale databases**: **start with database migration via DTS** (separate DTS replication track; out of scope for this skill's SQL-file workflow). Confirm target PG readiness, table owner/role grants, extensions, and `auth.users` / business-table FK ordering under the DTS plan before cutover.
+   - **Large / production-scale databases**: **start with database migration via DTS** and follow [`../_shared/dts-postgresql.md`](../_shared/dts-postgresql.md) for T-0 `pg_class` physical-table verification, volatile `CHECK` (`now()`) pre-scan + `NOT VALID` recreation, oversized-table isolation, targeted failure triage, and mandatory full-database `setval` sequence alignment. Confirm target PG readiness, table owner/role grants, extensions, and `auth.users` / business-table FK ordering under the DTS plan before cutover.
    - **Small / medium databases (standard official guide path)**: follow exact scripts and SQL from <https://docs.cloudbase.net/quick-start/migration/supabase.md> in order below.
 
 ### Import Execution Order (Small / Medium Track — Official URLs Only, Do Not Copy Scripts)

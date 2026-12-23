@@ -95,6 +95,7 @@ Decide the database migration track using these four observable criteria:
 Every path below resolves to a local sibling file in this skill pack:
 
 - **Core data, scale branching (DTS vs SQL file), storage (SDK/HTTP API/TUS) & cutover** -> [data-migration.md](./data-migration.md)
+- **Large-scale PostgreSQL DTS pre-flight, failure triage, `NOT VALID` `CHECK` constraints & full-DB sequence alignment** -> [`../_shared/dts-postgresql.md`](../_shared/dts-postgresql.md)
 - **PG direct TCP, VPC subnet network access (`CreateDBInstanceNetworkAccess`), CAM & egress** -> [network.md](./network.md)
 
 | # | Official `#manual` Item | Migration Topic File | Sibling Capability Skill(s) |

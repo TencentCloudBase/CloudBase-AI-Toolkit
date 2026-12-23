@@ -68,7 +68,7 @@ Use ONLY when the user explicitly asks to migrate or import an existing project 
 - Greenfield CloudBase PostgreSQL / Web / Cloud Functions / CloudRun development with no external migration source -> route directly to `../postgresql-development-cloudbase/SKILL.md`, `../cloud-functions/SKILL.md`, or `../cloudrun-development/SKILL.md`.
 - Standalone Tencent Cloud control-plane operations (alarms, CAM, CLB, instance spec) outside a migration workflow -> route to `../cloud-api-operations/SKILL.md`.
 - Existing MySQL maintenance or NoSQL document database apps -> route to `../relational-database-mcp-cloudbase/SKILL.md` or `../cloudbase-document-database-web-sdk/SKILL.md`.
-- Large-database full-volume DTS replication -> out of scope for this skill's migration-file workflow; handle via a dedicated DTS track.
+- Full-volume DTS job provisioning/billing outside a migration plan -> coordinate DTS instance sizing directly; for PG DTS pre-flight checks, failure triage, and sequence alignment during a migration, load `./references/_shared/dts-postgresql.md`.
 
 ### MUST
 
@@ -109,6 +109,7 @@ Read only the file(s) whose trigger condition matches the current task:
 | Supabase `signing keys` / JWKS / `sb_publishable_*` / `sb_secret_*`, `tcb/CreateCustomLoginKey`, `/auth/v1/signin/custom`, Ticket `/@@/` vs `{KeyID}/{algorithm}/{signedJWT}`, `createTicket()` claims/version gate, RSA 1024 `allowInsecureKeySizes`, OAuth/SSO & `linkIdentity` | `./references/supabase/auth-migration.md` |
 | `supabase_realtime`, `SELECT pubname FROM pg_publication`, `cloudbase_realtime`, `cloudbase_realtime_admin`, `CHANNEL_ERROR`, `tcb db pg realtime enable`, publication member triage, non-`public` schema, `PGRST106`, `DATABASE_PGRST205`, `GRANT USAGE ON SCHEMA` | `./references/supabase/realtime-and-schema.md` |
 | Direct PG port `5432` unreachable, SSL (`DescribeDBInstanceSSLConfig` / `ModifyDBInstanceSSLConfig`), `SHARED` vs `DEDICATED` (`TenantType`), `postgres/CreateDBInstanceNetworkAccess` / `DescribeDBInstances` / `DescribeDBInstanceAttribute` / `DescribeDBInstanceNetInfo` / `OpenDBExtranetAccess`, VPC / `VpcConf` / fixed egress IP, CAM `UnauthorizedOperation`, security groups (`ModifyDBInstanceSecurityGroups`), `CreateAccount`, `ModifyEnvAccessControl` | `./references/supabase/network.md` |
+| Large-scale PostgreSQL DTS migration, `DescribeProgress`, Step-1 `Table not found` / empty-table cleanup, oversized-table I/O disconnect (`An I/O error occurred while sending to the backend`), rolling-window `CHECK` (`now()`) + `NOT VALID`, aborted-DTS unadvanced sequences (`0/N`) & full-DB `setval` alignment | `./references/_shared/dts-postgresql.md` |
 | Verifying migration completion, building pairwise source-vs-target ledger, handling FAILs | `./references/_shared/acceptance.md` |
 
 ## Reference index
@@ -117,6 +118,7 @@ All packaged reference files (required for skill lint reachability):
 
 - [README.md](https://cnb.cool/tencent/cloud/cloudbase/CloudBase-AI-Toolkit/-/git/raw/main/config/source/skills/cloudbase-migration/references/README.md)
 - [_shared/prerequisites.md](https://cnb.cool/tencent/cloud/cloudbase/CloudBase-AI-Toolkit/-/git/raw/main/config/source/skills/cloudbase-migration/references/_shared/prerequisites.md)
+- [_shared/dts-postgresql.md](https://cnb.cool/tencent/cloud/cloudbase/CloudBase-AI-Toolkit/-/git/raw/main/config/source/skills/cloudbase-migration/references/_shared/dts-postgresql.md)
 - [_shared/acceptance.md](https://cnb.cool/tencent/cloud/cloudbase/CloudBase-AI-Toolkit/-/git/raw/main/config/source/skills/cloudbase-migration/references/_shared/acceptance.md)
 - [supabase/index.md](https://cnb.cool/tencent/cloud/cloudbase/CloudBase-AI-Toolkit/-/git/raw/main/config/source/skills/cloudbase-migration/references/supabase/index.md)
 - [supabase/data-migration.md](https://cnb.cool/tencent/cloud/cloudbase/CloudBase-AI-Toolkit/-/git/raw/main/config/source/skills/cloudbase-migration/references/supabase/data-migration.md)
@@ -135,6 +137,7 @@ All packaged reference files (required for skill lint reachability):
 
 - [`LICENSE.md`](https://cnb.cool/tencent/cloud/cloudbase/CloudBase-AI-Toolkit/-/blob/main/config/source/skills/cloudbase-migration/LICENSE.md)
 - [`references/_shared/acceptance.md`](https://cnb.cool/tencent/cloud/cloudbase/CloudBase-AI-Toolkit/-/blob/main/config/source/skills/cloudbase-migration/references/_shared/acceptance.md)
+- [`references/_shared/dts-postgresql.md`](https://cnb.cool/tencent/cloud/cloudbase/CloudBase-AI-Toolkit/-/blob/main/config/source/skills/cloudbase-migration/references/_shared/dts-postgresql.md)
 - [`references/_shared/prerequisites.md`](https://cnb.cool/tencent/cloud/cloudbase/CloudBase-AI-Toolkit/-/blob/main/config/source/skills/cloudbase-migration/references/_shared/prerequisites.md)
 - [`references/README.md`](https://cnb.cool/tencent/cloud/cloudbase/CloudBase-AI-Toolkit/-/blob/main/config/source/skills/cloudbase-migration/references/README.md)
 - [`references/supabase/auth-migration.md`](https://cnb.cool/tencent/cloud/cloudbase/CloudBase-AI-Toolkit/-/blob/main/config/source/skills/cloudbase-migration/references/supabase/auth-migration.md)
