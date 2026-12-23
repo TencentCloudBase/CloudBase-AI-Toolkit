@@ -2,7 +2,7 @@
 
 ## 查询任务列表
 
-最近更新时间：2026-08-07 01:49:54
+最近更新时间：2026-12-23 02:30:42
 
 -   微信扫一扫 
 -   QQ
@@ -85,6 +85,26 @@ API Explorer 提供了在线调用、签名验证、SDK 代码生成和快速检
 
   
 示例值：asc |
+| TaskType.N | 否 | Array of String | 
+
+按任务类型过滤
+
+取值参考： [DescribeTasks](https://cloud.tencent.com/document/api/409/116177) 返回值 `TaskSet`
+
+  
+示例值：\["CreateInstance"\] |
+| Status.N | 否 | Array of String | 
+
+按任务状态过滤
+
+取值参考：Initial-初始状态  
+Running-运行中  
+Success-成功  
+WaitSwitch-等待切换  
+Fail-失败
+
+  
+示例值：\["Success"\] |
 
 ## 3\. 输出参数
 
