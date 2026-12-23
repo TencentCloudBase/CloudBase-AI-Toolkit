@@ -392,13 +392,54 @@ function fetchWithTimeout(url: string, init?: RequestInit): Promise<Response> {
   });
 }
 
+/** Matches the timestamped swap directories left by older builds. */
+const STALE_SWAP_DIR_PATTERN = /^web-template\.(replacing|staging)-/;
+
+/**
+ * A cleanup failure must not decide whether the download succeeded: the new
+ * tree is already in place at that point. Windows may hold a handle to a file
+ * inside the tree (EPERM / EBUSY / ENOTEMPTY), so retry briefly before giving up.
+ */
+async function removeBestEffort(dir: string): Promise<void> {
+  try {
+    await fs.rm(dir, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 });
+  } catch (error) {
+    warn("[downloadResources] 模板目录清理失败，下次替换前重试", { dir, error });
+  }
+}
+
+/**
+ * Older builds named each backup with a pid/timestamp, so a failed removal left
+ * an unbounded number of full template trees behind. Reclaim those while the
+ * download lock is held; the fixed-name backup has no trailing dash and is
+ * never matched. No retries here: a large leftover set should fail fast and be
+ * revisited on the next download instead of blocking the first tool call.
+ */
+async function cleanupStaleSwapDirs(): Promise<void> {
+  const base = cacheBaseDir();
+  const entries = await fs.readdir(base, { withFileTypes: true }).catch(() => []);
+  for (const entry of entries) {
+    if (!entry.isDirectory() || !STALE_SWAP_DIR_PATTERN.test(entry.name)) {
+      continue;
+    }
+    try {
+      await fs.rm(path.join(base, entry.name), { recursive: true, force: true });
+    } catch (error) {
+      warn("[downloadResources] 历史模板目录清理失败", { dir: entry.name, error });
+    }
+  }
+}
+
 /**
  * Extract landed in `stagingDir`. Swap it into `targetDir` without deleting
  * the live tree first, so a concurrent reader never observes an empty directory.
  * The gap between the two renames is a missing path (ENOENT), not an empty dir.
  */
 async function replaceDirectory(targetDir: string, stagingDir: string): Promise<void> {
-  const backupDir = `${targetDir}.replacing-${process.pid}-${Date.now()}-${Math.random().toString(16).slice(2)}`;
+  // One backup slot: the download lock serializes swaps, so a fixed name keeps
+  // the leftover footprint bounded to a single tree even if removal keeps failing.
+  const backupDir = `${targetDir}.replacing`;
+  await removeBestEffort(backupDir);
   let movedExisting = false;
   try {
     await fs.rename(targetDir, backupDir);
@@ -428,14 +469,14 @@ async function replaceDirectory(targetDir: string, stagingDir: string): Promise<
   }
 
   if (movedExisting) {
-    await fs.rm(backupDir, { recursive: true, force: true });
+    await removeBestEffort(backupDir);
   }
 }
 
 async function downloadWebTemplate() {
   const zipPath = path.join(cacheBaseDir(), "web-cloudbase-project.zip");
   const extractDir = webTemplateDir();
-  const stagingDir = `${extractDir}.staging-${process.pid}-${Date.now()}-${Math.random().toString(16).slice(2)}`;
+  const stagingDir = `${extractDir}.staging`;
   const url =
     "https://static.cloudbase.net/cloudbase-examples/web-cloudbase-project.zip";
 
@@ -448,12 +489,13 @@ async function downloadWebTemplate() {
   await fs.writeFile(zipPath, buffer);
 
   try {
+    await removeBestEffort(stagingDir);
     await fs.mkdir(stagingDir, { recursive: true });
     const zip = new AdmZip(zipPath);
     zip.extractAllTo(stagingDir, true);
     await replaceDirectory(extractDir, stagingDir);
   } catch (error) {
-    await fs.rm(stagingDir, { recursive: true, force: true });
+    await removeBestEffort(stagingDir);
     throw error;
   }
 
@@ -636,6 +678,7 @@ async function downloadResources(
       });
       lockAcquired = true;
       debug("[downloadResources] 文件锁已获取");
+      await cleanupStaleSwapDirs();
 
       // 持锁重查：云模式不要求 openapi 目录存在，避免 skipOpenAPI 时必然重下。
       const cached = await readFreshCache(skipOpenAPI);
