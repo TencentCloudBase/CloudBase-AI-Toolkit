@@ -2809,6 +2809,7 @@ describe("function_v2 vs SCF function backend detection and runtime lists", () =
 
   describe("SCF-only function identity fields", () => {
     afterEach(() => {
+      mockIsCloudMode.mockReturnValue(false);
       delete process.env.CLOUDBASE_FUNCTION_ROLE;
       delete process.env.CLOUDBASE_CLS_LOGSET_ID;
       delete process.env.CLOUDBASE_CLS_TOPIC_ID;
@@ -2963,6 +2964,76 @@ describe("function_v2 vs SCF function backend detection and runtime lists", () =
       expect(payload.message).toContain("clsLogsetId");
       expect(payload.message).toContain("clsTopicId");
       expect(mockCreateFunction).not.toHaveBeenCalled();
+    });
+
+    it("ignores CLOUDBASE_FUNCTION_ROLE and CLOUDBASE_CLS_* process env in cloud mode", async () => {
+      mockIsCloudMode.mockReturnValue(true);
+      const mockStorageCall = vi.fn().mockResolvedValue({
+        EnvList: [{ Storages: [{ Bucket: "envtest-bucket-1258", Region: "ap-guangzhou" }] }],
+      });
+      const setCloudBackend = (backend: "scf" | "cbf") => {
+        mockGetCloudBaseManager.mockResolvedValue({
+          env: {
+            getEnvInfo: vi.fn().mockResolvedValue({
+              EnvInfo: { Functions: [{ Backend: backend }] },
+            }),
+          },
+          commonService: vi.fn(() => ({ call: mockStorageCall })),
+          functions: { createFunction: mockCreateFunction },
+        });
+      };
+
+      setCloudBackend("cbf");
+      process.env.CLOUDBASE_FUNCTION_ROLE = "HostScfRole";
+      process.env.CLOUDBASE_CLS_LOGSET_ID = "host-logset";
+      process.env.CLOUDBASE_CLS_TOPIC_ID = "host-topic";
+
+      // In cloud mode (multi-tenant shared process), host process.env must NOT bleed into
+      // tenant instances or break function_v2 tenants in the same process.
+      const v2Result = await tools.manageFunctions.handler({
+        action: "createFunction",
+        func: { name: "v2CloudModeFn", type: "Event" },
+        code: { tempCosObjectName: "temp-dir/v2CloudModeFn.zip" },
+      });
+      const v2Payload = JSON.parse(v2Result.content[0].text);
+      expect(v2Payload.success).toBe(true);
+      expect(mockCreateFunction).toHaveBeenCalledTimes(1);
+      const v2Passed = mockCreateFunction.mock.calls[0][0].func;
+      expect(v2Passed.role).toBeUndefined();
+      expect(v2Passed.clsLogsetId).toBeUndefined();
+      expect(v2Passed.clsTopicId).toBeUndefined();
+
+      // On SCF in cloud mode: process.env is still ignored, while explicit per-call args work.
+      mockCreateFunction.mockClear();
+      setCloudBackend("scf");
+      const scfNoArgsResult = await tools.manageFunctions.handler({
+        action: "createFunction",
+        func: { name: "scfCloudNoArgs", type: "Event" },
+        code: { tempCosObjectName: "temp-dir/scfCloudNoArgs.zip" },
+      });
+      expect(JSON.parse(scfNoArgsResult.content[0].text).success).toBe(true);
+      const scfNoArgsPassed = mockCreateFunction.mock.calls[0][0].func;
+      expect(scfNoArgsPassed.role).toBeUndefined();
+      expect(scfNoArgsPassed.clsLogsetId).toBeUndefined();
+      expect(scfNoArgsPassed.clsTopicId).toBeUndefined();
+
+      mockCreateFunction.mockClear();
+      const scfExplicitResult = await tools.manageFunctions.handler({
+        action: "createFunction",
+        func: {
+          name: "scfCloudExplicit",
+          type: "Event",
+          role: "TenantExplicitRole",
+          clsLogsetId: "tenant-logset",
+          clsTopicId: "tenant-topic",
+        },
+        code: { tempCosObjectName: "temp-dir/scfCloudExplicit.zip" },
+      });
+      expect(JSON.parse(scfExplicitResult.content[0].text).success).toBe(true);
+      const scfExplicitPassed = mockCreateFunction.mock.calls[0][0].func;
+      expect(scfExplicitPassed.role).toBe("TenantExplicitRole");
+      expect(scfExplicitPassed.clsLogsetId).toBe("tenant-logset");
+      expect(scfExplicitPassed.clsTopicId).toBe("tenant-topic");
     });
   });
 

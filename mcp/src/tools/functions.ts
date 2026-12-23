@@ -792,11 +792,16 @@ function normalizeOptionalIdentityValue(value: unknown): string | undefined {
   return trimmed.length > 0 ? trimmed : undefined;
 }
 
-function applyFunctionIdentityOverrides<T extends object>(func: T): T {
+function applyFunctionIdentityOverrides<T extends object>(
+  func: T,
+  options: { allowEnv: boolean },
+): T {
   const resolved = { ...func } as Record<string, unknown>;
   for (const [key, envKey] of Object.entries(FUNCTION_IDENTITY_ENV_KEYS)) {
     const explicit = normalizeOptionalIdentityValue(resolved[key]);
-    const fromEnv = normalizeOptionalIdentityValue(process.env[envKey]);
+    const fromEnv = options.allowEnv
+      ? normalizeOptionalIdentityValue(process.env[envKey])
+      : undefined;
     const finalValue = explicit ?? fromEnv;
     if (finalValue !== undefined) {
       resolved[key] = finalValue;
@@ -2544,7 +2549,7 @@ export function registerFunctionTools(server: ExtendedMcpServer) {
     };
 
     const runFunctionImageDeploy = async (strategy: "cloud" | "local" | "image"): Promise<FunctionToolEnvelope> => {
-      const func = applyFunctionIdentityOverrides(input.func ?? {});
+      const func = applyFunctionIdentityOverrides(input.func ?? {}, { allowEnv: !isCloudMode() });
       const { buildStrategy: _strategy, localFallback: _fallback, ...imageConfig } = getImageConfig(input) ?? {};
       const functionName = String(input.functionName ?? func.name ?? "");
       if (!functionName) {
@@ -2714,7 +2719,7 @@ export function registerFunctionTools(server: ExtendedMcpServer) {
       }
       const cloudbase = await getManager();
 
-      const func = applyFunctionIdentityOverrides({ ...input.func });
+      const func = applyFunctionIdentityOverrides({ ...input.func }, { allowEnv: !isCloudMode() });
       const functionName = String(func.name);
       debug(
         `[createFunction] name=${functionName}, type=${String(func.type || "Event")}`,

@@ -273,7 +273,7 @@ For all supported APIs, see [API Overview](https://cloud.tencent.com/document/pr
 >     4.  Attach the policy **`QcloudCLSFullAccess`**;
 >     5.  Note the role name (e.g. `SCF_CLSFullAccess`) and pass it as the `Role` parameter value.
 >
->     `Stamp` and `Role` apply only to the **SCF backend (cloud function v1)**; the `function_v2` / CBF backend neither injects nor accepts them. When deploying through CloudBase MCP, `manageFunctions(action="createFunction")` accepts `func.role`, `func.clsLogsetId`, and `func.clsTopicId` to override SDK defaults, or the `CLOUDBASE_FUNCTION_ROLE` / `CLOUDBASE_CLS_*` environment variables for process-wide defaults. Without them, the SDK injects `TCB_QcsRole` and the environment CLS logset/topic pair. When calling `callCloudApi(service="scf", action="CreateFunction")`, pass `Stamp`, `Role`, `ClsLogsetId`, and `ClsTopicId` explicitly.
+>     `Stamp` and `Role` apply only to the **SCF backend (cloud function v1)**; the `function_v2` / CBF backend neither injects nor accepts them. When deploying through CloudBase MCP, `manageFunctions(action="createFunction")` accepts `func.role`, `func.clsLogsetId`, and `func.clsTopicId` to override SDK defaults; in local MCP mode, `CLOUDBASE_FUNCTION_ROLE` / `CLOUDBASE_CLS_*` env vars can also set process-wide defaults (ignored in hosted `cloudMode` to prevent cross-tenant leakage). Without them, the SDK injects `TCB_QcsRole` and the environment CLS logset/topic pair. When calling `callCloudApi(service="scf", action="CreateFunction")`, pass `Stamp`, `Role`, `ClsLogsetId`, and `ClsTopicId` explicitly.
 
 | API Name | Description |
 | --- | --- |
