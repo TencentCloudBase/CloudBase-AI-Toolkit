@@ -395,6 +395,15 @@ function fetchWithTimeout(url: string, init?: RequestInit): Promise<Response> {
 /** Matches the timestamped swap directories left by older builds. */
 const STALE_SWAP_DIR_PATTERN = /^web-template\.(replacing|staging)-/;
 
+async function pathExists(target: string): Promise<boolean> {
+  try {
+    await fs.access(target);
+    return true;
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code !== "ENOENT";
+  }
+}
+
 /**
  * A cleanup failure must not decide whether the download succeeded: the new
  * tree is already in place at that point. Windows may hold a handle to a file
@@ -445,16 +454,28 @@ async function replaceDirectory(targetDir: string, stagingDir: string): Promise<
   // One backup slot: the download lock serializes swaps, so a fixed name keeps
   // the leftover footprint bounded to a single tree even if removal keeps failing.
   const backupDir = `${targetDir}.replacing`;
-  await removeBestEffort(backupDir);
+  let backupOccupied = await pathExists(backupDir);
+  if (backupOccupied) {
+    await removeBestEffort(backupDir);
+    backupOccupied = await pathExists(backupDir);
+  }
   let movedExisting = false;
-  try {
-    await fs.rename(targetDir, backupDir);
-    movedExisting = true;
-  } catch (error) {
-    const code = (error as NodeJS.ErrnoException).code;
-    if (code !== "ENOENT") {
-      throw error;
+
+  if (!backupOccupied) {
+    try {
+      await fs.rename(targetDir, backupDir);
+      movedExisting = true;
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code;
+      if (code !== "ENOENT") {
+        throw error;
+      }
     }
+  } else {
+    // The fixed backup slot is still locked/unremovable from a previous swap.
+    // Renaming targetDir onto a non-empty backupDir would fail with ENOTEMPTY/EPERM
+    // and re-trigger the 60s retry loop, so remove targetDir directly instead.
+    await fs.rm(targetDir, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 });
   }
 
   if (beforeDirectorySwap) {
@@ -486,6 +507,12 @@ async function downloadWebTemplate() {
   const url =
     "https://static.cloudbase.net/cloudbase-examples/web-cloudbase-project.zip";
 
+  // Ensure stagingDir is clean BEFORE downloading/extracting so stale files from
+  // a previous failed run are never silently mixed into the live template tree.
+  if (await pathExists(stagingDir)) {
+    await fs.rm(stagingDir, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 });
+  }
+
   const response = await fetchWithTimeout(url);
   if (!response.ok) {
     throw new Error(t("rag.downloadTemplateFailed", { status: response.status }));
@@ -495,7 +522,6 @@ async function downloadWebTemplate() {
   await fs.writeFile(zipPath, buffer);
 
   try {
-    await removeBestEffort(stagingDir);
     await fs.mkdir(stagingDir, { recursive: true });
     const zip = new AdmZip(zipPath);
     zip.extractAllTo(stagingDir, true);

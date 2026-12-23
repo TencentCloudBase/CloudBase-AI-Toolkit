@@ -30,29 +30,30 @@ vi.mock("os", async (importOriginal) => {
 
 vi.mock("fs/promises", async (importOriginal) => {
   const actual = await importOriginal<typeof import("fs/promises")>();
+  const rm = (target: Parameters<typeof actual.rm>[0], options?: Parameters<typeof actual.rm>[1]) => {
+    if (fsTestState.failRmWhen && String(target).includes(fsTestState.failRmWhen)) {
+      return Promise.reject(
+        Object.assign(new Error("EPERM: operation not permitted"), { code: "EPERM" }),
+      );
+    }
+    return actual.rm(target, options);
+  };
+  const readdir = ((target: Parameters<typeof actual.readdir>[0], options?: any) => {
+    if (
+      fsTestState.failLeftoverScan &&
+      options?.withFileTypes === true &&
+      String(target).includes(".cloudbase-mcp")
+    ) {
+      return Promise.reject(
+        Object.assign(new Error("EACCES: permission denied"), { code: "EACCES" }),
+      );
+    }
+    return (actual.readdir as (t: unknown, o?: unknown) => Promise<unknown>)(target, options);
+  }) as typeof actual.readdir;
+  const mocked = { ...actual, rm, readdir };
   return {
-    ...actual,
-    default: actual,
-    rm: (target: Parameters<typeof actual.rm>[0], options?: Parameters<typeof actual.rm>[1]) => {
-      if (fsTestState.failRmWhen && String(target).includes(fsTestState.failRmWhen)) {
-        return Promise.reject(
-          Object.assign(new Error("EPERM: operation not permitted"), { code: "EPERM" }),
-        );
-      }
-      return actual.rm(target, options);
-    },
-    readdir: ((target: Parameters<typeof actual.readdir>[0], options?: any) => {
-      if (
-        fsTestState.failLeftoverScan &&
-        options?.withFileTypes === true &&
-        String(target).includes(".cloudbase-mcp")
-      ) {
-        return Promise.reject(
-          Object.assign(new Error("EACCES: permission denied"), { code: "EACCES" }),
-        );
-      }
-      return (actual.readdir as (t: unknown, o?: unknown) => Promise<unknown>)(target, options);
-    }) as typeof actual.readdir,
+    ...mocked,
+    default: mocked,
   };
 });
 
@@ -1207,17 +1208,30 @@ describe("hosted resource download and skill index", () => {
     expect(dirs).toContain("web-template");
   });
 
-  it("keeps leftover count flat when removing the backup always fails", async () => {
+  it("keeps leftover count flat and still updates template when removing the backup always fails", async () => {
     const base = path.join(home, ".cloudbase-mcp");
     const template = path.join(base, "web-template");
     await fs.mkdir(template, { recursive: true });
     await fs.writeFile(path.join(template, "marker.txt"), "old", "utf8");
     fsTestState.failRmWhen = "web-template.replacing";
-    mockTemplateFetch(await zipWithMarker("next"));
 
+    mockTemplateFetch(await zipWithMarker("v1"));
     await warmupHostedResources();
+    expect(await fs.readFile(path.join(template, "marker.txt"), "utf8")).toBe("v1");
+
+    // 模拟 1 小时 TTL 过期后再次下载：即便旧 web-template.replacing 持续 EPERM 无法删除，
+    // 新版本仍应成功落盘并刷新 cache-meta.json，且不会再进入 60s 退避循环。
     await fs.rm(path.join(base, "cache-meta.json"));
+    mockTemplateFetch(await zipWithMarker("v2"));
+    const fetchMock = vi.mocked(globalThis.fetch);
     await warmupHostedResources();
+    expect(await fs.readFile(path.join(template, "marker.txt"), "utf8")).toBe("v2");
+    const meta = JSON.parse(await fs.readFile(path.join(base, "cache-meta.json"), "utf8"));
+    expect(Date.now() - meta.timestamp).toBeLessThan(60_000);
+
+    // 缓存已刷新，紧接着的预热不应再发起网络下载
+    await warmupHostedResources();
+    expect(fetchMock).toHaveBeenCalledTimes(1);
 
     const dirs = (await fs.readdir(base, { withFileTypes: true }))
       .filter((entry) => entry.isDirectory())
@@ -1226,6 +1240,25 @@ describe("hosted resource download and skill index", () => {
       "web-template.replacing",
     ]);
     expect(dirs.some((name) => /^web-template\.(replacing|staging)-/.test(name))).toBe(false);
+  });
+
+  it("refuses to extract into a dirty staging directory that cannot be cleared", async () => {
+    const base = path.join(home, ".cloudbase-mcp");
+    const template = path.join(base, "web-template");
+    const staging = path.join(base, "web-template.staging");
+    await fs.mkdir(template, { recursive: true });
+    await fs.writeFile(path.join(template, "marker.txt"), "clean-old", "utf8");
+    await fs.mkdir(staging, { recursive: true });
+    await fs.writeFile(path.join(staging, "stale.txt"), "dirty", "utf8");
+    fsTestState.failRmWhen = "web-template.staging";
+    mockTemplateFetch(await zipWithMarker("next"));
+    const fetchMock = vi.mocked(globalThis.fetch);
+
+    await warmupHostedResources();
+    // 清理 staging 失败时在拉 zip 之前即早停，保留干净旧模板而不混入脏文件
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(await fs.readFile(path.join(template, "marker.txt"), "utf8")).toBe("clean-old");
+    await expect(fs.access(path.join(template, "stale.txt"))).rejects.toThrow();
   });
 
   it("keeps the download successful when the leftover scan itself fails", async () => {
