@@ -35,7 +35,7 @@ if git diff --cached --name-only | grep -q "^config/source/"; then
 
   # Stage any mirror files updated by the sync
   for dir in \
-    config/.claude/skills/ config/.cursor/rules/ config/.github-copilot/rules/ \
+    config/.cursor/rules/ config/.github-copilot/rules/ \
     config/.windsurf/rules/ config/.codebuddy/rules/ config/.augment/rules/ \
     config/.aider/rules/ config/.opensumi/rules/ config/.kiro/steering/ \
     config/.qoder/rules/ config/.trae/rules/; do

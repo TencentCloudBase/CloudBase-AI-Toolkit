@@ -91,7 +91,6 @@ Generation and publication are enforced by CI. Run the pipeline by hand only whe
 verification or an explicit external sync:
 
 ```bash
-node scripts/sync-claude-skills-mirror.mjs   # only if skills changed
 node scripts/build-compat-config.mjs
 node scripts/sync-config.mjs
 ```

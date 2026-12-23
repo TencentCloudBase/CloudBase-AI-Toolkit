@@ -44,7 +44,7 @@ This skill describes how to apply them consistently across agents/editors withou
 - **`npm run build` succeeds even when the last step is blocked.** The build's `rm -rf dist/types` is refused by the safe-delete hook (325 files > threshold), so the log ends with a `SAFE_DELETE_BULK_CONFIRM_REQUIRED` line and `dist/types/` is left behind. Judge the build by whether webpack printed `ERROR in`, not by that trailing message.
 - **Release-note scope is `git log <previous-tag>..HEAD`**, including merge commits. A PR number lower than the current version does not mean it already shipped — PRs often merge after the tag that "should" have contained them.
 - **`CHANGELOG.md`'s `## Unreleased` is not rotated on release** in this repo; publish a GitHub Release and leave the changelog alone unless asked.
-- **Version bump surface**: `mcp/package.json` + `config/source/**` skill versions (`node scripts/sync-skill-versions.mjs --version X.Y.Z`) + `config/.claude/skills` mirror (`npm run sync:claude-skills-mirror`) + optional README bullets (patch: only for clearly user-visible capability, and both `README.md` and `README.zh-CN.md`, verified with `npm run check:readme-sync`).
+- **Version bump surface**: `mcp/package.json` + `config/source/**` skill versions (`node scripts/sync-skill-versions.mjs --version X.Y.Z`) + optional README bullets (patch: only for clearly user-visible capability, and both `README.md` and `README.zh-CN.md`, verified with `npm run check:readme-sync`).
 
 ## Redacting internal references from a pushed PR
 
@@ -86,11 +86,10 @@ A plain PR turns `CONFLICTING` the same way — usually on `config/source/editor
 Then regenerate the whole chain on top of the merge rather than hand-resolving the generated side:
 
 1. `node scripts/generate-prompts-data.mjs`, then `node scripts/generate-prompts.mjs`
-2. `node scripts/sync-claude-skills-mirror.mjs`
-3. `node scripts/build-compat-config.mjs`
-4. `node scripts/update-compat-baseline.mjs`
+2. `node scripts/build-compat-config.mjs`
+3. `node scripts/update-compat-baseline.mjs`
 
-Merging `main` typically brings changes under `config/source/skills/**` as well, and those propagate into every IDE mirror and every generated surface — recomputing only the baseline leaves `compat-diff` or `prompts-sync` red. Close with `node scripts/diff-compat-config.mjs` (`Has blocking diff: NO`), `node scripts/check-prompts-sync.mjs`, and `node scripts/sync-claude-skills-mirror.mjs --check`.
+Merging `main` typically brings changes under `config/source/skills/**` as well, and those propagate into every IDE mirror and every generated surface — recomputing only the baseline leaves `compat-diff` or `prompts-sync` red. Close with `node scripts/diff-compat-config.mjs` (`Has blocking diff: NO`) and `node scripts/check-prompts-sync.mjs`.
 
 ## Isolating your own changes from a shared dirty workspace
 

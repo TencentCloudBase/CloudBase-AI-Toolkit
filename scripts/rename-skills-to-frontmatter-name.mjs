@@ -33,7 +33,6 @@ const RENAME_MAP = {
 
 const SKILL_TREES = [
   "config/source/skills",
-  "config/.claude/skills",
   "plugin/cloudbase/skills",
 ];
 
