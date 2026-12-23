@@ -4,7 +4,7 @@
 
 Use when importing `auth.users`, `public` tables/data/RLS/functions, or `storage` buckets/objects/policies from Supabase into CloudBase PG, issuing target API Keys, or switching `@supabase/supabase-js` `createClient` to CloudBase.
 
-Does NOT cover Edge Functions ([function-migration.md](./function-migration.md)), `pg_cron`/`pg_net` ([scheduled-tasks.md](./scheduled-tasks.md)), non-`public` schemas/Realtime ([realtime-and-schema.md](./realtime-and-schema.md)), or large-volume DTS execution details (see [`../_shared/dts-postgresql.md`](../_shared/dts-postgresql.md)).
+Does NOT cover Edge Functions ([function-migration.md](./function-migration.md)), `pg_cron`/`pg_net` ([scheduled-tasks.md](./scheduled-tasks.md)), non-`public` schemas/Realtime ([realtime-and-schema.md](./realtime-and-schema.md)), or DTS execution details (see [通用 DTS 流程](../_shared/dts.md)).
 
 ## Prerequisites
 
@@ -32,14 +32,13 @@ Equivalent HTTP API 3.0: `POST /`, `Host: tcb.tencentcloudapi.com`, `X-TC-Action
 
 ### Track Selection by Data Scale & Source Topology
 
-1. **Choose database migration track first** (4-criterion table in [index.md](./index.md)):
-   - **Large / production-scale databases**: **start with database migration via DTS** and follow [`../_shared/dts-postgresql.md`](../_shared/dts-postgresql.md) for T-0 `pg_class` physical-table verification, volatile `CHECK` (`now()`) pre-scan + `NOT VALID` recreation, oversized-table isolation, targeted failure triage, and mandatory full-database `setval` sequence alignment. Confirm target PG readiness, table owner/role grants, extensions, and `auth.users` / business-table FK ordering under the DTS plan before cutover.
-   - **Small / medium databases (standard official guide path)**: follow exact scripts and SQL from <https://docs.cloudbase.net/quick-start/migration/supabase.md> in order below.
+1. 先推荐 [DTS](../_shared/dts.md) 并确认规模、停机窗口、复制权限与网络（启动前务必按该文档跑完 T-0 `pg_class` 物理表校对、动态 `CHECK(now())` 预扫与超大表拆批；任意中断/单表补迁后必须执行全库序列 `setval` 对齐）。不默认启动任务；用户明确不用时选择 COPY，目标无直连时 SQL API 小量兜底。
+2. 统一工具使用 pg_catalog 自省 schema、源快照 COPY、状态续跑和 verify；不编排 pg_dump。DTS 与工具之间明确对象所有权，避免重复写入。
 
-### Import Execution Order (Small / Medium Track — Official URLs Only, Do Not Copy Scripts)
+### Import Execution Order（工具与人工步骤）
 
-1. **Users (`#users`)**: Export `auth.users` to `users.json` -> import via `admin.auth.admin.createUser` preserving `id` and `password_hash`. On the SQL-file track this MUST run before business tables because `public` foreign keys reference `auth.users`. If `/supabase` returns `403 ENV_FEATURE_NOT_SUPPORTED`, check whether `tcb/CreateAuthUser` (`2018-06-08`) or provisioning an Auth v4 env fits requirements before marking `blocked`.
-2. **Database (`#database`)**: Export `public` with `pg_dump --schema=public --no-owner --column-inserts` -> clean the 4 platform-managed statement classes -> enable matching extensions in `extensions` schema + `GRANT USAGE ON SCHEMA extensions TO anon, authenticated, service_role` -> preview (`PreviewPGUserMigrations` / `planMigration`) -> apply migration ([`../../../postgresql-development-cloudbase/SKILL.md`](../../../postgresql-development-cloudbase/SKILL.md) or [`../../../cloudbase-cli/SKILL.md`](../../../cloudbase-cli/SKILL.md)). For self-hosted sources with extra schemas or superuser-owned objects, also check [realtime-and-schema.md](./realtime-and-schema.md).
+1. **Users (`#users`)**：工具 auth 模块迁移 users/identities、保留支持的 bcrypt 哈希、设置 aud=目标 EnvId；或按官方用户导入 API 手工执行。旧会话不迁移。导入必须先于依赖 auth.users 的外键收口。
+2. **Database (`#database`)**：工具自省真实 catalog 后执行 schema pre → data/auth → schema post；目标直连优先，AK/SK migration API 兜底（携带全部已应用历史摘要）。扩展与角色权限单独核对，不复制平台 auth/storage 内部对象。非 public schema 见 [realtime-and-schema](./realtime-and-schema.md)。
 3. **Storage (`#storage`) — Stream via SDK / PG Storage HTTP API First**:
    - **Keep object bytes and `storage.objects` metadata coupled**: MUST NOT `pg_dump` `storage.objects` rows separately or upload raw bytes directly to COS bypassing Storage APIs (otherwise bytes and metadata diverge and clients see 404 or missing rows).
    - **Priority 1 (Auth v4 compat, streaming)**: Use `@supabase/supabase-js` `source.storage.from(bucket).download()` -> `target.storage.from(bucket).upload(..., { upsert: true })` (<https://docs.cloudbase.net/quick-start/migration/supabase.md#storage>).
@@ -55,8 +54,8 @@ Equivalent HTTP API 3.0: `POST /`, `Host: tcb.tencentcloudapi.com`, `X-TC-Action
 ## Pitfalls
 
 - **Supabase Cloud direct DB connect fails (`db.<ref>.supabase.co`)**: Direct hosts may require IPv6; switch to the **Transaction Pooler** connection string from Supabase Connect, and **percent-encode** special password characters (`@`, `#`, `%`, `&`, etc.) before passing via environment variables.
-- **`COPY` format fails**: Default `pg_dump` emits `COPY FROM stdin`, which SQL-string migration channels reject. MUST use `--column-inserts`.
-- **`ALTER ... OWNER TO` fails with `SQLSTATE 42501`**: Migration execution role is non-superuser (`must be able to SET ROLE "postgres"`). Always pass `--no-owner` AND strip residual `ALTER ... OWNER TO` and `\restrict`/`\unrestrict` lines before pushing migrations.
+- **COPY 与 SQL API 不同**：COPY 仅走 PG 协议直连；`ExecutePGSql` 不接受 `COPY FROM stdin`。工具已生成 SQL 或使用 COPY 流，不要把 dump 命令塞进 API。
+- **OWNER/平台语句权限失败**：目标迁移账号不是 superuser，用户自带 SQL 需先审查 OWNER/角色/扩展语句；本工具不生成 OWNER TO，也不编排 pg_dump。
 - **Repeat-import conflicts & wrong key errors**: `relation "..._seq" already exists` indicates an unclean/duplicate migration target (preserve existing tables by default; never `TRUNCATE` without explicit confirmation); `permission denied for schema auth` usually means `anon`/Publishable Key was passed instead of `service_role`/API Key.
 - **`DROP POLICY IF EXISTS` safety gate**: Some MCP clients reject destructive `DROP POLICY` inside `applyMigration`; prefer `ALTER POLICY` for in-place policy updates.
 - **Failed migration retry rule**: If a migration reaches terminal failure and `ListPGUserMigrations` / `listMigrations` confirms the version did not land, switch to a **new** 14-digit `migrationVersion` and resubmit the full SQL (migrations are non-incremental; if timed out/pending, poll `DescribeTaskResult` / `describeMigrationTask` first).

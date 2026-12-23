@@ -157,6 +157,8 @@ scenarios:
   - Supabase 迁移
   - 从 Supabase 迁移
   - Migrate from Supabase
+  - cloudbase-migrate
+  - migration.yaml
   - supabase.sql
   - supabase.md
   - supabase-compat
@@ -175,7 +177,8 @@ scenarios:
   - 迁移涉及写入目标环境：仅在用户明确提出迁移/导入请求并确认目标 `EnvId` 后执行；默认先做只读盘点，任何写操作前须获用户确认。
   - 先确认站点（国内站/国际站）与目标环境已启用 PostgreSQL 且为身份认证 v4。
   - "`cloudbase-migration` 设置了 `disable-model-invocation: true`：若客户端要求显式调用，提示用户运行 `/cloudbase-migration` 或显式确认后按本地相对路径加载。"
-  - 云 API 为一等控制面通道（所有 `tcb` 写动作显式 `EnvId` 并回读 `Namespace`），MCP / CLI 作等价通道；严格按官方 6 步导入顺序执行，不复制官方页脚本正文。
+  - 云 API 为一等控制面通道（所有 `tcb` 写动作显式 `EnvId` 并回读 `Namespace`），MCP / CLI 作等价通道；使用 skill 单文件工具和官方主题文档，不复制官方页脚本正文。
+  - 先推荐可选 DTS，用户明确不用时回退 COPY / SQL API，不编排 pg_dump；工具 verify 只是 CP1/CP2 输入，签收仍需 CP1–CP4。
   doNotUse:
   - relational-database-mcp-cloudbase
   - cloudbase-document-database-web-sdk

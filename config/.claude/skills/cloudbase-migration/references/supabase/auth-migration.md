@@ -30,12 +30,18 @@ Equivalent HTTP API 3.0: `POST /`, `Host: tcb.tencentcloudapi.com`, `X-TC-Action
    - Check whether the source uses Legacy HS256 JWT secret or asymmetric Signing Keys (`ES256`/`RS256`) + JWKS (`/.well-known/jwks.json`), and `anon`/`service_role` vs `sb_publishable_*`/`sb_secret_*`.
    - Before rotating away from legacy HS256 on the source, disable `Verify JWT` on affected Edge Functions and verify JWTs in code via `getClaims()` / JWKS.
 2. **Third-party OAuth / SSO** (`supabase.md#manual`):
-   - `auth.identities` and provider configs are NOT imported automatically.
+   - 工具 auth 模块可迁移 `auth.identities` 数据，但不代表 provider 配置、回调域名或 OAuth 凭据已迁移；这些仍需手工重配和真实登录验证。
    - Reconfigure OAuth/SSO providers via `tcb` Auth Provider APIs (`AddProvider`/`CreateCustomAuthProvider` in API index; equivalent MCP `manageAppAuth` / Console); imported email users rebind third-party accounts after sign-in via `linkIdentity`.
 3. **Custom Login Ticket issuance gate (verify BEFORE choosing `createTicket()`)**:
    - **Check Auth version & client path**: Verify the client exchange path matches target Auth v4 (`POST /auth/v1/signin/custom` with `provider_id: "custom"` + `ticket`). Do NOT assume every JS SDK helper targets `/auth/v1/signin/custom` without verifying installed SDK behavior (some v4 SDK custom-login helpers target `/custom/login`).
    - **Check custom claims requirements**: `@cloudbase/node-sdk` `app.auth().createTicket(customUserId)` accepts `customUserId` (4–32 chars) and expiry/refresh options only — it has **no custom `claims` or app-scope parameter**. If RLS policies require custom claims, use a controlled server-side identity mapping table (`service_role` write-only + `SECURITY DEFINER` lookup) or an OIDC provider with `CustomClaimsAllowList.N` rather than expecting `createTicket()` to inject claims.
    - Only when Node.js is the backend stack, target Auth version/exchange path is verified, and `customUserId` alone satisfies authorization, use `app.auth().createTicket(customUserId)` ([`../../../auth-nodejs-cloudbase/SKILL.md`](../../../auth-nodejs-cloudbase/SKILL.md)); otherwise sign the RS256 Ticket explicitly against the `/auth/v1/signin/custom` contract.
+
+### JWT secrets 与身份映射边界
+
+不复用源 JWT secret/Signing Keys 或源 anon/service_role JWT。客户端换 Publishable Key，服务端换目标 API Key；自签 JWT 使用目标自定义登录 Ticket。工具只迁 users/identities，不导出签名密钥或自动创建自定义登录私钥。
+
+Supabase UUID 与 customUserId 的约束不是简单字符串裁剪问题：先明确身份映射和 RLS，再设计换票流程；不要自动删 UUID 连字符、重写所有用户 ID/外键或放宽 RLS。目标 SDK 的 auth.getSession 读取会话不等于服务端验签，校验走平台用户接口/JWKS。私钥只在服务端保存，按实际响应处理 TTL。
 
 ## Pitfalls
 

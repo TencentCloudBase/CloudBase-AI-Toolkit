@@ -1,0 +1,31 @@
+{
+  "name": "@cloudbase/migration-tool",
+  "version": "0.2.0",
+  "private": true,
+  "description": "cloudbase-migration skill 的迁移工具源码；发布物是打包后的单文件 config/source/skills/cloudbase-migration/scripts/cloudbase-migrate.mjs",
+  "type": "module",
+  "bin": {
+    "cloudbase-migrate": "./src/cli.ts"
+  },
+  "scripts": {
+    "build": "node scripts/bundle.mjs",
+    "check:bundle": "node scripts/bundle.mjs --check",
+    "test": "node --test tests/*.test.ts",
+    "typecheck": "tsc --noEmit"
+  },
+  "engines": {
+    "node": ">=22.18"
+  },
+  "devDependencies": {
+    "@supabase/supabase-js": "2.120.1",
+    "@types/node": "22.20.8",
+    "@types/pg": "8.23.1",
+    "esbuild": "0.25.12",
+    "esbuild-wasm": "0.25.12",
+    "pg": "8.23.1",
+    "pg-copy-streams": "7.0.0",
+    "smol-toml": "1.9.1",
+    "typescript": "5.9.3",
+    "yaml": "2.9.1"
+  }
+}

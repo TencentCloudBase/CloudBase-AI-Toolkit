@@ -1,18 +1,15 @@
 # Migration Guides Index
 
-One directory per migration source (`<source>/index.md` + focused `<topic>.md` files). Cross-source preflight and acceptance pointers live in `_shared/`.
+每个 provider 使用 `<provider>/index.md` 和按主题拆分的文档；共用前置检查、DTS、工具使用、验收放 `_shared/`。当前只实现 [Supabase](supabase/index.md)。
 
-This index follows the status-tiering and 5-section topic conventions defined in [`../../cloud-api-operations/references/recipes/README.md`](../../cloud-api-operations/references/recipes/README.md) (without recipe numbering, because migration guides are organized by source rather than control-plane recipe sequence). Value-level `(verified)` annotations MAY appear on single parameters or verdicts only — never on entire sections or tables.
+- [Stage 0](./_shared/prerequisites.md)：调用者、目标、只读探测与变更边界。
+- [工具](./_shared/tool.md)：单文件命令、分发、维护者构建与验证。
+- [DTS](./_shared/dts.md)：通用 PostgreSQL DTS 文档流程，可选且不自动执行。
+- [CP1–CP4](./_shared/acceptance.md)：双边证据、七态台账与清理。
+- [Supabase 后端矩阵](./supabase/index.md#target-backend-compatibility-matrix)：V1/V2 与 Auth 的能力需按实际环境探测。
 
-## Supported Sources
+## 验证范围
 
-| Source | Entry | Status |
-| --- | --- | --- |
-| Supabase | [supabase/index.md](./supabase/index.md) | 🟡 Partially verified (2026-12-21): **Verified** — `pg_dump --column-inserts` + cleanup (`\restrict`/`OWNER TO`) -> `applyMigration` / `tcb/ExecutePGSql` & role-scoped RLS readback; `tcb/CreateApiKey` (explicit `EnvId`) & `tencentdb_scf` credential config; `tcb/CreateFunction` / `UpdateFunctionCode` (V2 `Nodejs24.11` HTTP `scf_bootstrap`+9000) & single-header `Authorization: Bearer` 200; dedicated `PHYSICAL_LOCAL_SSD` `postgres/ModifyDBInstanceParameters` + `pg_cron` -> `tencentdb_scf_post` -> HTTP 200 & consecutive cron triggers; `postgres/CreateDBInstanceNetworkAccess` secondary VPC/subnet access & `DescribeDBInstanceAttribute` (`network changing` -> `running`) readback; `postgres/ModifyDBInstanceSSLConfig` (`ConnectAddress` IP SAN switch) & `DescribeDBInstanceSSLConfig` (`CAUrl` CA chain) readback; `cloudbase_realtime` idempotent publication + `cloudbase_realtime_admin` grant + RLS readback; `/auth/v1/signin/custom` (`<private_key_id>/@@/<JWT>`) exchange 200. **Not yet run (doc-checked; verify before relying on it)** — `auth.users` export -> `admin.auth.admin.createUser` original-password sign-in; `storage.download`/`upload` migration & `storage.objects` Policy E2E; V2 `tcb/UpdateFunctionConfiguration` `Environment.Variables.CLOUDBASE_APIKEY` readback & zero-downtime key rotation pool swap; `ValueFrom`/`FieldRef` Secret refs; third-party OAuth/SSO reconfiguration & `linkIdentity`; browser `@supabase/supabase-js` E2E after `X-Supabase-Api-Version` CORS fix; CloudRun `VpcConf` direct `5432` restore; DTS full-database migration (out of scope). |
+工具有本地单元/集成测试与单文件隔离运行测试（无 node_modules、无 npm），覆盖 HTTP/Event、withSupabase、WASM 编译、数据校验和续跑。这些不证明任意目标云环境已通过迁移。
 
-## Shared Pointers
-
-- [Preflight (`_shared/prerequisites.md`)](./_shared/prerequisites.md)
-- [PostgreSQL DTS Pre-Flight, Failure Triage & Sequence Alignment (`_shared/dts-postgresql.md`)](./_shared/dts-postgresql.md)
-- [Acceptance & Cleanup (`_shared/acceptance.md`)](./_shared/acceptance.md)
-- [Target Backend Matrix (`supabase/index.md`)](./supabase/index.md#target-backend-compatibility-matrix)
+既有云端文档中的实测结论（包括 `CreateDBInstanceNetworkAccess` 双 VPC/子网接入、`ModifyDBInstanceSSLConfig` `ConnectAddress` IP SAN 切换与 `CAUrl` 全链、`pg_cron` → `tencentdb_scf_post`、V2 HTTP 函数、`cloudbase_realtime` 发布与自定义登录 Ticket）只适用于其记录的后端/实例条件；每次迁移都须重做 Stage 0 与 CP1–CP4（含 DTS 中断补迁后的全库序列 `setval` 对齐核查）。Storage/TUS、DTS、OAuth、VPC、扩展重启、云端部署与浏览器流程不得仅凭文档或本地测试标记 match。未知用 unknown，人工事项用 manual。

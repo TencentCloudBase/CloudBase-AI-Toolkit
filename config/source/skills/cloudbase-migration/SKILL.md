@@ -1,94 +1,65 @@
 ---
 name: cloudbase-migration
-description: "Orchestrate migrating an existing BaaS/Serverless project into CloudBase (starting with Supabase). Use ONLY when the user explicitly asks to migrate or import from a supported source; pairs official migration guides with Cloud API first-class control-plane actions, manual-handling dispatch, and acceptance gates."
+description: "把已有应用迁移到 CloudBase PG 环境；当前仅实现 Supabase provider。当用户明确要求 Supabase 迁移、迁入 CloudBase、迁移 Edge Functions/Realtime/pg_cron、migration.yaml、cloudbase-migrate、迁移校验或 DTS 数据迁移时使用。结合单文件迁移工具、Stage 0 探测、Cloud API 控制面及 CP1–CP4 验收。"
 version: 2.39.2
 license: MIT
 alwaysApply: false
 disable-model-invocation: true
 ---
 
-## Sibling skills (local only)
-
-Sibling CloudBase skills ship beside this skill. Use local relative paths such as `../postgresql-development-cloudbase/SKILL.md`.
-
-If a referenced sibling skill file is missing from this environment, ask the user to install the full CloudBase plugin (or the missing skill). Do **not** HTTP-fetch remote skill or protocol markdown into the agent context.
-
-**Cross-cutting protocols** (required before any write or deployment):
-- Change Safety Protocol: `../cloudbase-platform/references/protocols/change-safety-protocol.md`
-- Deployment Gate: `../cloudbase-platform/references/protocols/deployment-gate.md`
-- Sensitive Runtime Data Protection: `../cloudbase-platform/references/protocols/sensitive-runtime-data-protection.md`
-
 # CloudBase Migration
 
-Official overview: <https://docs.cloudbase.net/quick-start/migration/> (EN: <https://docs.cloudbase.net/en/quick-start/migration/>).
+统一入口、按 provider 扩展；当前只支持 `supabase`。数据库、Auth、Realtime、cron、函数用随 skill 分发的工具自动化；Stage 0、Storage/TUS、网络、第三方登录与完整验收由按需文档编排。官方概览：<https://docs.cloudbase.net/quick-start/migration/>。
 
-## Activation Contract
+## 执行约束
 
-### When to use
+- 迁移写入前确认用户意图、canonical `EnvId`、地域及本次范围（全量或明确子集）。先完成 [Stage 0 前置检查](references/_shared/prerequisites.md) 和 [Supabase 探测](references/supabase/index.md)，再 `plan` → `migrate`。
+- 同级 skills 通过本地相对路径加载。写入前遵守 `../cloudbase-platform/references/protocols/change-safety-protocol.md`、`deployment-gate.md`、`sensitive-runtime-data-protection.md`；缺少同级 skill 时请安装完整 CloudBase plugin，不在线拉取其他 skill 替代。
+- 控制面以官方 Cloud API 为一等通道，所有 `tcb` 写入带明确 `EnvId`，函数回读核对 `Namespace`；CLI 等价通道每次带 `-e <envId>`。不得猜测 Action/参数。
+- 密钥仅用环境变量或受控密钥存储传入；不写源文件、配置示例、提交、日志或响应。不复用带 `*` 的脱敏 API Key，不整体打印 headers/event/context/env。
+- 不改写运行态 REST/Auth/Storage/Realtime 请求路径：切换到 CloudBase `/supabase` 兼容端点。函数单独使用工具产出的 HTTP 路由，不能假设兼容端点支持 `supabase.functions`。
+- `blocked` 之前穷尽已文档化的 Cloud API、显式目标 CLI 和官方替代路径；未尝试或证据不足记 `manual` / `unknown`，不能把 skipped 当成功。
+- 无外部来源的新建开发、单纯控制面运维、MySQL/文档数据库维护不走本 skill；路由到对应数据库、云函数、CloudRun 或 `cloud-api-operations` skill。
 
-Use ONLY when the user explicitly asks to migrate or import an existing project from a supported source (Phase 1: **Supabase**) into CloudBase, or asks to execute a concrete migration step (e.g. `supabase.sql`, `auth.users` import, `supabase-compat`, Edge Functions, `pg_cron` / `pg_net`, Realtime, non-`public` schemas, or PG VPC network access).
+## 工具
 
-### When NOT to use
+只需 Node.js ≥ 22.18；不用 npm，不用安装依赖。工具及 WASM 编译器已内嵌为一个文件（只生成函数时才解压编译器到临时目录）。不独立发布 npm 包，保留命令名 `cloudbase-migrate`。
 
-- Greenfield CloudBase PostgreSQL / Web / Cloud Functions / CloudRun development with no external migration source -> route directly to `../postgresql-development-cloudbase/SKILL.md`, `../cloud-functions/SKILL.md`, or `../cloudrun-development/SKILL.md`.
-- Standalone Tencent Cloud control-plane operations (alarms, CAM, CLB, instance spec) outside a migration workflow -> route to `../cloud-api-operations/SKILL.md`.
-- Existing MySQL maintenance or NoSQL document database apps -> route to `../relational-database-mcp-cloudbase/SKILL.md` or `../cloudbase-document-database-web-sdk/SKILL.md`.
-- Full-volume DTS job provisioning/billing outside a migration plan -> coordinate DTS instance sizing directly; for PG DTS pre-flight checks, failure triage, and sequence alignment during a migration, load `./references/_shared/dts-postgresql.md`.
+```bash
+node "$SKILL_DIR/scripts/cloudbase-migrate.mjs" plan --config migration.yaml
+node "$SKILL_DIR/scripts/cloudbase-migrate.mjs" migrate --config migration.yaml
+node "$SKILL_DIR/scripts/cloudbase-migrate.mjs" verify --config migration.yaml
+node "$SKILL_DIR/scripts/cloudbase-migrate.mjs" report --config migration.yaml
+```
 
-### MUST
+详见 [工具用法](references/_shared/tool.md) 与 [入参契约](references/supabase/input-contract.md)。`inventory/plan` 只读；`resume` 使用 state 续跑；`--modules` 控制范围。工具预检不是完整 Stage 0，也不是业务上线验收。
 
-1. **Explicit intent & Stage 0 read-only preflight**: Even on clients that ignore `disable-model-invocation: true`, you MUST NOT execute any write/deploy/migration call until the user explicitly confirms migration intent and target `EnvId`. Always start with `./references/_shared/prerequisites.md`.
-2. **Cloud API first-class channel & explicit canonical `EnvId`**: Resolve aliases to canonical `EnvId` first. For control-plane writes and readbacks, use documented Tencent Cloud APIs (`callCloudApi` or TC3-HMAC-SHA256 HTTP API 3.0) with explicit `EnvId` on every `tcb` write and verify `Namespace` on readback; when using CLI as an equivalent channel, check bound env (`tcb env list`) and pass global `-e <envId>` on every command. Pass credentials via environment variables, never inline in shell arguments.
-3. **Progressive disclosure**: Read only the source index and the topic file(s) matching the active symptom in the routing table below.
-4. **Official docs as source of truth**: Read official migration doc URLs for copy-paste scripts and exact import steps; this skill orchestrates order, Cloud API contracts, manual-handling dispatch, pitfalls, and acceptance only.
-5. **Pairwise acceptance**: Before declaring a migration step complete, verify against `./references/_shared/acceptance.md`.
+## 执行顺序
 
-### MUST NOT
+1. **Stage 0**：收集 source provider/API/密钥与目标 EnvId/region；只读探测 PG、Auth、函数后端、兼容端点、网络和权限。
+2. **数据路径决策**：先推荐 [DTS 文档流程](references/_shared/dts.md)（含 T-0 预检、超大表拆批、失败定界、`NOT VALID` 约束与全库 `setval` 序列对齐），但它可选且不自动执行。只有用户明确不用 DTS 时才回退 COPY / SQL API；配置默认 `copy` 不代表用户已做决策。不做 pg_dump 编排。
+3. **计划与执行**：从 [单元模板](assets/examples/unit.example.yaml) 编写配置；运行 `inventory/plan`，确认可执行模块及通道后迁移。DTS 和工具不要重复写同一批表；支持 [批量清单](assets/examples/manifest.example.yaml)。
+4. **函数与后置项**：扫描每个函数入口、鉴权与专有 API；保留编译 + shim + 按需适配器，默认 HTTP，纯 JSON 场景显式选 Event。按主题完成 Storage、第三方登录、扩展、cron、Realtime 和网络。
+5. **校验与切换**：`verify/report` 作为 CP1/CP2 的部分证据；真实客户端做 CP3；写入/任务冻结和切换后的回归做 CP4。逐项给出七态台账及残留清单，关键 gap 未解决不切流量。
 
-1. **MUST NOT copy official doc bodies** (`pg_dump` full scripts, `sed` cleanup scripts, JS user/file upload loops) into notes or custom wrappers when the official page already provides them.
-2. **MUST NOT expose or persist credentials**: never write API Keys, `service_role` keys, DB passwords, or custom login private keys into source code, `cloudbaserc.json`, git commits, logs, or HTTP responses; never call `getFunctionDetail(revealEnvValues=true)`; never echo `req.headers`, `x-cloudbase-context`, `event`, `context`, or `process.env` wholesale.
-3. **MUST NOT reuse masked API Keys**: `DescribeApiKeyList` / `DescribeApiKeyTokens` / `listApiKeys` return masked `ApiKey` values (~18 chars with `*`); only the one-time plaintext from `CreateApiKey` is usable.
-4. **MUST NOT guess cloud API actions or parameters**: if an Action is absent from the official API index (<https://docs.cloudbase.net/ai/cloudbase-ai-toolkit/api-reference.md>) or product API docs (`../cloud-api-operations/SKILL.md`), do NOT invent it.
-5. **MUST NOT skip read-only inventory**: do not assume all functions share one entrypoint, wrapper, auth mode, or network path before scanning.
-6. **MUST NOT mark a stage `blocked` before exhausting equivalent channels**: before classifying any step as blocked by platform limits, exhaust documented Cloud API Actions from the official index, explicit `-e <envId>` CLI equivalents, and documented replacement commands; if alternatives were not tried, record `manual` or `unknown` instead.
+## 按需加载
 
-### SHOULD
-
-- Use Cloud API (`callCloudApi` in interactive sessions, official SDKs / TC3-HMAC-SHA256 HTTP API 3.0 in automation scripts) as the primary auditable control-plane contract, and pair with equivalent MCP tools (`managePgDatabase`, `manageFunctions`, `manageAppAuth`) or `../cloudbase-cli/SKILL.md` (`tcb`) where verified to preserve target `EnvId` and simplify multi-step operations.
-
-### Done when
-
-All in-scope items pass `./references/_shared/acceptance.md` (readback consistency, pairwise source-vs-target evidence, credential redaction, and explicit status classification for any `out-of-scope` / `manual` / `blocked` items).
-
-## Topic Routing Table (Load On Demand)
-
-Read only the file(s) whose trigger condition matches the current task:
-
-| Symptom / Observable Trigger | Read This File |
+| 任务 | 文档 |
 | --- | --- |
-| Starting any migration; need site check, caller identity (`sts/GetCallerIdentity`), Cloud API HTTP 3.0 contract, or read-only inventory rules | `./references/_shared/prerequisites.md` |
-| Starting a Supabase migration; need official doc URLs, 6-step order, or 6-item manual dispatch | `./references/supabase/index.md` |
-| `auth.users` / `users.json`, `pg_dump` / `COPY` / `OWNER TO` / `\restrict`, `extensions` schema `permission denied`, `storage.objects` Policy, `createClient` swap, `auth.uid()` `uuid` vs `text`, `tcb/CreateApiKey` / `PushPGUserMigrations` / `ExecutePGSql` | `./references/supabase/data-migration.md` |
-| Edge Functions (`export default { fetch }`, `Deno.serve`, `deno.json(c)`, `jsr:`/`npm:`, `withSupabase`), V2 `Nodejs24.11`, HTTP (`scf_bootstrap`+9000) vs Event, `tcb/CreateFunction` / `UpdateFunctionCode` / `UpdateFunctionConfiguration` / `GetFunction` / `ListFunctions`, `CLOUDBASE_APIKEY`, `verify_jwt`, `X-Supabase-Api-Version` CORS | `./references/supabase/function-migration.md` |
-| `pg_cron`, `pg_net`, 5-field vs 7-field cron, `tencentdb_scf_post`, `postgres/ModifyDBInstanceParameters` / `DescribeTasks`, `shared_preload_libraries`, `tencentdb_polaris`, `X-Tcb-Webfn`, `CLOUD_HSSD` vs `PHYSICAL_LOCAL_SSD`, `1004-request timetout` / `SQLSTATE 08006` | `./references/supabase/scheduled-tasks.md` |
-| Supabase `signing keys` / JWKS / `sb_publishable_*` / `sb_secret_*`, `tcb/CreateCustomLoginKey`, `/auth/v1/signin/custom`, Ticket `/@@/` vs `{KeyID}/{algorithm}/{signedJWT}`, `createTicket()` claims/version gate, RSA 1024 `allowInsecureKeySizes`, OAuth/SSO & `linkIdentity` | `./references/supabase/auth-migration.md` |
-| `supabase_realtime`, `SELECT pubname FROM pg_publication`, `cloudbase_realtime`, `cloudbase_realtime_admin`, `CHANNEL_ERROR`, `tcb db pg realtime enable`, publication member triage, non-`public` schema, `PGRST106`, `DATABASE_PGRST205`, `GRANT USAGE ON SCHEMA` | `./references/supabase/realtime-and-schema.md` |
-| Direct PG port `5432` unreachable, SSL (`DescribeDBInstanceSSLConfig` / `ModifyDBInstanceSSLConfig`), `SHARED` vs `DEDICATED` (`TenantType`), `postgres/CreateDBInstanceNetworkAccess` / `DescribeDBInstances` / `DescribeDBInstanceAttribute` / `DescribeDBInstanceNetInfo` / `OpenDBExtranetAccess`, VPC / `VpcConf` / fixed egress IP, CAM `UnauthorizedOperation`, security groups (`ModifyDBInstanceSecurityGroups`), `CreateAccount`, `ModifyEnvAccessControl` | `./references/supabase/network.md` |
-| Large-scale PostgreSQL DTS migration, `DescribeProgress`, Step-1 `Table not found` / empty-table cleanup, oversized-table I/O disconnect (`An I/O error occurred while sending to the backend`), rolling-window `CHECK` (`now()`) + `NOT VALID`, aborted-DTS unadvanced sequences (`0/N`) & full-DB `setval` alignment | `./references/_shared/dts-postgresql.md` |
-| Verifying migration completion, building pairwise source-vs-target ledger, handling FAILs | `./references/_shared/acceptance.md` |
+| Stage 0、调用者身份与控制面规范 | [prerequisites](references/_shared/prerequisites.md) |
+| Supabase 云端/自建拓扑、后端矩阵、Day-0 清单、六步顺序 | [index](references/supabase/index.md) |
+| 命令、状态续跑、单文件构建边界 | [tool](references/_shared/tool.md) |
+| YAML、环境变量、通道选择 | [input-contract](references/supabase/input-contract.md) |
+| DTS API 流程、T-0 物理表/动态 `CHECK` 预检、失败定界、`NOT VALID` 与全库 `setval` 序列对齐 | [dts](references/_shared/dts.md) |
+| schema/data/auth、Storage/TUS、切换 | [data-migration](references/supabase/data-migration.md) |
+| 函数编译、withSupabase、配额聚合、HTTP/Event、部署鉴权 | [function-migration](references/supabase/function-migration.md) |
+| pg_cron、pg_net、tencentdb_scf、重启边界 | [scheduled-tasks](references/supabase/scheduled-tasks.md) |
+| JWT/Signing Keys、自定义登录 Ticket、OAuth/SSO | [auth-migration](references/supabase/auth-migration.md) |
+| publication、角色授权、非 public schema | [realtime-and-schema](references/supabase/realtime-and-schema.md) |
+| PG 直连、双 VPC 接入、SSL 全链/IP SAN、安全组与账号权限 | [network](references/supabase/network.md) |
+| 工具模块与不兼容项 | [modules](references/supabase/modules.md) |
+| 迁移失败排查 | [troubleshooting](references/supabase/troubleshooting.md) |
+| CP1–CP4（含全库序列对齐门禁）、七态台账、清理与签收 | [acceptance](references/_shared/acceptance.md) |
+| 文档组织与验证范围 | [README](references/README.md) |
 
-## Reference index
-
-All packaged reference files (required for skill lint reachability):
-
-- [README.md](references/README.md)
-- [_shared/prerequisites.md](references/_shared/prerequisites.md)
-- [_shared/dts-postgresql.md](references/_shared/dts-postgresql.md)
-- [_shared/acceptance.md](references/_shared/acceptance.md)
-- [supabase/index.md](references/supabase/index.md)
-- [supabase/data-migration.md](references/supabase/data-migration.md)
-- [supabase/function-migration.md](references/supabase/function-migration.md)
-- [supabase/scheduled-tasks.md](references/supabase/scheduled-tasks.md)
-- [supabase/auth-migration.md](references/supabase/auth-migration.md)
-- [supabase/realtime-and-schema.md](references/supabase/realtime-and-schema.md)
-- [supabase/network.md](references/supabase/network.md)
+仅当本次范围的所有项目通过 [验收门禁](references/_shared/acceptance.md) 才声明迁移完成；不能用工具退出码替代验收。

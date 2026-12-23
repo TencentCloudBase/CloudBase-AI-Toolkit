@@ -59,7 +59,8 @@ flowchart TD
    - Reference target paths (choose one; do NOT build an open-URL forwarding proxy):
      1. **CloudBase gateway REST / compatible endpoint**: replace the internal gateway base URL with `https://${process.env.TCB_ENV}.api.tcloudbasegateway.com` (point `@supabase/supabase-js` to `/supabase`, or call `/v1/rdb/rest/<table>`, `/auth/v1/*`, `/v1/functions/<fn>` directly; note `supabase.functions` is unsupported on `/supabase` and must call `/v1/functions/<fn>`).
      2. **CloudBase Node SDK internal path**: for same-env DB/storage access, switch to `@cloudbase/node-sdk` 4.x (`tcb.init({ env: tcb.SYMBOL_CURRENT_ENV })` + `CLOUDBASE_APIKEY`), which uses internal networking without public egress traffic.
-5. **Build-time transform (no Deno runtime shim)**: Compile TypeScript, rewrite `jsr:` / `npm:` / URL specifiers into `package.json` or bundled JS, map `Deno.env.get` -> `process.env`. Because Node.js 22+ does not support cloud dependency install (`InstallDependency=FALSE`), inline dependencies or package `node_modules` in the zip.
+5. **编译 + shim + 按需适配器**：用随 skill 分发的 `cloudbase-migrate.mjs`（内嵌 WASM，免安装依赖）编译 TS、`npm:`/`jsr:`/URL 导入。支持 `Deno.serve` 与默认导出，保留受限 Deno shim 和 `withSupabase` auth 映射；无法适配的 API 记 `container`/`manual`，不假装 Node 是完整 Deno。参数与鉴权映射见 [modules](./modules.md)。默认 `modules.functions.type: http`；纯 JSON 场景显式 `event`。因为 Node.js 22+ 不支持云端装依赖，统一部署 `InstallDependency=FALSE`。
+6. **访问入口**：工具创建默认 HTTP 域名下 `/functions/v1/<name>` 路由，与平台 `/v1/functions/<name>` 是不同入口；函数内客户端指向 `/supabase`，不做运行态路径改写。Stage 0 验证兼容端点后才部署。
 
 ## Pitfalls
 
@@ -76,7 +77,7 @@ flowchart TD
 
 ## Verification
 
-1. **Artifact lint**: Zero `Deno` / `jsr:` / `npm:` / `.ts` runtime leftovers; `scf_bootstrap` has `0755` permissions; HTTP handler listens on `9000`.
+1. **Artifact lint**: 无未解析的 `jsr:` / `npm:` / `.ts` 导入，允许已内嵌实现的 Deno shim； `scf_bootstrap` has `0755` permissions; HTTP handler listens on `9000`.
 2. **Control-plane readback (`tcb/GetFunction` & `tcb/ListFunctions`)**: Confirm `Status=Active`, `Namespace=<envId>`, `Runtime=Nodejs24.11`, and `CLOUDBASE_APIKEY` present with non-zero length (equivalent MCP `getFunctionDetail(revealEnvValues=false)`).
 3. **Gateway invocation (JSON & SSE)**: Confirm unauthenticated request returns gateway `401 MISSING_CREDENTIALS`, and single-header `Authorization: Bearer` returns `200` with expected payload (on V1 `Backend=scf` HTTP functions invoked via external HTTP API, append `?webfn=true` where required; V2 `Backend=cbf` hits HTTP functions directly). For SSE streaming functions, verify `Content-Type: text/event-stream` and incremental chunk-by-chunk delivery via `curl -N` (confirm no full-response buffering).
 4. **Data-plane key check (optional probe)**: Confirm `hasCloudbaseApiKey: true`, length, and `sha256` digest match expected key without logging or returning plaintext.
