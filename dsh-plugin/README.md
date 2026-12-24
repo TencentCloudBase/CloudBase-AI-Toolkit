@@ -12,7 +12,7 @@
 >
 > 你的模型（DeepSeek / Claude / 随便换）、你的后端（自己的 CloudBase 环境）、你的数据（本地会话 + 自己数据库）。
 
-CloudBase backend for [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness). Compatible with **DSH `>=0.1.0-rc.6 <0.5.0`** (verified on `0.2.x` / `0.3.x`, covers `0.4.x`; declared as `engines.dsh` and enforced by DSH 0.2.1+) · Node `>=18` · MCP tools pinned to `@cloudbase/cloudbase-mcp@2.39.2` (overridable via `CLOUDBASE_MCP_COMMAND` / `CLOUDBASE_MCP_ARGS`).
+CloudBase backend for [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness). Compatible with **DSH `>=0.1.0-rc.6 <0.5.0`** (verified on `0.2.x` / `0.3.x`, covers `0.4.x`; declared as `engines.dsh` and enforced by DSH 0.2.1+) · Node `>=18` · MCP tools pinned to `@cloudbase/cloudbase-mcp@2.40.0` (overridable via `CLOUDBASE_MCP_COMMAND` / `CLOUDBASE_MCP_ARGS`).
 
 ## 安装
 
@@ -73,7 +73,7 @@ dsh --profile headless "列出所有 mcp__cloudbase__ 工具"
 
 这个包由 TencentCloudBase 发布，源码在 [CloudBase-AI-Toolkit](https://github.com/TencentCloudBase/CloudBase-AI-Toolkit/tree/main/dsh-plugin)，按 MIT 许可开放。
 
-工具会在你的工作区里建文件、改代码、上传部署产物，并访问你自己的 CloudBase 环境。工具审批由 DSH 宿主预设控制（插件 Web UI 仅对 5 类数据库写操作卡片做前端确认，不绕过也不替代宿主审批）。插件默认启动固定版本的 `@cloudbase/cloudbase-mcp@2.39.2`（可通过环境变量 `CLOUDBASE_MCP_COMMAND` 与 `CLOUDBASE_MCP_ARGS` 覆盖为本地可执行文件），且不会把 `CLOUDBASE_API_KEY` 或代理设置传进去。若遇更高版本 DSH alpha 超出 `engines.dsh` 范围，可等新版发版或按 DSH 提示临时授予 `dsh plugin allow-version`。
+工具会在你的工作区里建文件、改代码、上传部署产物，并访问你自己的 CloudBase 环境。工具审批由 DSH 宿主预设控制（插件 Web UI 仅对 5 类数据库写操作卡片做前端确认，不绕过也不替代宿主审批）。插件默认启动固定版本的 `@cloudbase/cloudbase-mcp@2.40.0`（可通过环境变量 `CLOUDBASE_MCP_COMMAND` 与 `CLOUDBASE_MCP_ARGS` 覆盖为本地可执行文件），且不会把 `CLOUDBASE_API_KEY` 或代理设置传进去。若遇更高版本 DSH alpha 超出 `engines.dsh` 范围，可等新版发版或按 DSH 提示临时授予 `dsh plugin allow-version`。
 
 凭据只存本机：复用 `tcb login` 的登录态，或放在 `~/.dsh/.credentials.yaml`（权限 600）。插件不上传密钥。
 

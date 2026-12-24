@@ -84,7 +84,7 @@ describe("resolveMcpLaunch", () => {
     const launch = resolveMcpLaunch({}, { npxRoot });
     expect(launch).toEqual({
       command: "npx",
-      args: ["-y", "@cloudbase/cloudbase-mcp@2.39.2"],
+      args: ["-y", "@cloudbase/cloudbase-mcp@2.40.0"],
       source: "npx",
       shell: process.platform === "win32",
     });
@@ -98,7 +98,7 @@ describe("resolveMcpLaunch", () => {
 
     const launch = resolveMcpLaunch({}, { npxRoot });
     expect(launch.source).toBe("npx");
-    expect(launch.args).toEqual(["-y", "@cloudbase/cloudbase-mcp@2.39.2"]);
+    expect(launch.args).toEqual(["-y", "@cloudbase/cloudbase-mcp@2.40.0"]);
   });
 
   it("findCachedCloudbaseMcpBin picks newest mtime", () => {

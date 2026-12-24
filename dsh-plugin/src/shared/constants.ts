@@ -1,6 +1,6 @@
 export const PLUGIN_NAME = "cloudbase-dsh-plugin";
 export const PACKAGE_NAME = "@cloudbase/dsh-plugin";
-export const MCP_VERSION = "2.39.2";
+export const MCP_VERSION = "2.40.0";
 export const MCP_PACKAGE = `@cloudbase/cloudbase-mcp@${MCP_VERSION}`;
 /** Tools registered with ToolViewRouter (managePgDatabase uses WriteOpToolCard → ToolViewRouter). */
 export const ACTION_AWARE_TOOLVIEW_TOOLS = [

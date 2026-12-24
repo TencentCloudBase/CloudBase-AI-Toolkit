@@ -10,7 +10,7 @@ import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 
-const MCP_VERSION = "2.39.2";
+const MCP_VERSION = "2.40.0";
 const MCP_PACKAGE = `@cloudbase/cloudbase-mcp@${MCP_VERSION}`;
 
 function readCachedPackageVersion(bin) {

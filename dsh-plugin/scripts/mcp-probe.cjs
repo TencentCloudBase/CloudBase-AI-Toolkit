@@ -10,7 +10,7 @@ const env = {
 };
 delete env.CLOUDBASE_API_KEY;
 
-const child = spawn("npx", ["-y", "@cloudbase/cloudbase-mcp@2.39.2"], {
+const child = spawn("npx", ["-y", "@cloudbase/cloudbase-mcp@2.40.0"], {
   env,
   stdio: ["pipe", "pipe", "pipe"],
 });

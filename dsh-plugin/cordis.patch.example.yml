@@ -10,6 +10,6 @@
         serverName: cloudbase
         transport: stdio
         command: npx
-        args: ['-y', '@cloudbase/cloudbase-mcp@2.39.2']
+        args: ['-y', '@cloudbase/cloudbase-mcp@2.40.0']
         env:
           CLOUDBASE_ENV_ID: !!js (process.env.CLOUDBASE_ENV_ID || 'test-env-0000000000000000')
