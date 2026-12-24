@@ -31,7 +31,6 @@
     "./skills/ai-model-wechat/",
     "./skills/auth-nodejs-cloudbase/",
     "./skills/auth-tool-cloudbase/",
-    "./skills/auth-users-cloudbase/",
     "./skills/auth-web-cloudbase/",
     "./skills/auth-wechat-miniprogram/",
     "./skills/cloud-api-operations/",

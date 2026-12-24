@@ -112,6 +112,22 @@ describe("破坏性动作名单与工具面保持同步", () => {
         }
     });
 
+    it("manageAuthUsers.delete is registered for confirmation with a bounded target preview", () => {
+        const resolved = resolveDestructiveAction("manageAuthUsers", {
+            action: "delete",
+            ids: ["user-1", "user-2"],
+        });
+        expect(resolved?.key).toBe("manageAuthUsers.delete");
+        expect(resolved?.spec.messageKey).toBe("confirmation.message.deleteAuthUsers");
+        expect(resolved?.spec.target({ ids: ["user-1", "user-2"] })).toMatchObject({
+            resource: "user-1, user-2",
+            count: 2,
+        });
+        const many = Array.from({ length: 8 }, (_, index) => `user-${index + 1}`);
+        expect(resolved?.spec.target({ ids: many }).resource).toContain("(+3)");
+        expect(resolveDestructiveAction("manageAuthUsers", { action: "list" })).toBeUndefined();
+    });
+
     it("名字像破坏性的 action，要么登记、要么带理由豁免，不允许漏掉", () => {
         const uncovered = candidates.filter(
             (key) => !(key in DESTRUCTIVE_ACTIONS) && !(key in DESTRUCTIVE_EXEMPT_ACTIONS),

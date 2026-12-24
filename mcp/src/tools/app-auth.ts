@@ -674,9 +674,24 @@ function normalizeUserMetadataValue(
   return value as Record<string, unknown>;
 }
 
+function isSensitiveAuthUserField(key: string): boolean {
+  const normalized = key.replace(/[_-]/g, "").toLowerCase();
+  return (
+    normalized.includes("password") ||
+    normalized.includes("passwd") ||
+    normalized.includes("secret") ||
+    normalized.endsWith("token")
+  );
+}
+
 function stripSensitiveAuthUserFields(user: unknown): Record<string, unknown> {
   const record = normalizePlainObject(user, "authUser") ?? {};
-  const { password: _password, ...rest } = record;
+  const rest: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(record)) {
+    if (!isSensitiveAuthUserField(key)) {
+      rest[key] = value;
+    }
+  }
   return rest;
 }
 
@@ -1476,7 +1491,10 @@ export function registerAppAuthTools(server: ExtendedMcpServer) {
             if (normalizedPhone.length > 32) {
               throw new Error(t("appAuth.invalidPhone"));
             }
-            if (password !== undefined && password.length > 128) {
+            if (
+              password !== undefined &&
+              (password.trim().length === 0 || password.length > 128)
+            ) {
               throw new Error(t("appAuth.invalidPassword"));
             }
             if (nickname !== undefined && (nickname.length < 2 || nickname.length > 64)) {
@@ -1537,7 +1555,10 @@ export function registerAppAuthTools(server: ExtendedMcpServer) {
             ) {
               throw new Error(t("appAuth.invalidNickname"));
             }
-            if (password !== undefined && password.length > 128) {
+            if (
+              password !== undefined &&
+              (password.trim().length === 0 || password.length > 128)
+            ) {
               throw new Error(t("appAuth.invalidPassword"));
             }
             const normalizedBanDuration = hasBanDuration

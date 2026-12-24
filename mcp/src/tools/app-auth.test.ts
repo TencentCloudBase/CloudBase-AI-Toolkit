@@ -1184,6 +1184,67 @@ describe("app auth tools", () => {
     expect(mockCreateAuthUser).not.toHaveBeenCalled();
   });
 
+  it("manageAuthUsers should strip password-like and token fields case-insensitively", async () => {
+    mockListAuthUsers.mockResolvedValueOnce({
+      users: [
+        {
+          id: "user-sensitive",
+          email: "safe@example.com",
+          Password: "plain-capitalized",
+          passwordHash: "hash-1",
+          password_hash: "hash-2",
+          encrypted_password: "encrypted",
+          confirmationToken: "confirm-token",
+          recoveryToken: "recovery-token",
+          reauthenticationToken: "reauth-token",
+          userMetadata: { safeKey: "kept" },
+        },
+      ],
+      total: 1,
+    });
+
+    const result = await tools.manageAuthUsers.handler({ action: "list" });
+    const payload = JSON.parse(result.content[0].text);
+    const serialized = JSON.stringify(payload);
+
+    expect(payload.users[0]).toMatchObject({
+      id: "user-sensitive",
+      email: "safe@example.com",
+      userMetadata: { safeKey: "kept" },
+    });
+    for (const value of [
+      "plain-capitalized",
+      "hash-1",
+      "hash-2",
+      "encrypted",
+      "confirm-token",
+      "recovery-token",
+      "reauth-token",
+    ]) {
+      expect(serialized).not.toContain(value);
+    }
+  });
+
+  it("manageAuthUsers should reject empty passwords on create and update", async () => {
+    const createResult = await tools.manageAuthUsers.handler({
+      action: "create",
+      email: "new@example.com",
+      password: "   ",
+    });
+    const createPayload = JSON.parse(createResult.content[0].text);
+    expect(createPayload.success).toBe(false);
+    expect(mockCreateAuthUser).not.toHaveBeenCalled();
+
+    const updateResult = await tools.manageAuthUsers.handler({
+      action: "update",
+      userId: "user-1",
+      password: "",
+    });
+    const updatePayload = JSON.parse(updateResult.content[0].text);
+    expect(updatePayload.success).toBe(false);
+    expect(mockUpdateAuthUser).not.toHaveBeenCalled();
+  });
+
   it("manageAuthUsers(action=update) should normalize ban duration and reject conflicts", async () => {
     const banResult = await tools.manageAuthUsers.handler({
       action: "update",
