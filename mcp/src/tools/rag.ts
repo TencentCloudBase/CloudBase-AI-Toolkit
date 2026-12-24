@@ -1,4 +1,5 @@
 import AdmZip from "adm-zip";
+import { existsSync } from "node:fs";
 import * as fs from "fs/promises";
 import lockfile, { Options as LockfileOptions } from "lockfile";
 import * as os from "os";
@@ -209,16 +210,35 @@ async function filterExistingDirs(pathsToCheck: Array<string | undefined>): Prom
   return resolved;
 }
 
+function findRepoRoot(startDir: string): string | undefined {
+  let current = path.resolve(startDir);
+  for (let depth = 0; depth < 8; depth += 1) {
+    if (existsSync(path.join(current, "config", "source", "skills"))) {
+      return current;
+    }
+    const parent = path.dirname(current);
+    if (parent === current) break;
+    current = parent;
+  }
+  return undefined;
+}
+
 export async function resolveSkillSearchRoots(
   options: ResolveSkillSearchRootsOptions = {},
 ): Promise<string[]> {
   const cliEntryPath = options.cliEntryPath ?? process.argv[1];
   const homeDir = options.homeDir ?? os.homedir();
   const repoRoot = cliEntryPath
-    ? path.resolve(path.dirname(cliEntryPath), "..", "..")
+    ? findRepoRoot(path.dirname(cliEntryPath)) ??
+      path.resolve(path.dirname(cliEntryPath), "..", "..")
     : undefined;
 
   return filterExistingDirs([
+    // Prefer the source skills tree in a repository checkout: generated
+    // compat-config mirrors only copy per-skill directories and drop the
+    // root-level all-in-one SKILL.md, which would make the enumerated skill
+    // list depend on whether compat config happened to be built locally.
+    repoRoot ? path.join(repoRoot, "config", "source", "skills") : undefined,
     repoRoot
       ? path.join(repoRoot, ".generated", "compat-config", ".agents", "skills")
       : undefined,
@@ -228,7 +248,6 @@ export async function resolveSkillSearchRoots(
     repoRoot
       ? path.join(repoRoot, ".generated", "compat-config", ".codebuddy", "skills")
       : undefined,
-    repoRoot ? path.join(repoRoot, "config", "source", "skills") : undefined,
     ...(options.fallbackSkillsRoots ?? []),
     options.fallbackSkillsRoot,
     path.join(homeDir, ".cloudbase-mcp", "web-template", ".agents", "skills"),

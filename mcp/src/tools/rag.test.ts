@@ -111,7 +111,7 @@ describe("rag tools", () => {
     expect(tools).toHaveProperty("searchKnowledgeBase");
   });
 
-  it("resolveSkillSearchRoots should prefer local generated and source skill roots before cache", async () => {
+  it("resolveSkillSearchRoots should prefer the source skills root, then local generated roots, before cache", async () => {
     const tempRoot = await fs.mkdtemp(path.join(os.tmpdir(), "rag-skill-roots-"));
     const repoRoot = path.join(tempRoot, "cloudbase-turbo-delploy.feature-test");
     const cliEntryPath = path.join(repoRoot, "mcp", "dist", "cli.cjs");
@@ -142,7 +142,7 @@ describe("rag tools", () => {
       homeDir: tempRoot,
     });
 
-    expect(roots).toEqual([generatedSkills, sourceSkills, cacheSkills]);
+    expect(roots).toEqual([sourceSkills, generatedSkills, cacheSkills]);
   });
 
   it("resolveSkillSearchRoots prefers cached .agents/skills before .claude/skills and works when only .agents/skills exists", async () => {
@@ -515,6 +515,7 @@ describe("rag tools", () => {
 
 describe("searchKnowledgeBase mode=skill remote references", () => {
   const originalFetch = globalThis.fetch;
+  const originalArgv1 = process.argv[1];
   const previousCloudMode = process.env.CLOUDBASE_MCP_CLOUD_MODE;
   let tempDirs: string[] = [];
 
@@ -587,6 +588,11 @@ describe("searchKnowledgeBase mode=skill remote references", () => {
 
   async function registerInFakeHome(home: string) {
     skillTestState.home = home;
+    // Isolate the repo-root lookup from the real checkout so the fake home
+    // cache is the only skill source in these tests.
+    const fakeCli = path.join(home, "mcp", "dist", "cli.cjs");
+    await fs.mkdir(path.dirname(fakeCli), { recursive: true });
+    process.argv[1] = fakeCli;
     vi.resetModules();
     const { registerRagTools: isolatedRegisterRagTools } = await import(
       "./rag.js"
@@ -598,6 +604,7 @@ describe("searchKnowledgeBase mode=skill remote references", () => {
 
   afterEach(async () => {
     globalThis.fetch = originalFetch;
+    process.argv[1] = originalArgv1;
     if (previousCloudMode === undefined) {
       delete process.env.CLOUDBASE_MCP_CLOUD_MODE;
     } else {

@@ -2475,6 +2475,7 @@
         "skillName": {
           "type": "string",
           "enum": [
+            "cloudbase-all-in-one",
             "ai-model-nodejs",
             "ai-model-web",
             "ai-model-wechat",
@@ -2491,6 +2492,7 @@
             "cloudbase-document-database-in-wechat-miniprogram",
             "cloudbase-document-database-web-sdk",
             "cloudbase-mcp",
+            "cloudbase-migration",
             "cloudbase-platform",
             "cloudbase-wechat-integration",
             "cloudrun-development",
