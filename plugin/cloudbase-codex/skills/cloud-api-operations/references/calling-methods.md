@@ -152,6 +152,7 @@ https://console.cloud.tencent.com/cam/role/grant?roleName=<角色名>&policyName
 | DNS 解析记录（DNSPod 的域名、记录增删改查） | `QcloudDNSPodFullAccess` |
 | 只读 DNS 解析记录 | `QcloudDNSPodReadOnlyAccess` |
 | 读 PostgreSQL 实例（`postgres:DescribeDBInstances` …） | `QcloudPostgreSQLReadOnlyAccess`（覆盖所有 `Describe*` / `Inquiry*`） |
+| 读写 PostgreSQL 实例管控面（`CreateDBInstanceNetworkAccess` / `ModifyDBInstanceSSLConfig` / `ModifyDBInstanceSecurityGroups` / `ModifyDBInstanceParameters` / `OpenDBExtranetAccess` …） | `QcloudPostgreSQLFullAccess` |
 | 读操作审计事件（`cloudaudit:LookUpEvents` / `DescribeEvents` …） | `QcloudAuditReadOnlyAccess` |
 | 建/改云审计跟踪集（把日志投递到 COS / CLS） | `QcloudAuditFullAccess` |
 
