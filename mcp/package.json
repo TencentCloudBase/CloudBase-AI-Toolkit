@@ -81,7 +81,7 @@
   "dependencies": {
     "@cloudbase/cals": "1.2.25",
     "@cloudbase/functions-framework": "1.18.2",
-    "@cloudbase/manager-node": "5.10.9",
+    "@cloudbase/manager-node": "5.11.0",
     "@cloudbase/mcp": "1.0.0-beta.25",
     "@cloudbase/toolbox": "0.10.0",
     "@modelcontextprotocol/sdk": "1.32.2",
