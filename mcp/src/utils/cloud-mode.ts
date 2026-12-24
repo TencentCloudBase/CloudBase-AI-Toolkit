@@ -1,3 +1,5 @@
+import { AsyncLocalStorage } from "node:async_hooks";
+
 /**
  * Check if MCP is running in cloud mode
  * Cloud mode is enabled by:
@@ -16,14 +18,21 @@
  */
 let configuredCloudMode: boolean | undefined;
 
+/**
+ * Per-server / per-request cloudMode scope so concurrent MCP instances in the
+ * same Node.js process never overwrite each other's cloudMode setting.
+ */
+const cloudModeContext = new AsyncLocalStorage<{ enabled: boolean | undefined }>();
+
 export function setCloudMode(enabled?: boolean): void {
   configuredCloudMode = enabled;
 }
 
-export function isCloudMode(): boolean {
-  if (configuredCloudMode !== undefined) {
-    return configuredCloudMode;
-  }
+export function runWithCloudMode<T>(enabled: boolean | undefined, fn: () => T): T {
+  return cloudModeContext.run({ enabled }, fn);
+}
+
+function readProcessCloudMode(): boolean {
   // Check for CLI argument first
   const hasCloudModeArg = process.argv.includes('--cloud-mode');
 
@@ -32,6 +41,20 @@ export function isCloudMode(): boolean {
                           process.env.MCP_CLOUD_MODE === 'true';
 
   return hasCloudModeArg || cloudModeEnabled;
+}
+
+export function isCloudMode(): boolean {
+  const scoped = cloudModeContext.getStore();
+  if (scoped !== undefined) {
+    if (scoped.enabled !== undefined) {
+      return scoped.enabled;
+    }
+    return readProcessCloudMode();
+  }
+  if (configuredCloudMode !== undefined) {
+    return configuredCloudMode;
+  }
+  return readProcessCloudMode();
 }
 
 /**
@@ -49,7 +72,12 @@ export function getCloudModeStatus(): {
   enabled: boolean;
   source: string | null;
 } {
-  if (configuredCloudMode !== undefined) {
+  const scoped = cloudModeContext.getStore();
+  if (scoped !== undefined) {
+    if (scoped.enabled !== undefined) {
+      return { enabled: scoped.enabled, source: 'SERVER_OPTION' };
+    }
+  } else if (configuredCloudMode !== undefined) {
     return { enabled: configuredCloudMode, source: 'SERVER_OPTION' };
   }
   // Check CLI argument first

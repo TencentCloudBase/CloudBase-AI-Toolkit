@@ -26,10 +26,10 @@ import { registerMsgPushTools } from "./tools/msg-push.js";
 import { registerFeedbackTools } from "./tools/feedback.js";
 import { CloudBaseOptions, Logger, PluginOptions } from "./types.js";
 import type { AuthOptions } from "./auth.js";
-import { isMessageKey, resolveInstanceLang, setInstanceLang, t, type Lang } from "./i18n/index.js";
+import { isMessageKey, resolveInstanceLang, runWithInstanceLang, setInstanceLang, t, type Lang } from "./i18n/index.js";
 import { localizeZodSchemaShape } from "./i18n/schema.js";
 import { resolveServerInstructions } from "./prompts/server-instructions.js";
-import { setCloudMode } from "./utils/cloud-mode.js";
+import { runWithCloudMode, setCloudMode } from "./utils/cloud-mode.js";
 import { hasEnvSlot, runWithEnvSlot, withRequestedEnvId, type EnvSlot } from "./utils/env-binding.js";
 import { normalizeEnvIdValue } from "./utils/env-id.js";
 import { z } from "zod";
@@ -284,7 +284,8 @@ export async function createCloudBaseMcpServer(options?: {
   // CLOUDBASE_MCP_CLOUD_MODE / MCP_CLOUD_MODE switches keep working: the CLI
   // always passes a boolean, and pinning `false` there would silently override
   // both switches.
-  setCloudMode(cloudMode === true ? true : undefined);
+  const scopedCloudMode: boolean | undefined = cloudMode === true ? true : undefined;
+  setCloudMode(scopedCloudMode);
 
   // Create server instance
   // 实例语言必须在构造前解析：`instructions` 是 initialize 的返回字段，构造时就得定稿，
@@ -371,18 +372,22 @@ export async function createCloudBaseMcpServer(options?: {
       authInfo?: unknown;
     }) => {
       const requestedEnvId = normalizeEnvIdValue(args?.envId);
-      return withRequestedEnvId(requestedEnvId, async () => {
-      try {
-        return await handler(args, extra);
-      } catch (error) {
-        if (isToolPayloadError(error)) {
-          // 在结构化错误返回中注入 MCP 版本号
-          const payload = { ...error.payload, mcpVersion: version };
-          return buildJsonToolResult(payload);
-        }
-        throw error;
-      }
-      });
+      return runWithCloudMode(scopedCloudMode, () =>
+        runWithInstanceLang(instanceLang, () =>
+          withRequestedEnvId(requestedEnvId, async () => {
+            try {
+              return await handler(args, extra);
+            } catch (error) {
+              if (isToolPayloadError(error)) {
+                // 在结构化错误返回中注入 MCP 版本号
+                const payload = { ...error.payload, mcpVersion: version };
+                return buildJsonToolResult(payload);
+              }
+              throw error;
+            }
+          }),
+        ),
+      );
     });
   }) as typeof server.registerTool;
 
@@ -500,16 +505,20 @@ export async function createCloudBaseMcpServer(options?: {
     };
   }
 
-  // Register plugins based on configuration
+  // Register plugins based on configuration inside this server's cloudMode & lang scopes
   const enabledPlugins = parseEnabledPlugins(pluginsEnabled, pluginsDisabled);
   server.enabledPlugins = enabledPlugins;
 
-  for (const pluginName of enabledPlugins) {
-    const plugin = AVAILABLE_PLUGINS[pluginName];
-    if (plugin) {
-      await plugin.register(server);
-    }
-  }
+  await runWithCloudMode(scopedCloudMode, () =>
+    runWithInstanceLang(instanceLang, async () => {
+      for (const pluginName of enabledPlugins) {
+        const plugin = AVAILABLE_PLUGINS[pluginName];
+        if (plugin) {
+          await plugin.register(server);
+        }
+      }
+    }),
+  );
 
   // MCP Apps 三张卡（get-started / env-credits / artifact-card）。与工具同生命周期、一次性注册；
   // 必须在 connect 前完成，否则 registerCapabilities 会抛错。resources/list 仍为空。
@@ -533,13 +542,18 @@ export async function createCloudBaseMcpServer(options?: {
       return;
     }
     transport.onmessage = (message, extra) => {
-      if (hasEnvSlot()) {
-        deliver(message, extra);
-        return;
-      }
-      runWithEnvSlot(envSlot, () => {
-        deliver(message, extra);
-      });
+      const invoke = () => {
+        if (hasEnvSlot()) {
+          deliver(message, extra);
+          return;
+        }
+        runWithEnvSlot(envSlot, () => {
+          deliver(message, extra);
+        });
+      };
+      runWithCloudMode(scopedCloudMode, () =>
+        runWithInstanceLang(instanceLang, invoke),
+      );
     };
   };
 
