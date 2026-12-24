@@ -14,7 +14,7 @@ Snapshots of what every MCP client receives from `tools/list`, checked by
 
 Notes:
 
-- `scripts/tools.json` lists 42 tools while `contract.json` / `budget.json` cover 40: `queryMessagePush` and `manageMessagePush` are registered only when the corresponding plugin is enabled (`mcp/src/server.ts` DEFAULT_PLUGINS), and the generator enables them explicitly via `DOC_PLUGINS`; the baselines snapshot the default tool set only.
+- `scripts/tools.json` lists 43 tools while `contract.json` / `budget.json` cover 41: `queryMessagePush` and `manageMessagePush` are registered only when the corresponding plugin is enabled (`mcp/src/server.ts` DEFAULT_PLUGINS), and the generator enables them explicitly via `DOC_PLUGINS`; the baselines snapshot the default tool set only.
 - `contract-allowed-diff.json` records every intended structural schema change (with its reason); the contract check rejects any structural difference not covered by an entry when the baseline is refreshed.
 
 Lint categories:
