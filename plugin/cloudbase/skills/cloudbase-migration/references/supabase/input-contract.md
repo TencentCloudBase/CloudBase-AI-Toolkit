@@ -76,6 +76,12 @@ report:
 - `*Env` 字段：若同名环境变量存在则取其值；否则若字面值不是 `^[A-Z][A-Z0-9_]*$`（即不像纯大写环境变量名），按字面值使用（兼容直接填连接串/AKID）。
 - 相对路径按配置文件所在目录解析。
 - `preflight.checkSourceApi` 默认 true；环境变量 `MIGRATION_SKIP_SOURCE_API_CHECK=1` 可跳过源端 API 探测。
+- **PG SSL 校验模式（`sslmode` / `PGSSLMODE`、`sslrootcert` / `PGSSLROOTCERT`）**：
+  - 未指定 / `disable`：不启用 TLS；
+  - `prefer` / `require`：仅加密传输、**不校验证书**（libpq 语义）；
+  - `verify-ca`：严格校验 CA 证书链、跳过主机名/IP 校验；
+  - `verify-full`：严格校验 CA 证书链 + 主机名/IP 校验；
+  - 私有 CA（如 CloudBase PG，从 `DescribeDBInstanceSSLConfig.CAUrl` 下载 `ca.pem`）需通过连接串 `sslrootcert=<path>` 或 `PGSSLROOTCERT` 提供；CA 文件缺失、拼错 `sslmode` 或验签失败均直接抛错，**绝不静默降级**。
 
 ### 源端密钥形态
 
