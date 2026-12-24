@@ -79,9 +79,12 @@ function shouldSkip(name) {
   return name === ".DS_Store";
 }
 
-// IDE 规则目录只承载给 AI 读的规则文本。LICENSE 是 skill 包自身的文件，
-// 投影进 rules/ 只会在用户项目的规则目录里留下没有用途的许可副本。
+// IDE 规则目录只承载给 AI 读的规则文本：
+// - LICENSE 是 skill 包自身的文件，投影进 rules/ 只会在用户项目的规则目录里留下没有用途的许可副本；
+// - scripts/ 承载可执行工具/内嵌 WASM（如 cloudbase-migrate.mjs），规则目录不会执行它，
+//   原样投影会把 .cursor/rules/ 等 5 份规则目录无意义撑大几十 MB。
 const LICENSE_FILE_RE = /^licen[cs]e(\.(md|txt))?$/i;
+const RULES_EXCLUDED_DIRS = new Set(["scripts"]);
 
 function assertCompatGuideSize(guidelineContent) {
   const bytes = Buffer.byteLength(guidelineContent, "utf8");
@@ -110,7 +113,7 @@ function copyDir(
   ensureDir(targetDir);
 
   for (const entry of fs.readdirSync(sourceDir, { withFileTypes: true })) {
-    if (shouldSkip(entry.name) || shouldSkipEntry(entry.name)) {
+    if (shouldSkip(entry.name) || shouldSkipEntry(entry.name, entry)) {
       continue;
     }
 
@@ -152,7 +155,9 @@ function buildRulesDirectory(outputDir, skillNames) {
       sourceDir,
       targetDir,
       (name) => (name === "SKILL.md" ? "rule.md" : name),
-      (name) => LICENSE_FILE_RE.test(name),
+      (name, entry) =>
+        LICENSE_FILE_RE.test(name) ||
+        (entry.isDirectory() && RULES_EXCLUDED_DIRS.has(name)),
     );
   }
 }

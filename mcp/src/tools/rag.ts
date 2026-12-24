@@ -134,6 +134,7 @@ interface ResolveSkillSearchRootsOptions {
   cliEntryPath?: string;
   homeDir?: string;
   fallbackSkillsRoot?: string;
+  fallbackSkillsRoots?: string[];
 }
 
 // Process-level state on the hosted path (nothing else is added):
@@ -228,7 +229,9 @@ export async function resolveSkillSearchRoots(
       ? path.join(repoRoot, ".generated", "compat-config", ".codebuddy", "skills")
       : undefined,
     repoRoot ? path.join(repoRoot, "config", "source", "skills") : undefined,
+    ...(options.fallbackSkillsRoots ?? []),
     options.fallbackSkillsRoot,
+    path.join(homeDir, ".cloudbase-mcp", "web-template", ".agents", "skills"),
     path.join(homeDir, ".cloudbase-mcp", "web-template", ".claude", "skills"),
   ]);
 }
@@ -392,22 +395,90 @@ function fetchWithTimeout(url: string, init?: RequestInit): Promise<Response> {
   });
 }
 
+/** Matches the timestamped swap directories left by older builds. */
+const STALE_SWAP_DIR_PATTERN = /^web-template\.(replacing|staging)-/;
+
+async function pathExists(target: string): Promise<boolean> {
+  try {
+    await fs.access(target);
+    return true;
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code !== "ENOENT";
+  }
+}
+
+/**
+ * A cleanup failure must not decide whether the download succeeded: the new
+ * tree is already in place at that point. Windows may hold a handle to a file
+ * inside the tree (EPERM / EBUSY / ENOTEMPTY), so retry briefly before giving up.
+ */
+async function removeBestEffort(dir: string): Promise<void> {
+  try {
+    await fs.rm(dir, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 });
+  } catch (error) {
+    warn("[downloadResources] 模板目录清理失败，下次替换前重试", { dir, error });
+  }
+}
+
+/**
+ * Older builds named each backup with a pid/timestamp, so a failed removal left
+ * an unbounded number of full template trees behind. Reclaim those while the
+ * download lock is held; the fixed-name backup has no trailing dash and is
+ * never matched. The whole scan is best-effort, so a failed readdir cannot
+ * reach the download's failure branch. No retries here: a large leftover set
+ * should fail fast and be revisited on the next download instead of blocking
+ * the first tool call.
+ */
+async function cleanupStaleSwapDirs(): Promise<void> {
+  const base = cacheBaseDir();
+  try {
+    const entries = await fs.readdir(base, { withFileTypes: true });
+    for (const entry of entries) {
+      if (!entry.isDirectory() || !STALE_SWAP_DIR_PATTERN.test(entry.name)) {
+        continue;
+      }
+      try {
+        await fs.rm(path.join(base, entry.name), { recursive: true, force: true });
+      } catch (error) {
+        warn("[downloadResources] 历史模板目录清理失败", { dir: entry.name, error });
+      }
+    }
+  } catch (error) {
+    warn("[downloadResources] 历史模板目录扫描失败", { error });
+  }
+}
+
 /**
  * Extract landed in `stagingDir`. Swap it into `targetDir` without deleting
  * the live tree first, so a concurrent reader never observes an empty directory.
  * The gap between the two renames is a missing path (ENOENT), not an empty dir.
  */
 async function replaceDirectory(targetDir: string, stagingDir: string): Promise<void> {
-  const backupDir = `${targetDir}.replacing-${process.pid}-${Date.now()}-${Math.random().toString(16).slice(2)}`;
+  // One backup slot: the download lock serializes swaps, so a fixed name keeps
+  // the leftover footprint bounded to a single tree even if removal keeps failing.
+  const backupDir = `${targetDir}.replacing`;
+  let backupOccupied = await pathExists(backupDir);
+  if (backupOccupied) {
+    await removeBestEffort(backupDir);
+    backupOccupied = await pathExists(backupDir);
+  }
   let movedExisting = false;
-  try {
-    await fs.rename(targetDir, backupDir);
-    movedExisting = true;
-  } catch (error) {
-    const code = (error as NodeJS.ErrnoException).code;
-    if (code !== "ENOENT") {
-      throw error;
+
+  if (!backupOccupied) {
+    try {
+      await fs.rename(targetDir, backupDir);
+      movedExisting = true;
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code;
+      if (code !== "ENOENT") {
+        throw error;
+      }
     }
+  } else {
+    // The fixed backup slot is still locked/unremovable from a previous swap.
+    // Renaming targetDir onto a non-empty backupDir would fail with ENOTEMPTY/EPERM
+    // and re-trigger the 60s retry loop, so remove targetDir directly instead.
+    await fs.rm(targetDir, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 });
   }
 
   if (beforeDirectorySwap) {
@@ -428,16 +499,22 @@ async function replaceDirectory(targetDir: string, stagingDir: string): Promise<
   }
 
   if (movedExisting) {
-    await fs.rm(backupDir, { recursive: true, force: true });
+    await removeBestEffort(backupDir);
   }
 }
 
 async function downloadWebTemplate() {
   const zipPath = path.join(cacheBaseDir(), "web-cloudbase-project.zip");
   const extractDir = webTemplateDir();
-  const stagingDir = `${extractDir}.staging-${process.pid}-${Date.now()}-${Math.random().toString(16).slice(2)}`;
+  const stagingDir = `${extractDir}.staging`;
   const url =
     "https://static.cloudbase.net/cloudbase-examples/web-cloudbase-project.zip";
+
+  // Ensure stagingDir is clean BEFORE downloading/extracting so stale files from
+  // a previous failed run are never silently mixed into the live template tree.
+  if (await pathExists(stagingDir)) {
+    await fs.rm(stagingDir, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 });
+  }
 
   const response = await fetchWithTimeout(url);
   if (!response.ok) {
@@ -453,7 +530,7 @@ async function downloadWebTemplate() {
     zip.extractAllTo(stagingDir, true);
     await replaceDirectory(extractDir, stagingDir);
   } catch (error) {
-    await fs.rm(stagingDir, { recursive: true, force: true });
+    await removeBestEffort(stagingDir);
     throw error;
   }
 
@@ -636,6 +713,7 @@ async function downloadResources(
       });
       lockAcquired = true;
       debug("[downloadResources] 文件锁已获取");
+      await cleanupStaleSwapDirs();
 
       // 持锁重查：云模式不要求 openapi 目录存在，避免 skipOpenAPI 时必然重下。
       const cached = await readFreshCache(skipOpenAPI);
@@ -800,7 +878,7 @@ export function isDocsHtmlFallback(content: string): boolean {
 export async function registerRagTools(server: ExtendedMcpServer) {
   let openapis: OpenAPIInfo[] = [];
   let skills: SkillInfo[] = [];
-  let fallbackSkillsRoot: string | undefined;
+  let fallbackSkillsRoots: string[] | undefined;
 
   // 云端（hosted）模式：openapi 不下载 yaml 文件，直接返回远程 URL
   const cloudMode = isCloudMode();
@@ -818,7 +896,10 @@ export async function registerRagTools(server: ExtendedMcpServer) {
     } else {
       openapis = openAPIDocs;
     }
-    fallbackSkillsRoot = path.join(webTemplateDir, ".claude", "skills");
+    fallbackSkillsRoots = [
+      path.join(webTemplateDir, ".agents", "skills"),
+      path.join(webTemplateDir, ".claude", "skills"),
+    ];
   } catch (error) {
     warn("[downloadResources] Failed to download resources", {
       error,
@@ -834,7 +915,7 @@ export async function registerRagTools(server: ExtendedMcpServer) {
 
   try {
     const skillRoots = await resolveSkillSearchRoots({
-      fallbackSkillsRoot,
+      fallbackSkillsRoots,
     });
     skills = await loadSkillIndex(skillRoots);
   } catch (error) {

@@ -35,7 +35,7 @@
 set -uo pipefail
 
 # 白名单：按路径前缀放行
-#   - .codebuddy/skills: 指向 .agents/skills 的软链投影，与 .claude/skills 对称
+#   - .codebuddy/skills: 指向 .agents/skills 的软链投影
 # 注：plugin-marketplace-listing 已于 2026-10-21 整体退出公开仓（渠道 BD 台账，不对外），
 #     不再放行；分析器无数据时干净跳过。
 #     npm-supply-chain-security-hardening 的指南已于 2026-10-27 并入 AGENTS.md，

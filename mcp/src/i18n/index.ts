@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from "node:async_hooks";
 import { readProjectConfig } from "../utils/project-config-reader.js";
 import { zh, type MessageKey, type Messages } from "./locales/zh.js";
 import { en } from "./locales/en.js";
@@ -30,6 +31,13 @@ export function normalizeLang(value: unknown): Lang | undefined {
 let instanceLang: Lang | undefined;
 
 /**
+ * Per-server / per-request language scope so concurrent MCP instances with
+ * different languages (`zh` vs `en`) in the same Node.js process never clobber
+ * each other's `t()` output language.
+ */
+const langContext = new AsyncLocalStorage<Lang>();
+
+/**
  * Last tool-call lang for MCP Apps panels.
  * `resources/read` for `ui://` HTML happens after the tool returns; the host does
  * not re-bake the panel from the tool's `lang` arg, so we remember the call-time
@@ -43,8 +51,12 @@ export function setInstanceLang(lang: Lang): void {
   instanceLang = lang;
 }
 
+export function runWithInstanceLang<T>(lang: Lang, fn: () => T): T {
+  return langContext.run(lang, fn);
+}
+
 export function getInstanceLang(): Lang {
-  return instanceLang ?? resolveInstanceLang();
+  return langContext.getStore() ?? instanceLang ?? resolveInstanceLang();
 }
 
 /** Record the lang of the current tool call (or clear when the call omitted lang). */

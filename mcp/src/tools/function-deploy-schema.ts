@@ -178,6 +178,8 @@ const FUNCTION_HTTP_COMMON_FIELDS = {
   vpc: FUNCTION_VPC_SCHEMA.optional().describe("functionDeploySchema.schema.http.vpc"),
   layers: z.array(FUNCTION_LAYER_SCHEMA).max(10).optional().describe("functionDeploySchema.schema.http.layers"),
   role: z.string().min(1).optional().describe("functionDeploySchema.schema.http.role"),
+  clsLogsetId: z.string().min(1).optional().describe("functionDeploySchema.schema.http.clsLogsetId"),
+  clsTopicId: z.string().min(1).optional().describe("functionDeploySchema.schema.http.clsTopicId"),
   codeSecret: z.string().min(1).optional().describe("functionDeploySchema.schema.http.codeSecret"),
   public: z.boolean().optional().describe("functionDeploySchema.schema.http.public"),
   path: z.string().min(1).optional().describe("functionDeploySchema.schema.http.path"),

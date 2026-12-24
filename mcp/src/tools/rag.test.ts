@@ -13,12 +13,47 @@ const { mockGetCloudBaseManager, mockCreateCloudBaseManagerWithOptions } = vi.ho
 // 让测试可以把 os.homedir() 指向临时目录，从而控制技能搜索根（<home>/.cloudbase-mcp/...）。
 const skillTestState = vi.hoisted(() => ({ home: "" }));
 
+// 让测试可以模拟 Windows 上删目录失败（EPERM），其余 fs 调用照常落到真实文件系统。
+const fsTestState = vi.hoisted(() => ({
+  failRmWhen: null as string | null,
+  failLeftoverScan: false,
+}));
+
 vi.mock("os", async (importOriginal) => {
   const actual = await importOriginal<typeof import("os")>();
   return {
     ...actual,
     default: actual,
     homedir: () => skillTestState.home || actual.homedir(),
+  };
+});
+
+vi.mock("fs/promises", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("fs/promises")>();
+  const rm = (target: Parameters<typeof actual.rm>[0], options?: Parameters<typeof actual.rm>[1]) => {
+    if (fsTestState.failRmWhen && String(target).includes(fsTestState.failRmWhen)) {
+      return Promise.reject(
+        Object.assign(new Error("EPERM: operation not permitted"), { code: "EPERM" }),
+      );
+    }
+    return actual.rm(target, options);
+  };
+  const readdir = ((target: Parameters<typeof actual.readdir>[0], options?: any) => {
+    if (
+      fsTestState.failLeftoverScan &&
+      options?.withFileTypes === true &&
+      String(target).includes(".cloudbase-mcp")
+    ) {
+      return Promise.reject(
+        Object.assign(new Error("EACCES: permission denied"), { code: "EACCES" }),
+      );
+    }
+    return (actual.readdir as (t: unknown, o?: unknown) => Promise<unknown>)(target, options);
+  }) as typeof actual.readdir;
+  const mocked = { ...actual, rm, readdir };
+  return {
+    ...mocked,
+    default: mocked,
   };
 });
 
@@ -108,6 +143,29 @@ describe("rag tools", () => {
     });
 
     expect(roots).toEqual([generatedSkills, sourceSkills, cacheSkills]);
+  });
+
+  it("resolveSkillSearchRoots prefers cached .agents/skills before .claude/skills and works when only .agents/skills exists", async () => {
+    const tempRoot = await fs.mkdtemp(path.join(os.tmpdir(), "rag-agents-skills-"));
+    const cliEntryPath = path.join(tempRoot, "no-repo", "dist", "cli.cjs");
+    const agentsCache = path.join(tempRoot, ".cloudbase-mcp", "web-template", ".agents", "skills");
+    const claudeCache = path.join(tempRoot, ".cloudbase-mcp", "web-template", ".claude", "skills");
+
+    await fs.mkdir(agentsCache, { recursive: true });
+    await fs.mkdir(claudeCache, { recursive: true });
+
+    const bothRoots = await resolveSkillSearchRoots({
+      cliEntryPath,
+      homeDir: tempRoot,
+    });
+    expect(bothRoots).toEqual([agentsCache, claudeCache]);
+
+    await fs.rm(claudeCache, { recursive: true, force: true });
+    const agentsOnlyRoots = await resolveSkillSearchRoots({
+      cliEntryPath,
+      homeDir: tempRoot,
+    });
+    expect(agentsOnlyRoots).toEqual([agentsCache]);
   });
 
   it("searchKnowledgeBase should no longer expose the retired vector mode", async () => {
@@ -323,8 +381,11 @@ describe("rag tools", () => {
       "fs/promises",
     );
     const missingSkillRoots = [
+      `${path.sep}.generated${path.sep}compat-config${path.sep}.agents${path.sep}skills`,
+      `${path.sep}.generated${path.sep}compat-config${path.sep}.claude${path.sep}skills`,
       `${path.sep}.generated${path.sep}compat-config${path.sep}.codebuddy${path.sep}skills`,
       `${path.sep}config${path.sep}source${path.sep}skills`,
+      `${path.sep}.cloudbase-mcp${path.sep}web-template${path.sep}.agents${path.sep}skills`,
       `${path.sep}.cloudbase-mcp${path.sep}web-template${path.sep}.claude${path.sep}skills`,
     ];
 
@@ -859,6 +920,8 @@ describe("hosted resource download and skill index", () => {
 
   afterEach(() => {
     skillTestState.home = "";
+    fsTestState.failRmWhen = null;
+    fsTestState.failLeftoverScan = false;
     __resetResourceDownloadStateForTests();
     __setBeforeDirectorySwapForTests(null);
     globalThis.fetch = originalFetch;
@@ -888,6 +951,26 @@ describe("hosted resource download and skill index", () => {
       `---\ndescription: ${description}\n---\n# Demo\n`,
       "utf8",
     );
+  }
+
+  async function zipWithMarker(marker: string): Promise<ArrayBuffer> {
+    const { default: AdmZip } = await import("adm-zip");
+    const zip = new AdmZip();
+    zip.addFile("marker.txt", Buffer.from(marker));
+    const bytes = zip.toBuffer();
+    return bytes.buffer.slice(
+      bytes.byteOffset,
+      bytes.byteOffset + bytes.byteLength,
+    ) as ArrayBuffer;
+  }
+
+  function mockTemplateFetch(bytes: ArrayBuffer): void {
+    globalThis.fetch = vi.fn(async () => ({
+      ok: true,
+      status: 200,
+      arrayBuffer: async () => bytes,
+      text: async () => "",
+    })) as unknown as typeof fetch;
   }
 
   it("names a root-level SKILL.md from its front matter instead of the directory", async () => {
@@ -1089,5 +1172,136 @@ describe("hosted resource download and skill index", () => {
 
     await warmupHostedResources();
     expect(seen).toBeGreaterThan(0);
+  });
+
+  it("refreshes cache meta when the old template cannot be removed", async () => {
+    const base = path.join(home, ".cloudbase-mcp");
+    const template = path.join(base, "web-template");
+    await fs.mkdir(template, { recursive: true });
+    await fs.writeFile(path.join(template, "marker.txt"), "old", "utf8");
+    fsTestState.failRmWhen = "web-template.replacing";
+    mockTemplateFetch(await zipWithMarker("next"));
+    const fetchMock = vi.mocked(globalThis.fetch);
+
+    await warmupHostedResources();
+    expect(await fs.readFile(path.join(template, "marker.txt"), "utf8")).toBe("next");
+    const meta = JSON.parse(await fs.readFile(path.join(base, "cache-meta.json"), "utf8"));
+    expect(Date.now() - meta.timestamp).toBeLessThan(60_000);
+
+    // 缓存新鲜度已落盘，60s 失败退避就不会再驱动一次下载
+    await warmupHostedResources();
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+
+    const dirs = (await fs.readdir(base, { withFileTypes: true }))
+      .filter((entry) => entry.isDirectory())
+      .map((entry) => entry.name);
+    expect(dirs.filter((name) => name.startsWith("web-template.replacing"))).toEqual([
+      "web-template.replacing",
+    ]);
+    expect(dirs.some((name) => /^web-template\.(replacing|staging)-/.test(name))).toBe(false);
+  });
+
+  it("reclaims timestamped swap leftovers and keeps one backup slot", async () => {
+    const base = path.join(home, ".cloudbase-mcp");
+    const template = path.join(base, "web-template");
+    await fs.mkdir(template, { recursive: true });
+    await fs.writeFile(path.join(template, "marker.txt"), "old", "utf8");
+    for (const name of [
+      "web-template.replacing-123-1700000000000-abc",
+      "web-template.replacing-456-1700000000001-def",
+      "web-template.replacing-789-1700000000002-ghi",
+      "web-template.staging-123-1700000000003-jkl",
+      "web-template.staging-456-1700000000004-mno",
+    ]) {
+      await fs.mkdir(path.join(base, name), { recursive: true });
+      await fs.writeFile(path.join(base, name, "marker.txt"), "old", "utf8");
+    }
+    mockTemplateFetch(await zipWithMarker("next"));
+    const fetchMock = vi.mocked(globalThis.fetch);
+
+    await warmupHostedResources();
+    expect(await fs.readFile(path.join(template, "marker.txt"), "utf8")).toBe("next");
+
+    // 再触发一次完整下载，验证不再产生新的时间戳目录
+    await fs.rm(path.join(base, "cache-meta.json"));
+    await warmupHostedResources();
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+
+    const dirs = (await fs.readdir(base, { withFileTypes: true }))
+      .filter((entry) => entry.isDirectory())
+      .map((entry) => entry.name);
+    expect(dirs.filter((name) => /^web-template\.(replacing|staging)/.test(name))).toEqual([]);
+    expect(dirs).toContain("web-template");
+  });
+
+  it("keeps leftover count flat and still updates template when removing the backup always fails", async () => {
+    const base = path.join(home, ".cloudbase-mcp");
+    const template = path.join(base, "web-template");
+    await fs.mkdir(template, { recursive: true });
+    await fs.writeFile(path.join(template, "marker.txt"), "old", "utf8");
+    fsTestState.failRmWhen = "web-template.replacing";
+
+    mockTemplateFetch(await zipWithMarker("v1"));
+    await warmupHostedResources();
+    expect(await fs.readFile(path.join(template, "marker.txt"), "utf8")).toBe("v1");
+
+    // 模拟 1 小时 TTL 过期后再次下载：即便旧 web-template.replacing 持续 EPERM 无法删除，
+    // 新版本仍应成功落盘并刷新 cache-meta.json，且不会再进入 60s 退避循环。
+    await fs.rm(path.join(base, "cache-meta.json"));
+    mockTemplateFetch(await zipWithMarker("v2"));
+    const fetchMock = vi.mocked(globalThis.fetch);
+    await warmupHostedResources();
+    expect(await fs.readFile(path.join(template, "marker.txt"), "utf8")).toBe("v2");
+    const meta = JSON.parse(await fs.readFile(path.join(base, "cache-meta.json"), "utf8"));
+    expect(Date.now() - meta.timestamp).toBeLessThan(60_000);
+
+    // 缓存已刷新，紧接着的预热不应再发起网络下载
+    await warmupHostedResources();
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+
+    const dirs = (await fs.readdir(base, { withFileTypes: true }))
+      .filter((entry) => entry.isDirectory())
+      .map((entry) => entry.name);
+    expect(dirs.filter((name) => name.startsWith("web-template.replacing"))).toEqual([
+      "web-template.replacing",
+    ]);
+    expect(dirs.some((name) => /^web-template\.(replacing|staging)-/.test(name))).toBe(false);
+  });
+
+  it("refuses to extract into a dirty staging directory that cannot be cleared", async () => {
+    const base = path.join(home, ".cloudbase-mcp");
+    const template = path.join(base, "web-template");
+    const staging = path.join(base, "web-template.staging");
+    await fs.mkdir(template, { recursive: true });
+    await fs.writeFile(path.join(template, "marker.txt"), "clean-old", "utf8");
+    await fs.mkdir(staging, { recursive: true });
+    await fs.writeFile(path.join(staging, "stale.txt"), "dirty", "utf8");
+    fsTestState.failRmWhen = "web-template.staging";
+    mockTemplateFetch(await zipWithMarker("next"));
+    const fetchMock = vi.mocked(globalThis.fetch);
+
+    await warmupHostedResources();
+    // 清理 staging 失败时在拉 zip 之前即早停，保留干净旧模板而不混入脏文件
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(await fs.readFile(path.join(template, "marker.txt"), "utf8")).toBe("clean-old");
+    await expect(fs.access(path.join(template, "stale.txt"))).rejects.toThrow();
+  });
+
+  it("keeps the download successful when the leftover scan itself fails", async () => {
+    const base = path.join(home, ".cloudbase-mcp");
+    const template = path.join(base, "web-template");
+    await fs.mkdir(template, { recursive: true });
+    await fs.writeFile(path.join(template, "marker.txt"), "old", "utf8");
+    fsTestState.failLeftoverScan = true;
+    mockTemplateFetch(await zipWithMarker("next"));
+    const fetchMock = vi.mocked(globalThis.fetch);
+
+    await warmupHostedResources();
+    expect(await fs.readFile(path.join(template, "marker.txt"), "utf8")).toBe("next");
+    const meta = JSON.parse(await fs.readFile(path.join(base, "cache-meta.json"), "utf8"));
+    expect(Date.now() - meta.timestamp).toBeLessThan(60_000);
+
+    await warmupHostedResources();
+    expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 });

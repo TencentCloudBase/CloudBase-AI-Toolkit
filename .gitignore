@@ -73,6 +73,9 @@ mcp/codebuddy-plugin/
 /.trae/
 /.windsurf/
 /.claude/commands/
+/.claude/settings.local.json
+/.claude/skills/*
+/CLAUDE.md
 /.cursor/mcp.json
 /.vscode/mcp.json
 /.github/copilot-instructions.md
@@ -80,7 +83,7 @@ mcp/codebuddy-plugin/
 /mcp.json
 /rules/
 
-# 以下三个目录里既有本仓自用的内部技能/规则（已入库），也有使用侧产物：整层忽略子项，
+# 以下两个目录里既有本仓自用的内部技能/规则（已入库），也有使用侧产物：整层忽略子项，
 # 再放行入库的那些。**新增内部技能时，记得在这里补一行 `!`**，否则它会被忽略掉。
 /.agents/skills/*
 !/.agents/skills/api-contract-review/
@@ -94,15 +97,6 @@ mcp/codebuddy-plugin/
 !/.agents/skills/planning-workflows/
 !/.agents/skills/review-automation-orchestrator/
 !/.agents/skills/skill-authoring/
-/.claude/skills/*
-!/.claude/skills/api-contract-review/
-!/.claude/skills/cloud-api-recipe-authoring/
-!/.claude/skills/codebuddy-ide-mcp-upgrade/
-!/.claude/skills/doc-freshness-review/
-!/.claude/skills/manage-local-skills/
-!/.claude/skills/mcp-attribution-worktree/
-!/.claude/skills/review-automation-orchestrator/
-!/.claude/skills/skill-authoring/
 /.cursor/rules/*
 !/.cursor/rules/project.mdc
 .plugin-repo-output/

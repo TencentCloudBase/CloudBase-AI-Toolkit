@@ -127,7 +127,10 @@ CloudBase PG (`app.rdb()`, `app.storage.from('bucket')`) uses **different API me
    - Insert a test row using `author_id = session.user.id`.
    - Read it back with `queryPgDatabase`.
    - If INSERT/SELECT fails, inspect the exact RLS error and fix the policy or switch to a server/RPC boundary. Do not leave browser-facing tables with broken RLS.
-   - **⚠️ `auth.uid()` returns `text`, not `uuid`.** Prefer owner columns as `varchar(64)` / `text`. If comparing to a `uuid` column, use `auth.uid()::uuid` (only when JWT `sub` is a valid UUID) or you will get `operator does not exist: uuid = text`. This differs from Supabase. See `references/auth-and-rls.md`.
+   - **⚠️ `auth.uid()` return type depends on Auth version (`text` on Auth v3 vs `uuid` on Auth v4).** Check live behavior with `SELECT pg_typeof(auth.uid());` (or `pg_proc.prorettype`) when unsure:
+     - **Auth v3 / legacy PG envs**: `auth.uid()` returns **`text`** (covers WeChat `openid` and non-UUID user IDs); define owner columns as `varchar(64)` / `text`, or cast `auth.uid()::uuid` only when comparing to a `uuid` column whose `sub` is a valid UUID (`operator does not exist: uuid = text`).
+     - **Auth v4 / Supabase-compatible PG envs**: `auth.uid()` returns **`uuid`** (matching `auth.users.id` per <https://docs.cloudbase.net/quick-start/migration/supabase-compat>); define owner columns as `uuid` (e.g. `user_id uuid NOT NULL DEFAULT auth.uid()`), or cast `auth.uid()::text` when comparing to `text` columns such as storage path segments.
+     See `references/auth-and-rls.md`.
    - **⚠️ Do NOT use `current_user` or `current_setting(...)` in RLS policies.** `current_user` in PostgreSQL returns the database role name (e.g. `authenticated`), NOT the CloudBase auth user ID. Always use `auth.uid()` for user identity checks. If you are unsure whether the auth helpers are available, run `SELECT proname FROM pg_proc WHERE pronamespace = 'auth'::regnamespace` to list all available `auth.*` functions.
 10. Use PG HTTP API only as a fallback after reading OpenAPI docs and verifying the auth model in the installed SDK. Do not guess URLs such as `/api/v1/rdb/rest`; the documented base is `https://<envId>.api.tcloudbasegateway.com/v1/rdb/rest/<table>` and auth is `Authorization: Bearer <Publishable Key | access_token | API Key>`.
 11. Keep cover images in CloudBase Storage. Store only the final file URL or file metadata in PG.
@@ -154,19 +157,19 @@ CloudBase PG (`app.rdb()`, `app.storage.from('bucket')`) uses **different API me
 - After DDL, query the table schema again and compare every column used by frontend code, insert/update payloads, filters, ordering, and RLS policies.
 - Backend permission must exist in the database or server/RPC layer. Hiding buttons in the UI is not enough.
 - Do not leave a browser-facing table with RLS enabled and zero policies. PostgreSQL denies user reads/writes by default in that state, so `app.rdb().from("articles").insert(...)` can fail while the UI only shows a generic save failure. If you enable RLS, create and verify SELECT/INSERT/UPDATE/DELETE policies before testing the app.
-- Use CloudBase PG's official SQL auth helpers in policies: `auth.uid()` (JWT `sub`, returns **`text`** not `uuid`), `auth.role()` (`anon` / `authenticated` / `service_role`), `auth.jwt()` (full claims), and `auth.email()` when relevant. Prefer owner columns such as `owner_id varchar(64) DEFAULT auth.uid()` so the database, not the browser, assigns ownership. If an owner column is already `uuid`, compare with `auth.uid()::uuid` (only when `sub` is a valid UUID).
-- Standard owner-table template — copy this shape for any user-owned business table:
+- Use CloudBase PG's official SQL auth helpers in policies: `auth.uid()` (JWT `sub` — returns **`text`** on Auth v3 and **`uuid`** on Auth v4 / Supabase-compatible envs; verify via `SELECT pg_typeof(auth.uid());`), `auth.role()` (`anon` / `authenticated` / `service_role`), `auth.jwt()` (full claims), and `auth.email()` when relevant. Match the owner column type to the environment's `auth.uid()` return type (`varchar(64)`/`text` on Auth v3; `uuid` on Auth v4) with `DEFAULT auth.uid()` so the database, not the browser, assigns ownership.
+- Standard owner-table template — copy this shape for any user-owned business table (use `TEXT` on Auth v3; use `UUID` on Auth v4 / Supabase-compatible envs):
 
   ```sql
   CREATE TABLE articles (
     id          BIGINT      GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
-    owner_id    TEXT        NOT NULL DEFAULT auth.uid(),
+    owner_id    TEXT        NOT NULL DEFAULT auth.uid(), -- Auth v4: use UUID instead of TEXT
     title       TEXT        NOT NULL,
     created_at  TIMESTAMPTZ NOT NULL DEFAULT now()
   );
   ```
 
-  - `owner_id` is **`TEXT`**, not `uuid` — `auth.uid()` returns text (e.g. `EchhGXFadSANiCSaVim2wQ`); declaring it `uuid` fails at table-create time with a type mismatch.
+  - Match `owner_id` to `pg_typeof(auth.uid())` — **`TEXT`** on Auth v3 (e.g. `EchhGXFadSANiCSaVim2wQ`), **`UUID`** on Auth v4; mismatching `DEFAULT auth.uid()` with the column type fails at table-create time with a type mismatch.
   - `owner_id` carries `DEFAULT auth.uid()` — ownership is decided server-side. App code must not send it; the INSERT policy rejects any forged owner value.
 - **Seeding demo data:** RLS denies anonymous browser writes. Insert demo/seed rows through the management plane — `managePgDatabase(action="execute", confirm=true)` with an **explicit** `owner_id` value (e.g. `'system-demo'`); do not rely on `DEFAULT auth.uid()` for seed rows, and never ship seed INSERTs in frontend code.
 - If you need detailed GRANT/RLS rules, read `references/rls-patterns.md` before writing policies.

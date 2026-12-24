@@ -1,0 +1,555 @@
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { dirname } from 'node:path';
+import { StateStore } from './state.ts';
+import { createTarget, DirectTarget } from './target/index.ts';
+import type { Target } from './target/target.ts';
+import type { SchemaPlan } from './schema/introspect.ts';
+import { runSchemaModule } from './modules/schema.ts';
+import { runSchemaViaMigrationApi } from './modules/schemaMigrationApi.ts';
+import { runDataModule } from './modules/data.ts';
+import { runDataViaSqlApi } from './modules/dataSqlApi.ts';
+import { runAuthViaSqlApi } from './modules/authSqlApi.ts';
+import { SqlApiClient } from './target/sqlApi.ts';
+import { runAuthModule } from './modules/auth.ts';
+import { runFunctionsModule } from './modules/functions/index.ts';
+import { scanFunctions, toCompatReport } from './modules/functions/scan.ts';
+import { verifyWithConnections } from './verify/verify.ts';
+import { verifyViaSqlApi } from './verify/verifySqlApi.ts';
+import { runRealtimeModule } from './modules/realtime.ts';
+import { runCronModule } from './modules/cron.ts';
+import { deriveCapabilities, describeAuthMethod, runPreflight, type PreflightResult } from './preflight.ts';
+import { getSourceProvider } from './providers/registry.ts';
+import type {
+  FunctionCompatReport,
+  GapReportItem,
+  MigrationReport,
+  ModuleName,
+  ResolvedConfig,
+  VerificationItem,
+} from './types.ts';
+
+export interface MigrateOptions {
+  modules?: ModuleName[];
+  failFast?: boolean;
+  force?: boolean;
+}
+
+function emptyPlan(): SchemaPlan {
+  return {
+    schemas: [],
+    objects: [],
+    gaps: [],
+    tables: [],
+    sequences: [],
+    inventory: { schemas: [], extensions: [], objects: [], tables: [], gaps: [] },
+    rewrites: [],
+  };
+}
+
+export async function loadPlan(cfg: ResolvedConfig): Promise<SchemaPlan> {
+  const provider = getSourceProvider(cfg.source.provider);
+  if (!provider.loadPlan) {
+    throw new Error(`源提供商 ${provider.name} 不支持结构自省（loadPlan）`);
+  }
+  return provider.loadPlan(cfg);
+}
+
+export async function runInventory(
+  cfg: ResolvedConfig,
+): Promise<{ plan: SchemaPlan; functions?: FunctionCompatReport[]; preflight: PreflightResult }> {
+  const preflight = await runPreflight(cfg);
+  const plan = cfg.source.databaseUrl ? await loadPlan(cfg) : emptyPlan();
+  let functions: FunctionCompatReport[] | undefined;
+  const fnDir = cfg.source.functionsDir;
+  if (cfg.modules.functions.enabled && fnDir && existsSync(fnDir)) {
+    // inventory 只读：只做静态扫描，不构建产物
+    functions = scanFunctions(fnDir).map(toCompatReport);
+  }
+  return { plan, functions, preflight };
+}
+
+function moduleList(cfg: ResolvedConfig, options: MigrateOptions): ModuleName[] {
+  const all: ModuleName[] = ['schema', 'data', 'auth', 'realtime', 'cron', 'functions'];
+  const configured = all.filter((m) => cfg.modules[m].enabled);
+  if (!options.modules?.length) return configured;
+  return configured.filter((m) => options.modules!.includes(m));
+}
+
+function writeReport(cfg: ResolvedConfig, report: MigrationReport): void {
+  mkdirSync(dirname(cfg.reportPath), { recursive: true });
+  writeFileSync(cfg.reportPath, JSON.stringify(report, null, 2));
+}
+
+export function readReport(cfg: ResolvedConfig): MigrationReport | undefined {
+  try {
+    return JSON.parse(readFileSync(cfg.reportPath, 'utf8')) as MigrationReport;
+  } catch {
+    return undefined;
+  }
+}
+
+function markModuleSkipped(report: MigrationReport, module: ModuleName, reason: string): void {
+  report.modules[module] = { status: 'skipped', detail: reason };
+  report.skipped.push({
+    key: `module:${module}`,
+    kind: 'module',
+    schema: '',
+    name: module,
+    status: 'skipped',
+    attempts: 0,
+    error: reason,
+  });
+}
+
+export async function runMigrate(cfg: ResolvedConfig, options: MigrateOptions = {}): Promise<MigrationReport> {
+  const start = new Date().toISOString();
+  const modules = moduleList(cfg, options);
+  const state = new StateStore(cfg.statePath, cfg.id);
+  const gaps: GapReportItem[] = [];
+  const report: MigrationReport = {
+    unitId: cfg.id,
+    startedAt: start,
+    status: 'success',
+    modules: {},
+    failures: [],
+    skipped: [],
+    gaps,
+  };
+
+  let target: Target | null = null;
+  try {
+    const preflight = await runPreflight(cfg);
+    let capabilities = preflight.capabilities;
+    report.preflight = {
+      authMethod: describeAuthMethod(preflight.authMethod),
+      sourceApi: preflight.sourceApi,
+      capabilities,
+    };
+    if (preflight.sourceApi.checked && !preflight.sourceApi.ok) {
+      gaps.push({
+        category: 'preflight',
+        name: 'sourceApi',
+        reason: preflight.sourceApi.error ?? '源端 API 探测失败',
+      });
+    }
+
+    const plan = cfg.source.databaseUrl ? await loadPlan(cfg) : emptyPlan();
+    gaps.push(...plan.gaps);
+
+    if (modules.length > 0 && cfg.target.databaseUrl) {
+      try {
+        target = await createTarget(cfg);
+      } catch (err) {
+        const message = err instanceof Error ? err.message : String(err);
+        if (preflight.authMethod === 'aksk') {
+          // 目标直连不可达时降级到云 API 通道（migration-api / sql-api）
+          gaps.push({
+            category: 'target-connect',
+            name: 'targetDatabase',
+            reason: `目标数据库直连不可达，已降级到 CloudBase 云 API 通道：${message.slice(0, 200)}`,
+          });
+          capabilities = deriveCapabilities(cfg, preflight.authMethod, { targetDbUnavailable: true });
+          report.preflight.capabilities = capabilities;
+          target = null;
+        } else {
+          report.status = 'failed';
+          report.failures.push({
+            key: 'target-connect',
+            kind: 'target',
+            schema: '',
+            name: '',
+            status: 'failed',
+            attempts: 1,
+            error: message,
+          });
+          report.finishedAt = new Date().toISOString();
+          writeReport(cfg, report);
+          return report;
+        }
+      }
+    }
+
+    const targetRaw = target instanceof DirectTarget ? target.raw : null;
+    const runSchema = modules.includes('schema');
+    const runData = modules.includes('data');
+    const fastLoad = cfg.modules.data.fastLoad;
+    let schemaPostPending = false;
+    let schemaPostChannel: 'direct' | 'migration-api' = 'direct';
+
+    if (runSchema) {
+      const cap = capabilities.schema;
+      if (!cap.executable) {
+        markModuleSkipped(report, 'schema', cap.reason ?? 'schema 模块不可执行');
+      } else if (cap.channel === 'migration-api') {
+        if (runData && fastLoad) {
+          const preObjs = plan.objects.filter((o) => o.phase === 'pre');
+          const apiPre = await runSchemaViaMigrationApi(cfg, preObjs, state, options);
+          recordSchemaResults(report, apiPre.results, 'migration-api');
+          if (apiPre.gaps?.length) gaps.push(...apiPre.gaps);
+          schemaPostPending = true;
+          schemaPostChannel = 'migration-api';
+        } else {
+          const apiResult = await runSchemaViaMigrationApi(cfg, plan.objects, state, options);
+          recordSchemaResults(report, apiResult.results, 'migration-api');
+          if (apiResult.gaps?.length) gaps.push(...apiResult.gaps);
+        }
+      } else if (runData && fastLoad) {
+        const pre = await runSchemaModule(plan.objects, state, target!, { phase: 'pre', ...options });
+        recordSchemaResults(report, pre.results, 'direct');
+        schemaPostPending = true;
+      } else {
+        const all = await runSchemaModule(plan.objects, state, target!, { phase: 'both', ...options });
+        recordSchemaResults(report, all.results, 'direct');
+      }
+    }
+
+    if (runData) {
+      const cap = capabilities.data;
+      if (!cap.executable) {
+        markModuleSkipped(report, 'data', cap.reason ?? 'data 模块不可执行');
+      } else if (cap.channel === 'sql-api') {
+        const dataResult = await runDataViaSqlApi(cfg, plan, state, new SqlApiClient(cfg), {
+          failFast: options.failFast,
+          force: options.force,
+        });
+        report.modules.data = { status: dataResult.status, detail: dataResult.detail };
+        for (const f of dataResult.failures) {
+          report.failures.push({
+            key: f.key,
+            kind: 'data',
+            schema: '',
+            name: '',
+            status: 'failed',
+            attempts: 1,
+            error: f.error,
+          });
+        }
+      } else if (!target) {
+        markModuleSkipped(report, 'data', 'data 模块不可执行');
+      } else {
+        const dataResult = await runDataModule(cfg, plan, state, target, {
+          failFast: options.failFast,
+          force: options.force,
+        });
+        report.modules.data = { status: dataResult.status, detail: dataResult.detail };
+        for (const f of dataResult.failures) {
+          report.failures.push({
+            key: f.key,
+            kind: 'data',
+            schema: '',
+            name: '',
+            status: 'failed',
+            attempts: 1,
+            error: f.error,
+          });
+        }
+        gaps.push(...dataResult.gaps);
+      }
+    }
+
+    if (modules.includes('auth')) {
+      const cap = capabilities.auth;
+      if (!cap.executable) {
+        markModuleSkipped(report, 'auth', cap.reason ?? 'auth 模块不可执行');
+      } else if (cap.channel === 'sql-api') {
+        const authResult = await runAuthViaSqlApi(cfg, state, new SqlApiClient(cfg), options);
+        report.modules.auth = { status: authResult.status, detail: authResult.detail };
+        for (const f of authResult.failures) {
+          report.failures.push({
+            key: f.key,
+            kind: 'auth',
+            schema: 'auth',
+            name: '',
+            status: 'failed',
+            attempts: 1,
+            error: f.error,
+          });
+        }
+      } else if (!targetRaw) {
+        markModuleSkipped(report, 'auth', 'auth 模块不可执行');
+      } else {
+        const authResult = await runAuthModule(cfg, state, targetRaw, options);
+        report.modules.auth = { status: authResult.status, detail: authResult.detail };
+        for (const f of authResult.failures) {
+          report.failures.push({
+            key: f.key,
+            kind: 'auth',
+            schema: 'auth',
+            name: '',
+            status: 'failed',
+            attempts: 1,
+            error: f.error,
+          });
+        }
+      }
+    }
+
+    if (schemaPostPending && runSchema) {
+      if (schemaPostChannel === 'migration-api') {
+        const postObjs = plan.objects.filter((o) => o.phase === 'post');
+        const apiPost = await runSchemaViaMigrationApi(cfg, postObjs, state, options);
+        recordSchemaResults(report, apiPost.results, 'migration-api');
+        if (apiPost.gaps?.length) gaps.push(...apiPost.gaps);
+      } else {
+        const post = await runSchemaModule(plan.objects, state, target!, { phase: 'post', ...options });
+        recordSchemaResults(report, post.results, 'direct');
+      }
+    }
+
+    if (modules.includes('realtime')) {
+      const cap = capabilities.realtime;
+      if (!cap.executable) {
+        markModuleSkipped(report, 'realtime', cap.reason ?? 'realtime 模块不可执行');
+      } else {
+        const rtResult = await runRealtimeModule(cfg, plan, targetRaw);
+        report.modules.realtime = { status: rtResult.status, detail: rtResult.detail };
+        for (const f of rtResult.failures ?? []) {
+          report.failures.push({
+            key: f.key,
+            kind: 'realtime',
+            schema: '',
+            name: '',
+            status: 'failed',
+            attempts: 1,
+            error: f.error,
+          });
+        }
+        if (rtResult.gaps?.length) gaps.push(...rtResult.gaps);
+      }
+    }
+
+    if (modules.includes('cron')) {
+      const cap = capabilities.cron;
+      if (!cap.executable) {
+        markModuleSkipped(report, 'cron', cap.reason ?? 'cron 模块不可执行');
+      } else {
+        const cronResult = await runCronModule(cfg, plan, targetRaw);
+        report.modules.cron = { status: cronResult.status, detail: cronResult.detail };
+        for (const f of cronResult.failures ?? []) {
+          report.failures.push({
+            key: f.key,
+            kind: 'cron',
+            schema: '',
+            name: '',
+            status: 'failed',
+            attempts: 1,
+            error: f.error,
+          });
+        }
+        if (cronResult.gaps?.length) gaps.push(...cronResult.gaps);
+      }
+    }
+
+    if (modules.includes('functions')) {
+      const cap = capabilities.functions;
+      if (!cap.executable) {
+        markModuleSkipped(report, 'functions', cap.reason ?? 'functions 模块不可执行');
+      } else {
+        const fnResult = await runFunctionsModule(cfg);
+        report.modules.functions = { status: fnResult.status, detail: fnResult.detail };
+        report.functions = fnResult.functions;
+        if (fnResult.status === 'failed') {
+          report.failures.push({
+            key: 'functions',
+            kind: 'functions',
+            schema: '',
+            name: '',
+            status: 'failed',
+            attempts: 1,
+            error: fnResult.detail,
+          });
+        }
+      }
+    }
+
+    report.status = report.failures.length > 0 ? 'partial' : 'success';
+  } catch (err) {
+    report.status = 'failed';
+    report.failures.push({
+      key: 'orchestrator',
+      kind: 'orchestrator',
+      schema: '',
+      name: '',
+      status: 'failed',
+      attempts: 1,
+      error: err instanceof Error ? err.message : String(err),
+    });
+  } finally {
+    if (target) await target.close().catch(() => undefined);
+    state.close();
+  }
+
+  report.finishedAt = new Date().toISOString();
+  writeReport(cfg, report);
+  return report;
+}
+
+function recordSchemaResults(
+  report: MigrationReport,
+  results: Array<{ key: string; kind: string; schema: string; name: string; status: 'done' | 'failed' | 'skipped'; error?: string }>,
+  channel: string,
+): void {
+  let failed = 0;
+  for (const r of results) {
+    if (r.status === 'failed') {
+      failed += 1;
+      report.failures.push({
+        key: r.key,
+        kind: r.kind,
+        schema: r.schema,
+        name: r.name,
+        status: 'failed',
+        attempts: 1,
+        error: r.error,
+      });
+    } else if (r.status === 'skipped') {
+      report.skipped.push({
+        key: r.key,
+        kind: r.kind,
+        schema: r.schema,
+        name: r.name,
+        status: 'skipped',
+        attempts: 0,
+      });
+    }
+  }
+  const prev = report.modules.schema;
+  report.modules.schema = {
+    status: failed > 0 ? 'failed' : 'success',
+    detail:
+      `${results.filter((r) => r.status === 'done').length} 个对象已执行，${failed} 个失败（通道：${channel}）` +
+      (prev?.detail ? `；${prev.detail}` : ''),
+  };
+}
+
+export async function runVerify(
+  cfg: ResolvedConfig,
+  modules: ModuleName[],
+): Promise<{ items: VerificationItem[]; passed: boolean }> {
+  if (!cfg.source.databaseUrl) {
+    const items: VerificationItem[] = modules.map((m) => ({
+      module: m,
+      check: '预检',
+      passed: false,
+      detail: '校验需要 source.databaseUrl',
+    }));
+    return { items, passed: false };
+  }
+  const plan = await loadPlan(cfg);
+  let target: Target | null = null;
+  let items: VerificationItem[];
+  try {
+    let usedSqlApi = false;
+    if (cfg.target.databaseUrl) {
+      try {
+        target = await createTarget(cfg);
+      } catch (err) {
+        if (!(cfg.target.secretId && cfg.target.secretKey)) throw err;
+        usedSqlApi = true;
+      }
+    } else if (cfg.target.secretId && cfg.target.secretKey) {
+      usedSqlApi = true;
+    } else {
+      throw new Error('verify 需要 target.databaseUrl，或腾讯云 AK/SK 走 ExecutePGSql 校验');
+    }
+
+    if (usedSqlApi) {
+      items = await verifyViaSqlApi(cfg, plan, new SqlApiClient(cfg), modules);
+    } else if (target instanceof DirectTarget) {
+      items = await verifyWithConnections(cfg, plan, { modules }, target.raw);
+    } else {
+      throw new Error('verify 需要目标端 PG 协议直连（target.databaseUrl）');
+    }
+
+    const report = readReport(cfg);
+    if (report) {
+      report.verifications = items;
+      report.gaps = [
+        ...(report.gaps ?? []),
+        ...plan.gaps.filter((g) => !report.gaps.some((x) => x.name === g.name && x.category === g.category)),
+      ];
+      writeReport(cfg, report);
+    } else {
+      writeReport(cfg, {
+        unitId: cfg.id,
+        startedAt: new Date().toISOString(),
+        finishedAt: new Date().toISOString(),
+        status: items.every((i) => i.passed) ? 'success' : 'failed',
+        modules: {},
+        failures: [],
+        skipped: [],
+        gaps: plan.gaps,
+        verifications: items,
+      });
+    }
+    return { items, passed: items.every((i) => i.passed) };
+  } finally {
+    if (target) await target.close().catch(() => undefined);
+  }
+}
+
+export function renderReportMarkdown(report: MigrationReport): string {
+  const lines: string[] = [];
+  lines.push(`# 迁移报告：${report.unitId}`);
+  lines.push('');
+  lines.push(`- 状态：${report.status}`);
+  lines.push(`- 开始：${report.startedAt}`);
+  lines.push(`- 结束：${report.finishedAt ?? '-'}`);
+  if (report.preflight) {
+    lines.push(`- 目标端认证方式：${report.preflight.authMethod}`);
+    lines.push(
+      `- 源端 API 预检：${
+        report.preflight.sourceApi.checked
+          ? report.preflight.sourceApi.ok
+            ? '通过'
+            : `失败（${report.preflight.sourceApi.error}）`
+          : '未启用'
+      }`,
+    );
+    lines.push('', '## 模块通道');
+    for (const [mod, cap] of Object.entries(report.preflight.capabilities)) {
+      lines.push(`- ${mod}：${cap.executable ? `可执行（${cap.channel ?? '-'}）` : `不可执行（${cap.reason ?? '-'}）`}`);
+    }
+  }
+  lines.push('', '## 模块');
+  for (const [name, info] of Object.entries(report.modules)) {
+    lines.push(`- ${name}：${info?.status ?? '-'}（${info?.detail ?? ''}）`);
+  }
+  if (report.failures.length) {
+    lines.push('', '## 失败项');
+    for (const f of report.failures) {
+      lines.push(`- ${f.key}：${f.error ?? '未知错误'}`);
+    }
+  }
+  if (report.gaps.length) {
+    lines.push('', '## 不兼容与未迁移能力');
+    for (const g of report.gaps) {
+      lines.push(`- [${g.category}] ${g.name}：${g.reason}${g.detail ? `（${g.detail}）` : ''}`);
+    }
+  }
+  if (report.functions?.length) {
+    lines.push('', '## Edge Functions 兼容性');
+    for (const fn of report.functions) {
+      const tier = fn.tier === 'rewrite' ? '改写为 Node 云函数' : '容器保真运行';
+      lines.push(
+        `- ${fn.name}：${tier}${fn.built ? '（已构建）' : fn.error ? `（构建失败：${fn.error}）` : ''}` +
+          (fn.deployed ? `（已部署：${fn.url}）` : fn.deployError ? `（部署失败：${fn.deployError}）` : '') +
+          (fn.platformApis?.some((a) => a.support === 'adapter')
+            ? `；平台 API：${fn.platformApis
+                .filter((a) => a.support === 'adapter')
+                .map((a) => `${a.name}${a.adapted ? '（已适配）' : '（待适配）'}`)
+                .join('、')}`
+            : '') +
+          (fn.reasons.length ? '；' + fn.reasons.join('；') : '') +
+          (fn.warnings?.length ? '；注意：' + fn.warnings.join('；') : ''),
+      );
+    }
+  }
+  if (report.verifications?.length) {
+    lines.push('', '## 校验结果');
+    for (const v of report.verifications) {
+      lines.push(`- [${v.passed ? '通过' : '未通过'}] ${v.module} / ${v.check}：${v.detail ?? ''}`);
+    }
+  }
+  return lines.join('\n') + '\n';
+}

@@ -10,20 +10,20 @@
 
 It is **not** the document-database `collection.watch()` path. See "Not the same as `watch()`" below.
 
-## Step 0 — Do not provision by default
+## Step 0 — Two-state model (enabled vs disabled); do not enable by default
 
-Realtime is provisioned per environment, and provisioning is a **write** call. Do not run it as a fixed step before writing realtime code.
+Realtime exposes two user-facing states per environment — **enabled (`Suspend: false`)** and **disabled (`Suspend: true`)**. First-time enablement silently runs backend provisioning behind the scenes and is idempotent when already enabled. Enabling or toggling Realtime is still a **write** call, so do not run it as a fixed step before writing realtime code.
 
-- `managePgDatabase({ action: "describeRealtime" })` reads the current configuration (suspend state, channel policy, rate limits, pool sizes, timestamps). It is a read, and **a successful call does not prove the environment is provisioned** — the response has no provisioning flag, so never use it as a provisioning check.
-- `managePgDatabase({ action: "enableRealtime" })` is the provisioning call. It sends `Modify(Suspend: false)`.
+- `managePgDatabase({ action: "describeRealtime" })` (Cloud API `tcb/DescribePGRealtimeSettings`) reads the current state and settings (`Suspend`, channel policy, rate limits, pool sizes, timestamps). `Suspend: false` means enabled; `Suspend: true` means disabled. Note that `Suspend: false` only reflects service state — it does not prove business tables are added to `cloudbase_realtime` or granted to `cloudbase_realtime_admin`.
+- `managePgDatabase({ action: "enableRealtime" })` (Cloud API `tcb/ModifyPGRealtimeSettings` with `{ EnvId, Suspend: false }`) enables Realtime (silently provisioning on first enable).
 
-Call `enableRealtime` only when the user asks you to provision, or when a realtime call fails in a way that clearly indicates the capability is not available — and confirm with the user first (it triggers a confirmation gate). Never substitute a hand-rolled polling loop.
+Call `enableRealtime` only when the user asks you to enable it, or when `describeRealtime` reports `Suspend: true` / a realtime call fails because the service is disabled — and confirm with the user first (it triggers a confirmation gate). Never substitute a hand-rolled polling loop.
 
 `PG_NOT_PROVISIONED` is **not** a Realtime signal: it means the environment has no CloudBase PostgreSQL instance at all, so neither `queryPgDatabase` nor `managePgDatabase` applies.
 
-There is no documented way to query the provisioning state yet. Do not infer it from `pg_namespace` / `pg_publication` counts, and do not report an environment as "provisioned" because `describeRealtime` succeeded.
+Do not infer Realtime service enablement from `pg_publication` counts alone.
 
-Suspend state, channel policy and rate limits are changed through `managePgDatabase({ action: "modifyRealtime", confirm: true, ... })`.
+Suspend state, channel policy and rate limits are changed through `managePgDatabase({ action: "modifyRealtime", confirm: true, ... })` (Cloud API `tcb/ModifyPGRealtimeSettings`).
 
 `suspend` is **global (all nodes)**: `true` immediately drops every live WebSocket connection of the environment, rejects new connections with HTTP 403 and disables the server-side broadcast API; `false` restores the service. Any change of the value disconnects clients once, so state the current → target change to the user before sending it.
 
@@ -210,7 +210,7 @@ Rate limits, per-channel message rates and payload ceilings are readable per env
 
 ## Verification checklist
 
-1. The environment is provisioned (the user said so, or a realtime call works), and `describeRealtime` returns the configuration the design assumes.
+1. `describeRealtime` returns `Suspend: false` and the configuration the design assumes.
 2. Correct module registered; `watch()` code not mixed in.
 3. `presence` / `postgres_changes` bound before `subscribe()`, and the client actually reaches `SUBSCRIBED`.
 4. A round-trip message is observed by a second client (remember `self: false`).

@@ -30,30 +30,43 @@ Only create a separate `public.*` table (e.g. `user_roles`, `profiles`) when the
 CloudBase PG provides official SQL helpers:
 
 ```sql
-select auth.uid();   -- JWT sub / user id (returns text, NOT uuid)
+select auth.uid();   -- JWT sub / user id (Auth v3: text; Auth v4 / Supabase-compat: uuid)
 select auth.role();  -- anon / authenticated / service_role
 select auth.jwt();   -- full JWT claims as jsonb
 select auth.email(); -- current email if available
 ```
 
-**⚠️ CRITICAL: `auth.uid()` returns `text`, not `uuid`.** Unlike Supabase (where `auth.uid()` is `uuid`), CloudBase returns a string so identity can cover WeChat `openid` and other non-UUID providers. Prefer owner columns as `varchar(64)` / `text` so comparisons stay type-safe:
+**⚠️ CRITICAL: `auth.uid()` return type depends on Auth version (`text` on Auth v3 vs `uuid` on Auth v4).** Run `SELECT pg_typeof(auth.uid());` if unsure:
+
+- **Auth v3**: `auth.uid()` returns **`text`** (so identity can cover WeChat `openid` and other non-UUID providers). Prefer `varchar(64)` / `text` owner columns:
 
 ```sql
--- Preferred: text/varchar owner column matches auth.uid() directly
+-- Auth v3: text/varchar owner column matches auth.uid() directly
 owner_id varchar(64) not null default auth.uid()
 -- ...
 USING (owner_id = auth.uid())
 ```
 
-If an existing column is `uuid`, cast explicitly or you will get `ERROR: operator does not exist: uuid = text`:
+  If an existing column is `uuid` on Auth v3, cast explicitly or you will get `ERROR: operator does not exist: uuid = text`:
 
 ```sql
--- Only when the JWT sub is a valid UUID AND the column type is uuid
+-- Auth v3 only: when JWT sub is a valid UUID AND the column type is uuid
 USING (author_id = auth.uid()::uuid)
 WITH CHECK (author_id = auth.uid()::uuid)
 ```
 
-Do not cast when the identity may be a WeChat `openid` or other non-UUID string — keep the column as `text` / `varchar` instead.
+  Do not cast when the identity may be a WeChat `openid` or other non-UUID string — keep the column as `text` / `varchar` instead.
+
+- **Auth v4 / Supabase-compatible PG envs**: `auth.uid()` returns **`uuid`** (matching `auth.users.id`, per <https://docs.cloudbase.net/quick-start/migration/supabase-compat>):
+
+```sql
+-- Auth v4: uuid owner column matches auth.uid() directly
+user_id uuid not null default auth.uid()
+-- ...
+USING (user_id = auth.uid())
+```
+
+  When comparing `auth.uid()` to a `text` column on Auth v4 (e.g. `storage.foldername(name)`), cast `auth.uid()::text`.
 
 **⚠️ CRITICAL: Always use `auth.uid()` for user identity in RLS policies.** Do NOT use `current_user` or `current_setting(...)` — these are PostgreSQL built-in functions that return the database role name (e.g. `authenticated`), not the CloudBase auth user ID. Using `current_user` in a policy like `USING (author_id = current_user)` will never match any real user ID.
 
@@ -151,4 +164,4 @@ Do not default to the API Key path just because it is simpler — if the task on
 - `serial` / `bigserial` requires sequence grants or inserts can fail.
 - Admin/control-plane execution can hide user-facing permission failures; test as `anon` / `authenticated` when possible.
 - **Do NOT use `current_user` in RLS policies.** `current_user` returns the database role name (e.g. `authenticated`), not the actual user ID. Always use `auth.uid()` for user identity checks.
-- **`auth.uid()` is `text`.** Comparing it to a `uuid` column without `::uuid` fails with `operator does not exist: uuid = text`. Prefer `varchar(64)` / `text` owner columns; cast only when the column is already `uuid` and the JWT `sub` is a valid UUID.
+- **`auth.uid()` type mismatch (`uuid = text`)**: Auth v3 returns `text`, while Auth v4 (Supabase-compatible PG) returns `uuid`. Check `SELECT pg_typeof(auth.uid());`, match the owner column type (`varchar(64)`/`text` on v3; `uuid` on v4), or cast explicitly (`auth.uid()::uuid` on v3 when `sub` is a valid UUID; `auth.uid()::text` on v4 when comparing against `text`).
