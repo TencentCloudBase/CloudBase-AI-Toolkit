@@ -1,4 +1,4 @@
-import { readFileSync, statSync, unlinkSync } from "node:fs";
+import { chmodSync, readFileSync, statSync, unlinkSync } from "node:fs";
 import { join } from "node:path";
 import {
   AuthSupervisor,
@@ -754,6 +754,7 @@ async function migrateSlottedCredentialToFlat(options?: {
   }
   const chosen = site === "intl" ? (intl ?? domestic) : (domestic ?? intl);
   await authStore.set("credential", chosen ?? {});
+  tightenCredentialFilePermissions(globalCredentialFile);
 }
 
 function isTempTokenExpired(
@@ -815,6 +816,7 @@ async function resolveFlatLoginState(): Promise<LoginState | null> {
         ...(credential.uin !== undefined ? { uin: credential.uin } : {}),
       };
       await authStore.set("credential", renewed);
+      tightenCredentialFilePermissions(globalCredentialFile);
       const resolved = resolveCredential(renewed as Parameters<typeof resolveCredential>[0]);
       return resolved?.secretId ? (resolved as LoginState) : null;
     } catch {
@@ -832,6 +834,7 @@ async function resolveFlatLoginState(): Promise<LoginState | null> {
           ? { ...refreshed, uin: credential.uin }
           : refreshed;
       await authStore.set("credential", refreshedCredential ?? {});
+      tightenCredentialFilePermissions(globalCredentialFile);
       const resolved = resolveCredential((refreshedCredential ?? {}) as Parameters<typeof resolveCredential>[0]);
       return resolved?.secretId ? (resolved as LoginState) : null;
     } catch (e) {
@@ -876,7 +879,9 @@ export async function forceRefreshCredential(): Promise<LoginState | null> {
  */
 function readProjectCredentialFile(projectRoot: string): Record<string, unknown> | null {
   try {
-    const raw = readFileSync(join(getProjectDir(projectRoot), "auth.json"), "utf8");
+    const projectAuthFile = join(getProjectDir(projectRoot), "auth.json");
+    tightenCredentialFilePermissions(projectAuthFile);
+    const raw = readFileSync(projectAuthFile, "utf8");
     const parsed = JSON.parse(raw) as { credential?: Record<string, unknown> };
     const stored = parsed?.credential;
     if (!stored || typeof stored !== "object") {
@@ -1017,10 +1022,34 @@ export function isEnvCredentialRemovableByLogout(): boolean {
 const globalCredentialFile = join(cloudbaseConfigDir, "auth.json");
 let lastSeenCredentialMtimeMs: number | undefined;
 
+/**
+ * 收紧本地凭据文件（auth.json）权限到 0600，防止多用户机器上同机其他本地账号读取 refresh token。
+ * Windows 不支持 POSIX mode 位，直接跳过；任何文件系统错误均静默忽略，不阻断主流程。
+ */
+export function tightenCredentialFilePermissions(filePath: string): boolean {
+  if (process.platform === "win32") {
+    return false;
+  }
+  try {
+    const mode = statSync(filePath).mode & 0o777;
+    if ((mode & 0o077) !== 0) {
+      chmodSync(filePath, 0o600);
+      return true;
+    }
+  } catch {
+    // 文件不存在或只读文件系统：忽略，不阻断认证流程
+  }
+  return false;
+}
+
 function dropStaleCredentialStoreCache(): void {
   let mtimeMs: number | undefined;
   try {
-    mtimeMs = statSync(globalCredentialFile).mtimeMs;
+    const stats = statSync(globalCredentialFile);
+    mtimeMs = stats.mtimeMs;
+    if (process.platform !== "win32" && (stats.mode & 0o077) !== 0) {
+      tightenCredentialFilePermissions(globalCredentialFile);
+    }
   } catch {
     // 文件不存在（或不可读）：外部可能刚清空凭据，同样要让缓存失效
     mtimeMs = undefined;
@@ -1255,6 +1284,7 @@ export async function ensureLogin(options?: EnsureLoginOptions) {
       await auth.loginByWebAuth(
         loginOptions as Parameters<typeof auth.loginByWebAuth>[0],
       );
+      tightenCredentialFilePermissions(globalCredentialFile);
       resolveAuthProgressState();
     } catch (error) {
       rejectAuthProgressState(error);

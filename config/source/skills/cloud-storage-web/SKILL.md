@@ -190,7 +190,7 @@ const app = cloudbase.init({
 
 Initialization rules:
 
-- **Publishable key auto-provisioning (do not ask the user):** browser-side storage requests are data-plane calls that require a publishable `accessKey`. Before writing client code, call `queryAppAuth(action="getPublishableKey")`; if empty, call `manageAppAuth(action="ensurePublishableKey")`; then write the key to `.env.local` as `VITE_PUBLISHABLE_KEY` (create the file if missing) and read it via `import.meta.env.VITE_PUBLISHABLE_KEY`. Never hardcode the key into source files. Only fall back to the console (`https://tcb.cloud.tencent.com/dev?envId={env}#/env/apikey`) if both MCP calls fail.
+- **Publishable key readiness (keep credentials out of source files):** browser-side storage requests are data-plane calls that require a publishable `accessKey`. Before writing client code, call `queryAppAuth(action="getPublishableKey")`; if empty, tell the user and confirm before calling `manageAppAuth(action="ensurePublishableKey")` and creating/updating `.env.local` with `VITE_PUBLISHABLE_KEY`, then read it via `import.meta.env.VITE_PUBLISHABLE_KEY`. Never hardcode the key into source files. Fall back to the console (`https://tcb.cloud.tencent.com/dev?envId={env}#/env/apikey`) if MCP calls are unavailable or declined.
 - Use synchronous initialization with a shared app instance.
 - Do not re-initialize in every component.
 - If the operation depends on user identity, handle auth before storage operations.
