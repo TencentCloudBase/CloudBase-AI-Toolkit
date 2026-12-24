@@ -35,6 +35,7 @@ vi.mock("../utils/cloud-mode.js", () => ({
   isCloudMode: vi.fn().mockReturnValue(false),
   enableCloudMode: vi.fn(),
   setCloudMode: vi.fn(),
+  runWithCloudMode: (_enabled: boolean | undefined, fn: () => unknown) => fn(),
   getCloudModeStatus: vi.fn(),
   shouldRegisterTool: vi.fn().mockReturnValue(true),
 }));

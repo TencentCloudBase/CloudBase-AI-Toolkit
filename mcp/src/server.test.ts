@@ -73,6 +73,7 @@ vi.mock("./utils/tool-wrapper.js", () => ({
 vi.mock("./utils/cloud-mode.js", () => ({
   enableCloudMode: vi.fn(),
   setCloudMode: vi.fn(),
+  runWithCloudMode: (_enabled: boolean | undefined, fn: () => unknown) => fn(),
   isCloudMode: vi.fn(() => false),
 }));
 // 只替掉需要打桩的解析链，其余导出（SITE_REGION_MAP / SITE_IDS / getConsoleDevUrl …）保留真实实现。
