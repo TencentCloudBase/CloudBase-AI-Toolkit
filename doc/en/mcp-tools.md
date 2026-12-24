@@ -1,6 +1,6 @@
 # MCP Tools
 
-Currently includes 44 tools, grouped by function as follows.
+Currently includes 43 tools, grouped by function as follows.
 
 Source data: [tools.json](https://github.com/TencentCloudBase/CloudBase-AI-ToolKit/blob/main/scripts/tools.json)
 
@@ -92,6 +92,7 @@ Source data: [tools.json](https://github.com/TencentCloudBase/CloudBase-AI-ToolK
 
 - [`queryAppAuth`](#queryappauth)
 - [`manageAppAuth`](#manageappauth)
+- [`manageAuthUsers`](#manageauthusers)
 
 ### Permissions
 
@@ -867,7 +868,7 @@ CloudBase knowledge base search tool. It supports CloudBase official documentati
 
       The response contains the full SKILL.md of that skill plus the address list of every .md file for it in the remote aggregation repo (CNB raw) — SKILL.md, references/, and so on, directly fetchable over HTTP. Relative links outside code fences in the body are also rewritten to absolute addresses; if the skill does not exist in the remote repo, only the inline content is returned, clearly marked, and no dead links are returned.
 
-      If you are unsure which document to choose, call mode=skill without skillName or mode=openapi without apiName. The tool returns the available items and a short description of when to use each one; then call it again with the selected name. The `skillName` and `apiName` enums below contain the same choices (32 skills and 8 APIs).
+      If you are unsure which document to choose, call mode=skill without skillName or mode=openapi without apiName. The tool returns the available items and a short description of when to use each one; then call it again with the selected name. The `skillName` and `apiName` enums below contain the same choices (33 skills and 8 APIs).
 
       OpenAPI queries need only mode="openapi" and apiName. Do not pass action; action is used only with mode="docs".
 
@@ -877,7 +878,7 @@ CloudBase knowledge base search tool. It supports CloudBase official documentati
 <thead><tr><th>Parameter</th><th>Type</th><th>Required</th><th>Description</th></tr></thead>
 <tbody>
 <tr><td><code>mode</code></td><td>string</td><td>Yes</td><td>Allowed values: "skill", "openapi", "docs"</td></tr>
-<tr><td><code>skillName</code></td><td>string</td><td></td><td>Specify when mode=skill. Skill name. Allowed values: "cloudbase-all-in-one", "ai-model-nodejs", "ai-model-web", "ai-model-wechat", "auth-nodejs-cloudbase", "auth-tool-cloudbase", "auth-web-cloudbase", "auth-wechat-miniprogram", "cloud-api-operations", "cloud-functions", "cloud-storage-web", "cloudbase-cli", "cloudbase-code-review", "cloudbase-declarative-deploy", "cloudbase-document-database-in-wechat-miniprogram", "cloudbase-document-database-web-sdk", "cloudbase-mcp", "cloudbase-migration", "cloudbase-platform", "cloudbase-wechat-integration", "cloudrun-development", "http-api-cloudbase", "minimal-web-baas-demo", "miniprogram-development", "ops-inspector", "postgresql-best-practices-cloudbase", "postgresql-development-cloudbase", "relational-database-mcp-cloudbase", "relational-database-web-cloudbase", "spec-workflow", "ui-design", "web-development"</td></tr>
+<tr><td><code>skillName</code></td><td>string</td><td></td><td>Specify when mode=skill. Skill name. Allowed values: "cloudbase-all-in-one", "ai-model-nodejs", "ai-model-web", "ai-model-wechat", "auth-nodejs-cloudbase", "auth-tool-cloudbase", "auth-users-cloudbase", "auth-web-cloudbase", "auth-wechat-miniprogram", "cloud-api-operations", "cloud-functions", "cloud-storage-web", "cloudbase-cli", "cloudbase-code-review", "cloudbase-declarative-deploy", "cloudbase-document-database-in-wechat-miniprogram", "cloudbase-document-database-web-sdk", "cloudbase-mcp", "cloudbase-migration", "cloudbase-platform", "cloudbase-wechat-integration", "cloudrun-development", "http-api-cloudbase", "minimal-web-baas-demo", "miniprogram-development", "ops-inspector", "postgresql-best-practices-cloudbase", "postgresql-development-cloudbase", "relational-database-mcp-cloudbase", "relational-database-web-cloudbase", "spec-workflow", "ui-design", "web-development"</td></tr>
 <tr><td><code>apiName</code></td><td>string</td><td></td><td>Specify when mode=openapi. API name. Allowed values: "mysqldb", "pgdb", "functions", "auth", "cloudrun", "storage", "nosql", "ai_model"</td></tr>
 <tr><td><code>action</code></td><td>string</td><td></td><td>Specify when mode=docs. CloudBase documentation operation type: listModules=list all documentation modules, listModuleDocs=get directory structure of specified module, findByName=smart search by name/path/URL, readDoc=read specified documentation Markdown, searchDocs=full-text search official documentation. Allowed values: "listModules", "listModuleDocs", "findByName", "readDoc", "searchDocs"</td></tr>
 <tr><td><code>moduleName</code></td><td>string</td><td></td><td>Specify when mode=docs and action=listModuleDocs. Module name.</td></tr>
@@ -1077,33 +1078,34 @@ Unified write entry for the gateway domain. Create target access entries via act
 ---
 
 ### `queryAppAuth`
-Read-only entry for application-side authentication configuration. Used to query login methods, providers, publishable key, API key, client configuration, and static domain authentication readiness status. If the business needs to accept plain username-style identifiers, first query action=getLoginConfig; if usernamePassword=false, the next step should immediately call manageAppAuth(action=patchLoginStrategy, patch=&#123; usernamePassword: true &#125;), do not directly write email login API.
+Read-only entry for application-side authentication configuration. Used to query login methods, providers, publishable key, API key, client configuration, static domain authentication readiness status, and auth_v4 email templates (listEmailTemplates / getEmailTemplate). If the business needs to accept plain username-style identifiers, first query action=getLoginConfig; if usernamePassword=false, the next step should immediately call manageAppAuth(action=patchLoginStrategy, patch=&#123; usernamePassword: true &#125;), do not directly write email login API.
 
 #### Parameters
 
 <table>
 <thead><tr><th>Parameter</th><th>Type</th><th>Required</th><th>Description</th></tr></thead>
 <tbody>
-<tr><td><code>action</code></td><td>string</td><td>Yes</td><td>Allowed values: "getLoginConfig", "listProviders", "getProvider", "getClientConfig", "getPublishableKey", "getStaticDomain", "listApiKeys"</td></tr>
+<tr><td><code>action</code></td><td>string</td><td>Yes</td><td>Allowed values: "getLoginConfig", "listProviders", "getProvider", "getClientConfig", "getPublishableKey", "getStaticDomain", "listApiKeys", "listEmailTemplates", "getEmailTemplate"</td></tr>
 <tr><td><code>providerId</code></td><td>string</td><td></td><td>Provider identifier, e.g., email, google</td></tr>
 <tr><td><code>clientId</code></td><td>string</td><td></td><td>OAuth client_id / DescribeClient Id; uses current environment ID (default client) when omitted</td></tr>
 <tr><td><code>keyType</code></td><td>string</td><td></td><td>API key type filter, optional publish_key or api_key. Allowed values: "publish_key", "api_key"</td></tr>
 <tr><td><code>pageNumber</code></td><td>integer</td><td></td><td>API key list page number, starts from 1</td></tr>
 <tr><td><code>pageSize</code></td><td>integer</td><td></td><td>API key list items per page</td></tr>
+<tr><td><code>template</code></td><td>string</td><td></td><td>Email template type; required for getEmailTemplate / resetEmailTemplate. Allowed values: "confirmation", "invite", "magic_link", "email_change", "recovery", "reauthentication"</td></tr>
 </tbody>
 </table>
 
 ---
 
 ### `manageAppAuth`
-Write entry for application-side authentication configuration. Used to modify login methods, providers, client configuration, ensure publishable key, and create or delete API keys and custom login keys. If the frontend needs to accept plain username-style identifiers, first execute action=patchLoginStrategy with patch=&#123; usernamePassword: true &#125;, then implement the corresponding frontend login logic.
+Write entry for application-side authentication configuration. Used to modify login methods, providers, client configuration, ensure publishable key, create or delete API keys and custom login keys, and reset auth_v4 email templates (resetEmailTemplate). If the frontend needs to accept plain username-style identifiers, first execute action=patchLoginStrategy with patch=&#123; usernamePassword: true &#125;, then implement the corresponding frontend login logic.
 
 #### Parameters
 
 <table>
 <thead><tr><th>Parameter</th><th>Type</th><th>Required</th><th>Description</th></tr></thead>
 <tbody>
-<tr><td><code>action</code></td><td>string</td><td>Yes</td><td>Allowed values: "patchLoginStrategy", "addProvider", "updateProvider", "deleteProvider", "updateClientConfig", "ensurePublishableKey", "createApiKey", "deleteApiKey", "createCustomLoginKey"</td></tr>
+<tr><td><code>action</code></td><td>string</td><td>Yes</td><td>Allowed values: "patchLoginStrategy", "addProvider", "updateProvider", "deleteProvider", "updateClientConfig", "ensurePublishableKey", "createApiKey", "deleteApiKey", "createCustomLoginKey", "resetEmailTemplate"</td></tr>
 <tr><td><code>patch</code></td><td>object</td><td></td><td>Simplified login strategy patch used by patchLoginStrategy, e.g., <code>&#123; usernamePassword: true &#125;</code></td></tr>
 <tr><td><code>providerId</code></td><td>string</td><td></td><td>Provider identifier, e.g., email, google; for addProvider can also be used as custom provider Id</td></tr>
 <tr><td><code>providerType</code></td><td>string</td><td></td><td>Provider protocol type for addProvider, e.g., OAUTH, OIDC, EMAIL</td></tr>
@@ -1114,6 +1116,35 @@ Write entry for application-side authentication configuration. Used to modify lo
 <tr><td><code>keyName</code></td><td>string</td><td></td><td>API key name for createApiKey</td></tr>
 <tr><td><code>expireIn</code></td><td>integer</td><td></td><td>Validity period for createApiKey, unit is seconds; 0 means no expiration</td></tr>
 <tr><td><code>keyId</code></td><td>string</td><td></td><td>API key unique identifier for deleteApiKey</td></tr>
+<tr><td><code>template</code></td><td>string</td><td></td><td>Email template type; required for getEmailTemplate / resetEmailTemplate. Allowed values: "confirmation", "invite", "magic_link", "email_change", "recovery", "reauthentication"</td></tr>
+</tbody>
+</table>
+
+---
+
+### `manageAuthUsers`
+User management entry for auth_v4 (next-generation auth / supabase-auth) environments. Supports list / get / create / update / delete, including banning (status / banDuration), batch delete, and soft delete. Only available on auth_v4 environments; non-auth_v4 environments return CAPABILITY_UNAVAILABLE with legacy command guidance (auth_v2/v3 user management uses tcb user *; email templates use the console). password is input-only and is never returned or logged.
+
+#### Parameters
+
+<table>
+<thead><tr><th>Parameter</th><th>Type</th><th>Required</th><th>Description</th></tr></thead>
+<tbody>
+<tr><td><code>action</code></td><td>string</td><td>Yes</td><td>Allowed values: "list", "get", "create", "update", "delete"</td></tr>
+<tr><td><code>userId</code></td><td>string</td><td></td><td>User ID for get / update</td></tr>
+<tr><td><code>ids</code></td><td>array of string</td><td></td><td>User IDs to delete (up to 100)</td></tr>
+<tr><td><code>email</code></td><td>string</td><td></td><td>User email. For list filtering use emailFilter</td></tr>
+<tr><td><code>phone</code></td><td>string</td><td></td><td>User phone number</td></tr>
+<tr><td><code>username</code></td><td>string</td><td></td><td>Username (stored in UserMetadata.username on create)</td></tr>
+<tr><td><code>nickname</code></td><td>string</td><td></td><td>Nickname (2-64 characters, stored in UserMetadata.full_name)</td></tr>
+<tr><td><code>password</code></td><td>string</td><td></td><td>User password (optional, only for create/update; never echoed or logged)</td></tr>
+<tr><td><code>status</code></td><td>string</td><td></td><td>User status; update only; mutually exclusive with banDuration. Allowed values: "ACTIVE", "BLOCKED"</td></tr>
+<tr><td><code>banDuration</code></td><td>string</td><td></td><td>Ban duration (e.g. 24h, 7d; permanent for long-term ban, none to unban); mutually exclusive with status</td></tr>
+<tr><td><code>soft</code></td><td>boolean</td><td></td><td>Whether delete is a soft delete; defaults to false</td></tr>
+<tr><td><code>userMetadata</code></td><td>object | string</td><td></td><td>Custom user metadata object merged by key; null removes a key</td></tr>
+<tr><td><code>emailFilter</code></td><td>string</td><td></td><td>Fuzzy email or nickname filter for list</td></tr>
+<tr><td><code>limit</code></td><td>integer</td><td></td><td>Maximum users returned by list, 1-100, defaults to 20</td></tr>
+<tr><td><code>offset</code></td><td>integer</td><td></td><td>Number of users to skip in list, defaults to 0</td></tr>
 </tbody>
 </table>
 

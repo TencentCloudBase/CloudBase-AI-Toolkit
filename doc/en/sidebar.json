@@ -83,6 +83,7 @@
               "ai/cloudbase-ai-toolkit/prompts/auth-tool-cloudbase",
               "ai/cloudbase-ai-toolkit/prompts/auth-web-cloudbase",
               "ai/cloudbase-ai-toolkit/prompts/auth-wechat-miniprogram",
+              "ai/cloudbase-ai-toolkit/prompts/auth-users-cloudbase",
               "ai/cloudbase-ai-toolkit/prompts/auth-http-api",
               "ai/cloudbase-ai-toolkit/prompts/auth-nodejs-cloudbase"
             ]

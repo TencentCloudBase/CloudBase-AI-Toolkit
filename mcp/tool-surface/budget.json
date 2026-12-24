@@ -1,9 +1,9 @@
 {
   "zh": {
-    "tools": 40,
-    "wireBytes": 208724,
-    "toolDescriptionChars": 29340,
-    "paramDescriptionChars": 47266,
+    "tools": 41,
+    "wireBytes": 211972,
+    "toolDescriptionChars": 29689,
+    "paramDescriptionChars": 47766,
     "perTool": {
       "auth": {
         "bytes": 4566,
@@ -116,7 +116,7 @@
         "paramDescriptionChars": 71
       },
       "searchKnowledgeBase": {
-        "bytes": 4626,
+        "bytes": 4649,
         "toolDescriptionChars": 1149,
         "paramDescriptionChars": 513
       },
@@ -156,14 +156,19 @@
         "paramDescriptionChars": 5614
       },
       "queryAppAuth": {
-        "bytes": 2019,
-        "toolDescriptionChars": 406,
-        "paramDescriptionChars": 182
+        "bytes": 2346,
+        "toolDescriptionChars": 464,
+        "paramDescriptionChars": 230
       },
       "manageAppAuth": {
-        "bytes": 3840,
-        "toolDescriptionChars": 705,
-        "paramDescriptionChars": 506
+        "bytes": 4120,
+        "toolDescriptionChars": 741,
+        "paramDescriptionChars": 554
+      },
+      "manageAuthUsers": {
+        "bytes": 2617,
+        "toolDescriptionChars": 255,
+        "paramDescriptionChars": 404
       },
       "queryApps": {
         "bytes": 2160,
@@ -208,10 +213,10 @@
     }
   },
   "en": {
-    "tools": 40,
-    "wireBytes": 221578,
-    "toolDescriptionChars": 55446,
-    "paramDescriptionChars": 95043,
+    "tools": 41,
+    "wireBytes": 224839,
+    "toolDescriptionChars": 56048,
+    "paramDescriptionChars": 95970,
     "perTool": {
       "auth": {
         "bytes": 5130,
@@ -324,7 +329,7 @@
         "paramDescriptionChars": 215
       },
       "searchKnowledgeBase": {
-        "bytes": 4743,
+        "bytes": 4766,
         "toolDescriptionChars": 2045,
         "paramDescriptionChars": 931
       },
@@ -364,14 +369,19 @@
         "paramDescriptionChars": 9841
       },
       "queryAppAuth": {
-        "bytes": 2086,
-        "toolDescriptionChars": 792,
-        "paramDescriptionChars": 345
+        "bytes": 2418,
+        "toolDescriptionChars": 875,
+        "paramDescriptionChars": 417
       },
       "manageAppAuth": {
-        "bytes": 4065,
-        "toolDescriptionChars": 1467,
-        "paramDescriptionChars": 970
+        "bytes": 4348,
+        "toolDescriptionChars": 1520,
+        "paramDescriptionChars": 1042
+      },
+      "manageAuthUsers": {
+        "bytes": 2622,
+        "toolDescriptionChars": 466,
+        "paramDescriptionChars": 783
       },
       "queryApps": {
         "bytes": 2247,

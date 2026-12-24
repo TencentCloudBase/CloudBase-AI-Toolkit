@@ -247,6 +247,23 @@ function mysqlDestroyTarget(args: Record<string, unknown>): DestructiveTarget {
     };
 }
 
+/** manageAuthUsers.delete names users through `ids`; show a bounded preview, not a 100-id wall. */
+function authUsersDeleteTarget(args: Record<string, unknown>): DestructiveTarget {
+    const ids = Array.isArray(args.ids)
+        ? args.ids
+              .filter((id): id is string => typeof id === "string" && id.trim().length > 0)
+              .map((id) => id.trim())
+        : [];
+    if (ids.length === 0) {
+        return { resource: undefined };
+    }
+    const preview = ids.slice(0, 5).join(", ");
+    return {
+        resource: ids.length > 5 ? `${preview} … (+${ids.length - 5})` : preview,
+        count: ids.length,
+    };
+}
+
 /** @todo 第一批：整资源删除（资源本身消失、影响面大且难自愈） */
 export const DESTRUCTIVE_ACTIONS: Readonly<Record<string, DestructiveActionSpec>> = {
     "manageFunctions.deleteFunction": {
@@ -272,6 +289,10 @@ export const DESTRUCTIVE_ACTIONS: Readonly<Record<string, DestructiveActionSpec>
     "manageMysqlDatabase.destroyMySQL": {
         messageKey: "confirmation.message.destroyMysql",
         target: mysqlDestroyTarget,
+    },
+    "manageAuthUsers.delete": {
+        messageKey: "confirmation.message.deleteAuthUsers",
+        target: authUsersDeleteTarget,
     },
 
     // 谓词型（参数里确实有破坏性 SQL 才拦）：

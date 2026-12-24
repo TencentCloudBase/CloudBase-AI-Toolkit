@@ -2,7 +2,7 @@ import ParameterTable from '../../api-reference/components/ApiContainer';
 
 # MCP 工具
 
-当前包含 42 个工具，按功能分组如下。
+当前包含 43 个工具，按功能分组如下。
 
 源数据: [tools.json](https://github.com/TencentCloudBase/CloudBase-AI-ToolKit/blob/main/scripts/tools.json)
 
@@ -92,6 +92,7 @@ import ParameterTable from '../../api-reference/components/ApiContainer';
 
 - [`queryAppAuth`](#queryappauth)
 - [`manageAppAuth`](#manageappauth)
+- [`manageAuthUsers`](#manageauthusers)
 
 ### 权限管理
 
@@ -2581,7 +2582,7 @@ CloudBase 云函数统一写入口。支持创建函数、更新代码、更新�
 
 skill 返回 SKILL.md 全文，以及它在远端聚合仓（CNB raw）中全部 .md 文件的地址清单（可直接 HTTP 抓取）；正文里的相对链接已改写为绝对地址，远端仓不存在该 skill 时只返回内联内容并明确标注。
 
-不确定该选哪个时：mode=skill 下不传 skillName、mode=openapi 下不传 apiName 直接调用，会返回当前可用清单及各自的适用场景 / 接口简介（skill 共 32 个，API 共 8 个）。
+不确定该选哪个时：mode=skill 下不传 skillName、mode=openapi 下不传 apiName 直接调用，会返回当前可用清单及各自的适用场景 / 接口简介（skill 共 33 个，API 共 8 个）。
 
 注意：OpenAPI 文档 (openapi) 查询只需要传 mode="openapi" 和 apiName，不要传 action；action 仅用于 mode="docs"。
 
@@ -2598,7 +2599,7 @@ skill 返回 SKILL.md 全文，以及它在远端聚合仓（CNB raw）中全部
     {
       name: "skillName",
       type: "string",
-      description: `mode=skill 时指定。技能名称。 可填写的值: "cloudbase-all-in-one", "ai-model-nodejs", "ai-model-web", "ai-model-wechat", "auth-nodejs-cloudbase", "auth-tool-cloudbase", "auth-web-cloudbase", "auth-wechat-miniprogram", "cloud-api-operations", "cloud-functions", "cloud-storage-web", "cloudbase-cli", "cloudbase-code-review", "cloudbase-declarative-deploy", "cloudbase-document-database-in-wechat-miniprogram", "cloudbase-document-database-web-sdk", "cloudbase-mcp", "cloudbase-migration", "cloudbase-platform", "cloudbase-wechat-integration", "cloudrun-development", "http-api-cloudbase", "minimal-web-baas-demo", "miniprogram-development", "ops-inspector", "postgresql-best-practices-cloudbase", "postgresql-development-cloudbase", "relational-database-mcp-cloudbase", "relational-database-web-cloudbase", "spec-workflow", "ui-design", "web-development"`,
+      description: `mode=skill 时指定。技能名称。 可填写的值: "cloudbase-all-in-one", "ai-model-nodejs", "ai-model-web", "ai-model-wechat", "auth-nodejs-cloudbase", "auth-tool-cloudbase", "auth-users-cloudbase", "auth-web-cloudbase", "auth-wechat-miniprogram", "cloud-api-operations", "cloud-functions", "cloud-storage-web", "cloudbase-cli", "cloudbase-code-review", "cloudbase-declarative-deploy", "cloudbase-document-database-in-wechat-miniprogram", "cloudbase-document-database-web-sdk", "cloudbase-mcp", "cloudbase-migration", "cloudbase-platform", "cloudbase-wechat-integration", "cloudrun-development", "http-api-cloudbase", "minimal-web-baas-demo", "miniprogram-development", "ops-inspector", "postgresql-best-practices-cloudbase", "postgresql-development-cloudbase", "relational-database-mcp-cloudbase", "relational-database-web-cloudbase", "spec-workflow", "ui-design", "web-development"`,
     },
     {
       name: "apiName",
@@ -4091,7 +4092,7 @@ CloudBase HTTP 网关统一写入口（Domain/Route）。createRoute/updateRoute
 ---
 
 ### `queryAppAuth`
-CloudBase 应用侧认证配置只读入口。用于查询登录方式、provider、publishable key、API key、client 配置和静态域名等认证准备状态。⚠️ 本工具为管理端配置查询工具，不执行用户登录。当任务要求编写客户端登录代码时（例如「用 JS SDK 登录」），应先通过本工具确认配置状态，再在项目代码中编写 @cloudbase/js-sdk 客户端登录代码（如 auth.signInWithPassword()），而非使用本工具完成登录。若业务要接受普通用户名样式标识符，先查询 action=getLoginConfig；若 usernamePassword=false，下一步应立即调用 manageAppAuth(action=patchLoginStrategy, patch=\{ usernamePassword: true \})，不要直接写 email 登录 API。
+CloudBase 应用侧认证配置只读入口。用于查询登录方式、provider、publishable key、API key、client 配置、静态域名等认证准备状态，以及 auth_v4 环境的邮件模板（listEmailTemplates / getEmailTemplate）。⚠️ 本工具为管理端配置查询工具，不执行用户登录。当任务要求编写客户端登录代码时（例如「用 JS SDK 登录」），应先通过本工具确认配置状态，再在项目代码中编写 @cloudbase/js-sdk 客户端登录代码（如 auth.signInWithPassword()），而非使用本工具完成登录。若业务要接受普通用户名样式标识符，先查询 action=getLoginConfig；若 usernamePassword=false，下一步应立即调用 manageAppAuth(action=patchLoginStrategy, patch=\{ usernamePassword: true \})，不要直接写 email 登录 API。
 
 #### 参数
 
@@ -4101,7 +4102,7 @@ CloudBase 应用侧认证配置只读入口。用于查询登录方式、provide
       name: "action",
       type: "string",
       required: true,
-      description: ` 可填写的值: "getLoginConfig", "listProviders", "getProvider", "getClientConfig", "getPublishableKey", "getStaticDomain", "listApiKeys"`,
+      description: ` 可填写的值: "getLoginConfig", "listProviders", "getProvider", "getClientConfig", "getPublishableKey", "getStaticDomain", "listApiKeys", "listEmailTemplates", "getEmailTemplate"`,
     },
     {
       name: "providerId",
@@ -4129,6 +4130,11 @@ CloudBase 应用侧认证配置只读入口。用于查询登录方式、provide
       description: `API key 列表每页条数`,
     },
     {
+      name: "template",
+      type: "string",
+      description: `邮件模板类型；getEmailTemplate / resetEmailTemplate 时必填 可填写的值: "confirmation", "invite", "magic_link", "email_change", "recovery", "reauthentication"`,
+    },
+    {
       name: "envId",
       type: "string",
       description: `本次调用指定环境，优先于已绑定的环境，只对本次调用生效`,
@@ -4139,7 +4145,7 @@ CloudBase 应用侧认证配置只读入口。用于查询登录方式、provide
 ---
 
 ### `manageAppAuth`
-CloudBase 应用侧认证配置写入口。用于修改登录方式、provider、client 配置，确保 publishable key，以及创建或删除 API key、自定义登录密钥。⚠️ 本工具为管理端配置工具，不执行用户登录。当任务要求编写客户端登录代码时（例如「用 JS SDK 登录」），应先通过本工具完成配置（如启用 usernamePassword、获取 publishable key），再在项目代码中编写 @cloudbase/js-sdk 客户端登录代码（如 auth.signInWithPassword()），而非使用本工具完成登录。若前端要接受普通用户名样式标识符，应先执行 action=patchLoginStrategy 并传入 patch=\{ usernamePassword: true \}，再实现对应前端登录逻辑。⚠️ 手机号短信验证码登录（patch=\{ phone: true \}）开启后还需自行接入短信服务商，验证码才会发出；仅打开开关不能收发短信。跑通登录流程优先使用邮箱验证码登录。短信通道配置见 https://docs.cloudbase.net/authentication-v2/auth/custom-sms-provider。⚠️ action=createApiKey 返回体中的 created 字段表示是否真正新建：created=false 说明复用了环境中已存在的 key，此时 keyName/expireIn 入参不会生效，返回的 keyName/expireAt 均为服务端真实值，并会附带 warnings，切勿把它当作临时凭证分发。
+CloudBase 应用侧认证配置写入口。用于修改登录方式、provider、client 配置，确保 publishable key，创建或删除 API key、自定义登录密钥，以及重置 auth_v4 邮件模板（resetEmailTemplate）。⚠️ 本工具为管理端配置工具，不执行用户登录。当任务要求编写客户端登录代码时（例如「用 JS SDK 登录」），应先通过本工具完成配置（如启用 usernamePassword、获取 publishable key），再在项目代码中编写 @cloudbase/js-sdk 客户端登录代码（如 auth.signInWithPassword()），而非使用本工具完成登录。若前端要接受普通用户名样式标识符，应先执行 action=patchLoginStrategy 并传入 patch=\{ usernamePassword: true \}，再实现对应前端登录逻辑。⚠️ 手机号短信验证码登录（patch=\{ phone: true \}）开启后还需自行接入短信服务商，验证码才会发出；仅打开开关不能收发短信。跑通登录流程优先使用邮箱验证码登录。短信通道配置见 https://docs.cloudbase.net/authentication-v2/auth/custom-sms-provider。⚠️ action=createApiKey 返回体中的 created 字段表示是否真正新建：created=false 说明复用了环境中已存在的 key，此时 keyName/expireIn 入参不会生效，返回的 keyName/expireAt 均为服务端真实值，并会附带 warnings，切勿把它当作临时凭证分发。
 
 #### 参数
 
@@ -4149,7 +4155,7 @@ CloudBase 应用侧认证配置写入口。用于修改登录方式、provider�
       name: "action",
       type: "string",
       required: true,
-      description: ` 可填写的值: "patchLoginStrategy", "addProvider", "updateProvider", "deleteProvider", "updateClientConfig", "ensurePublishableKey", "createApiKey", "deleteApiKey", "createCustomLoginKey"`,
+      description: ` 可填写的值: "patchLoginStrategy", "addProvider", "updateProvider", "deleteProvider", "updateClientConfig", "ensurePublishableKey", "createApiKey", "deleteApiKey", "createCustomLoginKey", "resetEmailTemplate"`,
     },
     {
       name: "patch",
@@ -4200,6 +4206,104 @@ CloudBase 应用侧认证配置写入口。用于修改登录方式、provider�
       name: "keyId",
       type: "string",
       description: `deleteApiKey 时的 API key 唯一标识`,
+    },
+    {
+      name: "template",
+      type: "string",
+      description: `邮件模板类型；getEmailTemplate / resetEmailTemplate 时必填 可填写的值: "confirmation", "invite", "magic_link", "email_change", "recovery", "reauthentication"`,
+    },
+    {
+      name: "envId",
+      type: "string",
+      description: `本次调用指定环境，优先于已绑定的环境，只对本次调用生效`,
+    }
+  ]}
+/>
+
+---
+
+### `manageAuthUsers`
+auth_v4（新一代认证 / supabase-auth）环境用户管理入口。支持 list / get / create / update / delete 用户，可执行封禁（status / banDuration）、批量删除与软删除。仅 auth_v4 环境可用；非 auth_v4 环境会返回 CAPABILITY_UNAVAILABLE 并给出 legacy 命令引导（auth_v2/v3 用户管理走 tcb user *，邮件模板走控制台）。password 仅作为入参，不会出现在响应与日志中。
+
+#### 参数
+
+<ParameterTable
+  parameters={[
+    {
+      name: "action",
+      type: "string",
+      required: true,
+      description: ` 可填写的值: "list", "get", "create", "update", "delete"`,
+    },
+    {
+      name: "userId",
+      type: "string",
+      description: `get / update 时的用户 ID`,
+    },
+    {
+      name: "ids",
+      type: "array of string",
+      description: `delete 时要删除的用户 ID 列表（最多 100 个）`,
+    },
+    {
+      name: "email",
+      type: "string",
+      description: `用户邮箱；list 过滤请用 emailFilter`,
+    },
+    {
+      name: "phone",
+      type: "string",
+      description: `用户手机号`,
+    },
+    {
+      name: "username",
+      type: "string",
+      description: `用户名（创建时写入 UserMetadata.username）`,
+    },
+    {
+      name: "nickname",
+      type: "string",
+      description: `昵称（2-64 字符，写入 UserMetadata.full_name）`,
+    },
+    {
+      name: "password",
+      type: "string",
+      description: `用户密码（可选，仅用于创建/更新；不会回显，也不会记录到日志）`,
+    },
+    {
+      name: "status",
+      type: "string",
+      description: `用户状态；仅 update 使用，与 banDuration 互斥 可填写的值: "ACTIVE", "BLOCKED"`,
+    },
+    {
+      name: "banDuration",
+      type: "string",
+      description: `封禁时长（如 24h、7d；permanent 长期封禁，none 解封）；与 status 互斥`,
+    },
+    {
+      name: "soft",
+      type: "boolean",
+      description: `delete 时是否软删除，默认 false`,
+    },
+    {
+      name: "userMetadata",
+      type: "union",
+      description: `用户自定义 metadata 对象（按键合并；值为 null 表示删除该键）`,
+    },
+    {
+      name: "emailFilter",
+      type: "string",
+      description: `list 时按邮箱或昵称模糊筛选`,
+    },
+    {
+      name: "limit",
+      type: "integer",
+      description: `list 返回条数上限，1-100，默认 20`,
+    },
+    {
+      name: "offset",
+      type: "integer",
+      description: `list 跳过的条数，默认 0`,
     },
     {
       name: "envId",

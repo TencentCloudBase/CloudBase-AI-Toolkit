@@ -2699,7 +2699,7 @@
     },
     {
       "name": "searchKnowledgeBase",
-      "description": "云开发知识库检索工具，支持 CloudBase 官方文档 (docs)、固定技能文档 (skill) 和 OpenAPI 文档 (openapi) 查询。\n\n按场景选择 mode：\n- 工具调用报错且错误信息含具体错误码（如 OperationDenied.FreePackageDenied）时：mode=docs + action=searchDocs（query=错误码），先查错误码官方含义与处理指引再行动，不要凭猜测重试\n- 不确定答案在哪、需要对官方文档做全文检索时：mode=docs + action=searchDocs\n- 已知文档标题、层级路径或 URL 时：mode=docs + action=findByName 或 action=readDoc\n- 需要某个场景的落地指南 / 最佳实践时：mode=skill + skillName\n- 需要 HTTP API 的接口定义时：mode=openapi + apiName\n\n⚠️ 重要：当 CloudBase skills 处于禁用状态或当前 IDE 不支持 skill 文件读取时，必须使用 searchKnowledgeBase(mode=skill, skillName=...) 来获取 CloudBase 技能文档内容，而不是尝试直接读取 skill 文件。直接读取可能返回 400 错误。示例：最小 Web+数据库 Demo 用 searchKnowledgeBase(mode=skill, skillName=minimal-web-baas-demo)；登录方式配置用 skillName=auth-tool-cloudbase；Web 前端登录用 skillName=auth-web-cloudbase；MCP 接入方式（本地 / 远程）、用 mcporter 在命令行调用工具、站点 / 插件开关用 skillName=cloudbase-mcp。\n\nskill 返回 SKILL.md 全文，以及它在远端聚合仓（CNB raw）中全部 .md 文件的地址清单（可直接 HTTP 抓取）；正文里的相对链接已改写为绝对地址，远端仓不存在该 skill 时只返回内联内容并明确标注。\n\n不确定该选哪个时：mode=skill 下不传 skillName、mode=openapi 下不传 apiName 直接调用，会返回当前可用清单及各自的适用场景 / 接口简介（skill 共 32 个，API 共 8 个）。\n\n注意：OpenAPI 文档 (openapi) 查询只需要传 mode=\"openapi\" 和 apiName，不要传 action；action 仅用于 mode=\"docs\"。",
+      "description": "云开发知识库检索工具，支持 CloudBase 官方文档 (docs)、固定技能文档 (skill) 和 OpenAPI 文档 (openapi) 查询。\n\n按场景选择 mode：\n- 工具调用报错且错误信息含具体错误码（如 OperationDenied.FreePackageDenied）时：mode=docs + action=searchDocs（query=错误码），先查错误码官方含义与处理指引再行动，不要凭猜测重试\n- 不确定答案在哪、需要对官方文档做全文检索时：mode=docs + action=searchDocs\n- 已知文档标题、层级路径或 URL 时：mode=docs + action=findByName 或 action=readDoc\n- 需要某个场景的落地指南 / 最佳实践时：mode=skill + skillName\n- 需要 HTTP API 的接口定义时：mode=openapi + apiName\n\n⚠️ 重要：当 CloudBase skills 处于禁用状态或当前 IDE 不支持 skill 文件读取时，必须使用 searchKnowledgeBase(mode=skill, skillName=...) 来获取 CloudBase 技能文档内容，而不是尝试直接读取 skill 文件。直接读取可能返回 400 错误。示例：最小 Web+数据库 Demo 用 searchKnowledgeBase(mode=skill, skillName=minimal-web-baas-demo)；登录方式配置用 skillName=auth-tool-cloudbase；Web 前端登录用 skillName=auth-web-cloudbase；MCP 接入方式（本地 / 远程）、用 mcporter 在命令行调用工具、站点 / 插件开关用 skillName=cloudbase-mcp。\n\nskill 返回 SKILL.md 全文，以及它在远端聚合仓（CNB raw）中全部 .md 文件的地址清单（可直接 HTTP 抓取）；正文里的相对链接已改写为绝对地址，远端仓不存在该 skill 时只返回内联内容并明确标注。\n\n不确定该选哪个时：mode=skill 下不传 skillName、mode=openapi 下不传 apiName 直接调用，会返回当前可用清单及各自的适用场景 / 接口简介（skill 共 33 个，API 共 8 个）。\n\n注意：OpenAPI 文档 (openapi) 查询只需要传 mode=\"openapi\" 和 apiName，不要传 action；action 仅用于 mode=\"docs\"。",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -2721,6 +2721,7 @@
               "ai-model-wechat",
               "auth-nodejs-cloudbase",
               "auth-tool-cloudbase",
+              "auth-users-cloudbase",
               "auth-web-cloudbase",
               "auth-wechat-miniprogram",
               "cloud-api-operations",
@@ -4594,7 +4595,7 @@
     },
     {
       "name": "queryAppAuth",
-      "description": "CloudBase 应用侧认证配置只读入口。用于查询登录方式、provider、publishable key、API key、client 配置和静态域名等认证准备状态。⚠️ 本工具为管理端配置查询工具，不执行用户登录。当任务要求编写客户端登录代码时（例如「用 JS SDK 登录」），应先通过本工具确认配置状态，再在项目代码中编写 @cloudbase/js-sdk 客户端登录代码（如 auth.signInWithPassword()），而非使用本工具完成登录。若业务要接受普通用户名样式标识符，先查询 action=getLoginConfig；若 usernamePassword=false，下一步应立即调用 manageAppAuth(action=patchLoginStrategy, patch={ usernamePassword: true })，不要直接写 email 登录 API。",
+      "description": "CloudBase 应用侧认证配置只读入口。用于查询登录方式、provider、publishable key、API key、client 配置、静态域名等认证准备状态，以及 auth_v4 环境的邮件模板（listEmailTemplates / getEmailTemplate）。⚠️ 本工具为管理端配置查询工具，不执行用户登录。当任务要求编写客户端登录代码时（例如「用 JS SDK 登录」），应先通过本工具确认配置状态，再在项目代码中编写 @cloudbase/js-sdk 客户端登录代码（如 auth.signInWithPassword()），而非使用本工具完成登录。若业务要接受普通用户名样式标识符，先查询 action=getLoginConfig；若 usernamePassword=false，下一步应立即调用 manageAppAuth(action=patchLoginStrategy, patch={ usernamePassword: true })，不要直接写 email 登录 API。",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -4607,7 +4608,9 @@
               "getClientConfig",
               "getPublishableKey",
               "getStaticDomain",
-              "listApiKeys"
+              "listApiKeys",
+              "listEmailTemplates",
+              "getEmailTemplate"
             ]
           },
           "providerId": {
@@ -4638,6 +4641,18 @@
             "exclusiveMinimum": 0,
             "maximum": 9007199254740991
           },
+          "template": {
+            "description": "邮件模板类型；getEmailTemplate / resetEmailTemplate 时必填",
+            "type": "string",
+            "enum": [
+              "confirmation",
+              "invite",
+              "magic_link",
+              "email_change",
+              "recovery",
+              "reauthentication"
+            ]
+          },
           "envId": {
             "description": "本次调用指定环境，优先于已绑定的环境，只对本次调用生效",
             "type": "string"
@@ -4651,7 +4666,7 @@
     },
     {
       "name": "manageAppAuth",
-      "description": "CloudBase 应用侧认证配置写入口。用于修改登录方式、provider、client 配置，确保 publishable key，以及创建或删除 API key、自定义登录密钥。⚠️ 本工具为管理端配置工具，不执行用户登录。当任务要求编写客户端登录代码时（例如「用 JS SDK 登录」），应先通过本工具完成配置（如启用 usernamePassword、获取 publishable key），再在项目代码中编写 @cloudbase/js-sdk 客户端登录代码（如 auth.signInWithPassword()），而非使用本工具完成登录。若前端要接受普通用户名样式标识符，应先执行 action=patchLoginStrategy 并传入 patch={ usernamePassword: true }，再实现对应前端登录逻辑。⚠️ 手机号短信验证码登录（patch={ phone: true }）开启后还需自行接入短信服务商，验证码才会发出；仅打开开关不能收发短信。跑通登录流程优先使用邮箱验证码登录。短信通道配置见 https://docs.cloudbase.net/authentication-v2/auth/custom-sms-provider。⚠️ action=createApiKey 返回体中的 created 字段表示是否真正新建：created=false 说明复用了环境中已存在的 key，此时 keyName/expireIn 入参不会生效，返回的 keyName/expireAt 均为服务端真实值，并会附带 warnings，切勿把它当作临时凭证分发。",
+      "description": "CloudBase 应用侧认证配置写入口。用于修改登录方式、provider、client 配置，确保 publishable key，创建或删除 API key、自定义登录密钥，以及重置 auth_v4 邮件模板（resetEmailTemplate）。⚠️ 本工具为管理端配置工具，不执行用户登录。当任务要求编写客户端登录代码时（例如「用 JS SDK 登录」），应先通过本工具完成配置（如启用 usernamePassword、获取 publishable key），再在项目代码中编写 @cloudbase/js-sdk 客户端登录代码（如 auth.signInWithPassword()），而非使用本工具完成登录。若前端要接受普通用户名样式标识符，应先执行 action=patchLoginStrategy 并传入 patch={ usernamePassword: true }，再实现对应前端登录逻辑。⚠️ 手机号短信验证码登录（patch={ phone: true }）开启后还需自行接入短信服务商，验证码才会发出；仅打开开关不能收发短信。跑通登录流程优先使用邮箱验证码登录。短信通道配置见 https://docs.cloudbase.net/authentication-v2/auth/custom-sms-provider。⚠️ action=createApiKey 返回体中的 created 字段表示是否真正新建：created=false 说明复用了环境中已存在的 key，此时 keyName/expireIn 入参不会生效，返回的 keyName/expireAt 均为服务端真实值，并会附带 warnings，切勿把它当作临时凭证分发。",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -4666,7 +4681,8 @@
               "ensurePublishableKey",
               "createApiKey",
               "deleteApiKey",
-              "createCustomLoginKey"
+              "createCustomLoginKey",
+              "resetEmailTemplate"
             ]
           },
           "patch": {
@@ -4749,6 +4765,124 @@
           "keyId": {
             "description": "deleteApiKey 时的 API key 唯一标识",
             "type": "string"
+          },
+          "template": {
+            "description": "邮件模板类型；getEmailTemplate / resetEmailTemplate 时必填",
+            "type": "string",
+            "enum": [
+              "confirmation",
+              "invite",
+              "magic_link",
+              "email_change",
+              "recovery",
+              "reauthentication"
+            ]
+          },
+          "envId": {
+            "description": "本次调用指定环境，优先于已绑定的环境，只对本次调用生效",
+            "type": "string"
+          }
+        },
+        "required": [
+          "action"
+        ],
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      }
+    },
+    {
+      "name": "manageAuthUsers",
+      "description": "auth_v4（新一代认证 / supabase-auth）环境用户管理入口。支持 list / get / create / update / delete 用户，可执行封禁（status / banDuration）、批量删除与软删除。仅 auth_v4 环境可用；非 auth_v4 环境会返回 CAPABILITY_UNAVAILABLE 并给出 legacy 命令引导（auth_v2/v3 用户管理走 tcb user *，邮件模板走控制台）。password 仅作为入参，不会出现在响应与日志中。",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "action": {
+            "type": "string",
+            "enum": [
+              "list",
+              "get",
+              "create",
+              "update",
+              "delete"
+            ]
+          },
+          "userId": {
+            "description": "get / update 时的用户 ID",
+            "type": "string"
+          },
+          "ids": {
+            "description": "delete 时要删除的用户 ID 列表（最多 100 个）",
+            "maxItems": 100,
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "email": {
+            "description": "用户邮箱；list 过滤请用 emailFilter",
+            "type": "string"
+          },
+          "phone": {
+            "description": "用户手机号",
+            "type": "string"
+          },
+          "username": {
+            "description": "用户名（创建时写入 UserMetadata.username）",
+            "type": "string"
+          },
+          "nickname": {
+            "description": "昵称（2-64 字符，写入 UserMetadata.full_name）",
+            "type": "string"
+          },
+          "password": {
+            "description": "用户密码（可选，仅用于创建/更新；不会回显，也不会记录到日志）",
+            "type": "string"
+          },
+          "status": {
+            "description": "用户状态；仅 update 使用，与 banDuration 互斥",
+            "type": "string",
+            "enum": [
+              "ACTIVE",
+              "BLOCKED"
+            ]
+          },
+          "banDuration": {
+            "description": "封禁时长（如 24h、7d；permanent 长期封禁，none 解封）；与 status 互斥",
+            "type": "string"
+          },
+          "soft": {
+            "description": "delete 时是否软删除，默认 false",
+            "type": "boolean"
+          },
+          "userMetadata": {
+            "description": "用户自定义 metadata 对象（按键合并；值为 null 表示删除该键）",
+            "anyOf": [
+              {
+                "type": "object",
+                "propertyNames": {
+                  "type": "string"
+                },
+                "additionalProperties": {}
+              },
+              {
+                "type": "string"
+              }
+            ]
+          },
+          "emailFilter": {
+            "description": "list 时按邮箱或昵称模糊筛选",
+            "type": "string"
+          },
+          "limit": {
+            "description": "list 返回条数上限，1-100，默认 20",
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100
+          },
+          "offset": {
+            "description": "list 跳过的条数，默认 0",
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
           },
           "envId": {
             "description": "本次调用指定环境，优先于已绑定的环境，只对本次调用生效",

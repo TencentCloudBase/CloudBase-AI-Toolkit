@@ -24,6 +24,15 @@ const {
   mockCreateApiKey,
   mockDeleteApiKey,
   mockDescribeApiKeyList,
+  mockGetAuthVersion,
+  mockGetAuthKind,
+  mockListAuthUsers,
+  mockGetAuthUser,
+  mockCreateAuthUser,
+  mockUpdateAuthUser,
+  mockDeleteAuthUser,
+  mockDescribeAuthConfig,
+  mockModifyAuthEmailTemplate,
 } = vi.hoisted(() => ({
   mockGetCloudBaseManager: vi.fn(),
   mockGetEnvId: vi.fn(),
@@ -41,6 +50,15 @@ const {
   mockCreateApiKey: vi.fn(),
   mockDeleteApiKey: vi.fn(),
   mockDescribeApiKeyList: vi.fn(),
+  mockGetAuthVersion: vi.fn(),
+  mockGetAuthKind: vi.fn(),
+  mockListAuthUsers: vi.fn(),
+  mockGetAuthUser: vi.fn(),
+  mockCreateAuthUser: vi.fn(),
+  mockUpdateAuthUser: vi.fn(),
+  mockDeleteAuthUser: vi.fn(),
+  mockDescribeAuthConfig: vi.fn(),
+  mockModifyAuthEmailTemplate: vi.fn(),
 }));
 
 vi.mock("../cloudbase-manager.js", () => ({
@@ -145,6 +163,51 @@ describe("app auth tools", () => {
       KeyID: "custom-login-key-id",
       RequestId: "req-auth-keys",
     });
+    mockGetAuthVersion.mockResolvedValue("auth_v4");
+    mockGetAuthKind.mockReturnValue("supabase-auth");
+    mockListAuthUsers.mockResolvedValue({
+      users: [
+        {
+          id: "user-1",
+          email: "user@example.com",
+          nickname: "Alice",
+          createdAt: "2026-01-01T00:00:00Z",
+        },
+      ],
+      total: 1,
+    });
+    mockGetAuthUser.mockResolvedValue({
+      id: "user-1",
+      email: "user@example.com",
+      nickname: "Alice",
+    });
+    mockCreateAuthUser.mockResolvedValue({
+      id: "user-created",
+      email: "new@example.com",
+      nickname: "Alice",
+    });
+    mockUpdateAuthUser.mockResolvedValue({
+      id: "user-1",
+      email: "user@example.com",
+      bannedUntil: "2026-01-02T00:00:00Z",
+    });
+    mockDeleteAuthUser.mockResolvedValue({
+      ids: ["user-1"],
+      soft: false,
+      successCount: 1,
+      failedCount: 0,
+    });
+    mockDescribeAuthConfig.mockResolvedValue({
+      Config: {
+        MailerSubjectsConfirmation: "Confirm your email",
+        MailerTemplatesConfirmationContent: "<p>Confirm</p>",
+        MailerUrlPathsConfirmation: "/confirm",
+        MailerSubjectsRecovery: "Reset password",
+        MailerTemplatesRecoveryContent: "<p>Reset</p>",
+        MailerUrlPathsRecovery: "/reset",
+      },
+    });
+    mockModifyAuthEmailTemplate.mockResolvedValue({ RequestId: "req-reset-template" });
     mockGetCloudBaseManager.mockResolvedValue({
       commonService: vi.fn(() => ({
         call: mockTcbCall,
@@ -162,6 +225,17 @@ describe("app auth tools", () => {
         deleteApiKey: mockDeleteApiKey,
         describeApiKeyList: mockDescribeApiKeyList,
         createCustomLoginKey: mockCreateCustomLoginKey,
+        getAuthVersion: mockGetAuthVersion,
+        getAuthKind: mockGetAuthKind,
+        authUsers: {
+          list: mockListAuthUsers,
+          get: mockGetAuthUser,
+          create: mockCreateAuthUser,
+          update: mockUpdateAuthUser,
+          delete: mockDeleteAuthUser,
+        },
+        describeAuthConfig: mockDescribeAuthConfig,
+        modifyAuthEmailTemplate: mockModifyAuthEmailTemplate,
       },
     });
     ({ tools } = createMockServer());
@@ -179,6 +253,8 @@ describe("app auth tools", () => {
       "getPublishableKey",
       "getStaticDomain",
       "listApiKeys",
+      "listEmailTemplates",
+      "getEmailTemplate",
     ]);
     expect(manageActions).toEqual([
       "patchLoginStrategy",
@@ -190,6 +266,14 @@ describe("app auth tools", () => {
       "createApiKey",
       "deleteApiKey",
       "createCustomLoginKey",
+      "resetEmailTemplate",
+    ]);
+    expect(tools.manageAuthUsers.meta.inputSchema.action.options).toEqual([
+      "list",
+      "get",
+      "create",
+      "update",
+      "delete",
     ]);
     expect(tools.manageAppAuth.meta.inputSchema.loginConfig).toBeUndefined();
   });
@@ -1005,6 +1089,352 @@ describe("app auth tools", () => {
       envId: "env-test",
       privateKey: "private-key",
       keyId: "custom-login-key-id",
+    });
+  });
+
+  it("manageAuthUsers schema should expose enum-constrained fields", () => {
+    const schema = tools.manageAuthUsers.meta.inputSchema;
+    expect(schema.status.safeParse("ACTIVE").success).toBe(true);
+    expect(schema.status.safeParse("BLOCKED").success).toBe(true);
+    expect(schema.status.safeParse("BANNED").success).toBe(false);
+    expect(schema.limit.safeParse(0).success).toBe(false);
+    expect(schema.limit.safeParse(101).success).toBe(false);
+    expect(schema.offset.safeParse(-1).success).toBe(false);
+    expect(tools.queryAppAuth.meta.inputSchema.template.safeParse("confirmation").success).toBe(true);
+    expect(tools.queryAppAuth.meta.inputSchema.template.safeParse("unknown").success).toBe(false);
+  });
+
+  it("manageAuthUsers(action=list) should list users and pass filter/paging params", async () => {
+    const result = await tools.manageAuthUsers.handler({
+      action: "list",
+      limit: 10,
+      offset: 5,
+      emailFilter: " alice ",
+    });
+    const payload = JSON.parse(result.content[0].text);
+
+    expect(mockGetAuthVersion).toHaveBeenCalled();
+    expect(mockListAuthUsers).toHaveBeenCalledWith({
+      limit: 10,
+      offset: 5,
+      email: "alice",
+    });
+    expect(payload).toMatchObject({
+      success: true,
+      envId: "env-test",
+      total: 1,
+      limit: 10,
+      offset: 5,
+      users: [expect.objectContaining({ id: "user-1" })],
+    });
+  });
+
+  it("manageAuthUsers(action=get) should call authUsers.get", async () => {
+    const result = await tools.manageAuthUsers.handler({
+      action: "get",
+      userId: " user-1 ",
+    });
+    const payload = JSON.parse(result.content[0].text);
+
+    expect(mockGetAuthUser).toHaveBeenCalledWith({ id: "user-1" });
+    expect(payload).toMatchObject({
+      success: true,
+      userId: "user-1",
+      user: expect.objectContaining({ id: "user-1" }),
+    });
+  });
+
+  it("manageAuthUsers(action=create) should create a user without echoing password", async () => {
+    mockCreateAuthUser.mockResolvedValueOnce({
+      id: "user-created",
+      email: "new@example.com",
+      password: "should-not-leak",
+    });
+    const result = await tools.manageAuthUsers.handler({
+      action: "create",
+      email: "new@example.com",
+      password: "secret-pass",
+      username: "alice",
+      nickname: "Alice",
+      userMetadata: { department: "eng" },
+    });
+    const payload = JSON.parse(result.content[0].text);
+
+    expect(mockCreateAuthUser).toHaveBeenCalledWith({
+      email: "new@example.com",
+      password: "secret-pass",
+      username: "alice",
+      nickname: "Alice",
+      userMetadata: { department: "eng" },
+    });
+    expect(payload).toMatchObject({
+      success: true,
+      user: expect.objectContaining({ id: "user-created" }),
+    });
+    expect(JSON.stringify(payload)).not.toContain("secret-pass");
+    expect(JSON.stringify(payload)).not.toContain("should-not-leak");
+    expect(payload.user.password).toBeUndefined();
+  });
+
+  it("manageAuthUsers(action=create) should require email or phone", async () => {
+    const result = await tools.manageAuthUsers.handler({ action: "create" });
+    const payload = JSON.parse(result.content[0].text);
+
+    expect(payload.success).toBe(false);
+    expect(mockCreateAuthUser).not.toHaveBeenCalled();
+  });
+
+  it("manageAuthUsers should strip password-like and token fields case-insensitively", async () => {
+    mockListAuthUsers.mockResolvedValueOnce({
+      users: [
+        {
+          id: "user-sensitive",
+          email: "safe@example.com",
+          Password: "plain-capitalized",
+          passwordHash: "hash-1",
+          password_hash: "hash-2",
+          encrypted_password: "encrypted",
+          confirmationToken: "confirm-token",
+          recoveryToken: "recovery-token",
+          reauthenticationToken: "reauth-token",
+          userMetadata: { safeKey: "kept" },
+        },
+      ],
+      total: 1,
+    });
+
+    const result = await tools.manageAuthUsers.handler({ action: "list" });
+    const payload = JSON.parse(result.content[0].text);
+    const serialized = JSON.stringify(payload);
+
+    expect(payload.users[0]).toMatchObject({
+      id: "user-sensitive",
+      email: "safe@example.com",
+      userMetadata: { safeKey: "kept" },
+    });
+    for (const value of [
+      "plain-capitalized",
+      "hash-1",
+      "hash-2",
+      "encrypted",
+      "confirm-token",
+      "recovery-token",
+      "reauth-token",
+    ]) {
+      expect(serialized).not.toContain(value);
+    }
+  });
+
+  it("manageAuthUsers should reject empty passwords on create and update", async () => {
+    const createResult = await tools.manageAuthUsers.handler({
+      action: "create",
+      email: "new@example.com",
+      password: "   ",
+    });
+    const createPayload = JSON.parse(createResult.content[0].text);
+    expect(createPayload.success).toBe(false);
+    expect(mockCreateAuthUser).not.toHaveBeenCalled();
+
+    const updateResult = await tools.manageAuthUsers.handler({
+      action: "update",
+      userId: "user-1",
+      password: "",
+    });
+    const updatePayload = JSON.parse(updateResult.content[0].text);
+    expect(updatePayload.success).toBe(false);
+    expect(mockUpdateAuthUser).not.toHaveBeenCalled();
+  });
+
+  it("manageAuthUsers(action=update) should normalize ban duration and reject conflicts", async () => {
+    const banResult = await tools.manageAuthUsers.handler({
+      action: "update",
+      userId: "user-1",
+      banDuration: "7d",
+    });
+    const banPayload = JSON.parse(banResult.content[0].text);
+    expect(mockUpdateAuthUser).toHaveBeenCalledWith({
+      id: "user-1",
+      banDuration: "168h",
+    });
+    expect(banPayload).toMatchObject({
+      success: true,
+      userId: "user-1",
+      user: expect.objectContaining({ id: "user-1" }),
+    });
+
+    mockUpdateAuthUser.mockClear();
+    const conflictResult = await tools.manageAuthUsers.handler({
+      action: "update",
+      userId: "user-1",
+      status: "BLOCKED",
+      banDuration: "24h",
+    });
+    const conflictPayload = JSON.parse(conflictResult.content[0].text);
+    expect(conflictPayload.success).toBe(false);
+    expect(mockUpdateAuthUser).not.toHaveBeenCalled();
+  });
+
+  it("manageAuthUsers(action=update) should map status BLOCKED and permanent ban", async () => {
+    await tools.manageAuthUsers.handler({
+      action: "update",
+      userId: "user-1",
+      status: "BLOCKED",
+    });
+    expect(mockUpdateAuthUser).toHaveBeenCalledWith({
+      id: "user-1",
+      status: "BLOCKED",
+    });
+
+    mockUpdateAuthUser.mockClear();
+    await tools.manageAuthUsers.handler({
+      action: "update",
+      userId: "user-1",
+      banDuration: "permanent",
+    });
+    expect(mockUpdateAuthUser).toHaveBeenCalledWith({
+      id: "user-1",
+      banDuration: "876000h",
+    });
+  });
+
+  it("manageAuthUsers(action=delete) should batch delete with soft flag and report partial failures", async () => {
+    mockDeleteAuthUser.mockResolvedValueOnce({
+      ids: ["user-1", "user-2"],
+      soft: true,
+      successCount: 1,
+      failedCount: 1,
+    });
+    const result = await tools.manageAuthUsers.handler({
+      action: "delete",
+      ids: ["user-1", "user-2"],
+      soft: true,
+    });
+    const payload = JSON.parse(result.content[0].text);
+
+    expect(mockDeleteAuthUser).toHaveBeenCalledWith({
+      ids: ["user-1", "user-2"],
+      soft: true,
+    });
+    expect(payload).toMatchObject({
+      success: true,
+      ids: ["user-1", "user-2"],
+      soft: true,
+      successCount: 1,
+      failedCount: 1,
+      warnings: [expect.stringContaining("失败 1 个")],
+    });
+  });
+
+  it("manageAuthUsers should return CAPABILITY_UNAVAILABLE with legacy guidance on non-auth_v4 envs", async () => {
+    mockGetAuthVersion.mockResolvedValue("auth_v2");
+    const result = await tools.manageAuthUsers.handler({ action: "list" });
+    const payload = JSON.parse(result.content[0].text);
+
+    expect(mockListAuthUsers).not.toHaveBeenCalled();
+    expect(payload).toMatchObject({
+      success: false,
+      errorCode: "CAPABILITY_UNAVAILABLE",
+      data: {
+        envId: "env-test",
+        authVersion: "auth_v2",
+        legacyCommand: "tcb user list",
+      },
+    });
+    expect(payload.message).toContain("auth_v2");
+    expect(payload.next_step).toContain("tcb user list");
+  });
+
+  it("manageAuthUsers should return CAPABILITY_UNAVAILABLE when auth version is unknown", async () => {
+    mockGetAuthVersion.mockResolvedValue("unknown");
+    mockGetAuthKind.mockReturnValue("");
+    const result = await tools.manageAuthUsers.handler({ action: "get", userId: "user-1" });
+    const payload = JSON.parse(result.content[0].text);
+
+    expect(payload).toMatchObject({
+      success: false,
+      errorCode: "CAPABILITY_UNAVAILABLE",
+      data: { authVersion: "unknown" },
+    });
+    expect(payload.message).toContain("Auth 字段缺失");
+  });
+
+  it("queryAppAuth should list and get email templates on auth_v4", async () => {
+    const listResult = await tools.queryAppAuth.handler({ action: "listEmailTemplates" });
+    const listPayload = JSON.parse(listResult.content[0].text);
+    expect(mockDescribeAuthConfig).toHaveBeenCalled();
+    expect(listPayload.success).toBe(true);
+    expect(listPayload.templates).toHaveLength(6);
+    expect(listPayload.templates[0]).toMatchObject({
+      type: "confirmation",
+      subject: "Confirm your email",
+      urlPath: "/confirm",
+      contentLength: 14,
+      resetSupported: true,
+      configFields: {
+        subject: "mailerSubjectsConfirmation",
+        content: "mailerTemplatesConfirmationContent",
+        urlPath: "mailerUrlPathsConfirmation",
+      },
+    });
+
+    const getResult = await tools.queryAppAuth.handler({
+      action: "getEmailTemplate",
+      template: "recovery",
+    });
+    const getPayload = JSON.parse(getResult.content[0].text);
+    expect(getPayload).toMatchObject({
+      success: true,
+      emailTemplate: {
+        type: "recovery",
+        subject: "Reset password",
+        content: "<p>Reset</p>",
+      },
+    });
+  });
+
+  it("queryAppAuth email template actions should return CAPABILITY_UNAVAILABLE on non-auth_v4", async () => {
+    mockGetAuthVersion.mockResolvedValue("auth_v3");
+    const result = await tools.queryAppAuth.handler({ action: "listEmailTemplates" });
+    const payload = JSON.parse(result.content[0].text);
+
+    expect(mockDescribeAuthConfig).not.toHaveBeenCalled();
+    expect(payload).toMatchObject({
+      success: false,
+      errorCode: "CAPABILITY_UNAVAILABLE",
+      data: { authVersion: "auth_v3" },
+    });
+    expect(payload.next_step).toContain("控制台");
+  });
+
+  it("manageAppAuth(action=resetEmailTemplate) should call modifyAuthEmailTemplate", async () => {
+    const result = await tools.manageAppAuth.handler({
+      action: "resetEmailTemplate",
+      template: "confirmation",
+    });
+    const payload = JSON.parse(result.content[0].text);
+
+    expect(mockModifyAuthEmailTemplate).toHaveBeenCalledWith({ Template: "confirmation" });
+    expect(payload).toMatchObject({
+      success: true,
+      envId: "env-test",
+      template: "confirmation",
+      reset: true,
+      requestId: "req-reset-template",
+    });
+  });
+
+  it("manageAppAuth(action=resetEmailTemplate) should return CAPABILITY_UNAVAILABLE on non-auth_v4", async () => {
+    mockGetAuthVersion.mockResolvedValue("auth_v2");
+    const result = await tools.manageAppAuth.handler({
+      action: "resetEmailTemplate",
+      template: "confirmation",
+    });
+    const payload = JSON.parse(result.content[0].text);
+
+    expect(mockModifyAuthEmailTemplate).not.toHaveBeenCalled();
+    expect(payload).toMatchObject({
+      success: false,
+      errorCode: "CAPABILITY_UNAVAILABLE",
     });
   });
 });

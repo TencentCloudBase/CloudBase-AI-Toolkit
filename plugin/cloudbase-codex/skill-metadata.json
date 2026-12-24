@@ -1906,6 +1906,22 @@
           "前端 React 全栈应用"
         ]
       }
+    },
+    "auth-users-cloudbase": {
+      "priority": 7,
+      "promptSignals": {
+        "phrases": ["manageAuthUsers", "auth_v4 用户", "tcb auth users", "auth users", "邮件模板", "email template", "封禁用户", "解封用户", "软删除用户", "重置邮件模板"],
+        "allOf": [["用户", "删除"], ["用户", "封禁"], ["用户", "创建"], ["用户", "列表"], ["auth_v4", "用户"], ["邮件模板", "重置"]],
+        "anyOf": ["email-template", "banDuration", "userMetadata", "用户管理", "用户列表", "重置密码模板"],
+        "minScore": 6,
+        "noneOf": []
+      },
+      "retrieval": {
+        "aliases": ["auth-users-cloudbase", "auth users", "用户管理", "auth_v4 users", "email templates"],
+        "intents": ["管理 auth_v4 登录用户", "创建或删除用户", "封禁或解封用户", "查看与重置邮件模板"],
+        "entities": ["manageAuthUsers", "tcb auth users", "email-template", "banDuration", "userMetadata"],
+        "examples": ["在 auth_v4 环境创建一个登录用户", "列出用户并封禁指定账号", "重置 confirmation 邮件模板", "软删除几个测试用户"]
+      }
     }
   }
 }

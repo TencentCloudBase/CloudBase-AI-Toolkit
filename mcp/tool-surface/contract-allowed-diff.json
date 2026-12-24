@@ -137,11 +137,26 @@
   {
     "tool": "manageAppAuth",
     "path": "/properties/action/enum",
-    "reason": "Replace the retired v1 plural action createCustomLoginKeys with the public singular action createCustomLoginKey (CreateCustomLoginKey); the plural action is deprecated."
+    "reason": "Replace the retired v1 plural action createCustomLoginKeys with the public singular action createCustomLoginKey (CreateCustomLoginKey); the plural action is deprecated; also add resetEmailTemplate for auth_v4 email template reset."
   },
   {
     "tool": "searchKnowledgeBase",
     "path": "/properties/skillName/enum",
     "reason": "Enumerate the skills from the source tree first so the list is deterministic and includes the root all-in-one index and cloudbase-migration (32 skills) instead of depending on local generated mirrors."
+  },
+  {
+    "tool": "queryAppAuth",
+    "path": "/properties/action/enum",
+    "reason": "Add listEmailTemplates/getEmailTemplate for auth_v4 email template inspection."
+  },
+  {
+    "tool": "queryAppAuth",
+    "path": "/properties/template",
+    "reason": "Add the enum template selector used by getEmailTemplate."
+  },
+  {
+    "tool": "manageAppAuth",
+    "path": "/properties/template",
+    "reason": "Add the enum template selector used by resetEmailTemplate."
   }
 ]

@@ -2481,6 +2481,7 @@
             "ai-model-wechat",
             "auth-nodejs-cloudbase",
             "auth-tool-cloudbase",
+            "auth-users-cloudbase",
             "auth-web-cloudbase",
             "auth-wechat-miniprogram",
             "cloud-api-operations",
@@ -4225,7 +4226,9 @@
             "getClientConfig",
             "getPublishableKey",
             "getStaticDomain",
-            "listApiKeys"
+            "listApiKeys",
+            "listEmailTemplates",
+            "getEmailTemplate"
           ]
         },
         "providerId": {
@@ -4250,6 +4253,17 @@
           "type": "integer",
           "exclusiveMinimum": 0,
           "maximum": 9007199254740991
+        },
+        "template": {
+          "type": "string",
+          "enum": [
+            "confirmation",
+            "invite",
+            "magic_link",
+            "email_change",
+            "recovery",
+            "reauthentication"
+          ]
         },
         "envId": {
           "type": "string"
@@ -4284,7 +4298,8 @@
             "ensurePublishableKey",
             "createApiKey",
             "deleteApiKey",
-            "createCustomLoginKey"
+            "createCustomLoginKey",
+            "resetEmailTemplate"
           ]
         },
         "patch": {
@@ -4357,6 +4372,114 @@
         },
         "keyId": {
           "type": "string"
+        },
+        "template": {
+          "type": "string",
+          "enum": [
+            "confirmation",
+            "invite",
+            "magic_link",
+            "email_change",
+            "recovery",
+            "reauthentication"
+          ]
+        },
+        "envId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "action"
+      ]
+    }
+  },
+  {
+    "name": "manageAuthUsers",
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": true,
+      "idempotentHint": false,
+      "openWorldHint": false,
+      "category": "auth"
+    },
+    "inputSchema": {
+      "$schema": "http://json-schema.org/draft-07/schema#",
+      "type": "object",
+      "properties": {
+        "action": {
+          "type": "string",
+          "enum": [
+            "list",
+            "get",
+            "create",
+            "update",
+            "delete"
+          ]
+        },
+        "userId": {
+          "type": "string"
+        },
+        "ids": {
+          "maxItems": 100,
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "email": {
+          "type": "string"
+        },
+        "phone": {
+          "type": "string"
+        },
+        "username": {
+          "type": "string"
+        },
+        "nickname": {
+          "type": "string"
+        },
+        "password": {
+          "type": "string"
+        },
+        "status": {
+          "type": "string",
+          "enum": [
+            "ACTIVE",
+            "BLOCKED"
+          ]
+        },
+        "banDuration": {
+          "type": "string"
+        },
+        "soft": {
+          "type": "boolean"
+        },
+        "userMetadata": {
+          "anyOf": [
+            {
+              "type": "object",
+              "propertyNames": {
+                "type": "string"
+              },
+              "additionalProperties": {}
+            },
+            {
+              "type": "string"
+            }
+          ]
+        },
+        "emailFilter": {
+          "type": "string"
+        },
+        "limit": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 100
+        },
+        "offset": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
         },
         "envId": {
           "type": "string"
