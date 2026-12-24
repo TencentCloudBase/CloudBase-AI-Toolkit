@@ -1,7 +1,7 @@
 ---
 name: cloudbase-migration
 description: "把已有应用迁移到 CloudBase PG 环境；当前仅实现 Supabase provider。当用户明确要求 Supabase 迁移、迁入 CloudBase、迁移 Edge Functions/Realtime/pg_cron、migration.yaml、cloudbase-migrate、迁移校验或 DTS 数据迁移时使用。结合单文件迁移工具、Stage 0 探测、Cloud API 控制面及 CP1–CP4 验收。"
-version: 2.39.2
+version: 2.40.0
 license: MIT
 alwaysApply: false
 disable-model-invocation: true

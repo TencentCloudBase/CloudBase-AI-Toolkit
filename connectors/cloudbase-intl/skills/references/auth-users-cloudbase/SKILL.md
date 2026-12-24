@@ -1,7 +1,7 @@
 ---
 name: auth-users-cloudbase
 description: CloudBase auth_v4 (next-generation / supabase-auth) user management and email template guide. Use when users need to list, inspect, create, update, ban, unban, or delete CloudBase login users (including soft delete and batch delete), manage user metadata/password, or list/get/reset auth email templates; also route auth_v2/auth_v3 environments to legacy tcb user commands or the console.
-version: 2.39.2
+version: 2.40.0
 license: MIT
 alwaysApply: false
 ---
