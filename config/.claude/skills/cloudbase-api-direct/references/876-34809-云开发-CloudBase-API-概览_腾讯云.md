@@ -2,7 +2,7 @@
 
 ## API 概览
 
-最近更新时间：2026-12-17 02:59:38
+最近更新时间：2026-12-24 02:49:47
 
 -   微信扫一扫 
 -   QQ
@@ -28,6 +28,7 @@ _我的收藏_
 -   [日志监控相关接口](#.E6.97.A5.E5.BF.97.E7.9B.91.E6.8E.A7.E7.9B.B8.E5.85.B3.E6.8E.A5.E5.8F.A3 "日志监控相关接口")
 -   [SQL型云数据库相关接口](#SQL.E5.9E.8B.E4.BA.91.E6.95.B0.E6.8D.AE.E5.BA.93.E7.9B.B8.E5.85.B3.E6.8E.A5.E5.8F.A3 "SQL型云数据库相关接口")
 -   [云函数相关接口](#.E4.BA.91.E5.87.BD.E6.95.B0.E7.9B.B8.E5.85.B3.E6.8E.A5.E5.8F.A3 "云函数相关接口")
+-   [FlexdbPaas相关接口](#FlexdbPaas.E7.9B.B8.E5.85.B3.E6.8E.A5.E5.8F.A3 "FlexdbPaas相关接口")
 
 ## 环境相关接口
 
@@ -233,6 +234,13 @@ _我的收藏_
 | [GetFunction](/document/api/876/137948) | 获取云函数详情 | 20 |
 | [DownloadFunction](/document/api/876/137949) | 获取云函数地址并下载 | 20 |
 | [UpdateFunctionCode](/document/api/876/137952) | 更新云函数代码 | 20 |
+
+## FlexdbPaas相关接口
+
+| 接口名称 | 接口功能 | 频率限制（次/秒） |
+| --- | --- | --- |
+| [DescribePGRealtimeSettings](/document/api/876/142749) | 查询 Realtime 设置信息 | 20 |
+| [ModifyPGRealtimeSettings](/document/api/876/142748) | 修改Realtime设置 | 20 |
 
 > 注意：
 > 
