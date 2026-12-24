@@ -2,7 +2,7 @@
 
 > - 数据源：[API 概览](https://cloud.tencent.com/document/api/876/34809) · [依赖产品接口指引](https://cloud.tencent.com/document/api/876/34808)
 > - 所有接口均为腾讯云 API 3.0 管控面接口，支持各语言官方 SDK 调用；也可通过 CloudBase MCP 的 `callCloudApi` 工具或 [API Explorer](https://console.cloud.tencent.com/api/explorer) 直接调用
-> - 最近同步：2026-12-23
+> - 最近同步：2026-12-24
 
 ## API 概览
 
@@ -211,6 +211,13 @@
 | [DownloadFunction](https://cloud.tencent.com/document/api/876/137949) | 获取云函数地址并下载 | 20 |
 | [UpdateFunctionCode](https://cloud.tencent.com/document/api/876/137952) | 更新云函数代码 | 20 |
 
+### FlexdbPaas相关接口
+
+| 接口名称 | 接口功能 | 频率限制（次/秒） |
+| --- | --- | --- |
+| [DescribePGRealtimeSettings](https://cloud.tencent.com/document/api/876/142749) | 查询 Realtime 设置信息 | 20 |
+| [ModifyPGRealtimeSettings](https://cloud.tencent.com/document/api/876/142748) | 修改Realtime设置 | 20 |
+
 > 注意：
 > 
 > 以上给出的接口频率限制维度为`API + 接入地域 + 子账号`，有关限频更多说明参考：[API 频率限制说明](https://cloud.tencent.com/document/product/1278/109059)
@@ -382,8 +389,6 @@
 >     3.  服务授权对象勾选 **SCF（云函数）** 和 **CLS（日志服务）**；
 >     4.  关联策略 **`QcloudCLSFullAccess`**；
 >     5.  记录角色名称（例如 `SCF_CLSFullAccess`），并将其作为 `Role` 参数的值传入。
->
->     `Stamp` 与 `Role` 仅适用于 **SCF 底座（云函数 v1）**；`function_v2` / CBF 底座不注入也不接受这两个参数。通过 CloudBase MCP 部署时，`manageFunctions(action="createFunction")` 的 `func.role` / `func.clsLogsetId` / `func.clsTopicId` 可显式覆盖 SDK 默认值，本地 MCP 模式也可用 `CLOUDBASE_FUNCTION_ROLE` 等环境变量统一设置（云端托管 `cloudMode` 会忽略进程环境变量以防多租户串用）；不传时 SDK 注入 `TCB_QcsRole` 与当前环境的 CLS 日志对。走 `callCloudApi(service="scf", action="CreateFunction")` 时需自行带上 `Stamp`、`Role`、`ClsLogsetId`、`ClsTopicId`。
 
 | 接口名称 | 接口功能 |
 | --- | --- |
