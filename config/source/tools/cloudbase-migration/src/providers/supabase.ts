@@ -1,0 +1,186 @@
+import { resolve as resolvePath } from 'node:path';
+import { connectPg } from '../pg.ts';
+import { introspectSchema } from '../schema/introspect.ts';
+import type { InputOverrides, ModuleName, ResolvedConfig, SourceConfig } from '../types.ts';
+import type {
+  ModuleCapability,
+  SourceProbeResult,
+  SourceProvider,
+  SourceResolveContext,
+  TargetAuthMethod,
+} from './types.ts';
+
+function envValue(name: unknown): string | undefined {
+  if (typeof name !== 'string' || !name) return undefined;
+  if (process.env[name] !== undefined) return process.env[name];
+  // 兼容在 *Env 字段里直接填字面值（例如连接串、AKID 密钥）；纯大写变量名视为未定义的环境变量
+  if (/^[A-Z][A-Z0-9_]*$/.test(name)) return undefined;
+  return name;
+}
+
+function resolveLocalPath(baseDir: string, p: string | undefined): string | undefined {
+  if (!p) return undefined;
+  return p.startsWith('.') || !p.startsWith('/') ? resolvePath(baseDir, p) : p;
+}
+
+function required(value: string | undefined, label: string, hints: string[]): string {
+  if (value !== undefined && value !== '') return value;
+  throw new Error(`缺少必填入参 ${label}（可通过 ${hints.join(' / ')} 提供）`);
+}
+
+function resolveSource(ctx: SourceResolveContext): SourceConfig {
+  const { rawSource: source, rawModules: modules, baseDir, overrides } = ctx;
+
+  const apiUrl =
+    overrides.sourceApiUrl ??
+    (source.apiUrl as string | undefined) ??
+    envValue(source.apiUrlEnv) ??
+    process.env.SUPABASE_URL;
+  if (apiUrl && !/^https?:\/\//i.test(apiUrl)) {
+    throw new Error(`source.apiUrl 必须是 http(s) URL：${apiUrl}`);
+  }
+
+  const serviceRoleKey =
+    overrides.sourceServiceRoleKey ??
+    (source.serviceRoleKey as string | undefined) ??
+    envValue(source.serviceRoleKeyEnv) ??
+    process.env.SUPABASE_SERVICE_ROLE_KEY;
+
+  const databaseUrl =
+    overrides.sourceDatabaseUrl ??
+    envValue(source.databaseUrlEnv) ??
+    (source.databaseUrl as string | undefined) ??
+    process.env.SUPABASE_DB_URL;
+
+  const functionsDirRaw =
+    overrides.sourceFunctionsDir ??
+    (modules.functions?.sourceDir as string | undefined) ??
+    (source.functionsDir as string | undefined) ??
+    process.env.SUPABASE_FUNCTIONS_DIR;
+
+  return {
+    provider: 'supabase',
+    apiUrl: required(apiUrl, 'source.apiUrl', ['--source-api-url', 'SUPABASE_URL', 'source.apiUrl']).replace(/\/+$/, ''),
+    serviceRoleKey: required(serviceRoleKey, 'source.serviceRoleKey', [
+      '--source-service-role-key',
+      'SUPABASE_SERVICE_ROLE_KEY',
+      'source.serviceRoleKeyEnv',
+    ]),
+    databaseUrl,
+    functionsDir: resolveLocalPath(baseDir, functionsDirRaw),
+  };
+}
+
+async function probeSource(cfg: ResolvedConfig): Promise<SourceProbeResult> {
+  if (!cfg.preflight.checkSourceApi) return { checked: false, ok: true };
+  const url = `${cfg.source.apiUrl}/auth/v1/admin/users?per_page=1`;
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 8000);
+  try {
+    const res = await fetch(url, {
+      method: 'GET',
+      headers: {
+        apikey: cfg.source.serviceRoleKey ?? '',
+        Authorization: `Bearer ${cfg.source.serviceRoleKey ?? ''}`,
+      } as Record<string, string>,
+      signal: controller.signal,
+    });
+    if (res.status === 200) return { checked: true, ok: true };
+    if (res.status === 401 || res.status === 403) {
+      return { checked: true, ok: false, error: `serviceRoleKey 无效或权限不足（HTTP ${res.status}）` };
+    }
+    return { checked: true, ok: false, error: `源端 API 探测失败（HTTP ${res.status}）` };
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err);
+    return { checked: true, ok: false, error: `无法访问源端 API ${cfg.source.apiUrl}：${message}` };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+function deriveCapabilities(
+  cfg: ResolvedConfig,
+  authMethod: TargetAuthMethod,
+  options: { targetDbUnavailable?: boolean } = {},
+): Record<ModuleName, ModuleCapability> {
+  const hasSourceDb = Boolean(cfg.source.databaseUrl);
+  const hasTargetDb = Boolean(cfg.target.databaseUrl) && !options.targetDbUnavailable;
+
+  const schema: ModuleCapability = !hasSourceDb
+    ? { executable: false, reason: '缺少 source.databaseUrl，无法读取源端结构' }
+    : hasTargetDb
+      ? { executable: true, channel: 'direct' }
+      : authMethod === 'aksk'
+        ? { executable: true, channel: 'migration-api' }
+        : authMethod === 'none'
+          ? { executable: false, reason: '缺少 target.databaseUrl 与目标端认证（CLI/API Key/AK/SK）' }
+          : {
+              executable: false,
+              reason: `官方 PG migration API 通道当前需要腾讯云 AK/SK（当前认证方式：${authMethod}），或提供 target.databaseUrl 走直连`,
+            };
+
+  const data: ModuleCapability = !hasSourceDb
+    ? { executable: false, reason: '数据搬运需要 source.databaseUrl' }
+    : hasTargetDb
+      ? { executable: true, channel: cfg.modules.data.transport }
+      : authMethod === 'aksk'
+        ? { executable: true, channel: 'sql-api' }
+        : { executable: false, reason: '数据搬运需要 target.databaseUrl，或腾讯云 AK/SK 走 ExecutePGSQL 小数据量兜底' };
+
+  const auth: ModuleCapability = !hasSourceDb
+    ? { executable: false, reason: 'Auth 账号迁移需要 source.databaseUrl' }
+    : hasTargetDb
+      ? { executable: true, channel: 'direct' }
+      : authMethod === 'aksk'
+        ? { executable: true, channel: 'sql-api' }
+        : { executable: false, reason: 'Auth 账号迁移需要 target.databaseUrl，或腾讯云 AK/SK 走 ExecutePGSQL 兜底' };
+
+  const realtime: ModuleCapability = !hasSourceDb
+    ? { executable: false, reason: 'Realtime 迁移需要 source.databaseUrl 读取 publication' }
+    : hasTargetDb
+      ? { executable: true, channel: 'direct' }
+      : authMethod === 'aksk'
+        ? { executable: true, channel: 'sql-api' }
+        : { executable: false, reason: 'Realtime 迁移需要 target.databaseUrl，或腾讯云 AK/SK 走云 API（含 enablePGRealtime）' };
+
+  const cron: ModuleCapability = !hasSourceDb
+    ? { executable: false, reason: 'pg_cron 任务迁移需要 source.databaseUrl 读取 cron.job' }
+    : hasTargetDb
+      ? { executable: true, channel: 'direct' }
+      : authMethod === 'aksk'
+        ? { executable: true, channel: 'sql-api' }
+        : { executable: false, reason: 'pg_cron 任务迁移需要 target.databaseUrl，或腾讯云 AK/SK 走云 API' };
+
+  const hasFunctionsDir = Boolean(cfg.source.functionsDir);
+  const functions: ModuleCapability = hasFunctionsDir
+    ? { executable: true, channel: 'adapter' }
+    : { executable: false, reason: '启用 functions 模块需要 source.functionsDir（supabase/functions 目录）' };
+
+  return { schema, data, auth, realtime, cron, functions };
+}
+
+async function loadPlan(cfg: ResolvedConfig) {
+  if (!cfg.source.databaseUrl) {
+    throw new Error('需要 source.databaseUrl 才能读取源端结构');
+  }
+  const source = await connectPg(cfg.source.databaseUrl);
+  try {
+    return await introspectSchema(source, {
+      includeSchemas: cfg.modules.schema.includeSchemas,
+      excludeSchemas: cfg.modules.schema.excludeSchemas,
+      includeTables: cfg.modules.schema.includeTables,
+      excludeTables: cfg.modules.schema.excludeTables,
+    });
+  } finally {
+    await source.end();
+  }
+}
+
+export const supabaseProvider: SourceProvider = {
+  name: 'supabase',
+  description: '标准 Supabase project（PostgreSQL + Auth/Realtime/pg_cron/Edge Functions）',
+  resolveSource,
+  probeSource,
+  deriveCapabilities,
+  loadPlan,
+};

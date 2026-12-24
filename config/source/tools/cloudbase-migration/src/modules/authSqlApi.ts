@@ -1,0 +1,99 @@
+import type { ResolvedConfig } from '../types.ts';
+import type { StateStore } from '../state.ts';
+import { connectPg, quoteIdent } from '../pg.ts';
+import type { SqlApiClient } from '../target/sqlApi.ts';
+
+export interface AuthSqlApiResult {
+  status: 'success' | 'failed' | 'skipped';
+  detail: string;
+  failures: Array<{ key: string; error: string }>;
+}
+
+const AUTH_TABLES = ['users', 'identities'];
+const MAX_STATEMENT_LENGTH = 300_000;
+
+function lit(v: string): string {
+  return `'${v.replace(/'/g, "''")}'`;
+}
+
+export async function runAuthViaSqlApi(
+  cfg: ResolvedConfig,
+  state: StateStore,
+  api: SqlApiClient,
+  options: { force?: boolean } = {},
+): Promise<AuthSqlApiResult> {
+  const failures: Array<{ key: string; error: string }> = [];
+  const source = await connectPg(cfg.source.databaseUrl!);
+  try {
+    for (const table of AUTH_TABLES) {
+      const exists = await api.query<{ exists: boolean }>(
+        `SELECT to_regclass(${lit(`auth.${table}`)}) IS NOT NULL AS exists`,
+      );
+      if (!exists[0]?.exists) {
+        failures.push({ key: `auth:${table}`, error: `目标库缺少 auth.${table}` });
+        continue;
+      }
+      const key = `auth:auth.${table}`;
+      if (!options.force && state.isDone(key)) continue;
+      state.beginObject(key, 'table', 'auth', table);
+      try {
+        const srcColsRes = await source.query<{ column_name: string }>(
+          `SELECT column_name FROM information_schema.columns WHERE table_schema='auth' AND table_name=$1 ORDER BY ordinal_position`,
+          [table],
+        );
+        const dstColsRes = await api.query<{ column_name: string }>(
+          `SELECT column_name FROM information_schema.columns
+           WHERE table_schema='auth' AND table_name=${lit(table)} AND is_generated <> 'ALWAYS' ORDER BY ordinal_position`,
+        );
+        const dstSet = new Set(dstColsRes.map((r) => r.column_name));
+        const common = srcColsRes.rows.map((r) => r.column_name).filter((c) => dstSet.has(c));
+        if (common.length === 0) throw new Error(`auth.${table} 与目标表没有公共列`);
+
+        const literalExprs = common.map((c) => {
+          // CloudBase Auth 按租户 aud=envId 查找用户，迁移时需将 aud 改写为目标环境 ID
+          if (table === 'users' && c === 'aud') {
+            // 用 quote_nullable 包一层，让源库返回带引号的 SQL 字面量文本，供后续 INSERT 直接拼接
+            return `quote_nullable(${lit(cfg.target.envId)}) AS ${quoteIdent(c)}`;
+          }
+          if (table === 'users' && c === 'encrypted_password') {
+            if (cfg.modules.auth.passwordHash === 'reset') return `NULL::text AS ${quoteIdent(c)}`;
+            return `quote_nullable(CASE WHEN ${quoteIdent(c)} LIKE '$2a$%' OR ${quoteIdent(c)} LIKE '$2b$%' THEN ${quoteIdent(c)} ELSE NULL END) AS ${quoteIdent(c)}`;
+          }
+          return `quote_nullable(${quoteIdent(c)}::text) AS ${quoteIdent(c)}`;
+        });
+        const res = await source.query<Record<string, string | null>>(
+          `SELECT ${literalExprs.join(', ')} FROM ${quoteIdent('auth')}.${quoteIdent(table)}`,
+        );
+        const colList = common.map((c) => quoteIdent(c)).join(', ');
+        const rows = res.rows.map((r) => common.map((c) => r[c] ?? 'NULL'));
+        let batch: string[] = [];
+        let length = 0;
+        const flush = async () => {
+          if (batch.length === 0) return;
+          await api.exec(`INSERT INTO ${quoteIdent('auth')}.${quoteIdent(table)} (${colList}) VALUES ${batch.join(', ')};`);
+          batch = [];
+          length = 0;
+        };
+        for (const row of rows) {
+          const tuple = `(${row.join(', ')})`;
+          if (batch.length > 0 && length + tuple.length > MAX_STATEMENT_LENGTH) await flush();
+          batch.push(tuple);
+          length += tuple.length + 2;
+        }
+        await flush();
+        state.markObject(key, 'table', 'auth', table, 'done');
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        state.markObject(key, 'table', 'auth', table, 'failed', msg);
+        failures.push({ key, error: msg });
+      }
+    }
+  } finally {
+    await source.end();
+  }
+  return {
+    status: failures.length ? 'failed' : 'success',
+    detail: failures.length ? `Auth 迁移失败（sql-api）：${failures.map((f) => f.error).join('; ')}` : '已通过 SQL API 迁移 auth.users / auth.identities',
+    failures,
+  };
+}

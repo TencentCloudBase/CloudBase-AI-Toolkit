@@ -11,6 +11,8 @@
     "check:internal-refs": "node scripts/check-internal-refs.mjs",
     "check:compat-baseline-sync": "node scripts/check-compat-baseline-sync.mjs",
     "check:skill-license": "node scripts/check-skill-license.mjs",
+    "build:migration-tool": "npm --prefix config/source/tools/cloudbase-migration run build",
+    "check:migration-tool": "npm --prefix config/source/tools/cloudbase-migration run typecheck && npm --prefix config/source/tools/cloudbase-migration run check:bundle && npm --prefix config/source/tools/cloudbase-migration test",
     "sync:claude-skills-mirror": "node scripts/sync-claude-skills-mirror.mjs",
     "check:claude-skills-mirror": "node scripts/sync-claude-skills-mirror.mjs --check",
     "sync:skill-versions": "node scripts/sync-skill-versions.mjs",

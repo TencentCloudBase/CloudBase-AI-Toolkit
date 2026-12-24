@@ -141,6 +141,17 @@ function isExcludedSkill(relPath, excludedSkills) {
 }
 
 /**
+ * 新建项目模板（awesome-cloudbase-examples / web-cloudbase-project.zip）保留
+ * cloudbase-migration 的 SKILL.md 与 references/（保障存量 MCP searchKnowledgeBase
+ * 仍可检索迁移文档），但跳过其中体积较大的可执行迁移脚本目录（scripts/），避免模板 zip
+ * 与 MCP 30s 冷启动缓存膨胀；需要运行迁移脚本时通过 npx skills add 或 Plugin 获取完整包。
+ */
+export function isTemplateExcludedSubpath(relPath) {
+  const normalized = relPath.split(path.sep).join('/');
+  return /(?:^|\/)cloudbase-migration\/scripts(?:\/|$)/.test(normalized);
+}
+
+/**
  * 复制目录内容
  * @param {string} srcDir 源目录
  * @param {string} destDir 目标目录
@@ -172,10 +183,15 @@ function copyDirectory(srcDir, destDir, excludePatterns = [], includePatterns = 
 
       const srcPath = path.join(srcDir, item);
       const destPath = path.join(destDir, item);
+      const relPath = path.relative(configDir, srcPath).split(path.sep).join('/');
+
+      if (isTemplateExcludedSubpath(relPath)) {
+        console.log(`  ⏭️  跳过模板排除路径: ${relPath} (新项目模板不打包重型迁移脚本)`);
+        continue;
+      }
       
       // 检查是否为被排除的 skill
       if (excludedSkills.size > 0) {
-        const relPath = path.relative(configDir, srcPath).split(path.sep).join('/');
         if (isExcludedSkill(relPath, excludedSkills)) {
           console.log(`  ⏭️  跳过 skill: ${relPath} (平台不匹配)`);
           continue;

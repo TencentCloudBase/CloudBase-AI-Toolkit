@@ -1,0 +1,135 @@
+# Developer Tools: Migration Guide (Supabase)
+
+Migrate an existing Supabase project into CloudBase PostgreSQL + Auth v4 using the dependency-free single-file tool, Stage 0 capability probes, optional DTS guidance, HTTP/Event function conversion, and CP1–CP4 acceptance (explicit `/cloudbase-migration` activation recommended).
+
+## How to Use
+
+See [How to Use Skill](/en/ai/cloudbase-ai-toolkit/prompts/how-to-use) for details.
+
+### Test Skill
+
+You can try these prompts:
+
+- "/cloudbase-migration Help me migrate my Supabase project to CloudBase env <envId>, starting with read-only inventory and a DTS assessment"
+- "/cloudbase-migration Assess and migrate Supabase Edge Functions, pg_cron, and Realtime to CloudBase env <envId>"
+- "/cloudbase-migration Use the bundled single-file tool to migrate Supabase to <envId>, recommend DTS first, then run the confirmed data track and verify RLS"
+
+import AIDevelopmentPrompt from '../../components/AIDevelopmentPrompt';
+
+<AIDevelopmentPrompt ruleId="cloudbase-migration" />
+
+## Installation and Viewing
+
+To install all CloudBase Skills:
+
+```bash
+npx skills add tencentcloudbase/cloudbase-skills
+```
+
+To install only this skill:
+
+```bash
+npx skills add https://github.com/tencentcloudbase/skills --skill cloudbase-migration
+```
+
+View this skill online: [cloudbase-migration](https://skills.sh/tencentcloudbase/skills/cloudbase-migration)
+
+---
+
+## Skill Rule Source
+
+<details>
+<summary>View SKILL.md overview</summary>
+
+````markdown
+## Sibling skills (local only)
+
+Sibling CloudBase skills ship beside this skill. Use local relative paths such as `../postgresql-development-cloudbase/SKILL.md`.
+
+If a referenced sibling skill file is missing from this environment, ask the user to install the full CloudBase plugin (or the missing skill). Do **not** HTTP-fetch remote skill or protocol markdown into the agent context.
+
+**Cross-cutting protocols** (required before any write or deployment):
+- Change Safety Protocol: `../cloudbase-platform/references/protocols/change-safety-protocol.md`
+- Deployment Gate: `../cloudbase-platform/references/protocols/deployment-gate.md`
+- Sensitive Runtime Data Protection: `../cloudbase-platform/references/protocols/sensitive-runtime-data-protection.md`
+
+# CloudBase Migration
+
+Unified provider-extensible entry point (currently implementing `supabase`). Database, Auth, Realtime, cron, and functions are automated by the single-file tool shipped with the skill; Stage 0, Storage/TUS, networking, third-party auth, and full acceptance are orchestrated via on-demand reference docs. Official overview: <https://docs.cloudbase.net/en/quick-start/migration/>.
+
+## Execution Constraints
+
+- Confirm user intent, canonical `EnvId`, region, and scope before any write. Complete [Stage 0 Prerequisites](https://cnb.cool/tencent/cloud/cloudbase/CloudBase-AI-Toolkit/-/git/raw/main/config/source/skills/cloudbase-migration/references/_shared/prerequisites.md) and [Supabase Probe](https://cnb.cool/tencent/cloud/cloudbase/CloudBase-AI-Toolkit/-/git/raw/main/config/source/skills/cloudbase-migration/references/supabase/index.md) before `plan` -> `migrate`.
+- Load sibling skills via local relative paths and follow the Change Safety Protocol, Deployment Gate, and Sensitive Runtime Data Protection protocols before writes.
+- Use documented Tencent Cloud APIs as the primary control-plane channel with explicit `EnvId` on every `tcb` write (`Namespace` verified on readback); CLI equivalents require `-e <envId>`. Never guess API actions or parameters.
+- Pass secrets only via environment variables or managed secret stores; never reuse masked API Keys containing `*` or echo headers/event/context/env wholesale.
+- Do not rewrite runtime REST/Auth/Storage/Realtime paths: point clients to CloudBase `/supabase`. Functions use the tool's HTTP routes separately (`supabase.functions` is unsupported on `/supabase`).
+- Exhaust documented Cloud APIs, explicit-env CLI commands, and official alternatives before marking a stage `blocked`; record `manual` / `unknown` when unverified.
+- Greenfield CloudBase apps, standalone control-plane ops, or MySQL/NoSQL apps belong in their dedicated skills.
+
+## Bundled Tool
+
+Node.js >= 22.18 only; no npm or dependency installation required. The tool and its WASM compiler are bundled into a single file (WASM is extracted to a private temp directory only when building functions).
+
+```bash
+node "$SKILL_DIR/scripts/cloudbase-migrate.mjs" plan --config migration.yaml
+node "$SKILL_DIR/scripts/cloudbase-migrate.mjs" migrate --config migration.yaml
+node "$SKILL_DIR/scripts/cloudbase-migrate.mjs" verify --config migration.yaml
+node "$SKILL_DIR/scripts/cloudbase-migrate.mjs" report --config migration.yaml
+```
+
+See [Tool Usage](https://cnb.cool/tencent/cloud/cloudbase/CloudBase-AI-Toolkit/-/git/raw/main/config/source/skills/cloudbase-migration/references/_shared/tool.md) and [Input Contract](https://cnb.cool/tencent/cloud/cloudbase/CloudBase-AI-Toolkit/-/git/raw/main/config/source/skills/cloudbase-migration/references/supabase/input-contract.md). `inventory/plan` is read-only; `resume` continues from state; `--modules` scopes execution.
+
+## Execution Order
+
+1. **Stage 0**: Gather source provider/API/credentials and target `EnvId`/region; run read-only probes for PG, Auth, function backend, `/supabase` compat, network, and permissions.
+2. **Data Track Decision**: Recommend the [DTS workflow](https://cnb.cool/tencent/cloud/cloudbase/CloudBase-AI-Toolkit/-/git/raw/main/config/source/skills/cloudbase-migration/references/_shared/dts.md) first (including T-0 physical-table diff, rolling-window `CHECK` + `NOT VALID`, oversized-table isolation, failure triage, and full-DB `setval` sequence alignment), without auto-starting DTS. Fall back to COPY / SQL API only when the user explicitly declines DTS.
+3. **Plan & Execute**: Author config from the unit template, run `inventory/plan`, confirm executable modules/channels, and migrate without letting DTS and the tool write the same tables twice.
+4. **Functions & Manual Items**: Scan entrypoints, auth, and platform APIs; compile with shim and adapters (default HTTP, explicit Event for JSON-only), then complete Storage, third-party login, extensions, cron, Realtime, and network topics.
+5. **Verify & Cutover**: Combine `verify/report` with CP1–CP4 checks (including 100% full-database sequence alignment, real-client CP3 smoke, and CP4 cutover freeze). Produce the 7-state verification ledger and residual inventory; do not cut over with unresolved critical gaps.
+
+## On-Demand References
+
+| Task | Document |
+| --- | --- |
+| Stage 0, caller identity & control-plane contract | [prerequisites](https://cnb.cool/tencent/cloud/cloudbase/CloudBase-AI-Toolkit/-/git/raw/main/config/source/skills/cloudbase-migration/references/_shared/prerequisites.md) |
+| Supabase topology, backend matrix, Day-0 checklist & 6-step order | [index](https://cnb.cool/tencent/cloud/cloudbase/CloudBase-AI-Toolkit/-/git/raw/main/config/source/skills/cloudbase-migration/references/supabase/index.md) |
+| CLI commands, resume state & single-file build boundary | [tool](https://cnb.cool/tencent/cloud/cloudbase/CloudBase-AI-Toolkit/-/git/raw/main/config/source/skills/cloudbase-migration/references/_shared/tool.md) |
+| YAML schema, env vars & channel selection | [input-contract](https://cnb.cool/tencent/cloud/cloudbase/CloudBase-AI-Toolkit/-/git/raw/main/config/source/skills/cloudbase-migration/references/supabase/input-contract.md) |
+| DTS Cloud API flow, T-0 checks, failure triage, `NOT VALID` & full-DB `setval` | [dts](https://cnb.cool/tencent/cloud/cloudbase/CloudBase-AI-Toolkit/-/git/raw/main/config/source/skills/cloudbase-migration/references/_shared/dts.md) |
+| schema/data/auth, Storage/TUS & cutover | [data-migration](https://cnb.cool/tencent/cloud/cloudbase/CloudBase-AI-Toolkit/-/git/raw/main/config/source/skills/cloudbase-migration/references/supabase/data-migration.md) |
+| Function compile, withSupabase, quota consolidation, HTTP/Event & auth | [function-migration](https://cnb.cool/tencent/cloud/cloudbase/CloudBase-AI-Toolkit/-/git/raw/main/config/source/skills/cloudbase-migration/references/supabase/function-migration.md) |
+| pg_cron, pg_net, tencentdb_scf & reboot boundary | [scheduled-tasks](https://cnb.cool/tencent/cloud/cloudbase/CloudBase-AI-Toolkit/-/git/raw/main/config/source/skills/cloudbase-migration/references/supabase/scheduled-tasks.md) |
+| JWT/Signing Keys, custom login Ticket & OAuth/SSO | [auth-migration](https://cnb.cool/tencent/cloud/cloudbase/CloudBase-AI-Toolkit/-/git/raw/main/config/source/skills/cloudbase-migration/references/supabase/auth-migration.md) |
+| Realtime publication, role grants & non-public schemas | [realtime-and-schema](https://cnb.cool/tencent/cloud/cloudbase/CloudBase-AI-Toolkit/-/git/raw/main/config/source/skills/cloudbase-migration/references/supabase/realtime-and-schema.md) |
+| Direct PG TCP, dual-VPC access, SSL CA chain/IP SAN & account perms | [network](https://cnb.cool/tencent/cloud/cloudbase/CloudBase-AI-Toolkit/-/git/raw/main/config/source/skills/cloudbase-migration/references/supabase/network.md) |
+| Tool modules & incompatibilities | [modules](https://cnb.cool/tencent/cloud/cloudbase/CloudBase-AI-Toolkit/-/git/raw/main/config/source/skills/cloudbase-migration/references/supabase/modules.md) |
+| Troubleshooting migration failures | [troubleshooting](https://cnb.cool/tencent/cloud/cloudbase/CloudBase-AI-Toolkit/-/git/raw/main/config/source/skills/cloudbase-migration/references/supabase/troubleshooting.md) |
+| CP1–CP4 (incl. sequence gate), 7-state ledger & cleanup | [acceptance](https://cnb.cool/tencent/cloud/cloudbase/CloudBase-AI-Toolkit/-/git/raw/main/config/source/skills/cloudbase-migration/references/_shared/acceptance.md) |
+| Reference layout & verification scope | [README](https://cnb.cool/tencent/cloud/cloudbase/CloudBase-AI-Toolkit/-/git/raw/main/config/source/skills/cloudbase-migration/references/README.md) |
+
+Declare migration complete only after all in-scope items pass the [Acceptance Gate](https://cnb.cool/tencent/cloud/cloudbase/CloudBase-AI-Toolkit/-/git/raw/main/config/source/skills/cloudbase-migration/references/_shared/acceptance.md).
+````
+
+</details>
+
+## Reference Files
+
+Detailed skill reference files (CNB source mirror):
+
+- [`LICENSE.md`](https://cnb.cool/tencent/cloud/cloudbase/CloudBase-AI-Toolkit/-/blob/main/config/source/skills/cloudbase-migration/LICENSE.md)
+- [`references/_shared/acceptance.md`](https://cnb.cool/tencent/cloud/cloudbase/CloudBase-AI-Toolkit/-/blob/main/config/source/skills/cloudbase-migration/references/_shared/acceptance.md)
+- [`references/_shared/dts.md`](https://cnb.cool/tencent/cloud/cloudbase/CloudBase-AI-Toolkit/-/blob/main/config/source/skills/cloudbase-migration/references/_shared/dts.md)
+- [`references/_shared/prerequisites.md`](https://cnb.cool/tencent/cloud/cloudbase/CloudBase-AI-Toolkit/-/blob/main/config/source/skills/cloudbase-migration/references/_shared/prerequisites.md)
+- [`references/_shared/tool.md`](https://cnb.cool/tencent/cloud/cloudbase/CloudBase-AI-Toolkit/-/blob/main/config/source/skills/cloudbase-migration/references/_shared/tool.md)
+- [`references/README.md`](https://cnb.cool/tencent/cloud/cloudbase/CloudBase-AI-Toolkit/-/blob/main/config/source/skills/cloudbase-migration/references/README.md)
+- [`references/supabase/auth-migration.md`](https://cnb.cool/tencent/cloud/cloudbase/CloudBase-AI-Toolkit/-/blob/main/config/source/skills/cloudbase-migration/references/supabase/auth-migration.md)
+- [`references/supabase/data-migration.md`](https://cnb.cool/tencent/cloud/cloudbase/CloudBase-AI-Toolkit/-/blob/main/config/source/skills/cloudbase-migration/references/supabase/data-migration.md)
+- [`references/supabase/function-migration.md`](https://cnb.cool/tencent/cloud/cloudbase/CloudBase-AI-Toolkit/-/blob/main/config/source/skills/cloudbase-migration/references/supabase/function-migration.md)
+- [`references/supabase/index.md`](https://cnb.cool/tencent/cloud/cloudbase/CloudBase-AI-Toolkit/-/blob/main/config/source/skills/cloudbase-migration/references/supabase/index.md)
+- [`references/supabase/input-contract.md`](https://cnb.cool/tencent/cloud/cloudbase/CloudBase-AI-Toolkit/-/blob/main/config/source/skills/cloudbase-migration/references/supabase/input-contract.md)
+- [`references/supabase/modules.md`](https://cnb.cool/tencent/cloud/cloudbase/CloudBase-AI-Toolkit/-/blob/main/config/source/skills/cloudbase-migration/references/supabase/modules.md)
+- [`references/supabase/network.md`](https://cnb.cool/tencent/cloud/cloudbase/CloudBase-AI-Toolkit/-/blob/main/config/source/skills/cloudbase-migration/references/supabase/network.md)
+- [`references/supabase/realtime-and-schema.md`](https://cnb.cool/tencent/cloud/cloudbase/CloudBase-AI-Toolkit/-/blob/main/config/source/skills/cloudbase-migration/references/supabase/realtime-and-schema.md)
+- [`references/supabase/scheduled-tasks.md`](https://cnb.cool/tencent/cloud/cloudbase/CloudBase-AI-Toolkit/-/blob/main/config/source/skills/cloudbase-migration/references/supabase/scheduled-tasks.md)
+- [`references/supabase/troubleshooting.md`](https://cnb.cool/tencent/cloud/cloudbase/CloudBase-AI-Toolkit/-/blob/main/config/source/skills/cloudbase-migration/references/supabase/troubleshooting.md)
