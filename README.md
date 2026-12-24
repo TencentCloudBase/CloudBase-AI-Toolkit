@@ -24,19 +24,19 @@ The CloudBase integration layer for AI coding tools: Plugin installs the stack, 
 
 ## Recent updates
 
+**v2.40.x** (2026-12)
+
+- Auth: manage auth_v4 users (list, create, update, delete) with a dedicated skill, email templates, and the singular custom-login-key action
+- Migration: a Supabase to CloudBase PostgreSQL skill with read-only source connections, DTS guidance, operation channels and OPA function policies
+- Stability: per-instance isolation for cloud-mode servers, deterministic skill discovery, and finer error and credential handling
+- Skills & packages: slimmed-down IDE mirrors, a single `AGENTS.md` convention, and refreshed DSH plugin compatibility
+
 **v2.39.x** (2026-12)
 
 - Cloud Functions: a new image deployment contract — build images in the cloud or locally, deploy an existing image by URI, and control cloud-side dependency installation
 - Domains & environments: inherit a wildcard domain when binding custom domains; choose the environment when several are available; usage modules now follow server defaults (including StableIP)
 - Credentials & errors: structured error categories, a clear single-environment invocation boundary, and error-code compatibility checked against the previous release
 - Connector & Windows: connect without CLI pre-authorization; the CLI, hooks, package managers and Vite preview now start correctly on Windows
-
-**v2.38.x** (2026-12)
-
-- Cloud Functions V2: support for the new `function_v2` backend — Node.js 24 runtime, CPU/memory instance tiers and gateway invocation; the tool reports each function's availability status
-- Auth & environments: local web authorization for API Keys (no key pasted into the chat), API Keys bound to their environment, and a per-call `envId` on every tool
-- Credentials & errors: one unified error-code registry, consistent credential-failure classification and structured next-step receipts; env-scoped rejections are no longer mistaken for expired tokens
-- CloudRun & deployment: environment provisioning moves to `InitializeCloudRunResource`; static deploy paths default to the service-name directory
 
 [Releases][changelog] · [Star][github-stars-link] · Watch → Releases
 
