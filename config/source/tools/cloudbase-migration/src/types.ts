@@ -59,6 +59,10 @@ export interface FunctionsModuleConfig {
   outDir?: string;
   /** 云函数类型：http（默认，scf_bootstrap + 9000 端口，保留 Request/Response 语义）或 event（JSON 进出） */
   type: 'http' | 'event';
+  /** 访问入口：http-api（默认，/v1/functions/<name>）或 gateway-route / both（额外创建 HTTP 网关路由） */
+  entry: 'http-api' | 'gateway-route' | 'both';
+  /** OPA 策略：prompt（默认，仅生成策略文件）/ auto（自动写入 authz.user.rego）/ off */
+  opa: 'prompt' | 'auto' | 'off';
   deploy: boolean;
   deployCommand?: string;
   gatewayUrl?: string;
@@ -173,7 +177,10 @@ export interface FunctionCompatReport {
   outputFile?: string;
   error?: string;
   deployed?: boolean;
+  /** HTTP API 调用地址（默认入口） */
   url?: string;
+  /** 仅 entry=gateway-route/both 时存在 */
+  gatewayUrl?: string;
   deployError?: string;
   platformApis?: Array<{ name: string; support: 'builtin' | 'adapter'; adapted: boolean }>;
   adapters?: string[];

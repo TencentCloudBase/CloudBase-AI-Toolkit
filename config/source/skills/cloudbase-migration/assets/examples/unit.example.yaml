@@ -40,6 +40,8 @@ modules:
     enabled: true
     outDir: ./out/functions
     type: http                        # 默认 HTTP；纯 JSON 场景可选 event
+    entry: http-api                   # 默认 /v1/functions/<name>；gateway-route / both 才建网关路由
+    opa: prompt                       # 默认只生成 out/functions/opa-policy.rego；auto 写入 authz.user.rego
     deploy: false
     # 按需适配：平台专有 API（EdgeRuntime / Supabase.ai / 其它 Deno API）可在函数入口前 patch
     # adapters:
