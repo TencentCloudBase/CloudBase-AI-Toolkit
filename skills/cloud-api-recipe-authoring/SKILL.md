@@ -198,8 +198,8 @@ recipe 里出现的 service 要能在 `callCloudApi` 直接调通。白名单是
 export PATH=/usr/local/bin:$PATH   # 缺它 → git-lfs 钩子报错，&& 链会静默断掉
 NODE="$(command -v node)"          # 需要 Node 20+；PATH 里没有 node 时换成绝对路径
 $NODE scripts/generate-prompts-data.mjs && $NODE scripts/generate-prompts.mjs
-$NODE scripts/sync-claude-skills-mirror.mjs && $NODE scripts/build-compat-config.mjs
-$NODE scripts/check-prompts-sync.mjs && $NODE scripts/sync-claude-skills-mirror.mjs --check
+$NODE scripts/build-compat-config.mjs
+$NODE scripts/check-prompts-sync.mjs
 $NODE scripts/diff-compat-config.mjs     # Has blocking diff: NO
 $NODE skills/cloud-api-recipe-authoring/scripts/check-recipes.mjs   # 表格结构 + 编号交叉引用
 ```
@@ -211,7 +211,7 @@ $NODE skills/cloud-api-recipe-authoring/scripts/check-recipes.mjs   # 表格结�
   - 改现有 recipe 的正文 → 定向刷新够用（`--only cloud-api-operations`），也避免顺手洗白别人的漂移
   - 新增 / 删除 recipe → 全量 `npm run update:compat-baseline`
 - **全量刷新后先看 diff 范围再提交**，别默认它吞了别人的漂移。实测（2026-09-24，新增一篇 recipe 后全量刷新）：baseline diff 的改动路径全部落在本次动过的两个 skill 上，无一条落在别的 skill —— 因为分叉点上的 baseline 与源是一致的。判据是可机械检查的：把 diff 里的路径去重，只应出现你改过的 skill 名；出现第三个就停下查那个 skill 的源与 baseline 谁过期。
-- 新 recipe 还要带上两份派生产物：`config/.claude/skills/**` 镜像与 `doc/prompts/cloud-api-operations.mdx`。跑测试时注意 `/usr/local/bin/node` 会让 vitest 直接起不来，绕法见 skill `cloudbase-mcp-artifact-pipeline`
+- 新 recipe 还要带上派生产物 `doc/prompts/cloud-api-operations.mdx`（以及刷新 compat baseline）。跑测试时注意 `/usr/local/bin/node` 会让 vitest 直接起不来，绕法见 skill `cloudbase-mcp-artifact-pipeline`
 - 校验完成前不要宣称改完：三项预检全过 + `git diff` 里非目标改动行为空
 
 ## 常见坑
@@ -220,5 +220,5 @@ $NODE skills/cloud-api-recipe-authoring/scripts/check-recipes.mjs   # 表格结�
 - 授权指引必须落到「角色名 + 策略名 + 可点击链接」；写"去 CAM 控制台追加策略"等于把找路成本丢回用户
 - 沙箱 PATH 不含 `/usr/local/bin`（git-lfs 在那里），`git checkout <file>` 会返回非零并断掉 `&&` 链
 - ⚠️ **「我现在复现不出来」不等于「当初没测过」—— 撤标注和改结论一样要有证据**：复核既有 recipe 时，先查这条标注是谁、什么时候、用什么条件加的（`git log -S"<原句>"` 找引入提交，再翻当日的实测记录）。实测条件会变（账号不同、区域不同、构建版本不同），把「条件不同导致复现不了」写成「标注无证据」，等于自己造一次回退。本轮就发生过：一条值级「实测」标注差点被当成无证据撤掉，实际在当轮探针记录里能查到真实返回。
-- 删除 recipe 时，除源文件与 `config/.claude/` 镜像，还要清掉 SKILL.md 与 README 里的引用，再跑产物链
+- 删除 recipe 时，除源文件外，还要清掉 SKILL.md 与 README 里的引用，再跑产物链
 - **删节或重排编号后，表格的「步」列要单独再改一遍**：正文里的「步骤 N」和表格单元格是两套独立文本，只改一处不会有任何报错。实测（2026-09-25）删掉一整节后正文已重排成 8/9/10，表格仍停在 9/10/11 —— 差一位，读者按 8 去表格里找会落到别的步骤上。跑 `scripts/check-recipes.mjs` 检出，别靠复查时"看着没问题"

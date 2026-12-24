@@ -173,14 +173,12 @@ printf '%s\n' "$HOME/Projects/cloudbase-mcp-specs-archive" > ~/.config/cloudbase
 1. 在 `config/source/editor-config/` 中补充该 IDE 所需的机器配置文件或兼容说明文件
 2. 如需新增 rules / instructions 兼容产物，更新 `scripts/build-compat-config.mjs` 的生成目标
 3. 更新 `mcp/src/tools/setup.ts` 中该 IDE 的文件映射和描述
-4. 如新增 skill 级兼容要求，确认是否需要同步到 `config/.claude/skills/` 镜像
-5. 创建 `doc/ide-setup/{ide-name}.mdx` 配置文档
-6. 更新 `README.md`、`doc/faq.md` 中的 AI IDE 支持列表，README 中注意 detail 中的内容也要填写（`doc/index.mdx` 的 `<IDEIconGrid />` 自读数组，无需改动）
-7. **更新 IDE 文件映射**：在 `mcp/src/tools/setup.ts` 的 `RAW_IDE_FILE_MAPPINGS` 中新增条目（`ALL_IDE_FILES` 由其计算得出，不要手改），并同步 `IDE_TYPES`、`IDE_DESCRIPTIONS`
-8. 执行 `node scripts/build-compat-config.mjs` 验证兼容产物生成
-9. 如需本地检查 Claude skills 镜像，执行 `node scripts/sync-claude-skills-mirror.mjs --check`
-10. 执行 `node scripts/diff-compat-config.mjs` 验证外部兼容面无回退
-11. 测试 IDE 特定下载功能是否正常工作
+4. 创建 `doc/ide-setup/{ide-name}.mdx` 配置文档
+5. 更新 `README.md`、`doc/faq.md` 中的 AI IDE 支持列表，README 中注意 detail 中的内容也要填写（`doc/index.mdx` 的 `<IDEIconGrid />` 自读数组，无需改动）
+6. **更新 IDE 文件映射**：在 `mcp/src/tools/setup.ts` 的 `RAW_IDE_FILE_MAPPINGS` 中新增条目（`ALL_IDE_FILES` 由其计算得出，不要手改），并同步 `IDE_TYPES`、`IDE_DESCRIPTIONS`
+7. 执行 `node scripts/build-compat-config.mjs` 验证兼容产物生成
+8. 执行 `node scripts/diff-compat-config.mjs` 验证外部兼容面无回退
+9. 测试 IDE 特定下载功能是否正常工作
 
 详细步骤与易错点见 `skills/docs-workflows/references/add_aiide.md`。
 </add_aiide>
@@ -222,12 +220,10 @@ MCP 每次发版（工具增删改名）都**必须**重新生成 IDE 侧白名�
 <fix_config_hardlinks>
 兼容文件不再通过硬链接维护。
 日常维护时，直接修改 `config/source/skills/`、`config/source/guideline/`、`config/source/editor-config/` 并提交即可。
-`config/.claude/skills/` 是 `config/source/skills/` 的兼容镜像（实体文件，由 `scripts/sync-claude-skills-mirror.mjs` 生成并入库，有 `check:claude-skills-mirror` 门禁），不要手改。
 兼容产物的生成和对外发布主要由 CI / workflow 负责，不需要像以前一样手动跑同步脚本。
 只有在需要本地验证或手动同步外部模板仓库时，才执行：
-1. `node scripts/sync-claude-skills-mirror.mjs`
-2. `node scripts/build-compat-config.mjs`
-3. `node scripts/sync-config.mjs`
+1. `node scripts/build-compat-config.mjs`
+2. `node scripts/sync-config.mjs`
 </fix_config_hardlinks>
 
 <git_push>
@@ -264,8 +260,7 @@ CI（`nightly-build.yaml` / `npm-publish.yaml` 等）统一使用 `pnpm install 
    - 与 IDE / 插件 / MCP 相关的机器配置放在 `config/source/editor-config/`
    - 新增 IDE 或修改 IDE 行为时，只需要更新这里和 `mcp/src/tools/setup.ts` 中的映射
 
-4. 兼容镜像与生成产物（禁止直接修改）
-   - `config/.claude/skills/`：从 `config/source/skills/` 同步并入库的 Claude skills 兼容镜像，不要手动编辑
+4. 生成产物（禁止直接修改）
    - `.generated/compat-config/`：各 IDE / 外部模板使用的兼容配置生成目录，不要手动编辑
    - `.skills-repo-output/`：对外 skills 仓库发布产物目录，不要手动编辑
 
@@ -274,7 +269,6 @@ CI（`nightly-build.yaml` / `npm-publish.yaml` 等）统一使用 `pnpm install 
    - 如果 Skill 变更会影响对外公开的 prompts 文档（例如修改 `config/source/skills/cloudbase-platform/SKILL.md` 需要同步更新 `doc/prompts/cloudbase-platform.mdx`），在提交前必须本地运行：
      - `node scripts/generate-prompts-data.mjs && node scripts/generate-prompts.mjs`
    - 只有在需要本地验证兼容面或同步外部模板仓库时，才运行：
-     - `node scripts/sync-claude-skills-mirror.mjs`
      - `node scripts/build-compat-config.mjs`
      - `node scripts/diff-compat-config.mjs`
      - `node scripts/sync-config.mjs`

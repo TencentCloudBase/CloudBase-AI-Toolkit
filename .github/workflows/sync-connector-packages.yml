@@ -8,7 +8,7 @@ name: Sync Connector Packages
 #     scripts/build-connector-cloudbase.mjs / -cloudbase-intl.mjs. It is committed, so a corpus
 #     change landing on main leaves the mirror stale until someone rebuilds — which happened
 #     twice for the intl package. This regenerates both, the same way plugin/cloudbase/skills
-#     and config/.claude/skills are backfilled.
+#     is backfilled.
 #  2. connector-meta.json's `version` has to advance whenever the package content changes.
 #     The content is derived, so it changes for reasons that never touch that file, and a
 #     hand-maintained version goes stale silently. scripts/bump-connector-versions.mjs patches

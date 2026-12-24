@@ -13,8 +13,6 @@
     "check:skill-license": "node scripts/check-skill-license.mjs",
     "build:migration-tool": "npm --prefix config/source/tools/cloudbase-migration run build",
     "check:migration-tool": "npm --prefix config/source/tools/cloudbase-migration run typecheck && npm --prefix config/source/tools/cloudbase-migration run check:bundle && npm --prefix config/source/tools/cloudbase-migration test",
-    "sync:claude-skills-mirror": "node scripts/sync-claude-skills-mirror.mjs",
-    "check:claude-skills-mirror": "node scripts/sync-claude-skills-mirror.mjs --check",
     "sync:skill-versions": "node scripts/sync-skill-versions.mjs",
     "check:skill-versions": "node scripts/sync-skill-versions.mjs --check",
     "build:mcp": "cd mcp && npm run build && cd ..",

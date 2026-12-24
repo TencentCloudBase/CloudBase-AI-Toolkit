@@ -70,9 +70,8 @@ node scripts/sync-skill-versions.mjs --version X.Y.Z
 1. **模块化 skill 源**：在 `config/source/skills/` 中维护
 2. **总入口 guideline 源**：在 `config/source/guideline/` 中维护
 3. **IDE / MCP 机器配置源**：在 `config/source/editor-config/` 中维护
-4. **Claude skills 兼容镜像**：保留在 `config/.claude/skills/`，由 source 自动同步，不要手改
-5. **CodeBuddy 插件专属源**：在 `config/codebuddy-plugin/` 中维护
-6. **兼容产物**：统一生成到 `.generated/compat-config/`，不要手改
+4. **CodeBuddy 插件专属源**：在 `config/codebuddy-plugin/` 中维护
+5. **兼容产物**：统一生成到 `.generated/compat-config/`，不要手改
 
 ### 当前目录关系
 
@@ -80,7 +79,6 @@ node scripts/sync-skill-versions.mjs --version X.Y.Z
 config/source/skills/      # 模块化 skills 唯一语义源
 config/source/guideline/   # 总入口 guideline 唯一语义源
 config/source/editor-config/ # IDE / MCP 配置唯一机器源
-config/.claude/skills/     # Claude skills 兼容镜像（生成并提交）
 config/codebuddy-plugin/   # CodeBuddy 插件保留源
 
 .generated/compat-config/  # 兼容产物输出目录（生成）
@@ -93,7 +91,6 @@ config/codebuddy-plugin/   # CodeBuddy 插件保留源
 
 1. 修改 `config/source/skills/`、`config/source/guideline/`、`config/source/editor-config/`
 2. 如果是 CodeBuddy 插件专属内容，修改 `config/codebuddy-plugin/`
-3. `config/.claude/skills/` 会由 CI 自动从 `config/source/skills/` 同步，不要手改
 3. 如果 skill 内容变更影响 prompts 文档，运行：
    ```bash
    node scripts/generate-prompts-data.mjs && node scripts/generate-prompts.mjs
@@ -107,7 +104,6 @@ config/codebuddy-plugin/   # CodeBuddy 插件保留源
 只有在你需要本地验证兼容面，或者要手动同步外部模板仓库时，才运行下面这些脚本：
 
 ```bash
-node scripts/sync-claude-skills-mirror.mjs
 node scripts/build-compat-config.mjs
 node scripts/diff-compat-config.mjs
 node scripts/sync-config.mjs
@@ -115,7 +111,6 @@ node scripts/sync-config.mjs
 
 脚本含义：
 
-- `sync-claude-skills-mirror.mjs`：将 `config/source/skills/` 同步到仓库内保留的 `config/.claude/skills/` 兼容镜像
 - `build-compat-config.mjs`：从最小源生成 `.generated/compat-config/`
 - `diff-compat-config.mjs`：校验兼容契约（机器配置与结构为阻断项，文本类 rules / skills 内容漂移仅报告）
 - `sync-config.mjs`：将兼容产物同步到外部 `awsome-cloudbase-examples` 仓库
@@ -159,7 +154,6 @@ node scripts/sync-config.mjs
 ### 重要提示
 
 - ⚠️ **不要手改** `.generated/compat-config/` 中的文件
-- ⚠️ **不要手改** `config/.claude/skills/`，它是兼容镜像
 - ⚠️ **不要把 `config/` 当作通用 rules 源目录**
 - ✅ **新增模块**：在 `config/source/skills/` 中创建
 - ✅ **修改总控 guideline**：在 `config/source/guideline/` 中修改
@@ -202,7 +196,6 @@ CloudBase AI ToolKit 的对外 Skill（例如对外发布的 Skill 仓库、IDE 
 
 1. 本地验证兼容配置与对外 Skill 产物：
    ```bash
-   node scripts/sync-claude-skills-mirror.mjs
    node scripts/build-compat-config.mjs
    node scripts/diff-compat-config.mjs
    ```
@@ -220,7 +213,7 @@ CloudBase AI ToolKit 的对外 Skill（例如对外发布的 Skill 仓库、IDE 
    或通过仓库提供的 GitHub Actions（如 `build-zips.yml`、`sync-branch.yml`）进行自动同步和构建。
 3. 维护者在评审 PR 时，重点检查：
    - 是否只修改了 `config/source/*` 源目录（以及必要的文档）
-   - 是否没有直接修改 `config/.claude/skills/`、`.generated/compat-config/`、`.skills-repo-output/`
+   - 是否没有直接修改 `.generated/compat-config/`、`.skills-repo-output/`
    - 是否在 PR 描述中清晰说明了对外 Skill 行为变化
 
 ## MCP 工具：执行前确认

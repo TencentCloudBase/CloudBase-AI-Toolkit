@@ -8,13 +8,6 @@ Current source of truth lives in:
 - `config/source/guideline/`
 - `config/source/editor-config/`
 
-This repository also keeps one Git-tracked compatibility mirror for external
-consumers:
-
-- `config/.claude/skills/`
-
-That mirror is generated from `config/source/skills/` and should not be edited manually.
-
 Compatibility artifacts for external consumers are generated into:
 
 - `.generated/compat-config/`
@@ -28,5 +21,5 @@ sync to external repositories.
 
 `config/` is kept only for:
 
-- the generated `config/.claude/skills/` compatibility mirror
+- the canonical `config/source/` directories
 - sources that have not been migrated yet, such as `codebuddy-plugin`

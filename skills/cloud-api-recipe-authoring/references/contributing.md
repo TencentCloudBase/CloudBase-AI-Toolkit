@@ -27,7 +27,7 @@
 | --- | --- |
 | 新增 recipe | `config/source/skills/cloud-api-operations/references/recipes/<场景名>.md` |
 | 登记目录表 | 同目录 `README.md` 的 `## 目录` 表加一行：序号 / 场景名 / 链接 / 状态 |
-| 生成产物 | 由下方脚本产出，**不要手写**：`doc/prompts/**`、`doc/components/prompts.json`、`doc/sidebar.json`、`config/.claude/skills/**` |
+| 生成产物 | 由下方脚本产出，**不要手写**：`doc/prompts/**`、`doc/components/prompts.json`、`doc/sidebar.json` |
 
 recipe 结构固定五节 —— `When to use → 前置权限 → 接口序列 → 踩坑清单 → 验证步骤`（入口特殊才加第六节）。写作规则、文案红线、状态标注要求都在 `../SKILL.md`。
 
@@ -41,7 +41,6 @@ recipe 结构固定五节 —— `When to use → 前置权限 → 接口序列 
 pnpm install --frozen-lockfile
 
 node scripts/generate-prompts-data.mjs && node scripts/generate-prompts.mjs
-node scripts/sync-claude-skills-mirror.mjs
 node scripts/build-compat-config.mjs
 
 node scripts/diff-compat-config.mjs      # 期望：Has blocking diff: NO
@@ -51,8 +50,7 @@ pnpm run check:prompts-sync
 - **新增文件会让兼容面 diff 报 blocking**（「多出」也算阻断）。这种 existence 级变更要**全量**刷新：`node scripts/update-compat-baseline.mjs`（补新 key 只有全量能做）。
 - 只是**改了已有 md 的内容**：用 `node scripts/update-compat-baseline.mjs --only <你的 skill 目录名>` 定向刷新 —— 只更新路径含该子串的条目，保持别人的存量漂移不动（全量刷新会把它们一起洗白，报告就失真了）。
 - 刷新后 `config/source/editor-config/compat-baseline.json` 要一起提交。
-- 脚本产出的**已跟踪文件**要一起提交：`doc/prompts/**`、`doc/components/prompts.json`、`doc/sidebar.json`、`config/.claude/skills/**`、compat baseline。`.generated/**` 不入版本控制。
-- `main` 上另有 workflow 兜底同步镜像，本地先跑一遍可省掉一次往返。
+- 脚本产出的**已跟踪文件**要一起提交：`doc/prompts/**`、`doc/components/prompts.json`、`doc/sidebar.json`、compat baseline。`.generated/**` 不入版本控制。
 
 ### 3.2 端到端实跑（必须）
 
