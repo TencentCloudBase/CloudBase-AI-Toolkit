@@ -1,0 +1,54 @@
+# 单个迁移单元配置示例：标准 Supabase project -> 标准 CloudBase PG 模式环境
+# 入参优先级：CLI 参数 > 环境变量 > 本文件
+id: unit-001
+source:
+  provider: supabase                     # 源提供商（当前内置：supabase）
+  apiUrl: http://127.0.0.1:54321      # 或环境变量 SUPABASE_URL
+  serviceRoleKeyEnv: SUPABASE_SERVICE_ROLE_KEY
+  databaseUrlEnv: SUPABASE_DB_URL     # 可选：结构自省 / 直连搬运 / 校验 / DTS 需要
+  functionsDir: ./supabase/functions  # 可选：启用 functions 模块时必填
+target:
+  envId: your-env-id                  # 或环境变量 CLOUDBASE_ENV_ID / TCB_ENV_ID
+  region: ap-shanghai                 # 或环境变量 CLOUDBASE_REGION / TCB_REGION
+  databaseUrlEnv: CLOUDBASE_DATABASE_URL  # 可选：直连搬运与校验需要；缺失时 schema 可走官方 migration API
+  auth:
+    # 三种认证方式任选其一/按优先级解析，密钥建议用环境变量传入：
+    # apiKeyEnv: CLOUDBASE_API_KEY
+    # secretIdEnv: TENCENTCLOUD_SECRET_ID
+    # secretKeyEnv: TENCENTCLOUD_SECRET_KEY
+    cli: false                        # 只做登录态探测，不自动复用 CLI 密钥
+modules:
+  schema:
+    enabled: true
+  data:
+    enabled: true
+    transport: copy                   # 默认 copy（工具执行通道）；dts 为可选 DTS 文档流程，工具跳过搬运
+    concurrency: 4
+    chunkRows: 50000
+    fastLoad: true
+    snapshot: true
+  auth:
+    enabled: true
+    passwordHash: auto                # auto：bcrypt 保留，其它置空要求重置；reset：全部要求重置
+    includeAnonymous: true
+  realtime:
+    enabled: true
+    # publication: cloudbase_realtime  # 须根据目标实际配置确认
+  cron:
+    enabled: false                    # 改参/重启有影响，确认维护窗口后显式启用
+  functions:
+    enabled: true
+    outDir: ./out/functions
+    type: http                        # 默认 HTTP；纯 JSON 场景可选 event
+    deploy: false
+    # 按需适配：平台专有 API（EdgeRuntime / Supabase.ai / 其它 Deno API）可在函数入口前 patch
+    # adapters:
+    #   - ./adapters/edge-runtime.ts
+    # functionAdapters:
+    #   worker: [./adapters/deno-fs.ts]
+    # aliases:
+    #   "@platform/sdk": ./adapters/platform-sdk.ts
+state:
+  path: ./state/unit-001.sqlite
+report:
+  path: ./reports/unit-001.json

@@ -42,6 +42,7 @@
     "./skills/cloudbase-document-database-in-wechat-miniprogram/",
     "./skills/cloudbase-document-database-web-sdk/",
     "./skills/cloudbase-mcp/",
+    "./skills/cloudbase-migration/",
     "./skills/cloudbase-platform/",
     "./skills/cloudbase-wechat-integration/",
     "./skills/cloudbase/",

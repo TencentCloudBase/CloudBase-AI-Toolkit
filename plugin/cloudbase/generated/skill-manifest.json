@@ -1,6 +1,6 @@
 {
   "version": 2,
-  "generatedAt": "2026-12-20T14:43:27.419Z",
+  "generatedAt": "2026-12-24T03:09:54.126Z",
   "skills": {
     "ai-model-nodejs": {
       "name": "ai-model-nodejs",
@@ -1182,6 +1182,63 @@
           "mcp 想连国际站怎么配",
           "mcp 工具报错怎么反馈给你们",
           "帮我整理这次会话提个 issue"
+        ]
+      },
+      "pathRegexSources": [],
+      "bashPatterns": []
+    },
+    "cloudbase-migration": {
+      "name": "cloudbase-migration",
+      "description": "把已有应用迁移到 CloudBase PG 环境；当前仅实现 Supabase provider。当用户明确要求 Supabase 迁移、迁入 CloudBase、迁移 Edge Functions/Realtime/pg_cron、migration.yaml、cloudbase-migrate、迁移校验或 DTS 数据迁移时使用。结合单文件迁移工具、Stage 0 探测、Cloud API 控制面及 CP1–CP4 验收。",
+      "version": "2.39.2",
+      "metadata": {
+        "priority": 7
+      },
+      "promptSignals": {
+        "phrases": [
+          "cloudbase-migration",
+          "cloudbase-migrate",
+          "Supabase 迁移",
+          "迁移到 CloudBase",
+          "migration.yaml"
+        ],
+        "allOf": [
+          [
+            "Supabase",
+            "迁移"
+          ],
+          [
+            "CloudBase",
+            "迁入"
+          ]
+        ],
+        "anyOf": [
+          "DTS",
+          "pg_cron",
+          "Edge Functions",
+          "Realtime"
+        ],
+        "noneOf": [],
+        "minScore": 6
+      },
+      "retrieval": {
+        "aliases": [
+          "统一迁移",
+          "Supabase 迁移"
+        ],
+        "intents": [
+          "迁移已有应用到 CloudBase",
+          "迁移校验与报告",
+          "评估 DTS 数据路径"
+        ],
+        "entities": [
+          "Supabase",
+          "cloudbase-migrate",
+          "migration.yaml"
+        ],
+        "examples": [
+          "/cloudbase-migration 把 Supabase 项目迁入 CloudBase，先只读盘点",
+          "迁移 Edge Functions、pg_cron 和 Realtime 并验收"
         ]
       },
       "pathRegexSources": [],
