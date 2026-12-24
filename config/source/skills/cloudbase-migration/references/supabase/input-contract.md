@@ -55,7 +55,7 @@ modules:
     opa: prompt                         # prompt（默认，生成 out/functions/opa-policy.rego）/ auto（写入 authz.user.rego）/ off
     deploy: false                       # true 且提供 AK/SK 时自动部署云函数
     deployCommand: ""                   # 可选，自定义部署命令（优先于内置部署）
-    gatewayUrl: ""                      # 可选
+    gatewayUrl: ""                      # 可选，数据面网关基础地址；国际站填 https://<envId>.api.intl.tcloudbasegateway.com（默认国内站）
     env: {}                             # 可选，注入云函数的额外环境变量
     adapters: []                        # 全局按需适配器模块
     functionAdapters: {}                # 按函数名追加适配器

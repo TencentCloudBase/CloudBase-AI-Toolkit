@@ -189,9 +189,19 @@ async function upsertRoute(api: CloudApi, domain: string, name: string, type: 'h
   }
 }
 
+/** 数据面网关基础地址：国际站用 gatewayUrl 显式覆盖，默认国内站。 */
+function gatewayBase(cfg: ResolvedConfig): string {
+  const configured = cfg.modules.functions.gatewayUrl?.trim();
+  if (configured) {
+    const url = new URL(/^https?:\/\//.test(configured) ? configured : `https://${configured}`);
+    return url.origin;
+  }
+  return `https://${cfg.target.envId}.api.tcloudbasegateway.com`;
+}
+
 function functionsHttpApiUrl(cfg: ResolvedConfig, backend: string, name: string): string {
   const suffix = backend === 'scf' ? '?webfn=true' : '';
-  return `https://${cfg.target.envId}.api.tcloudbasegateway.com/v1/functions/${name}${suffix}`;
+  return `${gatewayBase(cfg)}/v1/functions/${name}${suffix}`;
 }
 
 async function deployFunctionsToCloudBase(
@@ -216,7 +226,7 @@ async function deployFunctionsToCloudBase(
     publishableKey: customEnv.CB_SUPABASE_ANON_KEY,
     apiKey: customEnv.CB_SUPABASE_SERVICE_ROLE_KEY ?? cfg.target.apiKey,
   });
-  const compatBase = `https://${cfg.target.envId}.api.tcloudbasegateway.com/supabase`;
+  const compatBase = `${gatewayBase(cfg)}/supabase`;
   const baseEnv: Record<string, string> = {
     CB_SUPABASE_URL: compatBase,
     ...(keys.publishableKey ? { CB_SUPABASE_ANON_KEY: keys.publishableKey } : {}),
@@ -259,7 +269,7 @@ async function deployFunctionsToCloudBase(
   return {
     deployed,
     errors,
-    baseUrl: `https://${cfg.target.envId}.api.tcloudbasegateway.com/v1/functions`,
+    baseUrl: `${gatewayBase(cfg)}/v1/functions`,
     opa,
   };
 }

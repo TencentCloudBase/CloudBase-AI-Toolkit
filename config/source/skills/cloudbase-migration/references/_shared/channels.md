@@ -11,7 +11,7 @@
 | 源 | `source-files` | 本地 `functionsDir` | 静态扫描，只读 |
 | 目标 | `target-db` | 目标库 PG 直连 | DDL、COPY、auth/realtime/cron 写入；首选 |
 | 目标 | `target-cloud-api` | 腾讯云 API（TC3 签名，所有 `tcb` 请求强制目标 EnvId） | migration API（schema）、`ExecutePGSQL`（数据/Auth/Realtime/Cron 兜底）、函数 `CreateFunction`/`UpdateFunctionCode`/`UpdateFunctionConfiguration`、OPA `DescribeEnvConfig`/`ModifyEnvConfig`、仅显式 `entry: gateway-route|both` 时的 `CreateHTTPServiceRoute`/`ModifyHTTPServiceRoute`、`DescribeApiKeyList`/`CreateApiKey`、`ModifyPGRealtimeSettings`、PG 实例参数调整 |
-| 目标 | `target-compat` | `<envId>.api.tcloudbasegateway.com/supabase` 兼容端点 | 仅函数运行时（`withSupabase`）与验收探测：health、登录、角色隔离；工具不通过它写 Auth。函数调用走 HTTP API `/v1/functions/<name>`（`target-cloud-api` 入口的公开 HTTP 路径），不经过 `/supabase` |
+| 目标 | `target-compat` | `<envId>.api.tcloudbasegateway.com/supabase` 兼容端点（国际站为 `<envId>.api.intl.tcloudbasegateway.com`，用 `modules.functions.gatewayUrl` 显式覆盖） | 仅函数运行时（`withSupabase`）与验收探测：health、登录、角色隔离；工具不通过它写 Auth。函数调用走 HTTP API `/v1/functions/<name>`（`target-cloud-api` 入口的公开 HTTP 路径），不经过 `/supabase` |
 | 目标 | `local-output` | 本地产物 | 函数编译产物（`outDir`）、`cron-jobs.sql`、报告与状态库 |
 
 文档流程 / 人工执行（工具不接管）：`dts`（DTS 控制台/API）、`cli/mcp`、`deployCommand`。

@@ -30,7 +30,7 @@ node "$SKILL_DIR/scripts/cloudbase-migrate.mjs" report --config migration.yaml -
 
 迁移工具本身免安装依赖，不等于替源项目获取任意依赖：用户函数的其它 npm 包仍从源项目依赖闭包解析；URL/jsr 导入需网络可达。缺失或平台专有能力记失败/container，并按主题文档处理。
 
-函数默认入口 `http-api`（`/v1/functions/<name>`，不建网关路由），`entry: gateway-route | both` 才建路由；OPA 默认 `prompt` 只生成 `out/functions/opa-policy.rego`，`opa: auto` 才写 `authz.user.rego`。内置部署用 TC3 签名直调官方 API（避免分发原生/动态 SDK 依赖），所有 `tcb` 请求固定目标 EnvId。按目标后端选择 runtime，更新保留既有环境变量/Secret 引用；Env 总大小采用保守 8 KiB。ZipFile 超过 1.5 MiB 时给出人工部署提示，可配置 `deployCommand` 使用官方 CLI 的上传通道。`deployCommand` 是用户授权的 shell 命令，勿接受不可信来源。
+函数默认入口 `http-api`（`/v1/functions/<name>`，不建网关路由），`entry: gateway-route | both` 才建路由；`opa` 配置值只有 `prompt`（默认，只生成 `out/functions/opa-policy.rego`）/ `auto`（写入 `authz.user.rego`）/ `off`；`verify` 是 CLI 子命令里的策略检查项，不是配置值。内置部署用 TC3 签名直调官方 API（避免分发原生/动态 SDK 依赖），所有 `tcb` 请求固定目标 EnvId。按目标后端选择 runtime，更新保留既有环境变量/Secret 引用；Env 总大小采用保守 8 KiB。ZipFile 超过 1.5 MiB 时给出人工部署提示，可配置 `deployCommand` 使用官方 CLI 的上传通道。`deployCommand` 是用户授权的 shell 命令，勿接受不可信来源。
 
 ## 维护与发布
 

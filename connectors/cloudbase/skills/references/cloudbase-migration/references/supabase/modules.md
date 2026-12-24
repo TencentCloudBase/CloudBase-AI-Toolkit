@@ -1,5 +1,7 @@
 # 工具模块边界
 
+各模块的源端只读平面、目标写平面与凭据见 [操作方式规范](../_shared/channels.md)。
+
 ## schema / data / auth
 
 - `schema` 从 pg_catalog 自省生成 DDL，支持过滤 schema/table。目标直连优先，否则 AK/SK 调 `PreviewPGUserMigrations` / `PushPGUserMigrations`，保留远端历史摘要并轮询任务。扩展权限不足进入 gaps。
@@ -31,10 +33,18 @@
 | user | 用户 Bearer 令牌经兼容端点 `/auth/v1/user` 校验，ctx.supabase 使用 Publishable Key + 用户 token |
 | secret / secret:name | apikey 与服务端 API Key/具名字典常数时间比较 |
 | publishable / publishable:name | apikey 与 Publishable Key/具名字典比较 |
-| none | 放行，不代表网关路由也允许匿名 |
+| none | 放行，不代表 OPA/网关也允许匿名调用 |
 
 `ctx.supabaseAdmin` 绕过 RLS，仅服务端使用。标准 `SUPABASE_*` 注入名转换为 `CB_SUPABASE_*`，shim 回退读取；具名字典使用 `CB_SUPABASE_SECRET_KEYS` / `CB_SUPABASE_PUBLISHABLE_KEYS`。扫描 `auth` 与 `verify_jwt` 冲突时给 warning。
 
 未适配的 EdgeRuntime、Supabase.ai 等专有能力记 container；`adapters`/`functionAdapters` 在入口前加载，`aliases` 重定向 import。工具自带 Supabase JS，但不联网安装源项目的所有第三方依赖。运行态不改写 REST/Auth 路径。
 
-部署创建 `/functions/v1/<name>` HTTP 路由，回读 Namespace、类型与鉴权；不覆盖指向其它上游的已有路由。函数同名但类型不同不自动删除。报告写 manifest，包括 built/deployed/url/error/warnings；不能把构建成功等同线上部署/鉴权成功。见 [函数主题](function-migration.md)。
+部署默认走 HTTP API：`https://<envId>.api.tcloudbasegateway.com/v1/functions/<name>`（V1 后端附 `?webfn=true`），**不创建 HTTP 网关路由**；只有 `entry: gateway-route | both` 才创建 `/functions/v1/<name>` 路由并回读 Namespace、类型与鉴权。迁移工具不读取、不修改、也不提示存量网关路由。函数同名但类型不同不自动删除。报告写 manifest，包括 built/deployed/url/gatewayUrl/error/warnings；不能把构建成功等同线上部署/鉴权成功。
+
+访问控制走环境级 OPA 策略 `authz.user.rego`，按 `input.cloudbase.resource_type == "functions"` 统一匹配所有云函数，等价 Supabase `verify_jwt`：
+
+- 全部已部署函数 `verify_jwt=true`：`allow if { input.cloudbase.resource_type == "functions"; not input.subject.auth_type == "unauthenticated" }`（任何有效 JWT，含 Publishable Key/匿名登录/用户令牌）。
+- 全部 `verify_jwt=false`：`allow if { input.cloudbase.resource_type == "functions" }`。
+- 混用：统一规则无法同时表达，`auto` 也不写入，输出策略并记 gap。
+
+`opa: prompt`（默认）只生成 `out/functions/opa-policy.rego` 并记 `opa-policy-pending` gap；`auto` 读取 `DescribeEnvConfig(Key=authz.user.rego)`，为空则写入，已有策略则追加规则，若含云函数规则但语义不符或合并后超过 2 KiB / 20 条规则则放弃写入并记 gap。`verify` 检查已部署函数的 OPA 放行。见 [函数主题](function-migration.md)。

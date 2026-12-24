@@ -118,6 +118,26 @@ test('默认 http-api：不创建网关路由，URL 指向 /v1/functions/<name>�
   assert.match(rego, /not input\.subject\.auth_type == "unauthenticated"/);
 });
 
+test('gatewayUrl 覆盖：国际站域名用于函数 URL 与兼容端点', async (t) => {
+  const { result, calls } = await runDeploy(t, {
+    config: { entry: 'http-api', opa: 'off', gatewayUrl: 'https://target-env.api.intl.tcloudbasegateway.com' },
+    actions: (action) => {
+      if (action === 'DescribeEnvInfo') return { EnvInfo: { EnvBaseInfo: { Functions: [{ Backend: 'cbf' }] } } };
+      if (action === 'CreateFunction') return {};
+      if (action === 'GetFunction') return { Status: 'Active', Namespace: 'target-env', Type: 'HTTP', Environment: { Variables: [] } };
+      throw new Error(`非预期云 API ${action}`);
+    },
+  });
+  assert.equal(result.status, 'success', result.detail);
+  assert.equal(result.functions[0].url, 'https://target-env.api.intl.tcloudbasegateway.com/v1/functions/hello');
+  const configuration = calls.find((c) => c.action === 'CreateFunction')!.body;
+  assert.equal(
+    configuration.Environment.Variables.find((v: any) => v.Key === 'CB_SUPABASE_URL').Value,
+    'https://target-env.api.intl.tcloudbasegateway.com/supabase',
+  );
+  assert.match(result.detail ?? '', /https:\/\/target-env\.api\.intl\.tcloudbasegateway\.com\/v1\/functions/);
+});
+
 test('opa=auto 且现有策略为空：写入 authz.user.rego，verify 检查通过', async (t) => {
   const { result, calls } = await runDeploy(t, {
     config: { opa: 'auto' },

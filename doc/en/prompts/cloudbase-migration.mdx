@@ -63,7 +63,7 @@ Unified provider-extensible entry point (currently implementing `supabase`). Dat
 - Load sibling skills via local relative paths and follow the Change Safety Protocol, Deployment Gate, and Sensitive Runtime Data Protection protocols before writes.
 - Use documented Tencent Cloud APIs as the primary control-plane channel with explicit `EnvId` on every `tcb` write (`Namespace` verified on readback); CLI equivalents require `-e <envId>`. Never guess API actions or parameters.
 - Pass secrets only via environment variables or managed secret stores; never reuse masked API Keys containing `*` or echo headers/event/context/env wholesale.
-- Do not rewrite runtime REST/Auth/Storage/Realtime paths: point clients to CloudBase `/supabase`. Functions use the tool's HTTP routes separately (`supabase.functions` is unsupported on `/supabase`).
+- Do not rewrite runtime REST/Auth/Storage/Realtime paths: point clients to CloudBase `/supabase`. Functions default to the HTTP API `/v1/functions/<name>` (no gateway route is created; access is controlled by the environment-level OPA `authz.user.rego` rule for `resource_type == "functions"`); `supabase.functions` is unsupported on `/supabase`.
 - Exhaust documented Cloud APIs, explicit-env CLI commands, and official alternatives before marking a stage `blocked`; record `manual` / `unknown` when unverified.
 - Greenfield CloudBase apps, standalone control-plane ops, or MySQL/NoSQL apps belong in their dedicated skills.
 
