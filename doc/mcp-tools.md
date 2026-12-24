@@ -1654,6 +1654,21 @@ CloudBase 云函数统一写入口。支持创建函数、更新代码、更新�
           ],
         },
         {
+          name: "role",
+          type: "string",
+          description: `云函数执行角色名（非 ARN）。仅 SCF 底座（云函数 v1）有效：省略时 SDK 注入 TCB_QcsRole；平台版建议按环境建独立 CAM 角色（含 scf/cls 服务载体）并在此显式传入。显式传参优先于 CLOUDBASE_FUNCTION_ROLE 环境变量（仅本地 MCP 模式生效，cloud mode 禁用进程环境变量防跨租户串用）。function_v2 / CBF 不接受该参数。`,
+        },
+        {
+          name: "clsLogsetId",
+          type: "string",
+          description: `CLS 日志集 ID。仅 SCF 底座（云函数 v1）有效：省略时 SDK 注入当前环境的 ClsLogsetId。显式传参优先于 CLOUDBASE_CLS_LOGSET_ID 环境变量（仅本地 MCP 模式生效）。function_v2 / CBF 不接受该参数。`,
+        },
+        {
+          name: "clsTopicId",
+          type: "string",
+          description: `CLS 日志主题 ID。仅 SCF 底座（云函数 v1）有效：省略时 SDK 注入当前环境的 ClsTopicId。显式传参优先于 CLOUDBASE_CLS_TOPIC_ID 环境变量（仅本地 MCP 模式生效）。function_v2 / CBF 不接受该参数。`,
+        },
+        {
           name: "triggers",
           type: "array of object",
           description: `触发器配置数组`,
