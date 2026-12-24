@@ -149,6 +149,49 @@ scenarios:
   label: CloudBase PostgreSQL Best Practices
   mustCheckBeforeAction:
   - Access paths, index decisions, row authorization, and launch capacity
+- id: import-from-supabase
+  label: Migrate / import from Supabase to CloudBase
+  priority: 98
+  signals:
+  - 把 Supabase 项目导入 CloudBase
+  - Supabase 迁移
+  - 从 Supabase 迁移
+  - Migrate from Supabase
+  - cloudbase-migrate
+  - migration.yaml
+  - supabase.sql
+  - supabase.md
+  - supabase-compat
+  - service_role key
+  - "@supabase/supabase-js"
+  - 替换 createClient
+  firstRead: cloudbase-migration
+  thenRead:
+  - postgresql-development-cloudbase
+  - cloud-functions
+  - auth-tool-cloudbase
+  - auth-nodejs-cloudbase
+  - cloudrun-development
+  - cloud-api-operations
+  beforeAction:
+  - 迁移涉及写入目标环境：仅在用户明确提出迁移/导入请求并确认目标 `EnvId` 后执行；默认先做只读盘点，任何写操作前须获用户确认。
+  - 先确认站点（国内站/国际站）与目标环境已启用 PostgreSQL 且为身份认证 v4。
+  - "`cloudbase-migration` 设置了 `disable-model-invocation: true`：若客户端要求显式调用，提示用户运行 `/cloudbase-migration` 或显式确认后按本地相对路径加载。"
+  - 云 API 为一等控制面通道（所有 `tcb` 写动作显式 `EnvId` 并回读 `Namespace`），MCP / CLI 作等价通道；使用 skill 单文件工具和官方主题文档，不复制官方页脚本正文。
+  - 先推荐可选 DTS，用户明确不用时回退 COPY / SQL API，不编排 pg_dump；工具 verify 只是 CP1/CP2 输入，签收仍需 CP1–CP4。
+  doNotUse:
+  - relational-database-mcp-cloudbase
+  - cloudbase-document-database-web-sdk
+  - minimal-web-baas-demo
+  - ui-design
+  commonMistakes:
+  - 未导入 `auth.users` 就先导入业务表，导致外键约束失败。
+  - 直接用 `pg_dump` 默认 `COPY` 格式导入，或遗漏清理 `\restrict`/`OWNER TO`/扩展授权。
+  - 把 Supabase 迁移误导到 MySQL 或 NoSQL 文档数据库。
+  - 复用列表接口返回的打码 `ApiKey`，或依赖隐式 `envId` 导致签错环境的 Key（`ACCESS_TOKEN_KID_INVALID`）。
+  - 未经用户明确确认即对目标环境执行迁移写入，或未做只读盘点就默认重写全部 Edge Functions。
+  mustCheckBeforeAction:
+  - Explicit user migration request & canonical EnvId, site, Auth v4 + PG env, Cloud API first-class explicit EnvId, read-only preflight before writes
 - id: postgresql-development-cloudbase
   priority: 96
   signals:
