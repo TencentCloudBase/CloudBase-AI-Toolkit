@@ -1713,6 +1713,8 @@ export function createCloudBaseDataService(
       const bucket = str(first.Bucket ?? first.bucket);
       const region = str(first.Region ?? first.region);
       if (!bucket || !region) return [];
+      // 仅用于插件服务端进程内签名一次 COS GET Bucket 请求；临时凭据绝不记录日志，
+      // 也不返回给前端或模型上下文（data-service 受 capi-only 约束不直接依赖 hosting 工具）。
       const credPayload = await rawAuthCall({
         action: "get_temp_credentials",
         confirm: "yes",

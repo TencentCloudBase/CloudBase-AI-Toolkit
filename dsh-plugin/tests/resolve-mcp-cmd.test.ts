@@ -79,15 +79,26 @@ describe("resolveMcpLaunch", () => {
     expect(findCachedCloudbaseMcpEntry(bin as string)).toBeUndefined();
   });
 
-  it("falls back to npx when cache is empty", () => {
+  it("falls back to pinned npx package when cache is empty", () => {
     const npxRoot = makeNpxCache(false);
     const launch = resolveMcpLaunch({}, { npxRoot });
     expect(launch).toEqual({
       command: "npx",
-      args: ["-y", "@cloudbase/cloudbase-mcp@latest"],
+      args: ["-y", "@cloudbase/cloudbase-mcp@2.39.2"],
       source: "npx",
       shell: process.platform === "win32",
     });
+  });
+
+  it("ignores cached npx installs whose package.json version does not match pinned MCP_VERSION", () => {
+    const npxRoot = makeNpxCache(true);
+    const pkgDir = join(npxRoot, "abc123", "node_modules", "@cloudbase", "cloudbase-mcp");
+    mkdirSync(pkgDir, { recursive: true });
+    writeFileSync(join(pkgDir, "package.json"), JSON.stringify({ name: "@cloudbase/cloudbase-mcp", version: "2.37.5" }));
+
+    const launch = resolveMcpLaunch({}, { npxRoot });
+    expect(launch.source).toBe("npx");
+    expect(launch.args).toEqual(["-y", "@cloudbase/cloudbase-mcp@2.39.2"]);
   });
 
   it("findCachedCloudbaseMcpBin picks newest mtime", () => {

@@ -47,5 +47,5 @@ echo "==> CloudBase skill is registered by the plugin. Nothing is copied into ~/
 echo
 echo "Done. Next:"
 echo "  dsh --profile $PROFILE"
-echo "If CloudBase tools are missing, wait for npx @cloudbase/cloudbase-mcp@latest to finish, then retry."
+echo "If CloudBase tools are missing, wait for npx @cloudbase/cloudbase-mcp@2.39.2 to finish, then retry."
 echo "Login: ask the model to call mcp__cloudbase__auth action=start_auth authMode=device"

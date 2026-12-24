@@ -149,7 +149,7 @@ try {
   const runtime = getDshRuntimeVersion();
   const manifest = JSON.parse(readFileSync(join(pkgRoot, "package.json"), "utf8"));
   check("host accepts this package on the running DSH", evaluatePluginCompatibility(manifest, {}, runtime) === undefined, runtime);
-  check("host rejects the package on an out-of-range DSH", evaluatePluginCompatibility(manifest, {}, "0.3.0")?.requirements?.["engines.dsh"] === manifest.engines.dsh);
+  check("host rejects the package on an out-of-range DSH", evaluatePluginCompatibility(manifest, {}, "0.5.0")?.requirements?.["engines.dsh"] === manifest.engines.dsh);
 
   // 3. MCP tools really come back, without any CloudBase credentials.
   if (process.env.MCP_CLI && existsSync(process.env.MCP_CLI)) {
@@ -170,7 +170,7 @@ try {
   execFileSync("tar", ["-xzf", tarball, "-C", staging, "--strip-components=1"], { stdio: "ignore" });
   const stagedManifest = join(staging, "package.json");
   const staged = JSON.parse(readFileSync(stagedManifest, "utf8"));
-  staged.engines.dsh = ">=0.3.0 <0.4.0";
+  staged.engines.dsh = ">=0.5.0 <0.6.0";
   writeFileSync(stagedManifest, `${JSON.stringify(staged, null, 2)}\n`);
   incompatibleSpec = staging;
 
@@ -201,7 +201,7 @@ try {
 
   const installed = JSON.parse(readFileSync(installedManifest, "utf8"));
   const originalRange = installed.engines.dsh;
-  installed.engines.dsh = ">=0.3.0 <0.4.0";
+  installed.engines.dsh = ">=0.5.0 <0.6.0";
   writeFileSync(installedManifest, `${JSON.stringify(installed, null, 2)}\n`);
 
   const upgradeDump = dsh(["--profile", "upgrade", "--dump-config"]);

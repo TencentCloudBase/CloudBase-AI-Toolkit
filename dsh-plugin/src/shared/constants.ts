@@ -1,6 +1,7 @@
 export const PLUGIN_NAME = "cloudbase-dsh-plugin";
 export const PACKAGE_NAME = "@cloudbase/dsh-plugin";
-export const MCP_PACKAGE = "@cloudbase/cloudbase-mcp@latest";
+export const MCP_VERSION = "2.39.2";
+export const MCP_PACKAGE = `@cloudbase/cloudbase-mcp@${MCP_VERSION}`;
 /** Tools registered with ToolViewRouter (managePgDatabase uses WriteOpToolCard → ToolViewRouter). */
 export const ACTION_AWARE_TOOLVIEW_TOOLS = [
   "queryPgDatabase",
@@ -31,4 +32,4 @@ export const URL_TOOLS = [
 /** 兼容旧名：部署即"返回 URL"的一类工具。 */
 export const DEPLOY_TOOLS = URL_TOOLS;
 /** Keep in sync with `engines.dsh` in package.json; checked by scripts/e2e/verify-dsh-plugin.mjs. */
-export const DSH_COMPAT = ">=0.1.0-rc.6 <0.3.0";
+export const DSH_COMPAT = ">=0.1.0-rc.6 <0.5.0";
