@@ -20,7 +20,7 @@
 |---|---|
 | **可能没有日志** | 换成自定义运行角色后，函数可以建成功（`Active`），但日志为空。把日志写权限的资源范围放宽到 `*` 也不改变这一点 |
 | **必须自己确认创建结果** | 走 `callCloudApi` 建函数是异步的：`SCFErrorCode` 在异步失败时是空字符串，同步响应看着像成功。必须自己轮询 `DescribeFunctions` 的 `Status` |
-| **`manageFunctions` 用不了** | 它的 schema 里没有 `role` 字段，SDK 还会强制注入 `TCB_QcsRole`（除非设 `DISABLE_DEFAULT_TCB_ROLE`）。这条路只能走 `callCloudApi` / CLI |
+| **SCF（云函数 v1）底座专属** | `manageFunctions` 现在支持 `func.role` / `func.clsLogsetId` / `func.clsTopicId`，但只对 SCF 底座生效；`function_v2` / CBF 底座不接受这些参数，MCP 会在调用前拦截。旧版本 MCP 的 schema 会静默丢弃 `role`，只能走 `callCloudApi` / CLI |
 | **补 CAM 策略不保证能修复** | 补 `QcloudCLSFullAccess` 或“仅限该主题的写日志权限”之后，仍可能报同一个错误。若补完依旧失败，说明这条路在当前环境不通，改用下面的自有主题方案 |
 
 ## 日志为空时：换用自己的 CLS 主题
@@ -49,11 +49,24 @@ TB 有两条日志落点，它们对运行角色的要求不一样：
 
 但有一个前提：MCP 2.36.2 及之前，SDK 的 `updateFunctionConfig` 会把环境级的 CLS 对（`getClsServiceConfig()`）一并写进请求体。只要这个角色对日志目的地没有写入能力，**只改一个环境变量也会报 `InvalidParameter.Cls`** —— 报错说的是日志配对，实际动作只想改变量。遇到这种情况有两条路：把函数日志改绑到自有主题，或升级到不再提交日志字段的版本。
 
+## 传角色前先确认函数底座与默认值
+
+| | SCF（云函数 v1） | function_v2 / CBF |
+|---|---|---|
+| 底座判据 | `queryFunctions(action="getFunctionRuntimes")` 返回 `backend: "scf"`，或 `queryEnv(action="info")` 的 `Functions[].Backend` 不是 `cbf` | `backend: "function_v2"` / `Backend: "cbf"` |
+| `Role` | SDK 注入 `TCB_QcsRole`，`func.role` 可覆盖 | 不注入，也不接受；传了会被 MCP 提前拒绝 |
+| `ClsLogsetId` / `ClsTopicId` | SDK 注入当前环境日志对，`func.clsLogsetId` / `func.clsTopicId` 可覆盖 | 不注入，也不接受 |
+| 其他 SDK 注入字段 | `Stamp=MINI_QCBASE` | 无 |
+
+覆盖优先级：`func` 里的显式参数 > `CLOUDBASE_FUNCTION_ROLE` / `CLOUDBASE_CLS_LOGSET_ID` / `CLOUDBASE_CLS_TOPIC_ID` 环境变量（**仅本地 MCP 模式生效**） > SDK 默认值。**云端托管 / `cloudMode`（单进程多 MCP 实例）下 MCP 会忽略这三个进程级环境变量**，防止宿主环境变量或跨实例配置向其他租户串用，此时请按次调用显式传 `func.role` / `func.clsLogsetId` / `func.clsTopicId`。本地单租户进程若需同时管理 SCF 与 `function_v2` 环境，也不要在进程级设 `CLOUDBASE_FUNCTION_ROLE`（会在 `function_v2` 侧被拦截），改为在 SCF 函数调用时显式传 `func.role`。`clsLogsetId` 与 `clsTopicId` 必须成对提供或全部省略。
+
+`DISABLE_DEFAULT_TCB_ROLE` 只关闭 SDK 对 `TCB_QcsRole` 的默认注入，不会传入自定义角色；单独使用会把失败推迟到异步创建阶段（`MissingParameter.Role`）。要用自定义角色就显式传 `func.role`（或设 `CLOUDBASE_FUNCTION_ROLE`）。
+
 ## 如果确定要用：执行顺序
 
 1. **建角色**，信任主体 `scf.qcloud.com`（函数服务要扮演它）。
 2. **挂策略**。先分清两件事：读日志元数据（`DescribeTopics` / `DescribeLogsets`）是按 `topic/*` 调，只授单个 `topicId` 不够；写日志是另一组 action，而**托管主题本来就不接收自定义角色的写入**（见上一节）。所以策略补到「能读到元数据」为止，不要为了日志把资源放宽到 `*` —— 那既解决不了投递，也失去了最小权限的意义。
-3. **建函数**，走 `callCloudApi(action="CreateFunction", service="tcb")`，显式传 `Role`，**不要传 `ClsLogsetId` / `ClsTopicId`**（让它用环境默认；传错值会直接失败）。
+3. **建函数**。当前版本用 `manageFunctions(action="createFunction")`，在 `func` 里显式传 `role`；`clsLogsetId` / `clsTopicId` 省略即可，SDK 会注入环境默认日志对（传错值会直接失败；若需覆盖自有主题必须成对传入）。本地单租户进程也可设 `CLOUDBASE_FUNCTION_ROLE` 让所有 SCF 函数共用角色（`cloudMode` 下该环境变量被忽略）。旧版本 MCP 没有 `role` 字段时，退回 `callCloudApi(action="CreateFunction", service="scf")` 显式传 `Role`，并带 `Stamp=MINI_QCBASE`、`ClsLogsetId` / `ClsTopicId`（该通道不会自动注入）。
 4. **轮询确认**：`tcb:DescribeFunctions` 或 `GetFunction`，等到 `Status` 不是 `Creating`。`CreateFailed` 时读 `StatusReasons` **全文**，可能有多条并列。
 5. **验证日志**：`invokeFunction` 一次，然后 `queryFunctions(action="listFunctionLogs")`。**如果函数 `Active` 但日志为空，换第上面那节的自有主题方案。**
 
