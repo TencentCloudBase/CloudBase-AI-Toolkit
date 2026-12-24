@@ -31,6 +31,7 @@ If a referenced sibling skill file is missing from this environment, ask the use
 - Mini program native auth -> `../auth-wechat-miniprogram/SKILL.md`
 - Node server-side identity / custom ticket -> `../auth-nodejs-cloudbase/SKILL.md`
 - Native App / raw HTTP auth client -> `../http-api-cloudbase/SKILL.md`
+- User management / email templates (auth_v4) -> `../auth-users-cloudbase/SKILL.md`
 
 ### Do NOT use this as
 
@@ -74,6 +75,15 @@ Preferred execution order for this skill:
 2. Use `callCloudApi` only as a fallback or for debugging raw request shapes.
 3. Do not route app-side provider configuration back to the MCP `auth` tool.
 4. In existing projects with active login and register handlers, stop revisiting provider setup after the required login method and publishable key are confirmed. Move back to the active frontend handler and finish the actual user flow.
+
+### auth_v4 guard (user management and email templates)
+
+`queryAppAuth` / `manageAppAuth` cover login-method and provider configuration on auth_v2/auth_v3/auth_v4. **auth_v4-only capabilities** — `manageAuthUsers` (list/get/create/update/delete users) and email templates (`queryAppAuth(action="listEmailTemplates" | "getEmailTemplate")`, `manageAppAuth(action="resetEmailTemplate")`) — perform an auth-version check first and return `CAPABILITY_UNAVAILABLE` on non-auth_v4 environments instead of calling the API.
+
+- **auth_v4 (next-generation auth / supabase-auth)**: use `manageAuthUsers` and the email-template actions; see `../auth-users-cloudbase/SKILL.md`.
+- **auth_v2 / auth_v3**: user management must use legacy `tcb user *` commands or the console; login strategy uses `tcb env login get/set` or the console. Email templates are not available here — configure them in the console.
+- **Auth version unknown** (`Auth 字段缺失` / `AuthKind 无法识别`): do not retry. Confirm the environment exists and check its Auth configuration in the console first.
+- Provider meta/raw configuration is not exposed as MCP tools yet; keep using the CLI or console fallback.
 
 ### Credential scope — what each login can actually reach
 
