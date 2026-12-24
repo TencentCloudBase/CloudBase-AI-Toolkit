@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { MODULE_PLANES } from './channels.ts';
 import { readFileSync, writeFileSync, mkdirSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
@@ -175,6 +176,7 @@ async function main(): Promise<number> {
           },
           schemas: plan.schemas,
           modules: enabledModules(cfg),
+          planes: MODULE_PLANES,
           objectsByKind: countBy(plan.objects, (o) => o.kind),
           objectsByPhase: countBy(plan.objects, (o) => o.phase),
           tables: plan.tables.length,

@@ -51,9 +51,11 @@ modules:
     enabled: true
     outDir: ./out/functions
     type: http                          # 默认 HTTP；纯 JSON 场景可显式 event
-    deploy: false                       # true 且提供 AK/SK 时自动部署云函数与 HTTP 访问路径
+    entry: http-api                     # 默认 /v1/functions/<name>；显式 gateway-route / both 才创建 HTTP 网关路由
+    opa: prompt                         # prompt（默认，生成 out/functions/opa-policy.rego）/ auto（写入 authz.user.rego）/ off
+    deploy: false                       # true 且提供 AK/SK 时自动部署云函数
     deployCommand: ""                   # 可选，自定义部署命令（优先于内置部署）
-    gatewayUrl: ""                      # 可选
+    gatewayUrl: ""                      # 可选，数据面网关基础地址；国际站填 https://<envId>.api.intl.tcloudbasegateway.com（默认国内站）
     env: {}                             # 可选，注入云函数的额外环境变量
     adapters: []                        # 全局按需适配器模块
     functionAdapters: {}                # 按函数名追加适配器
@@ -92,21 +94,11 @@ CLI 登录态这里只是检测，不会自动读取并复用 CLI 密钥；API K
 
 ## 2. 通道推导（由入参自动决定）
 
-| 模块 | 条件 | 通道 |
-|---|---|---|
-| schema | 源+目标都有 `databaseUrl` | `direct`（直连执行 DDL） |
-| schema | 有源 `databaseUrl`，无可用目标直连，认证为 AK/SK | `migration-api`（`PreviewPGUserMigrations` → `PushPGUserMigrations` → 轮询任务） |
-| schema | 仅 API Key / CLI 且无目标直连 | 不可执行并写明原因（当前 migration API 通道需 AK/SK） |
-| data | 源+目标都有 `databaseUrl` | `copy`（内置快照/COPY 回退；`dts` 为文档流程，工具跳过） |
-| data | 有源库，目标直连不可用，AK/SK | `sql-api`（`ExecutePGSQL`，小数据量兜底） |
-| auth | 源+目标都有 `databaseUrl` | `direct` |
-| auth | 目标直连不可用，AK/SK | `sql-api` |
-| realtime | 源+目标都有 `databaseUrl` | `direct` |
-| realtime | 目标直连不可用，AK/SK | `sql-api`（可调用 `enablePGRealtime`） |
-| cron | 源+目标都有 `databaseUrl` / 目标直连不可用但 AK/SK | `direct` / `sql-api` |
-| functions | 提供 `functionsDir` | `adapter`（编译改写；`deploy: true` + AK/SK 时部署） |
+操作平面、只读/写入规则与凭据矩阵以 [操作方式规范](../_shared/channels.md) 为准；本节只说明入参如何决定模块通道。
 
-目标直连在迁移时失败且认证为 AK/SK，会自动降级到云 API 通道并写 gap；`plan`/`inventory` 的输出中可看到 `preflight.capabilities` 与 `preflight.authMethod`。
+- 模块的可用性与通道由 `deriveCapabilities` 按 `source`/`target` 入参推导：目标有直连用 `target-db`；无直连且认证为 AK/SK 时 schema 走 migration API（`target-cloud-api`），其余模块走 `ExecutePGSQL` 小数据量兜底；仅 API Key / CLI 时不可执行并写明原因。
+- 源端不降级：缺少 `source.databaseUrl` 时 schema/data/auth/realtime/cron 不可执行；functions 只需 `source.functionsDir`。
+- 目标直连在迁移时失败且认证为 AK/SK 会自动降级到 `target-cloud-api` 并写 gap；`plan`/`inventory` 输出 `preflight.capabilities`、`preflight.authMethod` 与 `planes`（各模块读/写平面）。
 
 ## 3. CLI
 

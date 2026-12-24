@@ -1,6 +1,6 @@
 import type { ResolvedConfig } from '../types.ts';
 import type { StateStore } from '../state.ts';
-import { connectPg, qualified, quoteIdent } from '../pg.ts';
+import { connectSourcePg, qualified, quoteIdent } from '../pg.ts';
 import type { SchemaPlan, TableInfo } from '../schema/introspect.ts';
 import { dataTables } from './data.ts';
 import type { SqlApiClient } from '../target/sqlApi.ts';
@@ -102,7 +102,7 @@ export async function runDataViaSqlApi(
 ): Promise<SqlApiRunResult> {
   const failures: Array<{ key: string; error: string }> = [];
   const selectedTables = dataTables(plan, cfg);
-  const source = await connectPg(cfg.source.databaseUrl!);
+  const source = await connectSourcePg(cfg.source.databaseUrl!);
   const tables = await sortTablesByForeignKeys(source, selectedTables);
   try {
     for (const table of tables) {

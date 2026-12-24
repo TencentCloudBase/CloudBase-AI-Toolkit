@@ -1,5 +1,5 @@
 import { resolve as resolvePath } from 'node:path';
-import { connectPg } from '../pg.ts';
+import { connectSourcePg } from '../pg.ts';
 import { introspectSchema } from '../schema/introspect.ts';
 import type { InputOverrides, ModuleName, ResolvedConfig, SourceConfig } from '../types.ts';
 import type {
@@ -163,7 +163,7 @@ async function loadPlan(cfg: ResolvedConfig) {
   if (!cfg.source.databaseUrl) {
     throw new Error('需要 source.databaseUrl 才能读取源端结构');
   }
-  const source = await connectPg(cfg.source.databaseUrl);
+  const source = await connectSourcePg(cfg.source.databaseUrl);
   try {
     return await introspectSchema(source, {
       includeSchemas: cfg.modules.schema.includeSchemas,

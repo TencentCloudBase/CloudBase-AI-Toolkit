@@ -348,6 +348,19 @@ export async function runMigrate(cfg: ResolvedConfig, options: MigrateOptions = 
         const fnResult = await runFunctionsModule(cfg);
         report.modules.functions = { status: fnResult.status, detail: fnResult.detail };
         report.functions = fnResult.functions;
+        if (fnResult.opa) {
+          report.modules.functions.detail += `；OPA：${fnResult.opa.detail}`;
+          if (fnResult.opa.gap) gaps.push(fnResult.opa.gap);
+          if (fnResult.opa.status === 'failed') report.failures.push({
+            key: 'functions:opa',
+            kind: 'functions',
+            schema: '',
+            name: 'opa',
+            status: 'failed',
+            attempts: 1,
+            error: fnResult.opa.detail,
+          });
+        }
         if (fnResult.status === 'failed') {
           report.failures.push({
             key: 'functions',

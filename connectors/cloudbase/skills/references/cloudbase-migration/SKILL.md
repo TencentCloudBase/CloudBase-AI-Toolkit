@@ -28,7 +28,7 @@ If a referenced sibling skill file is missing from this environment, ask the use
 - 同级 skills 通过本地相对路径加载。写入前遵守 `../cloudbase-platform/references/protocols/change-safety-protocol.md`、`deployment-gate.md`、`sensitive-runtime-data-protection.md`；缺少同级 skill 时请安装完整 CloudBase plugin，不在线拉取其他 skill 替代。
 - 控制面以官方 Cloud API 为一等通道，所有 `tcb` 写入带明确 `EnvId`，函数回读核对 `Namespace`；CLI 等价通道每次带 `-e <envId>`。不得猜测 Action/参数。
 - 密钥仅用环境变量或受控密钥存储传入；不写源文件、配置示例、提交、日志或响应。不复用带 `*` 的脱敏 API Key，不整体打印 headers/event/context/env。
-- 不改写运行态 REST/Auth/Storage/Realtime 请求路径：切换到 CloudBase `/supabase` 兼容端点。函数单独使用工具产出的 HTTP 路由，不能假设兼容端点支持 `supabase.functions`。
+- 不改写运行态 REST/Auth/Storage/Realtime 请求路径：切换到 CloudBase `/supabase` 兼容端点。函数默认走 HTTP API `/v1/functions/<name>`（不创建网关路由，访问控制由环境级 OPA `authz.user.rego` 按 `resource_type == "functions"` 统一放行），不能假设兼容端点支持 `supabase.functions`。
 - `blocked` 之前穷尽已文档化的 Cloud API、显式目标 CLI 和官方替代路径；未尝试或证据不足记 `manual` / `unknown`，不能把 skipped 当成功。
 - 无外部来源的新建开发、单纯控制面运维、MySQL/文档数据库维护不走本 skill；路由到对应数据库、云函数、CloudRun 或 `cloud-api-operations` skill。
 
@@ -58,6 +58,7 @@ node "$SKILL_DIR/scripts/cloudbase-migrate.mjs" report --config migration.yaml
 | 任务 | 文档 |
 | --- | --- |
 | Stage 0、调用者身份与控制面规范 | [prerequisites](references/_shared/prerequisites.md) |
+| 源端/目标端操作平面、源端只读与函数 OPA 放行 | [channels](references/_shared/channels.md) |
 | Supabase 云端/自建拓扑、后端矩阵、Day-0 清单、六步顺序 | [index](references/supabase/index.md) |
 | 命令、状态续跑、单文件构建边界 | [tool](references/_shared/tool.md) |
 | YAML、环境变量、通道选择 | [input-contract](references/supabase/input-contract.md) |

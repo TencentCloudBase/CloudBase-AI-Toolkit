@@ -23,6 +23,13 @@ export async function connectPg(url: string): Promise<PgClient> {
   return client;
 }
 
+/** 源端只读连接：会话级只读，写语句由服务端拒绝（源端一律只读，见 references/_shared/channels.md） */
+export async function connectSourcePg(url: string): Promise<PgClient> {
+  const client = await connectPg(url);
+  await client.query('SET default_transaction_read_only = on');
+  return client;
+}
+
 export function quoteIdent(name: string): string {
   return `"${name.replace(/"/g, '""')}"`;
 }

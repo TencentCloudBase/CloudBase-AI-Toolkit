@@ -2,7 +2,7 @@ import { pipeline } from 'node:stream/promises';
 import { from as copyFrom, to as copyTo } from 'pg-copy-streams';
 import type { ResolvedConfig } from '../types.ts';
 import type { StateStore } from '../state.ts';
-import { connectPg, quoteIdent } from '../pg.ts';
+import { connectSourcePg, quoteIdent } from '../pg.ts';
 import type { PgClient } from '../pg.ts';
 import { withRetry } from '../retry.ts';
 
@@ -45,7 +45,7 @@ export async function runAuthModule(
       failures: [{ key: 'auth', error: '目标端没有直连连接' }],
     };
   }
-  const source = await connectPg(cfg.source.databaseUrl!);
+  const source = await connectSourcePg(cfg.source.databaseUrl!);
   let hashResetUsers = 0;
   try {
     const hasUsers = await tableExists(source, 'auth', 'users');
@@ -133,7 +133,7 @@ export async function verifyAuthCounts(
   cfg: ResolvedConfig,
   targetRaw: PgClient,
 ): Promise<Array<{ table: string; source: number; target: number; passed: boolean }>> {
-  const source = await connectPg(cfg.source.databaseUrl!);
+  const source = await connectSourcePg(cfg.source.databaseUrl!);
   const out: Array<{ table: string; source: number; target: number; passed: boolean }> = [];
   try {
     for (const table of AUTH_TABLES) {
