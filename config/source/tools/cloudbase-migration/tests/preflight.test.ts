@@ -28,7 +28,7 @@ function baseConfig(overrides: Partial<ResolvedConfig['source']> = {}, target: P
       auth: { enabled: true, passwordHash: 'auto', includeAnonymous: true },
       realtime: { enabled: true },
       cron: { enabled: true },
-      functions: { enabled: true, outDir: '/tmp/out', type: 'http', deploy: false },
+      functions: { enabled: true, outDir: '/tmp/out', type: 'http', entry: 'http-api', opa: 'prompt', deploy: false },
     },
     statePath: '/tmp/state.sqlite',
     reportPath: '/tmp/report.json',

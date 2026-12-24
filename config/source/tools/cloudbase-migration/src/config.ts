@@ -48,6 +48,20 @@ function parseFunctionType(value: unknown): 'http' | 'event' {
   throw new Error(`modules.functions.type 只支持 http 或 event，收到 ${String(value)}`);
 }
 
+function parseFunctionEntry(value: unknown): 'http-api' | 'gateway-route' | 'both' {
+  if (value === undefined || value === null || value === '') return 'http-api';
+  const v = String(value).toLowerCase();
+  if (v === 'http-api' || v === 'gateway-route' || v === 'both') return v;
+  throw new Error(`modules.functions.entry 只支持 http-api / gateway-route / both，收到 ${String(value)}`);
+}
+
+function parseOpaMode(value: unknown): 'prompt' | 'auto' | 'off' {
+  if (value === undefined || value === null || value === '') return 'prompt';
+  const v = String(value).toLowerCase();
+  if (v === 'prompt' || v === 'auto' || v === 'off') return v;
+  throw new Error(`modules.functions.opa 只支持 prompt / auto / off，收到 ${String(value)}`);
+}
+
 function required(value: string | undefined, label: string, hints: string[]): string {
   if (value !== undefined && value !== '') return value;
   throw new Error(`缺少必填入参 ${label}（可通过 ${hints.join(' / ')} 提供）`);
@@ -192,6 +206,8 @@ export function loadConfig(configPath?: string, overrides: InputOverrides = {}):
     sourceDir: source.functionsDir,
     outDir: resolvePath(baseDir, fnRaw.outDir ?? './out/functions'),
     type: parseFunctionType(fnRaw.type),
+    entry: parseFunctionEntry(fnRaw.entry),
+    opa: parseOpaMode(fnRaw.opa),
     deploy: fnRaw.deploy ?? false,
     deployCommand: fnRaw.deployCommand,
     gatewayUrl: fnRaw.gatewayUrl ?? target.gatewayUrl,

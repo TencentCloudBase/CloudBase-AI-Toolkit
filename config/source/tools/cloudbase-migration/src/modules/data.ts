@@ -2,7 +2,7 @@ import { pipeline } from 'node:stream/promises';
 import { from as copyFrom, to as copyTo } from 'pg-copy-streams';
 import type { ResolvedConfig } from '../types.ts';
 import type { StateStore } from '../state.ts';
-import { connectPg, quoteIdent, qualified } from '../pg.ts';
+import { connectSourcePg, quoteIdent, qualified } from '../pg.ts';
 import type { PgClient } from '../pg.ts';
 import { isTableSelected } from '../schema/rules.ts';
 import type { SchemaPlan, TableInfo } from '../schema/introspect.ts';
@@ -95,7 +95,7 @@ async function copyChunk(
 }
 
 async function openWorkerSource(url: string, snapshotId: string | null): Promise<PgClient> {
-  const client = await connectPg(url);
+  const client = await connectSourcePg(url);
   await client.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');
   if (snapshotId) {
     await client.query(`SET TRANSACTION SNAPSHOT ${literal(snapshotId)}`);
@@ -135,7 +135,7 @@ export async function runDataModule(
   let snapshotId: string | null = null;
   let coordinator: PgClient | null = null;
   if (cfg.modules.data.snapshot) {
-    coordinator = await connectPg(cfg.source.databaseUrl!);
+    coordinator = await connectSourcePg(cfg.source.databaseUrl!);
     await coordinator.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');
     const res = await coordinator.query<{ id: string }>('SELECT pg_export_snapshot() AS id');
     snapshotId = res.rows[0].id;

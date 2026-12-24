@@ -1,6 +1,6 @@
 import type { ResolvedConfig } from '../types.ts';
 import type { StateStore } from '../state.ts';
-import { connectPg, quoteIdent } from '../pg.ts';
+import { connectSourcePg, quoteIdent } from '../pg.ts';
 import type { SqlApiClient } from '../target/sqlApi.ts';
 
 export interface AuthSqlApiResult {
@@ -23,7 +23,7 @@ export async function runAuthViaSqlApi(
   options: { force?: boolean } = {},
 ): Promise<AuthSqlApiResult> {
   const failures: Array<{ key: string; error: string }> = [];
-  const source = await connectPg(cfg.source.databaseUrl!);
+  const source = await connectSourcePg(cfg.source.databaseUrl!);
   try {
     for (const table of AUTH_TABLES) {
       const exists = await api.query<{ exists: boolean }>(

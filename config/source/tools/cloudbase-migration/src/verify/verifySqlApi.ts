@@ -1,9 +1,10 @@
 import type { ModuleName, ResolvedConfig, VerificationItem } from '../types.ts';
 import type { SchemaPlan } from '../schema/introspect.ts';
 import type { SqlApiClient } from '../target/sqlApi.ts';
-import { connectPg } from '../pg.ts';
+import { connectSourcePg } from '../pg.ts';
 import { computeTableHash, dataTables } from '../modules/data.ts';
 import { sqlBool } from '../modules/realtime.ts';
+import { verifyDeployedFunctionsOpa } from '../modules/functions/opa.ts';
 
 function lit(v: string): string {
   return `'${v.replace(/'/g, "''")}'`;
@@ -87,7 +88,7 @@ export async function verifyViaSqlApi(
 
   if (modules.includes('data')) {
     const tables = dataTables(plan, cfg);
-    const source = await connectPg(cfg.source.databaseUrl!);
+    const source = await connectSourcePg(cfg.source.databaseUrl!);
     const failed: string[] = [];
     try {
       for (const table of tables) {
@@ -115,7 +116,7 @@ export async function verifyViaSqlApi(
   }
 
   if (modules.includes('auth')) {
-    const source = await connectPg(cfg.source.databaseUrl!);
+    const source = await connectSourcePg(cfg.source.databaseUrl!);
     try {
       for (const table of ['users', 'identities']) {
         const existsRes = await source.query<{ exists: boolean }>(`SELECT to_regclass(${lit(`auth.${table}`)}) IS NOT NULL AS exists`);
@@ -147,6 +148,8 @@ export async function verifyViaSqlApi(
       passed: true,
       detail: '函数兼容性报告见迁移报告（冒烟调用未配置，跳过）',
     });
+    const opa = await verifyDeployedFunctionsOpa(cfg);
+    if (opa) items.push({ module: 'functions', check: 'OPA 策略放行云函数', passed: opa.passed, detail: opa.detail });
   }
 
   if (modules.includes('realtime')) {

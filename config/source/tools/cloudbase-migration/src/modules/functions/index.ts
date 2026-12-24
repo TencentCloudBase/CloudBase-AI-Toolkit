@@ -6,12 +6,14 @@ import { zipDirectory } from './zip.ts';
 import type { FunctionCompatReport, ResolvedConfig } from '../../types.ts';
 import { buildFunction } from './build.ts';
 import { scanFunctions, toCompatReport } from './scan.ts';
+import { applyFunctionsOpa, type OpaResult } from './opa.ts';
 
 export interface FunctionsRunResult {
   status: 'success' | 'failed' | 'skipped';
   detail: string;
   functions: FunctionCompatReport[];
   manifestPath?: string;
+  opa?: OpaResult;
 }
 
 function readEnvKeys(functionsDir: string): string[] {
@@ -187,13 +189,19 @@ async function upsertRoute(api: CloudApi, domain: string, name: string, type: 'h
   }
 }
 
+function functionsHttpApiUrl(cfg: ResolvedConfig, backend: string, name: string): string {
+  const suffix = backend === 'scf' ? '?webfn=true' : '';
+  return `https://${cfg.target.envId}.api.tcloudbasegateway.com/v1/functions/${name}${suffix}`;
+}
+
 async function deployFunctionsToCloudBase(
   cfg: ResolvedConfig,
   reports: FunctionCompatReport[],
   outDir: string,
-): Promise<{ deployed: number; errors: string[]; baseUrl?: string }> {
+): Promise<{ deployed: number; errors: string[]; baseUrl?: string; opa: OpaResult }> {
   const api = CloudApi.fromConfig(cfg, '部署云函数');
   const type = cfg.modules.functions.type;
+  const entry = cfg.modules.functions.entry;
   const envInfo = await api.envInfo();
   const backend = envInfo?.Functions?.[0]?.Backend;
   if (backend !== 'scf' && backend !== 'cbf') throw new Error('DescribeEnvInfo 未返回已知云函数后端，停止部署');
@@ -201,7 +209,8 @@ async function deployFunctionsToCloudBase(
   const logServices = logService
     ? { TopicId: logService.ClsTopicId ?? logService.TopicId, LogsetId: logService.ClsLogsetId ?? logService.LogsetId }
     : undefined;
-  const domain = await resolveFunctionGateway(api);
+  // 仅在显式选择 gateway-route/both 时才解析并创建网关路由
+  const domain = entry === 'http-api' ? undefined : await resolveFunctionGateway(api);
   const customEnv = Object.fromEntries(Object.entries(cfg.modules.functions.env ?? {}).map(([key, value]) => [key.startsWith('SUPABASE_') ? `CB_${key}` : key, value]));
   const keys = await resolveCompatKeys(api, {
     publishableKey: customEnv.CB_SUPABASE_ANON_KEY,
@@ -230,9 +239,10 @@ async function deployFunctionsToCloudBase(
         env: baseEnv,
         logServices,
       });
-      await upsertRoute(api, domain, report.name, type, report.verifyJwt);
+      if (domain) await upsertRoute(api, domain, report.name, type, report.verifyJwt);
       report.deployed = true;
-      report.url = `https://${domain}/functions/v1/${report.name}`;
+      report.url = functionsHttpApiUrl(cfg, backend, report.name);
+      report.gatewayUrl = domain ? `https://${domain}/functions/v1/${report.name}` : undefined;
       deployed += 1;
     } catch (err) {
       report.deployed = false;
@@ -240,7 +250,18 @@ async function deployFunctionsToCloudBase(
       errors.push(`${report.name}: ${report.deployError}`);
     }
   }
-  return { deployed, errors, baseUrl: `https://${domain}/functions/v1` };
+  const opa = await applyFunctionsOpa(
+    api,
+    cfg.modules.functions.opa,
+    reports,
+    join(outDir, 'opa-policy.rego'),
+  );
+  return {
+    deployed,
+    errors,
+    baseUrl: `https://${cfg.target.envId}.api.tcloudbasegateway.com/v1/functions`,
+    opa,
+  };
 }
 
 export async function runFunctionsModule(cfg: ResolvedConfig): Promise<FunctionsRunResult> {
@@ -313,6 +334,7 @@ export async function runFunctionsModule(cfg: ResolvedConfig): Promise<Functions
   const manifestPath = join(outDir, 'functions-manifest.json');
 
   let deployNote = '';
+  let opaResult: OpaResult | undefined;
   if (cfg.modules.functions.deploy) {
     if (cfg.modules.functions.deployCommand) {
       try {
@@ -330,12 +352,14 @@ export async function runFunctionsModule(cfg: ResolvedConfig): Promise<Functions
       }
     } else if (cfg.target.secretId && cfg.target.secretKey) {
       const deployRes = await deployFunctionsToCloudBase(cfg, reports, outDir);
+      opaResult = deployRes.opa;
       if (deployRes.errors.length > 0) anyError = true;
       deployNote =
         deployRes.deployed > 0
-          ? `；已部署 ${deployRes.deployed} 个云函数到 CloudBase（HTTP 前缀 ${deployRes.baseUrl}）` +
+          ? `；已部署 ${deployRes.deployed} 个云函数到 CloudBase（HTTP API 前缀 ${deployRes.baseUrl}）` +
             (deployRes.errors.length ? `，${deployRes.errors.length} 个失败` : '')
           : `；云函数部署失败：${deployRes.errors.join('; ').slice(0, 300)}`;
+      if (deployRes.deployed > 0) deployNote += `；OPA：${opaResult.detail}`;
     } else {
       anyError = true;
       deployNote = '；已请求部署但缺少腾讯云 AK/SK 与 deployCommand，产物写入 ' + outDir;
@@ -359,6 +383,7 @@ export async function runFunctionsModule(cfg: ResolvedConfig): Promise<Functions
     platformApis: r.platformApis,
     adapters: r.adapters,
     warnings: r.warnings,
+    gatewayUrl: r.gatewayUrl,
   }));
   writeFileSync(manifestPath, JSON.stringify(manifest, null, 2));
 
@@ -366,9 +391,10 @@ export async function runFunctionsModule(cfg: ResolvedConfig): Promise<Functions
   const container = reports.filter((r) => r.tier === 'container').length;
   return {
     status: anyError ? 'failed' : 'success',
-    detail: `共 ${reports.length} 个函数：${rewritten} 个可改写为 Node 云函数，${container} 个需容器保真运行` +
+    detail: `共 ${reports.length} 个函数：${rewritten} 个可改写为 Node 云函数，${container} 个需容器保真运行（入口：${cfg.modules.functions.entry}）` +
       (adaptedCount ? `（${adaptedCount} 个使用按需适配器）` : '') + `${deployNote}`,
     functions: reports,
     manifestPath,
+    opa: opaResult,
   };
 }

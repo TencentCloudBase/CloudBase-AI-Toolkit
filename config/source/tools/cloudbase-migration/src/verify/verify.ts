@@ -1,10 +1,11 @@
 import type { ModuleName, ResolvedConfig, VerificationItem } from '../types.ts';
 import type { PgClient } from '../pg.ts';
-import { connectPg } from '../pg.ts';
+import { connectSourcePg } from '../pg.ts';
 import { introspectSchema, type SchemaPlan } from '../schema/introspect.ts';
 import { computeTableHash, dataTables } from '../modules/data.ts';
 import { verifyAuthCounts } from '../modules/auth.ts';
 import { sqlBool } from '../modules/realtime.ts';
+import { verifyDeployedFunctionsOpa } from '../modules/functions/opa.ts';
 
 export interface VerifyOptions {
   modules: ModuleName[];
@@ -165,6 +166,8 @@ export async function verifyAll(
       passed: true,
       detail: '函数兼容性报告见迁移报告（冒烟调用未配置，跳过）',
     });
+    const opa = await verifyDeployedFunctionsOpa(cfg);
+    if (opa) items.push({ module: 'functions', check: 'OPA 策略放行云函数', passed: opa.passed, detail: opa.detail });
   }
 
   return items;
@@ -176,7 +179,7 @@ export async function verifyWithConnections(
   options: VerifyOptions,
   targetRaw: PgClient,
 ): Promise<VerificationItem[]> {
-  const source = await connectPg(cfg.source.databaseUrl!);
+  const source = await connectSourcePg(cfg.source.databaseUrl!);
   try {
     return await verifyAll(cfg, source, targetRaw, plan, options);
   } finally {
