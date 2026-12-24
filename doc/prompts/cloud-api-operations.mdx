@@ -114,6 +114,8 @@ Recipes encode the exact call sequence, required parameters, and empirically dis
 - **Wiring that credential into a user's agent, one env per project**: `./references/recipes/platform-agent-connect.md`
 - **Closing down the agent's tool surface — plugin trimming, gateway wrap for audit, expert-enforced constraints**: `./references/recipes/platform-agent-guardrails.md`
 - **Platform edition usage, billing cycle, and environment recycling**: `./references/recipes/platform-usage-and-recycle.md`
+- **PostgreSQL network access (VPC subnet), SSL, security groups & dev extranet**: `./references/recipes/pg-network-and-ssl.md`
+- **PostgreSQL `shared_preload_libraries` parameter update & reboot**: `./references/recipes/pg-preload-parameters.md`
 
 **No recipe for this scenario?** A single public Action with no multi-step orchestration does not need a new recipe: resolve it from the API index, then call it through `callCloudApi` (or `tcb api` in a script). Recipes exist for call sequences, prerequisite checks and cleanup obligations — not for one-shot switches.
 
@@ -141,6 +143,8 @@ Recipes encode the exact call sequence, required parameters, and empirically dis
 - [`references/recipes/icp-filing-readiness.md`](https://cnb.cool/tencent/cloud/cloudbase/CloudBase-AI-Toolkit/-/blob/main/config/source/skills/cloud-api-operations/references/recipes/icp-filing-readiness.md)
 - [`references/recipes/pg-instance-spec.md`](https://cnb.cool/tencent/cloud/cloudbase/CloudBase-AI-Toolkit/-/blob/main/config/source/skills/cloud-api-operations/references/recipes/pg-instance-spec.md)
 - [`references/recipes/pg-monitor-data.md`](https://cnb.cool/tencent/cloud/cloudbase/CloudBase-AI-Toolkit/-/blob/main/config/source/skills/cloud-api-operations/references/recipes/pg-monitor-data.md)
+- [`references/recipes/pg-network-and-ssl.md`](https://cnb.cool/tencent/cloud/cloudbase/CloudBase-AI-Toolkit/-/blob/main/config/source/skills/cloud-api-operations/references/recipes/pg-network-and-ssl.md)
+- [`references/recipes/pg-preload-parameters.md`](https://cnb.cool/tencent/cloud/cloudbase/CloudBase-AI-Toolkit/-/blob/main/config/source/skills/cloud-api-operations/references/recipes/pg-preload-parameters.md)
 - [`references/recipes/pg-storage-alarm.md`](https://cnb.cool/tencent/cloud/cloudbase/CloudBase-AI-Toolkit/-/blob/main/config/source/skills/cloud-api-operations/references/recipes/pg-storage-alarm.md)
 - [`references/recipes/platform-agent-connect.md`](https://cnb.cool/tencent/cloud/cloudbase/CloudBase-AI-Toolkit/-/blob/main/config/source/skills/cloud-api-operations/references/recipes/platform-agent-connect.md)
 - [`references/recipes/platform-agent-guardrails.md`](https://cnb.cool/tencent/cloud/cloudbase/CloudBase-AI-Toolkit/-/blob/main/config/source/skills/cloud-api-operations/references/recipes/platform-agent-guardrails.md)
