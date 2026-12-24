@@ -3,7 +3,7 @@ import { getCloudBaseManager, getEnvId, logCloudBaseResult } from "../cloudbase-
 import type { ExtendedMcpServer } from "../server-contract.js";
 import { jsonContent } from "../utils/json-content.js";
 import { isToolPayloadError } from "../utils/tool-result.js";
-import { t } from "../i18n/index.js";
+import { t, type MessageKey } from "../i18n/index.js";
 
 const QUERY_APP_AUTH_ACTIONS = [
   "getLoginConfig",
@@ -13,6 +13,8 @@ const QUERY_APP_AUTH_ACTIONS = [
   "getPublishableKey",
   "getStaticDomain",
   "listApiKeys",
+  "listEmailTemplates",
+  "getEmailTemplate",
 ] as const;
 
 const MANAGE_APP_AUTH_ACTIONS = [
@@ -25,7 +27,97 @@ const MANAGE_APP_AUTH_ACTIONS = [
   "createApiKey",
   "deleteApiKey",
   "createCustomLoginKey",
+  "resetEmailTemplate",
 ] as const;
+
+const AUTH_USER_ACTIONS = ["list", "get", "create", "update", "delete"] as const;
+const AUTH_USER_STATUSES = ["ACTIVE", "BLOCKED"] as const;
+const EMAIL_TEMPLATE_TYPES = [
+  "confirmation",
+  "invite",
+  "magic_link",
+  "email_change",
+  "recovery",
+  "reauthentication",
+] as const;
+
+const COMMON_EMAIL_TEMPLATE_VARIABLES = [
+  "ConfirmationURL",
+  "Token",
+  "TokenHash",
+  "SiteURL",
+  "Email",
+  "Data",
+  "RedirectTo",
+];
+
+const EMAIL_TEMPLATE_DEFINITIONS: Record<
+  (typeof EMAIL_TEMPLATE_TYPES)[number],
+  {
+    subjectField: string;
+    contentField: string;
+    urlPathField?: string;
+    variables: string[];
+  }
+> = {
+  confirmation: {
+    subjectField: "mailerSubjectsConfirmation",
+    contentField: "mailerTemplatesConfirmationContent",
+    urlPathField: "mailerUrlPathsConfirmation",
+    variables: COMMON_EMAIL_TEMPLATE_VARIABLES,
+  },
+  invite: {
+    subjectField: "mailerSubjectsInvite",
+    contentField: "mailerTemplatesInviteContent",
+    urlPathField: "mailerUrlPathsInvite",
+    variables: COMMON_EMAIL_TEMPLATE_VARIABLES,
+  },
+  magic_link: {
+    subjectField: "mailerSubjectsMagicLink",
+    contentField: "mailerTemplatesMagicLinkContent",
+    variables: COMMON_EMAIL_TEMPLATE_VARIABLES,
+  },
+  email_change: {
+    subjectField: "mailerSubjectsEmailChange",
+    contentField: "mailerTemplatesEmailChangeContent",
+    urlPathField: "mailerUrlPathsEmailChange",
+    variables: [...COMMON_EMAIL_TEMPLATE_VARIABLES, "NewEmail"],
+  },
+  recovery: {
+    subjectField: "mailerSubjectsRecovery",
+    contentField: "mailerTemplatesRecoveryContent",
+    urlPathField: "mailerUrlPathsRecovery",
+    variables: COMMON_EMAIL_TEMPLATE_VARIABLES,
+  },
+  reauthentication: {
+    subjectField: "mailerSubjectsREAUTHENTICATION",
+    contentField: "mailerTemplatesREAUTHENTICATIONContent",
+    variables: COMMON_EMAIL_TEMPLATE_VARIABLES,
+  },
+};
+
+const EMAIL_TEMPLATE_LABEL_KEYS: Record<
+  (typeof EMAIL_TEMPLATE_TYPES)[number],
+  MessageKey
+> = {
+  confirmation: "appAuth.emailTemplateLabels.confirmation",
+  invite: "appAuth.emailTemplateLabels.invite",
+  magic_link: "appAuth.emailTemplateLabels.magicLink",
+  email_change: "appAuth.emailTemplateLabels.emailChange",
+  recovery: "appAuth.emailTemplateLabels.recovery",
+  reauthentication: "appAuth.emailTemplateLabels.reauthentication",
+};
+
+const AUTH_USER_COMMAND_HINTS: Record<
+  (typeof AUTH_USER_ACTIONS)[number],
+  { command: string; legacyCommand: string }
+> = {
+  list: { command: "tcb auth users list", legacyCommand: "tcb user list" },
+  get: { command: "tcb auth users get", legacyCommand: "tcb user list --uids <id>" },
+  create: { command: "tcb auth users create", legacyCommand: "tcb user create" },
+  update: { command: "tcb auth users update", legacyCommand: "tcb user update" },
+  delete: { command: "tcb auth users delete", legacyCommand: "tcb user delete" },
+};
 
 const APP_AUTH_KEY_TYPES = ["publish_key", "api_key"] as const;
 const APP_AUTH_PROVIDER_TYPES = [
@@ -47,6 +139,9 @@ const APP_AUTH_PROVIDER_TYPES = [
 
 type QueryAppAuthAction = (typeof QUERY_APP_AUTH_ACTIONS)[number];
 type ManageAppAuthAction = (typeof MANAGE_APP_AUTH_ACTIONS)[number];
+type AuthUserAction = (typeof AUTH_USER_ACTIONS)[number];
+type AuthUserStatus = (typeof AUTH_USER_STATUSES)[number];
+type EmailTemplateType = (typeof EMAIL_TEMPLATE_TYPES)[number];
 type AppAuthKeyType = (typeof APP_AUTH_KEY_TYPES)[number];
 type AppAuthProviderType = (typeof APP_AUTH_PROVIDER_TYPES)[number];
 
@@ -358,6 +453,251 @@ function buildClientConfigResponse(
   };
 }
 
+function formatAuthVersionLabel(version: string, authKind: string): string {
+  if (version === "auth_v2") return t("appAuth.authVersionLabelV2");
+  if (version === "auth_v3") return t("appAuth.authVersionLabelV3");
+  if (version === "auth_v4") return t("appAuth.authVersionLabelV4");
+  return authKind
+    ? t("appAuth.authVersionLabelUnknownKind", { kind: authKind })
+    : t("appAuth.authVersionLabelUnknown");
+}
+
+async function resolveEnvAuthVersion(
+  cloudbase: Awaited<ReturnType<typeof getCloudBaseManager>>,
+): Promise<{ version: string; authKind: string }> {
+  const env = cloudbase.env as unknown as {
+    getAuthVersion?: () => Promise<string | undefined>;
+    getAuthKernel?: () => Promise<"legacy" | "v4">;
+    getAuthKind?: () => string;
+  };
+  let version = "unknown";
+  if (typeof env.getAuthVersion === "function") {
+    const resolved = await env.getAuthVersion();
+    if (resolved === "auth_v2" || resolved === "auth_v3" || resolved === "auth_v4") {
+      version = resolved;
+    }
+  } else if (typeof env.getAuthKernel === "function") {
+    version = (await env.getAuthKernel()) === "v4" ? "auth_v4" : "unknown";
+  }
+  const rawAuthKind =
+    typeof env.getAuthKind === "function" ? env.getAuthKind() : "";
+  const authKind = typeof rawAuthKind === "string" ? rawAuthKind : "";
+  return { version, authKind };
+}
+
+/**
+ * auth_v4 入口守卫：非 auth_v4（含无法判定）环境返回 CAPABILITY_UNAVAILABLE，
+ * 并复用 CLI getAuthApp 的版本判定与 legacy 命令引导口径。
+ */
+async function buildAuthV4GuardPayload(
+  cloudbase: Awaited<ReturnType<typeof getCloudBaseManager>>,
+  envId: string,
+  options: { command: string; legacyCommand?: string },
+): Promise<Record<string, unknown> | null> {
+  const { version, authKind } = await resolveEnvAuthVersion(cloudbase);
+  if (version === "auth_v4") {
+    return null;
+  }
+
+  if (version === "unknown") {
+    const reason = authKind
+      ? t("appAuth.authVersionUnknownKindReason", { kind: authKind })
+      : t("appAuth.authVersionUnknownMissingReason");
+    const solution = [
+      t("appAuth.authV4UnknownSolutionConfirmEnv", { envId }),
+      t("appAuth.authV4UnknownSolutionCheckConfig"),
+    ];
+    return {
+      success: false,
+      errorCode: "CAPABILITY_UNAVAILABLE",
+      message: t("appAuth.authV4UnknownMessage", {
+        envId,
+        reason,
+        command: options.command,
+      }),
+      next_step: solution.join(" / "),
+      solution,
+      data: {
+        envId,
+        authVersion: version,
+        ...(authKind ? { authKind } : {}),
+        command: options.command,
+      },
+    };
+  }
+
+  const versionLabel = formatAuthVersionLabel(version, authKind);
+  const solution = options.legacyCommand
+    ? [
+        t("appAuth.authV4LegacySolution", {
+          version: versionLabel,
+          command: options.legacyCommand,
+        }),
+      ]
+    : [t("appAuth.authV4ConsoleSolution", { version: versionLabel })];
+
+  return {
+    success: false,
+    errorCode: "CAPABILITY_UNAVAILABLE",
+    message: t("appAuth.authV4UnsupportedMessage", {
+      version: versionLabel,
+      command: options.command,
+    }),
+    next_step: solution.join(" / "),
+    solution,
+    data: {
+      envId,
+      authVersion: version,
+      ...(authKind ? { authKind } : {}),
+      command: options.command,
+      ...(options.legacyCommand ? { legacyCommand: options.legacyCommand } : {}),
+    },
+  };
+}
+
+function normalizeAuthConfigForTemplates(value: unknown): Record<string, unknown> {
+  const source = normalizePlainObject(value, "authConfig") ?? {};
+  const normalized: Record<string, unknown> = {};
+  for (const [key, fieldValue] of Object.entries(source)) {
+    normalized[key.toLowerCase()] = fieldValue;
+  }
+  return normalized;
+}
+
+async function loadAuthEmailTemplateConfig(
+  cloudbase: Awaited<ReturnType<typeof getCloudBaseManager>>,
+): Promise<Record<string, unknown>> {
+  const result = normalizePlainObject(
+    await cloudbase.env.describeAuthConfig(),
+    "describeAuthConfigResult",
+  );
+  const rawConfig = result?.Config ?? result?.config ?? result ?? {};
+  return normalizeAuthConfigForTemplates(rawConfig);
+}
+
+function readEmailTemplateStringField(
+  config: Record<string, unknown>,
+  field: string | undefined,
+): string | null {
+  if (!field) {
+    return null;
+  }
+  const value = config[field.toLowerCase()];
+  return typeof value === "string" ? value : null;
+}
+
+function buildEmailTemplateSummary(
+  type: EmailTemplateType,
+  config: Record<string, unknown>,
+) {
+  const definition = EMAIL_TEMPLATE_DEFINITIONS[type];
+  const content = readEmailTemplateStringField(config, definition.contentField);
+  return {
+    type,
+    label: t(EMAIL_TEMPLATE_LABEL_KEYS[type]),
+    subject: readEmailTemplateStringField(config, definition.subjectField),
+    urlPath: readEmailTemplateStringField(config, definition.urlPathField),
+    contentLength: content?.length ?? 0,
+    resetSupported: true,
+    supportedVariables: definition.variables.map((name) => `{{ .${name} }}`),
+    configFields: {
+      subject: definition.subjectField,
+      content: definition.contentField,
+      urlPath: definition.urlPathField ?? null,
+    },
+  };
+}
+
+function buildEmailTemplateDetail(
+  type: EmailTemplateType,
+  config: Record<string, unknown>,
+) {
+  const definition = EMAIL_TEMPLATE_DEFINITIONS[type];
+  return {
+    ...buildEmailTemplateSummary(type, config),
+    content: readEmailTemplateStringField(config, definition.contentField),
+  };
+}
+
+function normalizeBanDuration(raw: unknown): string {
+  if (typeof raw !== "string" || !raw.trim()) {
+    throw new Error(t("appAuth.invalidBanDurationEmpty"));
+  }
+  const value = raw.trim();
+  if (value.length > 32) {
+    throw new Error(t("appAuth.invalidBanDurationLength"));
+  }
+  const lower = value.toLowerCase();
+  if (lower === "none") return "none";
+  if (lower === "permanent") return "876000h";
+  const matched = /^(\d+)([hd])$/i.exec(value);
+  if (!matched) {
+    throw new Error(t("appAuth.invalidBanDuration", { value }));
+  }
+  const amount = Number(matched[1]);
+  if (!Number.isSafeInteger(amount) || amount <= 0) {
+    throw new Error(t("appAuth.invalidBanDurationPositive"));
+  }
+  const hours = matched[2].toLowerCase() === "d" ? amount * 24 : amount;
+  const normalized = `${hours}h`;
+  if (!Number.isSafeInteger(hours) || normalized.length > 32) {
+    throw new Error(t("appAuth.invalidBanDurationLength"));
+  }
+  return normalized;
+}
+
+function normalizeUserMetadataValue(
+  value: unknown,
+): Record<string, unknown> | undefined {
+  if (value === undefined) {
+    return undefined;
+  }
+  if (typeof value === "string") {
+    const raw = value.trim();
+    if (!raw) {
+      return undefined;
+    }
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(raw);
+    } catch {
+      throw new Error(t("appAuth.invalidUserMetadata"));
+    }
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+      throw new Error(t("appAuth.invalidUserMetadata"));
+    }
+    return parsed as Record<string, unknown>;
+  }
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    throw new Error(t("appAuth.invalidUserMetadata"));
+  }
+  return value as Record<string, unknown>;
+}
+
+function stripSensitiveAuthUserFields(user: unknown): Record<string, unknown> {
+  const record = normalizePlainObject(user, "authUser") ?? {};
+  const { password: _password, ...rest } = record;
+  return rest;
+}
+
+function readUpdatedAuthUserString(
+  value: unknown,
+  labelKey: MessageKey,
+  maxLength?: number,
+): string | undefined {
+  if (value === undefined) {
+    return undefined;
+  }
+  const trimmed = typeof value === "string" ? value.trim() : "";
+  if (!trimmed) {
+    throw new Error(t(labelKey));
+  }
+  if (typeof maxLength === "number" && trimmed.length > maxLength) {
+    throw new Error(t(labelKey));
+  }
+  return trimmed;
+}
+
 async function getActiveEnvId(cloudBaseOptions?: Record<string, unknown>) {
   try {
     return await getEnvId(cloudBaseOptions as any);
@@ -478,6 +818,10 @@ export function registerAppAuthTools(server: ExtendedMcpServer) {
           .describe("appAuth.schema.queryKeyType"),
         pageNumber: z.number().int().positive().optional().describe("appAuth.schema.pageNumber"),
         pageSize: z.number().int().positive().optional().describe("appAuth.schema.pageSize"),
+        template: z
+          .enum(EMAIL_TEMPLATE_TYPES)
+          .optional()
+          .describe("appAuth.schema.template"),
       },
       annotations: {
         readOnlyHint: true,
@@ -493,6 +837,7 @@ export function registerAppAuthTools(server: ExtendedMcpServer) {
       keyType,
       pageNumber,
       pageSize,
+      template,
     }: {
       action: QueryAppAuthAction;
       providerId?: string;
@@ -500,6 +845,7 @@ export function registerAppAuthTools(server: ExtendedMcpServer) {
       keyType?: AppAuthKeyType;
       pageNumber?: number;
       pageSize?: number;
+      template?: EmailTemplateType;
     }) =>
       withEnvelope(async () => {
         const envId = await getActiveEnvId(cloudBaseOptions as Record<string, unknown>);
@@ -598,6 +944,41 @@ export function registerAppAuthTools(server: ExtendedMcpServer) {
               pageSize: currentPageSize,
             };
           }
+          case "listEmailTemplates": {
+            const guard = await buildAuthV4GuardPayload(cloudbase, envId, {
+              command: "tcb auth email-template list",
+            });
+            if (guard) {
+              return guard;
+            }
+            const config = await loadAuthEmailTemplateConfig(cloudbase);
+            return {
+              success: true,
+              envId,
+              templates: EMAIL_TEMPLATE_TYPES.map((type) =>
+                buildEmailTemplateSummary(type, config),
+              ),
+            };
+          }
+          case "getEmailTemplate": {
+            if (!template) {
+              throw new Error(
+                t("appAuth.paramRequired", { action: "getEmailTemplate", param: "template" }),
+              );
+            }
+            const guard = await buildAuthV4GuardPayload(cloudbase, envId, {
+              command: "tcb auth email-template get",
+            });
+            if (guard) {
+              return guard;
+            }
+            const config = await loadAuthEmailTemplateConfig(cloudbase);
+            return {
+              success: true,
+              envId,
+              emailTemplate: buildEmailTemplateDetail(template, config),
+            };
+          }
         }
       }),
   );
@@ -642,6 +1023,10 @@ export function registerAppAuthTools(server: ExtendedMcpServer) {
           .optional()
           .describe("appAuth.schema.expireIn"),
         keyId: z.string().optional().describe("appAuth.schema.keyId"),
+        template: z
+          .enum(EMAIL_TEMPLATE_TYPES)
+          .optional()
+          .describe("appAuth.schema.template"),
       },
       annotations: {
         readOnlyHint: false,
@@ -663,6 +1048,7 @@ export function registerAppAuthTools(server: ExtendedMcpServer) {
       keyName,
       expireIn,
       keyId,
+      template,
     }: {
       action: ManageAppAuthAction;
       patch?: Record<string, unknown>;
@@ -675,6 +1061,7 @@ export function registerAppAuthTools(server: ExtendedMcpServer) {
       keyName?: string;
       expireIn?: number;
       keyId?: string;
+      template?: EmailTemplateType;
     }) =>
       withEnvelope(async () => {
         const envId = await getActiveEnvId(cloudBaseOptions as Record<string, unknown>);
@@ -905,6 +1292,329 @@ export function registerAppAuthTools(server: ExtendedMcpServer) {
               envId,
               privateKey: result.PrivateKey,
               keyId: result.KeyID,
+            };
+          }
+          case "resetEmailTemplate": {
+            if (!template) {
+              throw new Error(
+                t("appAuth.paramRequired", { action: "resetEmailTemplate", param: "template" }),
+              );
+            }
+            const guard = await buildAuthV4GuardPayload(cloudbase, envId, {
+              command: "tcb auth email-template reset",
+            });
+            if (guard) {
+              return guard;
+            }
+            const result = await cloudbase.env.modifyAuthEmailTemplate({ Template: template });
+            logCloudBaseResult(server.logger, result);
+            const requestId = normalizePlainObject(result, "emailTemplateReset")?.RequestId;
+            return {
+              success: true,
+              envId,
+              template,
+              reset: true,
+              ...(typeof requestId === "string" ? { requestId } : {}),
+            };
+          }
+        }
+      }),
+  );
+
+  server.registerTool?.(
+    "manageAuthUsers",
+    {
+      title: "appAuth.authUsersTitle",
+      description: "appAuth.authUsersDescription",
+      inputSchema: {
+        action: z.enum(AUTH_USER_ACTIONS),
+        userId: z.string().optional().describe("appAuth.schema.userId"),
+        ids: z
+          .array(z.string())
+          .max(100)
+          .optional()
+          .describe("appAuth.schema.ids"),
+        email: z.string().optional().describe("appAuth.schema.email"),
+        phone: z.string().optional().describe("appAuth.schema.phone"),
+        username: z.string().optional().describe("appAuth.schema.username"),
+        nickname: z.string().optional().describe("appAuth.schema.nickname"),
+        password: z.string().optional().describe("appAuth.schema.password"),
+        status: z
+          .enum(AUTH_USER_STATUSES)
+          .optional()
+          .describe("appAuth.schema.userStatus"),
+        banDuration: z.string().optional().describe("appAuth.schema.banDuration"),
+        soft: z.boolean().optional().describe("appAuth.schema.soft"),
+        userMetadata: z
+          .union([z.record(z.string(), z.any()), z.string()])
+          .optional()
+          .describe("appAuth.schema.userMetadata"),
+        emailFilter: z.string().optional().describe("appAuth.schema.emailFilter"),
+        limit: z
+          .number()
+          .int()
+          .min(1)
+          .max(100)
+          .optional()
+          .describe("appAuth.schema.limit"),
+        offset: z
+          .number()
+          .int()
+          .min(0)
+          .optional()
+          .describe("appAuth.schema.offset"),
+      },
+      annotations: {
+        readOnlyHint: false,
+        destructiveHint: true,
+        idempotentHint: false,
+        openWorldHint: false,
+        category: "auth",
+      },
+    },
+    async ({
+      action,
+      userId,
+      ids,
+      email,
+      phone,
+      username,
+      nickname,
+      password,
+      status,
+      banDuration,
+      soft,
+      userMetadata,
+      emailFilter,
+      limit,
+      offset,
+    }: {
+      action: AuthUserAction;
+      userId?: string;
+      ids?: string[];
+      email?: string;
+      phone?: string;
+      username?: string;
+      nickname?: string;
+      password?: string;
+      status?: AuthUserStatus;
+      banDuration?: string;
+      soft?: boolean;
+      userMetadata?: Record<string, unknown> | string;
+      emailFilter?: string;
+      limit?: number;
+      offset?: number;
+    }) =>
+      withEnvelope(async () => {
+        const envId = await getActiveEnvId(cloudBaseOptions as Record<string, unknown>);
+        const cloudbase = await getManager();
+        const guard = await buildAuthV4GuardPayload(
+          cloudbase,
+          envId,
+          AUTH_USER_COMMAND_HINTS[action],
+        );
+        if (guard) {
+          return guard;
+        }
+
+        switch (action) {
+          case "list": {
+            const currentLimit = limit ?? 20;
+            const currentOffset = offset ?? 0;
+            if (!Number.isInteger(currentLimit) || currentLimit < 1 || currentLimit > 100) {
+              throw new Error(t("appAuth.invalidLimit"));
+            }
+            if (!Number.isInteger(currentOffset) || currentOffset < 0) {
+              throw new Error(t("appAuth.invalidOffset"));
+            }
+            const trimmedFilter = typeof emailFilter === "string" ? emailFilter.trim() : "";
+            if (trimmedFilter.length > 320) {
+              throw new Error(t("appAuth.invalidEmailFilter"));
+            }
+            const result = await cloudbase.env.authUsers.list({
+              limit: currentLimit,
+              offset: currentOffset,
+              ...(trimmedFilter ? { email: trimmedFilter } : {}),
+            });
+            const record = normalizePlainObject(result, "authUsersList") ?? {};
+            const users = Array.isArray(record.users)
+              ? record.users.map(stripSensitiveAuthUserFields)
+              : [];
+            return {
+              success: true,
+              envId,
+              users,
+              total: typeof record.total === "number" ? record.total : users.length,
+              limit: currentLimit,
+              offset: currentOffset,
+            };
+          }
+          case "get": {
+            const normalizedUserId = typeof userId === "string" ? userId.trim() : "";
+            if (!normalizedUserId) {
+              throw new Error(
+                t("appAuth.paramRequired", { action: "get", param: "userId" }),
+              );
+            }
+            const user = await cloudbase.env.authUsers.get({ id: normalizedUserId });
+            return {
+              success: true,
+              envId,
+              userId: normalizedUserId,
+              user: stripSensitiveAuthUserFields(user),
+            };
+          }
+          case "create": {
+            const normalizedEmail = typeof email === "string" ? email.trim() : "";
+            const normalizedPhone = typeof phone === "string" ? phone.trim() : "";
+            if (!normalizedEmail && !normalizedPhone) {
+              throw new Error(t("appAuth.emailPhoneRequired"));
+            }
+            if (normalizedEmail.length > 320) {
+              throw new Error(t("appAuth.invalidEmail"));
+            }
+            if (normalizedPhone.length > 32) {
+              throw new Error(t("appAuth.invalidPhone"));
+            }
+            if (password !== undefined && password.length > 128) {
+              throw new Error(t("appAuth.invalidPassword"));
+            }
+            if (nickname !== undefined && (nickname.length < 2 || nickname.length > 64)) {
+              throw new Error(t("appAuth.invalidNickname"));
+            }
+            if (username !== undefined && (username.length < 1 || username.length > 64)) {
+              throw new Error(t("appAuth.invalidUsername"));
+            }
+            const metadata = normalizeUserMetadataValue(userMetadata);
+            const user = await cloudbase.env.authUsers.create({
+              ...(normalizedEmail ? { email: normalizedEmail } : {}),
+              ...(normalizedPhone ? { phone: normalizedPhone } : {}),
+              ...(password !== undefined ? { password } : {}),
+              ...(username ? { username } : {}),
+              ...(nickname ? { nickname } : {}),
+              ...(metadata !== undefined ? { userMetadata: metadata } : {}),
+            });
+            return {
+              success: true,
+              envId,
+              user: stripSensitiveAuthUserFields(user),
+            };
+          }
+          case "update": {
+            const normalizedUserId = typeof userId === "string" ? userId.trim() : "";
+            if (!normalizedUserId) {
+              throw new Error(
+                t("appAuth.paramRequired", { action: "update", param: "userId" }),
+              );
+            }
+            const statusRaw = typeof status === "string" ? status.trim().toUpperCase() : "";
+            const hasStatus = statusRaw.length > 0;
+            const hasBanDuration = banDuration !== undefined;
+            if (hasStatus && hasBanDuration) {
+              throw new Error(t("appAuth.statusBanDurationConflict"));
+            }
+            if (hasStatus && statusRaw !== "ACTIVE" && statusRaw !== "BLOCKED") {
+              throw new Error(t("appAuth.invalidStatus"));
+            }
+            const effectiveStatus = hasStatus ? (statusRaw as AuthUserStatus) : undefined;
+            const normalizedEmail = readUpdatedAuthUserString(
+              email,
+              "appAuth.invalidEmail",
+              320,
+            );
+            const normalizedPhone = readUpdatedAuthUserString(
+              phone,
+              "appAuth.invalidPhone",
+              32,
+            );
+            const normalizedNickname = readUpdatedAuthUserString(
+              nickname,
+              "appAuth.invalidNickname",
+            );
+            if (
+              normalizedNickname !== undefined &&
+              (normalizedNickname.length < 2 || normalizedNickname.length > 64)
+            ) {
+              throw new Error(t("appAuth.invalidNickname"));
+            }
+            if (password !== undefined && password.length > 128) {
+              throw new Error(t("appAuth.invalidPassword"));
+            }
+            const normalizedBanDuration = hasBanDuration
+              ? normalizeBanDuration(banDuration)
+              : undefined;
+            const metadata = normalizeUserMetadataValue(userMetadata);
+            const hasAny =
+              normalizedEmail !== undefined ||
+              normalizedPhone !== undefined ||
+              normalizedNickname !== undefined ||
+              password !== undefined ||
+              hasStatus ||
+              hasBanDuration ||
+              metadata !== undefined;
+            if (!hasAny) {
+              throw new Error(t("appAuth.updateFieldsRequired"));
+            }
+            const user = await cloudbase.env.authUsers.update({
+              id: normalizedUserId,
+              ...(normalizedEmail !== undefined ? { email: normalizedEmail } : {}),
+              ...(normalizedPhone !== undefined ? { phone: normalizedPhone } : {}),
+              ...(password !== undefined ? { password } : {}),
+              ...(normalizedNickname !== undefined ? { nickname: normalizedNickname } : {}),
+              ...(metadata !== undefined ? { userMetadata: metadata } : {}),
+              ...(effectiveStatus ? { status: effectiveStatus } : {}),
+              ...(normalizedBanDuration !== undefined
+                ? { banDuration: normalizedBanDuration }
+                : {}),
+            });
+            return {
+              success: true,
+              envId,
+              userId: normalizedUserId,
+              user: stripSensitiveAuthUserFields(user),
+            };
+          }
+          case "delete": {
+            const normalizedIds = Array.isArray(ids)
+              ? ids.map((id) => (typeof id === "string" ? id.trim() : ""))
+              : [];
+            if (normalizedIds.length === 0 || normalizedIds.some((id) => !id)) {
+              throw new Error(
+                t("appAuth.paramRequired", { action: "delete", param: "ids" }),
+              );
+            }
+            if (normalizedIds.length > 100) {
+              throw new Error(t("appAuth.idsTooMany"));
+            }
+            const effectiveSoft = Boolean(soft);
+            const result = await cloudbase.env.authUsers.delete({
+              ids: normalizedIds,
+              soft: effectiveSoft,
+            });
+            const record = normalizePlainObject(result, "authUsersDelete") ?? {};
+            const failedCount =
+              typeof record.failedCount === "number" ? record.failedCount : 0;
+            const successCount =
+              typeof record.successCount === "number"
+                ? record.successCount
+                : Math.max(normalizedIds.length - failedCount, 0);
+            return {
+              success: true,
+              envId,
+              ids: Array.isArray(record.ids) ? record.ids : normalizedIds,
+              soft: effectiveSoft,
+              successCount,
+              failedCount,
+              ...(failedCount > 0
+                ? {
+                    warnings: [
+                      t("appAuth.authUsersDeletePartial", {
+                        successCount,
+                        failedCount,
+                      }),
+                    ],
+                  }
+                : {}),
             };
           }
         }

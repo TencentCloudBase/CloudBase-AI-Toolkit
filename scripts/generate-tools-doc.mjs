@@ -71,6 +71,7 @@ const PLUGIN_MAP = {
   manageGateway:              '网关',
   queryAppAuth:               '应用认证',
   manageAppAuth:              '应用认证',
+  manageAuthUsers:            '应用认证',
   queryPermissions:           '权限管理',
   managePermissions:          '权限管理',
   queryLogs:                  '日志',

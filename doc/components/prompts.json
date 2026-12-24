@@ -46,6 +46,22 @@
     ]
   },
   {
+    "id": "auth-users-cloudbase",
+    "skill": "auth-users-cloudbase",
+    "title": "身份认证：用户管理与邮件模板",
+    "description": "在 auth_v4 环境管理登录用户（列表、查询、创建、更新、封禁、批量/软删除）与认证邮件模板（查看、重置），并区分 auth_v2/v3 旧命令兜底",
+    "shortDescription": "auth_v4 用户管理与邮件模板",
+    "category": "auth",
+    "order": 4,
+    "weight": "normal",
+    "prompts": [
+      "在 auth_v4 环境创建一个登录用户并设置昵称",
+      "列出当前环境的登录用户并封禁指定账号",
+      "重置 confirmation 邮件模板为默认内容",
+      "批量软删除几个测试用户"
+    ]
+  },
+  {
     "id": "auth-nodejs-cloudbase",
     "skill": "auth-nodejs-cloudbase",
     "title": "身份认证：Node.js 服务端",
