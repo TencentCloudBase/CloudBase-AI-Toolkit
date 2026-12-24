@@ -1,7 +1,7 @@
-import { existsSync, readdirSync, statSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
-import { MCP_PACKAGE } from "../shared/constants.js";
+import { MCP_PACKAGE, MCP_VERSION } from "../shared/constants.js";
 
 export interface McpLaunchSpec {
   command: string;
@@ -19,7 +19,27 @@ export interface McpLaunchSpec {
 }
 
 /**
- * Prefer a locally cached npx bin over live `npx -y …@latest`.
+ * Read the cached `@cloudbase/cloudbase-mcp` package version if its package.json exists.
+ * Returns undefined when package.json is absent (e.g. minimal test stubs).
+ */
+function readCachedPackageVersion(bin: string): string | undefined {
+  const pkgPath = join(
+    dirname(dirname(bin)),
+    "@cloudbase",
+    "cloudbase-mcp",
+    "package.json",
+  );
+  if (!existsSync(pkgPath)) return undefined;
+  try {
+    const pkg = JSON.parse(readFileSync(pkgPath, "utf8")) as { version?: unknown };
+    return typeof pkg.version === "string" ? pkg.version : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * Prefer a locally cached npx bin matching the pinned MCP_VERSION over live `npx -y`.
  * On slow networks `npx` version checks can hang and block the MCP bridge.
  */
 export function findCachedCloudbaseMcpBin(
@@ -36,6 +56,8 @@ export function findCachedCloudbaseMcpBin(
   for (const name of entries) {
     const bin = join(npxRoot, name, "node_modules", ".bin", "cloudbase-mcp");
     if (!existsSync(bin)) continue;
+    const cachedVersion = readCachedPackageVersion(bin);
+    if (cachedVersion !== undefined && cachedVersion !== MCP_VERSION) continue;
     let mtime = 0;
     try {
       mtime = statSync(bin).mtimeMs;

@@ -6,11 +6,23 @@
  * drops credentials and proxy variables, and execs. It does not parse JSON-RPC.
  */
 import { spawn } from "node:child_process";
-import { existsSync, readdirSync, statSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 
-const MCP_PACKAGE = "@cloudbase/cloudbase-mcp@latest";
+const MCP_VERSION = "2.39.2";
+const MCP_PACKAGE = `@cloudbase/cloudbase-mcp@${MCP_VERSION}`;
+
+function readCachedPackageVersion(bin) {
+  const pkgPath = join(dirname(dirname(bin)), "@cloudbase", "cloudbase-mcp", "package.json");
+  if (!existsSync(pkgPath)) return undefined;
+  try {
+    const pkg = JSON.parse(readFileSync(pkgPath, "utf8"));
+    return typeof pkg?.version === "string" ? pkg.version : undefined;
+  } catch {
+    return undefined;
+  }
+}
 
 function findCachedBin() {
   const npxRoot = join(homedir(), ".npm", "_npx");
@@ -25,6 +37,8 @@ function findCachedBin() {
   for (const name of entries) {
     const bin = join(npxRoot, name, "node_modules", ".bin", "cloudbase-mcp");
     if (!existsSync(bin)) continue;
+    const cachedVersion = readCachedPackageVersion(bin);
+    if (cachedVersion !== undefined && cachedVersion !== MCP_VERSION) continue;
     let mtime = 0;
     try {
       mtime = statSync(bin).mtimeMs;

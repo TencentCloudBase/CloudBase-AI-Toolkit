@@ -5,7 +5,7 @@
 ## 现在在哪
 
 - 源码在 `dsh-plugin/`，npm 包 `@cloudbase/dsh-plugin@0.2.4`，`latest` 指向它。
-- 兼容范围 `>=0.1.0-rc.6 <0.3.0` 写在 `package.json` 的 `engines.dsh`，DSH 0.2.1+ 在安装与启动时判定。四处文档副本由 `scripts/e2e/verify-dsh-plugin.mjs` 守着一致。
+- 兼容范围 `>=0.1.0-rc.6 <0.5.0` 写在 `package.json` 的 `engines.dsh`，DSH 0.2.1+ 在安装与启动时判定。四处文档副本由 `scripts/e2e/verify-dsh-plugin.mjs` 守着一致。
 - 已按线上最新宿主 DSH `0.2.2-rc.1` 做过实装验收。`dsh-plugin/scripts/verify-host.mjs` 是可重跑的验收脚本，`npm run verify:host` 是入口。
 - `.github/workflows/dsh-host-followup.yml` 每天取线上最新宿主版本跑一次验收；插件相关改动合进 main 时也会跑。运行摘要写明宿主版本、声明范围、结论和上次定时运行时间。
 - 发版：在 main 的合并提交上打 `dsh-plugin-vX.Y.Z` tag，触发 `.github/workflows/npm-publish-dsh-plugin.yaml`（OIDC provenance）。轻量 tag 与 annotated tag 都能触发。
