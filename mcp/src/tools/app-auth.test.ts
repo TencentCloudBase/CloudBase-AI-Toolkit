@@ -12,7 +12,7 @@ const {
   mockGetEnvId,
   mockLogCloudBaseResult,
   mockTcbCall,
-  mockCreateCustomLoginKeys,
+  mockCreateCustomLoginKey,
   mockGetLoginConfig,
   mockModifyLoginConfig,
   mockGetProviders,
@@ -29,7 +29,7 @@ const {
   mockGetEnvId: vi.fn(),
   mockLogCloudBaseResult: vi.fn(),
   mockTcbCall: vi.fn(),
-  mockCreateCustomLoginKeys: vi.fn(),
+  mockCreateCustomLoginKey: vi.fn(),
   mockGetLoginConfig: vi.fn(),
   mockModifyLoginConfig: vi.fn(),
   mockGetProviders: vi.fn(),
@@ -140,7 +140,7 @@ describe("app auth tools", () => {
         },
       ],
     });
-    mockCreateCustomLoginKeys.mockResolvedValue({
+    mockCreateCustomLoginKey.mockResolvedValue({
       PrivateKey: "private-key",
       KeyID: "custom-login-key-id",
       RequestId: "req-auth-keys",
@@ -161,7 +161,7 @@ describe("app auth tools", () => {
         createApiKey: mockCreateApiKey,
         deleteApiKey: mockDeleteApiKey,
         describeApiKeyList: mockDescribeApiKeyList,
-        createCustomLoginKeys: mockCreateCustomLoginKeys,
+        createCustomLoginKey: mockCreateCustomLoginKey,
       },
     });
     ({ tools } = createMockServer());
@@ -189,7 +189,7 @@ describe("app auth tools", () => {
       "ensurePublishableKey",
       "createApiKey",
       "deleteApiKey",
-      "createCustomLoginKeys",
+      "createCustomLoginKey",
     ]);
     expect(tools.manageAppAuth.meta.inputSchema.loginConfig).toBeUndefined();
   });
@@ -993,13 +993,13 @@ describe("app auth tools", () => {
     });
   });
 
-  it("manageAppAuth(action=createCustomLoginKeys) should use manager sdk helper", async () => {
+  it("manageAppAuth(action=createCustomLoginKey) should use manager sdk helper", async () => {
     const result = await tools.manageAppAuth.handler({
-      action: "createCustomLoginKeys",
+      action: "createCustomLoginKey",
     });
     const payload = JSON.parse(result.content[0].text);
 
-    expect(mockCreateCustomLoginKeys).toHaveBeenCalled();
+    expect(mockCreateCustomLoginKey).toHaveBeenCalled();
     expect(payload).toMatchObject({
       success: true,
       envId: "env-test",

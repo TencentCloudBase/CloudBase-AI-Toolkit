@@ -1102,7 +1102,7 @@ Write entry for application-side authentication configuration. Used to modify lo
 <table>
 <thead><tr><th>Parameter</th><th>Type</th><th>Required</th><th>Description</th></tr></thead>
 <tbody>
-<tr><td><code>action</code></td><td>string</td><td>Yes</td><td>Allowed values: "patchLoginStrategy", "addProvider", "updateProvider", "deleteProvider", "updateClientConfig", "ensurePublishableKey", "createApiKey", "deleteApiKey", "createCustomLoginKeys"</td></tr>
+<tr><td><code>action</code></td><td>string</td><td>Yes</td><td>Allowed values: "patchLoginStrategy", "addProvider", "updateProvider", "deleteProvider", "updateClientConfig", "ensurePublishableKey", "createApiKey", "deleteApiKey", "createCustomLoginKey"</td></tr>
 <tr><td><code>patch</code></td><td>object</td><td></td><td>Simplified login strategy patch used by patchLoginStrategy, e.g., <code>&#123; usernamePassword: true &#125;</code></td></tr>
 <tr><td><code>providerId</code></td><td>string</td><td></td><td>Provider identifier, e.g., email, google; for addProvider can also be used as custom provider Id</td></tr>
 <tr><td><code>providerType</code></td><td>string</td><td></td><td>Provider protocol type for addProvider, e.g., OAUTH, OIDC, EMAIL</td></tr>

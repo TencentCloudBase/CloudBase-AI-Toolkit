@@ -133,5 +133,10 @@
     "tool": "manageFunctions",
     "path": "/properties/func/properties/clsTopicId",
     "reason": "Expose the SCF CLS log topic ID so it can be overridden alongside a custom role."
+  },
+  {
+    "tool": "manageAppAuth",
+    "path": "/properties/action/enum",
+    "reason": "Replace the retired v1 plural action createCustomLoginKeys with the public singular action createCustomLoginKey (CreateCustomLoginKey); the plural action is deprecated."
   }
 ]

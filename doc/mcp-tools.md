@@ -1653,6 +1653,21 @@ CloudBase 云函数统一写入口。支持创建函数、更新代码、更新�
           ],
         },
         {
+          name: "role",
+          type: "string",
+          description: `云函数执行角色名（非 ARN）。仅 SCF 底座（云函数 v1）有效：省略时 SDK 注入 TCB_QcsRole；平台版建议按环境建独立 CAM 角色（含 scf/cls 服务载体）并在此显式传入。显式传参优先于 CLOUDBASE_FUNCTION_ROLE 环境变量（仅本地 MCP 模式生效，cloud mode 禁用进程环境变量防跨租户串用）。function_v2 / CBF 不接受该参数。`,
+        },
+        {
+          name: "clsLogsetId",
+          type: "string",
+          description: `CLS 日志集 ID。仅 SCF 底座（云函数 v1）有效：省略时 SDK 注入当前环境的 ClsLogsetId。显式传参优先于 CLOUDBASE_CLS_LOGSET_ID 环境变量（仅本地 MCP 模式生效）。function_v2 / CBF 不接受该参数。`,
+        },
+        {
+          name: "clsTopicId",
+          type: "string",
+          description: `CLS 日志主题 ID。仅 SCF 底座（云函数 v1）有效：省略时 SDK 注入当前环境的 ClsTopicId。显式传参优先于 CLOUDBASE_CLS_TOPIC_ID 环境变量（仅本地 MCP 模式生效）。function_v2 / CBF 不接受该参数。`,
+        },
+        {
           name: "triggers",
           type: "array of object",
           description: `触发器配置数组`,
@@ -2581,7 +2596,7 @@ CloudBase 云函数统一写入口。支持创建函数、更新代码、更新�
 
 skill 返回 SKILL.md 全文，以及它在远端聚合仓（CNB raw）中全部 .md 文件的地址清单（可直接 HTTP 抓取）；正文里的相对链接已改写为绝对地址，远端仓不存在该 skill 时只返回内联内容并明确标注。
 
-不确定该选哪个时：mode=skill 下不传 skillName、mode=openapi 下不传 apiName 直接调用，会返回当前可用清单及各自的适用场景 / 接口简介（skill 共 31 个，API 共 8 个）。
+不确定该选哪个时：mode=skill 下不传 skillName、mode=openapi 下不传 apiName 直接调用，会返回当前可用清单及各自的适用场景 / 接口简介（skill 共 30 个，API 共 8 个）。
 
 注意：OpenAPI 文档 (openapi) 查询只需要传 mode="openapi" 和 apiName，不要传 action；action 仅用于 mode="docs"。
 
@@ -2598,7 +2613,7 @@ skill 返回 SKILL.md 全文，以及它在远端聚合仓（CNB raw）中全部
     {
       name: "skillName",
       type: "string",
-      description: `mode=skill 时指定。技能名称。 可填写的值: "cloudbase-all-in-one", "ai-model-nodejs", "ai-model-web", "ai-model-wechat", "auth-nodejs-cloudbase", "auth-tool-cloudbase", "auth-web-cloudbase", "auth-wechat-miniprogram", "cloud-api-operations", "cloud-functions", "cloud-storage-web", "cloudbase-cli", "cloudbase-code-review", "cloudbase-declarative-deploy", "cloudbase-document-database-in-wechat-miniprogram", "cloudbase-document-database-web-sdk", "cloudbase-mcp", "cloudbase-platform", "cloudbase-wechat-integration", "cloudrun-development", "http-api-cloudbase", "minimal-web-baas-demo", "miniprogram-development", "ops-inspector", "postgresql-best-practices-cloudbase", "postgresql-development-cloudbase", "relational-database-mcp-cloudbase", "relational-database-web-cloudbase", "spec-workflow", "ui-design", "web-development"`,
+      description: `mode=skill 时指定。技能名称。 可填写的值: "ai-model-nodejs", "ai-model-web", "ai-model-wechat", "auth-nodejs-cloudbase", "auth-tool-cloudbase", "auth-web-cloudbase", "auth-wechat-miniprogram", "cloud-api-operations", "cloud-functions", "cloud-storage-web", "cloudbase-cli", "cloudbase-code-review", "cloudbase-declarative-deploy", "cloudbase-document-database-in-wechat-miniprogram", "cloudbase-document-database-web-sdk", "cloudbase-mcp", "cloudbase-platform", "cloudbase-wechat-integration", "cloudrun-development", "http-api-cloudbase", "minimal-web-baas-demo", "miniprogram-development", "ops-inspector", "postgresql-best-practices-cloudbase", "postgresql-development-cloudbase", "relational-database-mcp-cloudbase", "relational-database-web-cloudbase", "spec-workflow", "ui-design", "web-development"`,
     },
     {
       name: "apiName",
@@ -4149,7 +4164,7 @@ CloudBase 应用侧认证配置写入口。用于修改登录方式、provider�
       name: "action",
       type: "string",
       required: true,
-      description: ` 可填写的值: "patchLoginStrategy", "addProvider", "updateProvider", "deleteProvider", "updateClientConfig", "ensurePublishableKey", "createApiKey", "deleteApiKey", "createCustomLoginKeys"`,
+      description: ` 可填写的值: "patchLoginStrategy", "addProvider", "updateProvider", "deleteProvider", "updateClientConfig", "ensurePublishableKey", "createApiKey", "deleteApiKey", "createCustomLoginKey"`,
     },
     {
       name: "patch",

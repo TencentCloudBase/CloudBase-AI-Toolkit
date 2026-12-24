@@ -24,7 +24,7 @@ const MANAGE_APP_AUTH_ACTIONS = [
   "ensurePublishableKey",
   "createApiKey",
   "deleteApiKey",
-  "createCustomLoginKeys",
+  "createCustomLoginKey",
 ] as const;
 
 const APP_AUTH_KEY_TYPES = ["publish_key", "api_key"] as const;
@@ -897,8 +897,8 @@ export function registerAppAuthTools(server: ExtendedMcpServer) {
               deleted: true,
             };
           }
-          case "createCustomLoginKeys": {
-            const result = await cloudbase.env.createCustomLoginKeys();
+          case "createCustomLoginKey": {
+            const result = await cloudbase.env.createCustomLoginKey();
             logCloudBaseResult(server.logger, result);
             return {
               success: true,

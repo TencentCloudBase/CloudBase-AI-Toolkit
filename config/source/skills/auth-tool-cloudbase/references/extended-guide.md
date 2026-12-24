@@ -438,6 +438,8 @@ If creation fails, direct user to: "https://tcb.cloud.tencent.com/dev?envId=`env
 
 ### 11. Custom Login Keys
 
-Preferred MCP tool path: `manageAppAuth(action="createCustomLoginKeys")`
+Preferred MCP tool path: `manageAppAuth(action="createCustomLoginKey")`
+
+> Migration note: the old action name `createCustomLoginKeys` has been removed. Use the singular `createCustomLoginKey`; it calls the public `CreateCustomLoginKey` Action and the generated key is active immediately, with no extra console step required.
 
 Use custom login keys when the application needs CloudBase custom auth integration and the standard provider setup is not enough.
