@@ -1,9 +1,9 @@
 {
   "zh": {
     "tools": 40,
-    "wireBytes": 207374,
-    "toolDescriptionChars": 29258,
-    "paramDescriptionChars": 46797,
+    "wireBytes": 208558,
+    "toolDescriptionChars": 29340,
+    "paramDescriptionChars": 47266,
     "perTool": {
       "auth": {
         "bytes": 4566,
@@ -61,8 +61,8 @@
         "paramDescriptionChars": 315
       },
       "managePgDatabase": {
-        "bytes": 9717,
-        "toolDescriptionChars": 561,
+        "bytes": 9875,
+        "toolDescriptionChars": 643,
         "paramDescriptionChars": 3370
       },
       "queryPgStorage": {
@@ -86,9 +86,9 @@
         "paramDescriptionChars": 1524
       },
       "manageFunctions": {
-        "bytes": 25292,
+        "bytes": 26318,
         "toolDescriptionChars": 1367,
-        "paramDescriptionChars": 7118
+        "paramDescriptionChars": 7587
       },
       "queryHosting": {
         "bytes": 2084,
@@ -209,9 +209,9 @@
   },
   "en": {
     "tools": 40,
-    "wireBytes": 220157,
-    "toolDescriptionChars": 55259,
-    "paramDescriptionChars": 94116,
+    "wireBytes": 221412,
+    "toolDescriptionChars": 55446,
+    "paramDescriptionChars": 95043,
     "perTool": {
       "auth": {
         "bytes": 5130,
@@ -269,8 +269,8 @@
         "paramDescriptionChars": 572
       },
       "managePgDatabase": {
-        "bytes": 10635,
-        "toolDescriptionChars": 1042,
+        "bytes": 10824,
+        "toolDescriptionChars": 1229,
         "paramDescriptionChars": 6529
       },
       "queryPgStorage": {
@@ -294,9 +294,9 @@
         "paramDescriptionChars": 2983
       },
       "manageFunctions": {
-        "bytes": 26670,
+        "bytes": 27736,
         "toolDescriptionChars": 2955,
-        "paramDescriptionChars": 14233
+        "paramDescriptionChars": 15160
       },
       "queryHosting": {
         "bytes": 2128,

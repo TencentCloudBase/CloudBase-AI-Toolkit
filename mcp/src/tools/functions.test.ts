@@ -372,6 +372,9 @@ describe("functions tool helpers", () => {
     functionUpdatingRuntime.sleep = originalSleep;
     delete process.env.TCB_TCR_USERNAME;
     delete process.env.TCB_TCR_PASSWORD;
+    delete process.env.CLOUDBASE_FUNCTION_ROLE;
+    delete process.env.CLOUDBASE_CLS_LOGSET_ID;
+    delete process.env.CLOUDBASE_CLS_TOPIC_ID;
   });
 
   it("soft-warns bare layer names and accepts env-suffixed names", () => {
@@ -553,6 +556,68 @@ describe("functions tool helpers", () => {
         dryRun: true,
         onProgress: expect.any(Function),
       }),
+    );
+  });
+
+  it("image deploy forwards explicit role and CLS overrides to the deploy config", async () => {
+    const result = await tools.manageFunctions.handler({
+      action: "createFunction",
+      dryRun: true,
+      func: {
+        name: "http-role-demo",
+        type: "HTTP",
+        buildStrategy: "cloud",
+        role: "PlatformScfRole",
+        clsLogsetId: "logset-custom",
+        clsTopicId: "topic-custom",
+        imageConfig: {
+          imageType: "personal",
+          build: {
+            cwd: "/workspace/functions/http-role-demo",
+            namespace: "demo",
+            repository: "http-role-demo",
+            registryCredential: personalCredential,
+          },
+        },
+      },
+    });
+
+    expect(JSON.parse(result.content[0].text).success).toBe(true);
+    expect(mockDeployFunction).toHaveBeenCalledWith(
+      expect.objectContaining({
+        role: "PlatformScfRole",
+        clsLogsetId: "logset-custom",
+        clsTopicId: "topic-custom",
+      }),
+      expect.anything(),
+    );
+  });
+
+  it("image deploy applies CLOUDBASE_FUNCTION_ROLE when the tool argument is absent", async () => {
+    process.env.CLOUDBASE_FUNCTION_ROLE = "EnvScfRole";
+    const result = await tools.manageFunctions.handler({
+      action: "createFunction",
+      dryRun: true,
+      func: {
+        name: "http-env-role-demo",
+        type: "HTTP",
+        buildStrategy: "cloud",
+        imageConfig: {
+          imageType: "personal",
+          build: {
+            cwd: "/workspace/functions/http-env-role-demo",
+            namespace: "demo",
+            repository: "http-env-role-demo",
+            registryCredential: personalCredential,
+          },
+        },
+      },
+    });
+
+    expect(JSON.parse(result.content[0].text).success).toBe(true);
+    expect(mockDeployFunction).toHaveBeenCalledWith(
+      expect.objectContaining({ role: "EnvScfRole" }),
+      expect.anything(),
     );
   });
 
@@ -2740,6 +2805,236 @@ describe("function_v2 vs SCF function backend detection and runtime lists", () =
       }),
     );
     expect(mockCreateFunction.mock.calls[0][0].func.memorySize).toBeUndefined();
+  });
+
+  describe("SCF-only function identity fields", () => {
+    afterEach(() => {
+      mockIsCloudMode.mockReturnValue(false);
+      delete process.env.CLOUDBASE_FUNCTION_ROLE;
+      delete process.env.CLOUDBASE_CLS_LOGSET_ID;
+      delete process.env.CLOUDBASE_CLS_TOPIC_ID;
+    });
+
+    const setScfBackend = () => {
+      mockGetCloudBaseManager.mockResolvedValue({
+        env: {
+          getEnvInfo: vi.fn().mockResolvedValue({
+            EnvInfo: { Functions: [{ Backend: "scf" }] },
+          }),
+        },
+        functions: { createFunction: mockCreateFunction },
+      });
+    };
+    const setFunctionV2Backend = () => {
+      mockGetCloudBaseManager.mockResolvedValue({
+        env: {
+          getEnvInfo: vi.fn().mockResolvedValue({
+            EnvInfo: { Functions: [{ Backend: "cbf" }] },
+          }),
+        },
+        functions: { createFunction: mockCreateFunction },
+      });
+    };
+
+    it("keeps role/clsLogsetId/clsTopicId in the zod schema instead of stripping them", () => {
+      const parsed = tools.manageFunctions.meta.inputSchema.func.parse({
+        name: "roleFn",
+        role: "PlatformScfRole",
+        clsLogsetId: "logset-custom",
+        clsTopicId: "topic-custom",
+      });
+      expect(parsed).toMatchObject({
+        role: "PlatformScfRole",
+        clsLogsetId: "logset-custom",
+        clsTopicId: "topic-custom",
+      });
+    });
+
+    it("forwards explicit identity fields to the SDK on the SCF backend", async () => {
+      setScfBackend();
+      const result = await tools.manageFunctions.handler({
+        action: "createFunction",
+        func: {
+          name: "roleFn",
+          type: "Event",
+          role: "PlatformScfRole",
+          clsLogsetId: "logset-custom",
+          clsTopicId: "topic-custom",
+        },
+        functionRootPath: "/tmp/cloudfunctions",
+      });
+
+      expect(JSON.parse(result.content[0].text).success).toBe(true);
+      expect(mockCreateFunction).toHaveBeenCalledWith(
+        expect.objectContaining({
+          func: expect.objectContaining({
+            role: "PlatformScfRole",
+            clsLogsetId: "logset-custom",
+            clsTopicId: "topic-custom",
+          }),
+        }),
+      );
+    });
+
+    it("applies env defaults but lets explicit arguments win", async () => {
+      setScfBackend();
+      process.env.CLOUDBASE_FUNCTION_ROLE = "EnvScfRole";
+      process.env.CLOUDBASE_CLS_LOGSET_ID = "logset-env";
+      process.env.CLOUDBASE_CLS_TOPIC_ID = "topic-env";
+
+      const result = await tools.manageFunctions.handler({
+        action: "createFunction",
+        func: { name: "envRoleFn", type: "Event", role: "ExplicitScfRole" },
+        functionRootPath: "/tmp/cloudfunctions",
+      });
+
+      expect(JSON.parse(result.content[0].text).success).toBe(true);
+      expect(mockCreateFunction).toHaveBeenCalledWith(
+        expect.objectContaining({
+          func: expect.objectContaining({
+            role: "ExplicitScfRole",
+            clsLogsetId: "logset-env",
+            clsTopicId: "topic-env",
+          }),
+        }),
+      );
+    });
+
+    it("rejects identity fields on the function_v2 backend before calling the SDK", async () => {
+      setFunctionV2Backend();
+      const result = await tools.manageFunctions.handler({
+        action: "createFunction",
+        func: { name: "v2RoleFn", type: "Event", role: "PlatformScfRole" },
+        functionRootPath: "/tmp/cloudfunctions",
+      });
+      const payload = JSON.parse(result.content[0].text);
+
+      expect(payload.success).toBe(false);
+      expect(payload.message).toContain("function_v2");
+      expect(payload.message).toContain("role");
+      expect(mockCreateFunction).not.toHaveBeenCalled();
+    });
+
+    it("rejects env-injected identity fields on the function_v2 backend as well", async () => {
+      setFunctionV2Backend();
+      process.env.CLOUDBASE_FUNCTION_ROLE = "EnvScfRole";
+      const result = await tools.manageFunctions.handler({
+        action: "createFunction",
+        func: { name: "v2EnvRoleFn", type: "Event" },
+        functionRootPath: "/tmp/cloudfunctions",
+      });
+      const payload = JSON.parse(result.content[0].text);
+
+      expect(payload.success).toBe(false);
+      expect(payload.message).toContain("function_v2");
+      expect(mockCreateFunction).not.toHaveBeenCalled();
+    });
+
+    it("treats blank or whitespace-only role/CLS values as unset on both backends", async () => {
+      setFunctionV2Backend();
+      process.env.CLOUDBASE_FUNCTION_ROLE = "   ";
+      process.env.CLOUDBASE_CLS_LOGSET_ID = "";
+
+      const result = await tools.manageFunctions.handler({
+        action: "createFunction",
+        func: { name: "v2BlankRoleFn", type: "Event", role: "  ", clsTopicId: "" },
+        functionRootPath: "/tmp/cloudfunctions",
+      });
+      const payload = JSON.parse(result.content[0].text);
+
+      expect(payload.success).toBe(true);
+      expect(mockCreateFunction).toHaveBeenCalledTimes(1);
+      const passedFunc = mockCreateFunction.mock.calls[0][0].func;
+      expect(passedFunc.role).toBeUndefined();
+      expect(passedFunc.clsLogsetId).toBeUndefined();
+      expect(passedFunc.clsTopicId).toBeUndefined();
+    });
+
+    it("rejects partial CLS override when only clsLogsetId or clsTopicId is provided", async () => {
+      setScfBackend();
+
+      const result = await tools.manageFunctions.handler({
+        action: "createFunction",
+        func: { name: "halfClsFn", type: "Event", clsTopicId: "topic-only" },
+        functionRootPath: "/tmp/cloudfunctions",
+      });
+      const payload = JSON.parse(result.content[0].text);
+
+      expect(payload.success).toBe(false);
+      expect(payload.message).toContain("clsLogsetId");
+      expect(payload.message).toContain("clsTopicId");
+      expect(mockCreateFunction).not.toHaveBeenCalled();
+    });
+
+    it("ignores CLOUDBASE_FUNCTION_ROLE and CLOUDBASE_CLS_* process env in cloud mode", async () => {
+      mockIsCloudMode.mockReturnValue(true);
+      const mockStorageCall = vi.fn().mockResolvedValue({
+        EnvList: [{ Storages: [{ Bucket: "envtest-bucket-1258", Region: "ap-guangzhou" }] }],
+      });
+      const setCloudBackend = (backend: "scf" | "cbf") => {
+        mockGetCloudBaseManager.mockResolvedValue({
+          env: {
+            getEnvInfo: vi.fn().mockResolvedValue({
+              EnvInfo: { Functions: [{ Backend: backend }] },
+            }),
+          },
+          commonService: vi.fn(() => ({ call: mockStorageCall })),
+          functions: { createFunction: mockCreateFunction },
+        });
+      };
+
+      setCloudBackend("cbf");
+      process.env.CLOUDBASE_FUNCTION_ROLE = "HostScfRole";
+      process.env.CLOUDBASE_CLS_LOGSET_ID = "host-logset";
+      process.env.CLOUDBASE_CLS_TOPIC_ID = "host-topic";
+
+      // In cloud mode (multi-tenant shared process), host process.env must NOT bleed into
+      // tenant instances or break function_v2 tenants in the same process.
+      const v2Result = await tools.manageFunctions.handler({
+        action: "createFunction",
+        func: { name: "v2CloudModeFn", type: "Event" },
+        code: { tempCosObjectName: "temp-dir/v2CloudModeFn.zip" },
+      });
+      const v2Payload = JSON.parse(v2Result.content[0].text);
+      expect(v2Payload.success).toBe(true);
+      expect(mockCreateFunction).toHaveBeenCalledTimes(1);
+      const v2Passed = mockCreateFunction.mock.calls[0][0].func;
+      expect(v2Passed.role).toBeUndefined();
+      expect(v2Passed.clsLogsetId).toBeUndefined();
+      expect(v2Passed.clsTopicId).toBeUndefined();
+
+      // On SCF in cloud mode: process.env is still ignored, while explicit per-call args work.
+      mockCreateFunction.mockClear();
+      setCloudBackend("scf");
+      const scfNoArgsResult = await tools.manageFunctions.handler({
+        action: "createFunction",
+        func: { name: "scfCloudNoArgs", type: "Event" },
+        code: { tempCosObjectName: "temp-dir/scfCloudNoArgs.zip" },
+      });
+      expect(JSON.parse(scfNoArgsResult.content[0].text).success).toBe(true);
+      const scfNoArgsPassed = mockCreateFunction.mock.calls[0][0].func;
+      expect(scfNoArgsPassed.role).toBeUndefined();
+      expect(scfNoArgsPassed.clsLogsetId).toBeUndefined();
+      expect(scfNoArgsPassed.clsTopicId).toBeUndefined();
+
+      mockCreateFunction.mockClear();
+      const scfExplicitResult = await tools.manageFunctions.handler({
+        action: "createFunction",
+        func: {
+          name: "scfCloudExplicit",
+          type: "Event",
+          role: "TenantExplicitRole",
+          clsLogsetId: "tenant-logset",
+          clsTopicId: "tenant-topic",
+        },
+        code: { tempCosObjectName: "temp-dir/scfCloudExplicit.zip" },
+      });
+      expect(JSON.parse(scfExplicitResult.content[0].text).success).toBe(true);
+      const scfExplicitPassed = mockCreateFunction.mock.calls[0][0].func;
+      expect(scfExplicitPassed.role).toBe("TenantExplicitRole");
+      expect(scfExplicitPassed.clsLogsetId).toBe("tenant-logset");
+      expect(scfExplicitPassed.clsTopicId).toBe("tenant-topic");
+    });
   });
 
   it("resolveFunctionMemorySize enforces function_v2 3 tiers and default 1024 while keeping SCF flexible", () => {
