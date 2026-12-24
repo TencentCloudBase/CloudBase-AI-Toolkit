@@ -2,7 +2,7 @@
 // verifyAuth / createContextClient / createAdminClient / resolveEnv。
 // 客户端走 CloudBase 的 Supabase 兼容端点（/supabase），密钥来自部署时注入的环境变量
 // （标准 SUPABASE_* 名称优先，其次是 CloudBase 保留前缀规避用的 CB_SUPABASE_*）。
-import { createHash, timingSafeEqual } from 'node:crypto';
+import { timingSafeEqual } from 'node:crypto';
 import { createClient } from '@supabase/supabase-js';
 
 function env(name) {
@@ -46,9 +46,13 @@ function authError(message, status = 401, code = 'UNAUTHORIZED') {
 }
 
 function safeEqual(a, b) {
-  const ha = createHash('sha256').update(String(a)).digest();
-  const hb = createHash('sha256').update(String(b)).digest();
-  return timingSafeEqual(ha, hb);
+  const ba = Buffer.from(String(a), 'utf8');
+  const bb = Buffer.from(String(b), 'utf8');
+  if (ba.length !== bb.length) {
+    timingSafeEqual(ba, ba);
+    return false;
+  }
+  return timingSafeEqual(ba, bb);
 }
 
 function bearerToken(req) {

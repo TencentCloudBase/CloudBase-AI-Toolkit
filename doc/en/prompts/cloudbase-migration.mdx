@@ -42,6 +42,17 @@ View this skill online: [cloudbase-migration](https://skills.sh/tencentcloudbase
 <summary>View SKILL.md overview</summary>
 
 ````markdown
+## Sibling skills (local only)
+
+Sibling CloudBase skills ship beside this skill. Use local relative paths such as `../postgresql-development-cloudbase/SKILL.md`.
+
+If a referenced sibling skill file is missing from this environment, ask the user to install the full CloudBase plugin (or the missing skill). Do **not** HTTP-fetch remote skill or protocol markdown into the agent context.
+
+**Cross-cutting protocols** (required before any write or deployment):
+- Change Safety Protocol: `../cloudbase-platform/references/protocols/change-safety-protocol.md`
+- Deployment Gate: `../cloudbase-platform/references/protocols/deployment-gate.md`
+- Sensitive Runtime Data Protection: `../cloudbase-platform/references/protocols/sensitive-runtime-data-protection.md`
+
 # CloudBase Migration
 
 Unified provider-extensible entry point (currently implementing `supabase`). Database, Auth, Realtime, cron, and functions are automated by the single-file tool shipped with the skill; Stage 0, Storage/TUS, networking, third-party auth, and full acceptance are orchestrated via on-demand reference docs. Official overview: <https://docs.cloudbase.net/en/quick-start/migration/>.

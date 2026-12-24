@@ -16,10 +16,14 @@ Does NOT cover `public` schema import ([data-migration.md](./data-migration.md))
 
 ### Cloud API & Equivalent Control Channels
 
-- **API first note on Realtime service enablement**: As of the official API index (<https://docs.cloudbase.net/ai/cloudbase-ai-toolkit/api-reference.md>), Realtime service enablement has **no public `tcb` Cloud API Action** — MUST NOT guess an Action name. Use one of the three documented equivalent entrypoints (only after explicit user confirmation):
-  - MCP: `managePgDatabase(action="describeRealtime")` (read-only) / `managePgDatabase(action="enableRealtime")`
-  - CLI: `tcb db pg realtime enable -e <envId>`
-  - Console: CloudBase Console -> **PostgreSQL > Realtime**
+- **Two-state Realtime control model (`Suspend: false` = enabled, `Suspend: true` = disabled)**: Users only need to care about **enabled** vs **disabled** — the first enable call (`Suspend: false`) silently runs backend provisioning and is idempotent on already-enabled environments.
+  - **Cloud API (`tcb` / `2018-06-08`)**:
+    - Read state & settings: `tcb/DescribePGRealtimeSettings` `{"EnvId":"<envId>"}` (`Suspend: false` = enabled, `Suspend: true` = disabled).
+    - Enable / disable / tune: `tcb/ModifyPGRealtimeSettings` `{"EnvId":"<envId>","Suspend":false}` (or `Suspend: true` to suspend; note these two Actions are callable via Cloud API / SDK / MCP / CLI even if not yet listed in the public `876/34809` overview).
+  - **Equivalent interactive channels** (always require explicit user confirmation before enabling/modifying):
+    - MCP: `managePgDatabase(action="describeRealtime")` (read-only) / `managePgDatabase(action="enableRealtime")` / `managePgDatabase(action="modifyRealtime")`
+    - CLI: `tcb db pg realtime enable -e <envId>`
+    - Console: CloudBase Console -> **PostgreSQL > Realtime**
 - **Database-side SQL setup & readback (Cloud API first-class)**:
 
 | Step | service / Action / Version | Minimal Request Payload (Placeholders) | Success / Failure Criteria | Read-Only Readback |
@@ -33,7 +37,7 @@ Does NOT cover `public` schema import ([data-migration.md](./data-migration.md))
 Official refs: <https://docs.cloudbase.net/database/postgresql/realtime> and <https://docs.cloudbase.net/api-reference/webv3/realtime/postgres-cdc>.
 
 1. **Triage source publication members before migrating**: Classify tables in source `supabase_realtime` into three buckets — **confirmed active** (observed client subscriptions/events), **config-only** (registered in publication with no confirmed traffic), and **insufficient evidence** — and re-add only confirmed/approved tables to target `<pubname>` to avoid unnecessary WAL replication overhead.
-2. **Client bind order**: Bind `channel.on("postgres_changes", ...)` **before** calling `subscribe()`; wait ~10 seconds after adding a table to the publication before testing.
+2. **Client bind order & `UPDATE`/`DELETE` old values**: Bind `channel.on("postgres_changes", ...)` **before** calling `subscribe()`; wait ~10 seconds after adding a table to the publication before testing. If the application relies on full `old_record` columns in `UPDATE`/`DELETE` events, verify and preserve `ALTER TABLE <schema>.<table> REPLICA IDENTITY FULL;`.
 3. **Non-`public` client access**: Supabase-compatible REST endpoints expose **`public` only** (`supabase.md#manual`: other schemas return `PGRST106` / `DATABASE_PGRST205`). Expose needed operations via `public` views/RPC functions or server-side Cloud Functions / CloudRun.
 
 ## Pitfalls

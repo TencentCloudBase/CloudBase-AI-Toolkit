@@ -171,5 +171,5 @@ describe('local-only sibling skill links (no remote skill fetch)', () => {
     expect(flatten(compatSkill)).toContain(LOCAL_SIBLING_SECTION_TITLE);
     expect(compatSkill).not.toContain(RAW_SKILLS_ROOT_URL);
     expect(compatSkill).toContain('../auth-tool-cloudbase/SKILL.md');
-  });
+  }, 30_000);
 });

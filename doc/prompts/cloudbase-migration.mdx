@@ -42,6 +42,17 @@ npx skills add https://github.com/tencentcloudbase/skills --skill cloudbase-migr
 <summary>查看 SKILL.md 原文</summary>
 
 ````markdown
+## Sibling skills (local only)
+
+Sibling CloudBase skills ship beside this skill. Use local relative paths such as `../postgresql-development-cloudbase/SKILL.md`.
+
+If a referenced sibling skill file is missing from this environment, ask the user to install the full CloudBase plugin (or the missing skill). Do **not** HTTP-fetch remote skill or protocol markdown into the agent context.
+
+**Cross-cutting protocols** (required before any write or deployment):
+- Change Safety Protocol: `../cloudbase-platform/references/protocols/change-safety-protocol.md`
+- Deployment Gate: `../cloudbase-platform/references/protocols/deployment-gate.md`
+- Sensitive Runtime Data Protection: `../cloudbase-platform/references/protocols/sensitive-runtime-data-protection.md`
+
 # CloudBase Migration
 
 统一入口、按 provider 扩展；当前只支持 `supabase`。数据库、Auth、Realtime、cron、函数用随 skill 分发的工具自动化；Stage 0、Storage/TUS、网络、第三方登录与完整验收由按需文档编排。官方概览：<https://docs.cloudbase.net/quick-start/migration/>。
