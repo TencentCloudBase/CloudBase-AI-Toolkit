@@ -1,7 +1,7 @@
 {
   "zh": {
     "tools": 40,
-    "wireBytes": 208558,
+    "wireBytes": 208724,
     "toolDescriptionChars": 29340,
     "paramDescriptionChars": 47266,
     "perTool": {
@@ -116,7 +116,7 @@
         "paramDescriptionChars": 71
       },
       "searchKnowledgeBase": {
-        "bytes": 4459,
+        "bytes": 4626,
         "toolDescriptionChars": 1149,
         "paramDescriptionChars": 513
       },
@@ -161,7 +161,7 @@
         "paramDescriptionChars": 182
       },
       "manageAppAuth": {
-        "bytes": 3841,
+        "bytes": 3840,
         "toolDescriptionChars": 705,
         "paramDescriptionChars": 506
       },
@@ -209,7 +209,7 @@
   },
   "en": {
     "tools": 40,
-    "wireBytes": 221412,
+    "wireBytes": 221578,
     "toolDescriptionChars": 55446,
     "paramDescriptionChars": 95043,
     "perTool": {
@@ -324,7 +324,7 @@
         "paramDescriptionChars": 215
       },
       "searchKnowledgeBase": {
-        "bytes": 4576,
+        "bytes": 4743,
         "toolDescriptionChars": 2045,
         "paramDescriptionChars": 931
       },
@@ -369,7 +369,7 @@
         "paramDescriptionChars": 345
       },
       "manageAppAuth": {
-        "bytes": 4066,
+        "bytes": 4065,
         "toolDescriptionChars": 1467,
         "paramDescriptionChars": 970
       },

@@ -6,7 +6,7 @@ Snapshots of what every MCP client receives from `tools/list`, checked by
 | File | Guards | Refresh |
 | --- | --- | --- |
 | `contract.json` | tool names, order, annotations, input schema structure (all keys except `description`) | `npm run update:tool-surface` — structural changes must first be declared in `contract-allowed-diff.json` |
-| `contract-allowed-diff.json` | `{ tool, path, reason }` entries for intended structural changes | edit by hand, clear after the baseline is refreshed |
+| `contract-allowed-diff.json` | `{ tool, path, reason }` entries for intended structural changes | append by hand before refreshing `contract.json` |
 | `samples.json` | which generated argument samples each tool accepts or rejects | `UPDATE_TOOL_SURFACE_SAMPLES=1` (only for an intended contract change) |
 | `lint.json` | schema shape findings; new findings fail, fixed ones are dropped on refresh | `npm run update:tool-surface` |
 | `budget.json` | `tools/list` bytes and description characters per language (+3% tolerance) | `npm run update:tool-surface` |
@@ -14,8 +14,8 @@ Snapshots of what every MCP client receives from `tools/list`, checked by
 
 Notes:
 
-- `scripts/tools.json` lists 44 tools while `contract.json` / `budget.json` cover 42: `queryMessagePush` and `manageMessagePush` are registered only when the corresponding plugin is enabled (`mcp/src/server.ts` DEFAULT_PLUGINS), so the baselines snapshot the default tool set only.
-- `contract-allowed-diff.json` is intentionally empty: this change set makes no structural schema change, so no `{ tool, path, reason }` waiver is required.
+- `scripts/tools.json` lists 42 tools while `contract.json` / `budget.json` cover 40: `queryMessagePush` and `manageMessagePush` are registered only when the corresponding plugin is enabled (`mcp/src/server.ts` DEFAULT_PLUGINS), and the generator enables them explicitly via `DOC_PLUGINS`; the baselines snapshot the default tool set only.
+- `contract-allowed-diff.json` records every intended structural schema change (with its reason); the contract check rejects any structural difference not covered by an entry when the baseline is refreshed.
 
 Lint categories:
 

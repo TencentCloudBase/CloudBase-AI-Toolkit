@@ -867,7 +867,7 @@ CloudBase knowledge base search tool. It supports CloudBase official documentati
 
       The response contains the full SKILL.md of that skill plus the address list of every .md file for it in the remote aggregation repo (CNB raw) — SKILL.md, references/, and so on, directly fetchable over HTTP. Relative links outside code fences in the body are also rewritten to absolute addresses; if the skill does not exist in the remote repo, only the inline content is returned, clearly marked, and no dead links are returned.
 
-      If you are unsure which document to choose, call mode=skill without skillName or mode=openapi without apiName. The tool returns the available items and a short description of when to use each one; then call it again with the selected name. The `skillName` and `apiName` enums below contain the same choices (33 skills and 8 APIs).
+      If you are unsure which document to choose, call mode=skill without skillName or mode=openapi without apiName. The tool returns the available items and a short description of when to use each one; then call it again with the selected name. The `skillName` and `apiName` enums below contain the same choices (32 skills and 8 APIs).
 
       OpenAPI queries need only mode="openapi" and apiName. Do not pass action; action is used only with mode="docs".
 
@@ -877,6 +877,7 @@ CloudBase knowledge base search tool. It supports CloudBase official documentati
 <thead><tr><th>Parameter</th><th>Type</th><th>Required</th><th>Description</th></tr></thead>
 <tbody>
 <tr><td><code>mode</code></td><td>string</td><td>Yes</td><td>Allowed values: "skill", "openapi", "docs"</td></tr>
+<tr><td><code>skillName</code></td><td>string</td><td></td><td>Specify when mode=skill. Skill name. Allowed values: "cloudbase-all-in-one", "ai-model-nodejs", "ai-model-web", "ai-model-wechat", "auth-nodejs-cloudbase", "auth-tool-cloudbase", "auth-web-cloudbase", "auth-wechat-miniprogram", "cloud-api-operations", "cloud-functions", "cloud-storage-web", "cloudbase-cli", "cloudbase-code-review", "cloudbase-declarative-deploy", "cloudbase-document-database-in-wechat-miniprogram", "cloudbase-document-database-web-sdk", "cloudbase-mcp", "cloudbase-migration", "cloudbase-platform", "cloudbase-wechat-integration", "cloudrun-development", "http-api-cloudbase", "minimal-web-baas-demo", "miniprogram-development", "ops-inspector", "postgresql-best-practices-cloudbase", "postgresql-development-cloudbase", "relational-database-mcp-cloudbase", "relational-database-web-cloudbase", "spec-workflow", "ui-design", "web-development"</td></tr>
 <tr><td><code>apiName</code></td><td>string</td><td></td><td>Specify when mode=openapi. API name. Allowed values: "mysqldb", "pgdb", "functions", "auth", "cloudrun", "storage", "nosql", "ai_model"</td></tr>
 <tr><td><code>action</code></td><td>string</td><td></td><td>Specify when mode=docs. CloudBase documentation operation type: listModules=list all documentation modules, listModuleDocs=get directory structure of specified module, findByName=smart search by name/path/URL, readDoc=read specified documentation Markdown, searchDocs=full-text search official documentation. Allowed values: "listModules", "listModuleDocs", "findByName", "readDoc", "searchDocs"</td></tr>
 <tr><td><code>moduleName</code></td><td>string</td><td></td><td>Specify when mode=docs and action=listModuleDocs. Module name.</td></tr>
@@ -1102,7 +1103,7 @@ Write entry for application-side authentication configuration. Used to modify lo
 <table>
 <thead><tr><th>Parameter</th><th>Type</th><th>Required</th><th>Description</th></tr></thead>
 <tbody>
-<tr><td><code>action</code></td><td>string</td><td>Yes</td><td>Allowed values: "patchLoginStrategy", "addProvider", "updateProvider", "deleteProvider", "updateClientConfig", "ensurePublishableKey", "createApiKey", "deleteApiKey", "createCustomLoginKeys"</td></tr>
+<tr><td><code>action</code></td><td>string</td><td>Yes</td><td>Allowed values: "patchLoginStrategy", "addProvider", "updateProvider", "deleteProvider", "updateClientConfig", "ensurePublishableKey", "createApiKey", "deleteApiKey", "createCustomLoginKey"</td></tr>
 <tr><td><code>patch</code></td><td>object</td><td></td><td>Simplified login strategy patch used by patchLoginStrategy, e.g., <code>&#123; usernamePassword: true &#125;</code></td></tr>
 <tr><td><code>providerId</code></td><td>string</td><td></td><td>Provider identifier, e.g., email, google; for addProvider can also be used as custom provider Id</td></tr>
 <tr><td><code>providerType</code></td><td>string</td><td></td><td>Provider protocol type for addProvider, e.g., OAUTH, OIDC, EMAIL</td></tr>

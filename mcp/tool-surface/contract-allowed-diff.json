@@ -133,5 +133,15 @@
     "tool": "manageFunctions",
     "path": "/properties/func/properties/clsTopicId",
     "reason": "Expose the SCF CLS log topic ID so it can be overridden alongside a custom role."
+  },
+  {
+    "tool": "manageAppAuth",
+    "path": "/properties/action/enum",
+    "reason": "Replace the retired v1 plural action createCustomLoginKeys with the public singular action createCustomLoginKey (CreateCustomLoginKey); the plural action is deprecated."
+  },
+  {
+    "tool": "searchKnowledgeBase",
+    "path": "/properties/skillName/enum",
+    "reason": "Enumerate the skills from the source tree first so the list is deterministic and includes the root all-in-one index and cloudbase-migration (32 skills) instead of depending on local generated mirrors."
   }
 ]
