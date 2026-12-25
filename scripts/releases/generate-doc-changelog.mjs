@@ -32,6 +32,9 @@ const OUT_EN = path.join(ROOT, "doc/en/changelog.md");
 const EN_SUMMARIES = JSON.parse(
   fs.readFileSync(path.join(ROOT, "scripts/releases/release-summaries.en.json"), "utf8"),
 );
+const EN_HIGHLIGHTS = JSON.parse(
+  fs.readFileSync(path.join(ROOT, "scripts/releases/release-highlights.en.json"), "utf8"),
+);
 
 async function loadReleases() {
   if (SOURCE) return JSON.parse(fs.readFileSync(SOURCE, "utf8"));
@@ -115,6 +118,7 @@ function highlights(body) {
 
 function build(releases) {
   const missingEn = [];
+  const missingEnHl = [];
   const picked = releases
     .filter((r) => !r.draft && r.published_at)
     .sort((a, b) => b.published_at.localeCompare(a.published_at))
@@ -138,14 +142,23 @@ function build(releases) {
     const head = `## [${tag}](${url}) (${date})`;
     zh.push(head, "");
     en.push(head, "");
+    const zhHl = highlights(r.body || "");
+    const enHl = EN_HIGHLIGHTS[tag];
     const sum = summary(r.body || "");
     if (sum) zh.push(sum, "");
-    for (const h of highlights(r.body || "")) zh.push(`- ${h}`);
-    if (highlights(r.body || "").length) zh.push("");
     const enSum = EN_SUMMARIES[tag];
     if (enSum) en.push(clip(enSum, 220), "");
     else missingEn.push(tag);
-    en.push(`- [Full release notes](${url})`, "");
+    for (const h of zhHl) zh.push(`- ${h}`);
+    if (zhHl.length) zh.push("");
+    if (enHl && enHl.length === zhHl.length) {
+      for (const h of enHl) en.push(`- ${safe(h)}`);
+      if (enHl.length) en.push("");
+    } else if (zhHl.length) {
+      missingEnHl.push(tag);
+    }
+    zh.push(`查看[完整发布说明](${url})。`, "");
+    en.push(`See [full release notes](${url}).`, "");
   }
   zh.push("---", "", `完整历史见 [GitHub Releases](${RELEASES_URL})。`, "");
   en.push("---", "", `For the full history, see [GitHub Releases](${RELEASES_URL}).`, "");
@@ -154,13 +167,17 @@ function build(releases) {
     en: `${en.join("\n")}\n`,
     count: picked.length,
     missingEn,
+    missingEnHl,
   };
 }
 
 const releases = await loadReleases();
-const { zh, en, count, missingEn } = build(releases);
+const { zh, en, count, missingEn, missingEnHl } = build(releases);
 if (missingEn.length) {
-  console.warn(`缺英文摘要 ${missingEn.length} 个版本（英文页只给链接）：${missingEn.join(", ")}`);
+  console.warn(`缺英文摘要 ${missingEn.length} 个版本：${missingEn.join(", ")}`);
+}
+if (missingEnHl.length) {
+  console.warn(`缺英文要点或数量与中文不符 ${missingEnHl.length} 个版本：${missingEnHl.join(", ")}`);
 }
 const zhCount = (zh.match(/^## /gm) || []).length;
 const enCount = (en.match(/^## /gm) || []).length;
