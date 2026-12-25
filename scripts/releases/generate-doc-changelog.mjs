@@ -28,6 +28,10 @@ const LIMIT = Number(arg("--limit", "30"));
 const SOURCE = arg("--source", "");
 const OUT_ZH = path.join(ROOT, "doc/changelog.md");
 const OUT_EN = path.join(ROOT, "doc/en/changelog.md");
+// Release Notes 只有中文；英文页的一句摘要由维护者（或 agent）按版本补在这里。
+const EN_SUMMARIES = JSON.parse(
+  fs.readFileSync(path.join(ROOT, "scripts/releases/release-summaries.en.json"), "utf8"),
+);
 
 async function loadReleases() {
   if (SOURCE) return JSON.parse(fs.readFileSync(SOURCE, "utf8"));
@@ -65,13 +69,21 @@ async function loadReleases() {
   }
 }
 
-// Docusaurus v3 用 MDX 编译 .md：裸尖括号会被当成 JSX。占位符统一进反引号。
+// Docusaurus v3 用 MDX 编译 .md：裸尖括号会被当成 JSX。
+// 占位符（<name> 形式）进反引号，其余尖括号一律实体化，不做多字符删除式清洗。
 function safe(text) {
+  const OPEN = "\u0001";
+  const CLOSE = "\u0002";
   return String(text)
-    .replace(/<([A-Za-z_][A-Za-z0-9_.\-/ ]*)>/g, "`<$1>`")
-    .replace(/<\/?[A-Za-z][^>]*>/g, "")
+    .replace(/\\/g, "\\\\")
+    .replace(/<([A-Za-z_][A-Za-z0-9_.\-/ ]*)>/g, `${OPEN}$1${CLOSE}`)
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
     .replace(/\|/g, "\\|")
+    .replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F]/g, "")
     .replace(/\s+/g, " ")
+    .replaceAll(OPEN, "`<")
+    .replaceAll(CLOSE, ">`")
     .trim();
 }
 
@@ -102,6 +114,7 @@ function highlights(body) {
 }
 
 function build(releases) {
+  const missingEn = [];
   const picked = releases
     .filter((r) => !r.draft && r.published_at)
     .sort((a, b) => b.published_at.localeCompare(a.published_at))
@@ -129,6 +142,9 @@ function build(releases) {
     if (sum) zh.push(sum, "");
     for (const h of highlights(r.body || "")) zh.push(`- ${h}`);
     if (highlights(r.body || "").length) zh.push("");
+    const enSum = EN_SUMMARIES[tag];
+    if (enSum) en.push(clip(enSum, 220), "");
+    else missingEn.push(tag);
     en.push(`- [Full release notes](${url})`, "");
   }
   zh.push("---", "", `完整历史见 [GitHub Releases](${RELEASES_URL})。`, "");
@@ -137,11 +153,15 @@ function build(releases) {
     zh: `${zh.join("\n")}\n`,
     en: `${en.join("\n")}\n`,
     count: picked.length,
+    missingEn,
   };
 }
 
 const releases = await loadReleases();
-const { zh, en, count } = build(releases);
+const { zh, en, count, missingEn } = build(releases);
+if (missingEn.length) {
+  console.warn(`缺英文摘要 ${missingEn.length} 个版本（英文页只给链接）：${missingEn.join(", ")}`);
+}
 const zhCount = (zh.match(/^## /gm) || []).length;
 const enCount = (en.match(/^## /gm) || []).length;
 if (zhCount !== enCount) throw new Error(`中英 ## 数量不一致：${zhCount} / ${enCount}`);

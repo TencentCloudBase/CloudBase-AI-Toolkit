@@ -176,11 +176,11 @@ CloudBase AI Toolkit 的版本流水，按发布时间倒序。每个版本点�
 
 ## [v2.34.3](https://github.com/TencentCloudBase/CloudBase-AI-Toolkit/releases/tag/v2.34.3) (2026-09-14)
 
-> 影响面：只放宽入参类型、增加前置校验与修正文案，不改变既有合法调用的语义；`{layerName}` / `{region}` 仍是有意的格式占位符。
+&gt; 影响面：只放宽入参类型、增加前置校验与修正文案，不改变既有合法调用的语义；`{layerName}` / `{region}` 仍是有意的格式占位符。
 
 ## [v2.34.2](https://github.com/TencentCloudBase/CloudBase-AI-Toolkit/releases/tag/v2.34.2) (2026-09-13)
 
-> 影响面：只改提示文案与建议参数，不动 schema 与参数语义，无兼容性影响。
+&gt; 影响面：只改提示文案与建议参数，不动 schema 与参数语义，无兼容性影响。
 
 ---
 
