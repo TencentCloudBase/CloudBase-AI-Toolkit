@@ -129,7 +129,7 @@ async function seedStorageObjects(url, serviceRoleKey) {
   const objects = new Map([
     ['nested/path/readme.txt', Buffer.from('CloudBase migration probe\n')],
     ['nested/path/empty.bin', Buffer.alloc(0)],
-    ['国际化/hello.txt', Buffer.from('hello from local Supabase\n')],
+    ['nested/second-level/hello.txt', Buffer.from('hello from local Supabase\n')],
   ]);
   for (const [path, content] of objects) {
     await request(
