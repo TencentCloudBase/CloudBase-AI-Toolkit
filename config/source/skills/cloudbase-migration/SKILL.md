@@ -64,7 +64,7 @@ node "$SKILL_DIR/scripts/cloudbase-migrate.mjs" report --config migration.yaml
 | YAML、环境变量、通道选择 | [input-contract](references/supabase/input-contract.md) |
 | DTS API 流程、T-0 物理表/动态 `CHECK` 预检、失败定界、`NOT VALID` 与全库 `setval` 序列对齐 | [dts](references/_shared/dts.md) |
 | schema/data/auth、Storage/TUS、切换 | [data-migration](references/supabase/data-migration.md) |
-| 函数编译、withSupabase、配额聚合、HTTP/Event、部署鉴权 | [function-migration](references/supabase/function-migration.md) |
+| 函数编译、withSupabase、`@supabase/server` -> `@cloudbase/server` 迁移实践、配额聚合、HTTP/Event、部署鉴权 | [function-migration](references/supabase/function-migration.md) |
 | pg_cron、pg_net、tencentdb_scf、重启边界 | [scheduled-tasks](references/supabase/scheduled-tasks.md) |
 | JWT/Signing Keys、自定义登录 Ticket、OAuth/SSO | [auth-migration](references/supabase/auth-migration.md) |
 | publication、角色授权、非 public schema | [realtime-and-schema](references/supabase/realtime-and-schema.md) |
