@@ -13,7 +13,12 @@ export async function tryAdmin(): Promise<pg.Client | null> {
   try {
     await client.connect();
     return client;
-  } catch {
+  } catch (error) {
+    if (process.env.REQUIRE_PG_TESTS === '1') {
+      throw new Error(`PostgreSQL integration tests require a reachable PG_TEST_URL (${ADMIN_URL})`, {
+        cause: error,
+      });
+    }
     return null;
   }
 }

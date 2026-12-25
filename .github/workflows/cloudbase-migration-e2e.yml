@@ -1,0 +1,112 @@
+name: CloudBase Migration E2E
+
+on:
+  pull_request:
+    paths:
+      - "config/source/tools/cloudbase-migration/**"
+      - ".github/workflows/cloudbase-migration-e2e.yml"
+  push:
+    paths:
+      - "config/source/tools/cloudbase-migration/**"
+      - ".github/workflows/cloudbase-migration-e2e.yml"
+  workflow_dispatch:
+  schedule:
+    - cron: "15 2 * * *"
+
+permissions:
+  contents: read
+
+jobs:
+  postgres-integration:
+    name: PostgreSQL integration
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:17.2-alpine@sha256:7e5df973a74872482e320dcbdeb055e178d6f42de0558b083892c50cda833c96
+        env:
+          POSTGRES_PASSWORD: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 12
+    env:
+      PG_TEST_URL: postgres://postgres:postgres@127.0.0.1:5432/postgres
+      REQUIRE_PG_TESTS: "1"
+    defaults:
+      run:
+        working-directory: config/source/tools/cloudbase-migration
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.2.2
+
+      - name: Setup Node.js
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: "22"
+
+      - name: Install migration tool dependencies
+        run: npm install --ignore-scripts --no-audit --no-fund
+
+      - name: Typecheck migration tool
+        run: npm run typecheck
+
+      - name: Check migration tool bundle
+        run: npm run check:bundle
+
+      - name: Run tests with PostgreSQL integration required
+        run: npm test
+
+  local-supabase-source-probe:
+    name: Local Supabase source probe
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    env:
+      SUPABASE_CLI_VERSION: "3.8.0"
+      SUPABASE_CLI_SHA256: "2400039a779e802bd6b347e153162b6bc22e9961d160e3fabe14d032a9dffc96"
+      SUPABASE_TELEMETRY_DISABLED: "1"
+      SUPABASE_NO_UPDATE_NOTIFIER: "1"
+    defaults:
+      run:
+        working-directory: config/source/tools/cloudbase-migration
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.2.2
+
+      - name: Setup Node.js
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: "22"
+
+      - name: Install migration tool dependencies
+        run: npm install --ignore-scripts --no-audit --no-fund
+
+      - name: Install pinned Supabase CLI
+        run: |
+          archive="$RUNNER_TEMP/supabase.tar.gz"
+          bin_dir="$RUNNER_TEMP/supabase-bin"
+          curl --fail --location --silent --show-error --retry 3 \
+            --output "$archive" \
+            "https://github.com/supabase/cli/releases/download/v${SUPABASE_CLI_VERSION}/supabase_${SUPABASE_CLI_VERSION}_linux_amd64.tar.gz"
+          printf '%s  %s\n' "$SUPABASE_CLI_SHA256" "$archive" | sha256sum --check
+          mkdir -p "$bin_dir"
+          tar -xzf "$archive" -C "$bin_dir" supabase
+          echo "$bin_dir" >> "$GITHUB_PATH"
+
+      - name: Start minimal local Supabase source
+        working-directory: config/source/tools/cloudbase-migration/e2e/local-supabase
+        run: |
+          supabase start \
+            --exclude studio,mailpit,realtime,edge-runtime,logflare,vector,supavisor,postgres-meta,imgproxy
+
+      - name: Run read-only migration source probe
+        run: node scripts/run-local-supabase-probe.mjs
+
+      - name: Stop local Supabase source
+        if: always()
+        continue-on-error: true
+        working-directory: config/source/tools/cloudbase-migration/e2e/local-supabase
+        run: supabase stop --no-backup

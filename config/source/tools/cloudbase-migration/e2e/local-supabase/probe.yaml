@@ -1,0 +1,32 @@
+id: local-supabase-source-probe
+source:
+  provider: supabase
+  apiUrlEnv: SUPABASE_URL
+  serviceRoleKeyEnv: SUPABASE_SERVICE_ROLE_KEY
+  databaseUrlEnv: SUPABASE_DB_URL
+target:
+  envId: local-read-only-probe
+  region: local
+  auth:
+    cli: false
+preflight:
+  checkSourceApi: true
+modules:
+  schema:
+    enabled: true
+    includeSchemas:
+      - public
+  data:
+    enabled: true
+  auth:
+    enabled: true
+  realtime:
+    enabled: false
+  cron:
+    enabled: false
+  functions:
+    enabled: false
+state:
+  path: ./artifacts/state.sqlite
+report:
+  path: ./artifacts/report.json
