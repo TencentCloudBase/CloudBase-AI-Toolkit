@@ -15,7 +15,7 @@
 ## storage
 
 - 从源端 `source-api`（Supabase Storage REST API，只读）列出 Bucket 与递归分页对象，向目标端 `target-storage-api`（CloudBase 原生 PG Storage HTTP API `<gateway>/v1/storages/*`）创建缺失 Bucket 并流式复制对象字节，保持字节与 `storage.objects` 元数据耦合，不依赖数据库连接串。**必填目标 API Key**（`CLOUDBASE_API_KEY` / `--target-api-key` / `target.auth.apiKeyEnv`），缺失时默认全模块迁移记为跳过，显式 `--modules storage` 直接失败退出；网关地址按 `modules.storage.gatewayUrl` → `target.gatewayUrl` / `CLOUDBASE_GATEWAY_URL` → `modules.functions.gatewayUrl` → 国内站 `https://<envId>.api.tcloudbasegateway.com` 解析，**国际站必须显式配置**。
-- 保留 `Content-Type` 与 `Cache-Control`；已知长度且 `<= tusThresholdBytes`（默认 200 MB）走流式直传（`POST` + `x-upsert: true`，遇 409 回退 `PUT`），超过阈值或未知长度流自动切 TUS 可续传上传（`POST /v1/storages/upload/resumable` + `PATCH` 分片 + `Tus-Complete: 1`）。
+- 保留 `Content-Type` 与 `Cache-Control`；已知长度且 `<= tusThresholdBytes`（默认 200 MB）走流式直传（`POST` + `x-upsert: true`，遇 409 或 400 包装的重复对象错误回退 `PUT`），超过阈值或未知长度流自动切 TUS 可续传上传（`POST /v1/storages/upload/resumable` + `PATCH` 分片 + `Tus-Complete: 1`）。
 - 续跑覆盖对象级（SQLite `objects` 表跳过已完成项）与 TUS 分片级（`meta` 表记录非敏感 `uploadUrl`/偏移，续跑先 `HEAD` 确认服务端 `Upload-Offset` 再向源端发 `Range` 续传，过期会话自动重建）；错误与状态库对密钥脱敏。
 - `verify --modules storage` 校验 Bucket 清单、对象数量（缺失/多出）与逐对象及总字节大小（列表缺大小时 `HEAD` 兜底，不把 `null` 当 `0`）。
 - **边界（必须由 skill 引导完成）**：工具绝不生成、复制或改写 `storage.buckets` / `storage.objects` RLS 策略（报告输出 `storage-policy` 提醒），也不改写业务表硬编码 URL、不配置 COS 生命周期规则、不保留源端对象 UUID / `owner_id` / 自定义扩展元数据、不做增量 CDC 或全量字节哈希。策略重建与角色权限验收见 [data-migration](data-migration.md)。

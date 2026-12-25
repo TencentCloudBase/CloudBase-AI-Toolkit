@@ -1288,17 +1288,22 @@ test('TUS resume honors Upload-Length on HEAD, preserves deferredLength on offse
     'completed deferred TUS session should not issue a source Range GET',
   );
 
-  // Case 2 finalized deferred session by sending Upload-Length on the final PATCH.
+  // Case 2 declares Upload-Length on the very first PATCH once length is known (TUS 1.0.0 creation-defer-length),
+  // omits redundant Upload-Length on later PATCHes, and finalizes with Tus-Complete: 1.
   assert.equal(state.isDone('storage:object:tus/2-offset-zero-defer.bin'), true);
   assert.deepEqual(env.targetObjects.get('tus')?.get('2-offset-zero-defer.bin')?.content, offsetZeroPayload);
-  const offsetZeroFinalPatch = env.requests.find(
+  const offsetZeroPatches = env.requests.filter(
     (r) =>
       r.side === 'target' &&
       r.method === 'PATCH' &&
-      r.path === '/v1/storages/upload/resumable/sess-zero-offset' &&
-      r.headers['tus-complete'] === '1',
+      r.path === '/v1/storages/upload/resumable/sess-zero-offset',
   );
-  assert.equal(offsetZeroFinalPatch?.headers['upload-length'], String(offsetZeroPayload.byteLength));
+  assert.equal(offsetZeroPatches.length, 3);
+  assert.equal(offsetZeroPatches[0].headers['upload-offset'], '0');
+  assert.equal(offsetZeroPatches[0].headers['upload-length'], String(offsetZeroPayload.byteLength));
+  assert.equal(offsetZeroPatches[1].headers['upload-length'], undefined);
+  assert.equal(offsetZeroPatches[2].headers['upload-length'], undefined);
+  assert.equal(offsetZeroPatches[2].headers['tus-complete'], '1');
 
   // Case 3 rejected the shrunk source object and cleared the stale session so a follow-up resume can recover.
   assert.equal(state.isDone('storage:object:tus/3-shrunk.bin'), false);
@@ -1424,6 +1429,7 @@ test('storage handles flat object entries, 400-wrapped duplicates, TUS origin gu
     new Map<string, MockObject>([
       ['photo.png', { content: Buffer.from('png-data'), contentType: 'image/png' }],
       ['empty.bin', { content: Buffer.alloc(0), contentType: 'application/octet-stream' }],
+      ['explicit-file.bin', { content: Buffer.from('explicit-not-folder'), contentType: 'application/octet-stream' }],
       ['big-rogue.bin', { content: Buffer.alloc(150, 0x33), contentType: 'application/octet-stream' }],
     ]),
   );
@@ -1435,6 +1441,7 @@ test('storage handles flat object entries, 400-wrapped duplicates, TUS origin gu
         JSON.stringify([
           { name: 'photo.png', size: 8, contentType: 'image/png' },
           { name: 'empty.bin', size: 0 },
+          { name: 'explicit-file.bin', isFolder: false, size: null },
           { name: 'big-rogue.bin', size: 150 },
         ]),
       );
@@ -1472,6 +1479,10 @@ test('storage handles flat object entries, 400-wrapped duplicates, TUS origin gu
 
   assert.equal(env.targetObjects.get('flat')?.get('photo.png')?.content.toString('utf8'), 'png-data');
   assert.equal(env.targetObjects.get('flat')?.get('empty.bin')?.content.byteLength, 0);
+  assert.equal(
+    env.targetObjects.get('flat')?.get('explicit-file.bin')?.content.toString('utf8'),
+    'explicit-not-folder',
+  );
   assert.equal(rogueRequests.length, 0, 'API key must never be sent to a cross-origin TUS uploadUrl');
   assert.ok(res.failures.some((f) => f.key === 'storage:object:flat/big-rogue.bin' && /域名与目标网关不一致/.test(f.error)));
   // Failed TUS attempt must still emit the storage-tus-lifecycle reminder gap.
@@ -1540,4 +1551,315 @@ test('storage handles flat object entries, 400-wrapped duplicates, TUS origin gu
     { ...noKeyCfg, reportPath: join(dir, 'report-nokey-default.json'), statePath: join(dir, 'state-nokey-default.sqlite') },
   );
   assert.equal(defaultNoKey.modules.storage?.status, 'skipped');
+});
+
+test('storage TUS rejects truncated 206 before finalization, requires proof for deferred completion, clears stale 416/origin sessions, and respects --fail-fast', async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'cb-storage-cross-review-'));
+  const env = await startMockStorageEnv({ sourceKey: 'src-secret', targetKey: 'tgt-secret' });
+  t.after(async () => {
+    await env.close();
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  env.sourceBuckets.set('edge', { id: 'edge', name: 'edge', public: false });
+  const cfg = makeConfig(dir, env, {
+    sourceKey: 'src-secret',
+    targetKey: 'tgt-secret',
+    storage: { concurrency: 1, tusThresholdBytes: 3, tusChunkBytes: 4 },
+  });
+
+  // 1a. Truncated 206 range (bytes 4-7/10) with unknown list size must fail BEFORE finalizing PATCH,
+  // persist expected size 10, and never allow a retry against an 8/8 server to mark the object done.
+  const full10 = Buffer.from('0123456789');
+  env.sourceObjects.set(
+    'edge',
+    new Map<string, MockObject>([
+      ['trunc206.bin', { content: full10, contentType: 'application/octet-stream', omitListSize: true }],
+    ]),
+  );
+  env.tusSessions.set('sess-trunc206', {
+    id: 'sess-trunc206',
+    bucketId: 'edge',
+    objectName: 'trunc206.bin',
+    contentType: 'application/octet-stream',
+    expectedLength: null,
+    deferredLength: true,
+    chunks: [full10.subarray(0, 4)],
+    offset: 4,
+    completed: false,
+  });
+  env.hooks.onSourceRequest = (req, res) => {
+    const url = new URL(req.url ?? '/', 'http://127.0.0.1');
+    if (req.method === 'GET' && url.pathname === '/storage/v1/object/edge/trunc206.bin') {
+      res.writeHead(206, {
+        'Content-Type': 'application/octet-stream',
+        'Content-Length': '4',
+        'Content-Range': 'bytes 4-7/10',
+      });
+      res.end(full10.subarray(4, 8));
+      return true;
+    }
+    return false;
+  };
+
+  const state1 = new StateStore(join(dir, 'state-trunc206.sqlite'), cfg.id);
+  state1.setMeta(
+    'storage:tus:edge/trunc206.bin',
+    JSON.stringify({
+      uploadUrl: `${env.targetUrl}/v1/storages/upload/resumable/sess-trunc206`,
+      offset: 4,
+      size: null,
+      deferredLength: true,
+      contentType: 'application/octet-stream',
+      updatedAt: '2026-12-25T00:00:00.000Z',
+    }),
+  );
+  const resTrunc1 = await runStorageModule(cfg, state1);
+  assert.equal(resTrunc1.status, 'failed');
+  assert.equal(state1.isDone('storage:object:edge/trunc206.bin'), false);
+  assert.equal(
+    env.requests.some((r) => r.side === 'target' && r.method === 'PATCH' && r.path.endsWith('sess-trunc206')),
+    false,
+    'incomplete 206 range must be rejected before issuing any PATCH',
+  );
+  assert.equal(env.tusSessions.get('sess-trunc206')?.completed, false);
+  const savedAfterTrunc = JSON.parse(state1.getMeta('storage:tus:edge/trunc206.bin') ?? '{}');
+  assert.equal(savedAfterTrunc.size, 10, 'expected total length 10 must be persisted in SQLite');
+
+  // Even if the server somehow finalized at 8/8 externally, Run 2 must reconcile saved size 10 vs HEAD 8
+  // (despite omitListSize: true) instead of marking the truncated object done.
+  env.tusSessions.get('sess-trunc206')!.offset = 8;
+  env.tusSessions.get('sess-trunc206')!.expectedLength = 8;
+  env.hooks.onSourceRequest = undefined;
+  const resTrunc2 = await runStorageModule(cfg, state1);
+  assert.equal(resTrunc2.status, 'failed');
+  assert.equal(state1.isDone('storage:object:edge/trunc206.bin'), false);
+  assert.equal(state1.getMeta('storage:tus:edge/trunc206.bin'), undefined, 'corrupted 8/8 session must be cleared');
+
+  // Run 3 after clearing the corrupted session succeeds cleanly with all 10 bytes.
+  const resTrunc3 = await runStorageModule(cfg, state1);
+  state1.close();
+  assert.equal(resTrunc3.status, 'success');
+  assert.deepEqual(env.targetObjects.get('edge')?.get('trunc206.bin')?.content, full10);
+
+  // 1b. Stream EOF truncated on a valid 206 header (bytes 4-9/10 but only 4 bytes delivered) must NOT finalize.
+  env.requests.length = 0;
+  env.tusSessions.set('sess-trunc-eof', {
+    id: 'sess-trunc-eof',
+    bucketId: 'edge',
+    objectName: 'trunc206.bin',
+    contentType: 'application/octet-stream',
+    expectedLength: null,
+    deferredLength: true,
+    chunks: [full10.subarray(0, 4)],
+    offset: 4,
+    completed: false,
+  });
+  env.hooks.onSourceRequest = (req, res) => {
+    const url = new URL(req.url ?? '/', 'http://127.0.0.1');
+    if (req.method === 'GET' && url.pathname === '/storage/v1/object/edge/trunc206.bin') {
+      res.writeHead(206, {
+        'Content-Type': 'application/octet-stream',
+        'Content-Range': 'bytes 4-9/10',
+      });
+      res.end(full10.subarray(4, 8));
+      return true;
+    }
+    return false;
+  };
+  const state1b = new StateStore(join(dir, 'state-trunc-eof.sqlite'), cfg.id);
+  state1b.setMeta(
+    'storage:tus:edge/trunc206.bin',
+    JSON.stringify({
+      uploadUrl: `${env.targetUrl}/v1/storages/upload/resumable/sess-trunc-eof`,
+      offset: 4,
+      size: null,
+      deferredLength: true,
+      contentType: 'application/octet-stream',
+      updatedAt: '2026-12-25T00:00:00.000Z',
+    }),
+  );
+  const resTruncEof = await runStorageModule(cfg, state1b);
+  state1b.close();
+  assert.equal(resTruncEof.status, 'failed');
+  assert.equal(env.tusSessions.get('sess-trunc-eof')?.completed, false);
+  assert.equal(
+    env.requests.some(
+      (r) =>
+        r.side === 'target' &&
+        r.method === 'PATCH' &&
+        r.path.endsWith('sess-trunc-eof') &&
+        r.headers['tus-complete'] === '1',
+    ),
+    false,
+    'truncated stream must never send Tus-Complete: 1',
+  );
+  env.hooks.onSourceRequest = undefined;
+
+  // 2a. Zero-byte deferred final PATCH returning 503 followed by HEAD offset=0 (no Upload-Length)
+  // must NOT be treated as success and must retain the session.
+  env.requests.length = 0;
+  env.sourceObjects.set(
+    'edge',
+    new Map<string, MockObject>([
+      ['zero503.bin', { content: Buffer.alloc(0), contentType: 'application/octet-stream', omitListSize: true, omitContentLength: true }],
+    ]),
+  );
+  env.hooks.onTargetRequest = (req, res) => {
+    const url = new URL(req.url ?? '/', 'http://127.0.0.1');
+    if (req.method === 'PATCH' && url.pathname.startsWith('/v1/storages/upload/resumable/')) {
+      res.writeHead(503, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ error: 'service unavailable' }));
+      return true;
+    }
+    return false;
+  };
+  const state2a = new StateStore(join(dir, 'state-zero503.sqlite'), cfg.id);
+  const resZero503 = await runStorageModule(cfg, state2a);
+  assert.equal(resZero503.status, 'failed');
+  assert.equal(state2a.isDone('storage:object:edge/zero503.bin'), false);
+  assert.ok(state2a.getMeta('storage:tus:edge/zero503.bin'), 'failed 0-byte deferred session must not be deleted');
+  state2a.close();
+  env.hooks.onTargetRequest = undefined;
+
+  // 2b. Deferred session with HEAD offset=4, NO Upload-Length, and list size 4 must finalize instead of skipping.
+  env.requests.length = 0;
+  const fourBytes = Buffer.from('abcd');
+  env.sourceObjects.set(
+    'edge',
+    new Map<string, MockObject>([
+      ['defer-unfinalized.bin', { content: fourBytes, contentType: 'application/octet-stream' }],
+    ]),
+  );
+  env.tusSessions.set('sess-defer-4', {
+    id: 'sess-defer-4',
+    bucketId: 'edge',
+    objectName: 'defer-unfinalized.bin',
+    contentType: 'application/octet-stream',
+    expectedLength: null,
+    deferredLength: true,
+    chunks: [fourBytes],
+    offset: 4,
+    completed: false,
+  });
+  const state2b = new StateStore(join(dir, 'state-defer4.sqlite'), cfg.id);
+  state2b.setMeta(
+    'storage:tus:edge/defer-unfinalized.bin',
+    JSON.stringify({
+      uploadUrl: `${env.targetUrl}/v1/storages/upload/resumable/sess-defer-4`,
+      offset: 4,
+      size: null,
+      deferredLength: true,
+      contentType: 'application/octet-stream',
+      updatedAt: '2026-12-25T00:00:00.000Z',
+    }),
+  );
+  const resDefer4 = await runStorageModule(cfg, state2b);
+  state2b.close();
+  assert.equal(resDefer4.status, 'success', JSON.stringify(resDefer4.failures, null, 2));
+  assert.equal(env.tusSessions.get('sess-defer-4')?.completed, true);
+  const finalizePatch4 = env.requests.find(
+    (r) =>
+      r.side === 'target' &&
+      r.method === 'PATCH' &&
+      r.path.endsWith('sess-defer-4') &&
+      r.headers['tus-complete'] === '1' &&
+      r.headers['upload-length'] === '4',
+  );
+  assert.ok(finalizePatch4, 'deferred upload at full offset without Upload-Length must send finalizing PATCH');
+
+  // 3a. Stale session with offset 4 against a 3-byte source returning 416 clears session on Run 1
+  // and recovers cleanly on Run 2.
+  const threeBytes = Buffer.from('xyz');
+  env.sourceObjects.set(
+    'edge',
+    new Map<string, MockObject>([
+      ['shrunk416.bin', { content: threeBytes, contentType: 'application/octet-stream', omitListSize: true }],
+    ]),
+  );
+  env.tusSessions.set('sess-416', {
+    id: 'sess-416',
+    bucketId: 'edge',
+    objectName: 'shrunk416.bin',
+    contentType: 'application/octet-stream',
+    expectedLength: null,
+    deferredLength: true,
+    chunks: [Buffer.from('1234')],
+    offset: 4,
+    completed: false,
+  });
+  const state3a = new StateStore(join(dir, 'state-416.sqlite'), cfg.id);
+  state3a.setMeta(
+    'storage:tus:edge/shrunk416.bin',
+    JSON.stringify({
+      uploadUrl: `${env.targetUrl}/v1/storages/upload/resumable/sess-416`,
+      offset: 4,
+      size: null,
+      deferredLength: true,
+      contentType: 'application/octet-stream',
+      updatedAt: '2026-12-25T00:00:00.000Z',
+    }),
+  );
+  const res416Run1 = await runStorageModule(cfg, state3a);
+  assert.equal(res416Run1.status, 'failed');
+  assert.equal(state3a.getMeta('storage:tus:edge/shrunk416.bin'), undefined, '416 must clear stale TUS session');
+  const res416Run2 = await runStorageModule(cfg, state3a);
+  state3a.close();
+  assert.equal(res416Run2.status, 'success', JSON.stringify(res416Run2.failures, null, 2));
+  assert.deepEqual(env.targetObjects.get('edge')?.get('shrunk416.bin')?.content, threeBytes);
+
+  // 3b. Persisted TUS uploadUrl from a different gateway origin is rejected AND cleared so Run 2 succeeds.
+  const state3b = new StateStore(join(dir, 'state-origin-clear.sqlite'), cfg.id);
+  state3b.setMeta(
+    'storage:tus:edge/shrunk416.bin',
+    JSON.stringify({
+      uploadUrl: 'https://old-gateway.example.invalid/v1/storages/upload/resumable/old-1',
+      offset: 2,
+      size: 3,
+      deferredLength: false,
+      contentType: 'application/octet-stream',
+      updatedAt: '2026-12-25T00:00:00.000Z',
+    }),
+  );
+  const resOrigin1 = await runStorageModule(cfg, state3b);
+  assert.equal(resOrigin1.status, 'failed');
+  assert.equal(
+    state3b.getMeta('storage:tus:edge/shrunk416.bin'),
+    undefined,
+    'mismatched-origin persisted TUS session must be cleared for next resume',
+  );
+  const resOrigin2 = await runStorageModule(cfg, state3b);
+  state3b.close();
+  assert.equal(resOrigin2.status, 'success', JSON.stringify(resOrigin2.failures, null, 2));
+
+  // 4. --fail-fast on top-level storage bucket-list failure preserves structured storage failure
+  // AND prevents downstream modules (functions) from running.
+  const fnDir = join(dir, 'supabase/functions');
+  mkdirSync(join(fnDir, 'hello'), { recursive: true });
+  writeFileSync(join(fnDir, 'hello/index.ts'), 'export default { fetch: () => new Response("hi") };\n');
+  env.hooks.onSourceRequest = (req, res) => {
+    const url = new URL(req.url ?? '/', 'http://127.0.0.1');
+    if (req.method === 'GET' && url.pathname === '/storage/v1/bucket') {
+      res.writeHead(401, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ error: 'unauthorized' }));
+      return true;
+    }
+    return false;
+  };
+  const failFastCfg: ResolvedConfig = {
+    ...cfg,
+    statePath: join(dir, 'state-failfast.sqlite'),
+    reportPath: join(dir, 'report-failfast.json'),
+    source: { ...cfg.source, functionsDir: fnDir },
+    modules: {
+      ...cfg.modules,
+      storage: { ...cfg.modules.storage, enabled: true },
+      functions: { ...cfg.modules.functions, enabled: true, sourceDir: fnDir, deploy: false },
+    },
+  };
+  const failFastReport = await runMigrate(failFastCfg, { modules: ['storage', 'functions'], failFast: true });
+  assert.equal(failFastReport.modules.storage?.status, 'failed');
+  assert.equal(failFastReport.modules.functions, undefined, 'downstream functions must not run under --fail-fast');
+  assert.notEqual(failFastReport.status, 'success');
+  assert.ok(failFastReport.failures.some((f) => f.key === 'storage:list-source-buckets'));
 });

@@ -187,6 +187,7 @@ export async function runMigrate(cfg: ResolvedConfig, options: MigrateOptions = 
     const fastLoad = cfg.modules.data.fastLoad;
     let schemaPostPending = false;
     let schemaPostChannel: 'direct' | 'migration-api' = 'direct';
+    const shouldStop = (): boolean => Boolean(options.failFast && report.failures.length > 0);
 
     if (runSchema) {
       const cap = capabilities.schema;
@@ -308,7 +309,7 @@ export async function runMigrate(cfg: ResolvedConfig, options: MigrateOptions = 
       }
     }
 
-    if (modules.includes('storage')) {
+    if (!shouldStop() && modules.includes('storage')) {
       const cap = capabilities.storage;
       const explicitlyRequested = Boolean(options.modules?.includes('storage'));
       if (!cap.executable) {
@@ -348,7 +349,7 @@ export async function runMigrate(cfg: ResolvedConfig, options: MigrateOptions = 
       }
     }
 
-    if (modules.includes('realtime')) {
+    if (!shouldStop() && modules.includes('realtime')) {
       const cap = capabilities.realtime;
       if (!cap.executable) {
         markModuleSkipped(report, 'realtime', cap.reason ?? 'realtime 模块不可执行');
@@ -370,7 +371,7 @@ export async function runMigrate(cfg: ResolvedConfig, options: MigrateOptions = 
       }
     }
 
-    if (modules.includes('cron')) {
+    if (!shouldStop() && modules.includes('cron')) {
       const cap = capabilities.cron;
       if (!cap.executable) {
         markModuleSkipped(report, 'cron', cap.reason ?? 'cron 模块不可执行');
@@ -392,7 +393,7 @@ export async function runMigrate(cfg: ResolvedConfig, options: MigrateOptions = 
       }
     }
 
-    if (modules.includes('functions')) {
+    if (!shouldStop() && modules.includes('functions')) {
       const cap = capabilities.functions;
       if (!cap.executable) {
         markModuleSkipped(report, 'functions', cap.reason ?? 'functions 模块不可执行');

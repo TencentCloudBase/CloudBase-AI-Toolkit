@@ -192,14 +192,27 @@ function resolveContentType(headerType: string | null, metadataType?: string): s
   return header || 'application/octet-stream';
 }
 
-function parseContentRange(header: string | null): { start: number; total: number | null } | null {
+class TusOriginError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'TusOriginError';
+  }
+}
+
+function parseContentRange(
+  header: string | null,
+): { start: number; end: number | null; total: number | null } | null {
   if (!header) return null;
   const match = /^bytes\s+(\d+)-(\d+|\*)\/(\d+|\*)$/i.exec(header.trim());
   if (!match) return null;
   const start = parseByteSize(match[1]);
   if (start === null) return null;
+  const end = match[2] === '*' ? null : parseByteSize(match[2]);
+  if (match[2] !== '*' && end === null) return null;
   const total = match[3] === '*' ? null : parseByteSize(match[3]);
-  return { start, total };
+  if (match[3] !== '*' && total === null) return null;
+  if (end !== null && end < start) return null;
+  return { start, end, total };
 }
 
 function isDuplicateResponse(status: number, snippet: string): boolean {
@@ -216,10 +229,10 @@ function assertStorageGatewayOrigin(cfg: ResolvedConfig, rawUrl: string): string
   try {
     parsed = new URL(rawUrl);
   } catch {
-    throw new Error(`TUS 上传地址无效：${sanitizeSessionUrl(rawUrl)}`);
+    throw new TusOriginError(`TUS 上传地址无效：${sanitizeSessionUrl(rawUrl)}`);
   }
   if (parsed.origin !== expectedOrigin) {
-    throw new Error(
+    throw new TusOriginError(
       `TUS 上传地址域名与目标网关不一致（预期 ${expectedOrigin}，收到 ${parsed.origin}），拒绝发送 API Key`,
     );
   }
@@ -368,7 +381,9 @@ async function listObjectsFromEndpoint(
           (typeof item.contentType === 'string' && item.contentType.length > 0) ||
           (typeof item.mimetype === 'string' && item.mimetype.length > 0) ||
           (typeof item.etag === 'string' && item.etag.length > 0);
-        const isFolder = item.isFolder === true || (!hasId && metadata === null && !hasFlatObjectFields);
+        const isFolder =
+          item.isFolder === true ||
+          (item.isFolder !== false && !hasId && metadata === null && !hasFlatObjectFields);
         const fullPath = joinObjectPath(prefix, itemName);
 
         if (isFolder) {
@@ -815,24 +830,30 @@ async function patchTusChunk(
   uploadUrl: string,
   offset: number,
   chunk: Uint8Array,
-  isFinal: boolean,
-  deferredLength: boolean,
+  options: {
+    isFinal: boolean;
+    deferredLength: boolean;
+    uploadLength: number | null;
+  },
   secrets: string[],
-): Promise<number> {
+): Promise<{ nextOffset: number; lengthDeclared: boolean }> {
   const validatedUrl = assertStorageGatewayOrigin(cfg, uploadUrl);
   const expectedNextOffset = offset + chunk.byteLength;
-  const sendPatch = async (): Promise<number> => {
+  const declaredUploadLength = options.deferredLength
+    ? (options.uploadLength ?? (options.isFinal ? expectedNextOffset : null))
+    : null;
+  const sendPatch = async (): Promise<{ nextOffset: number; lengthDeclared: boolean }> => {
     const headers: Record<string, string> = targetHeaders(cfg, {
       'Tus-Resumable': TUS_VERSION,
       'Upload-Offset': String(offset),
       'Content-Type': 'application/offset+octet-stream',
       'Content-Length': String(chunk.byteLength),
     });
-    if (isFinal) {
+    if (declaredUploadLength !== null) {
+      headers['Upload-Length'] = String(declaredUploadLength);
+    }
+    if (options.isFinal) {
       headers['Tus-Complete'] = '1';
-      if (deferredLength) {
-        headers['Upload-Length'] = String(expectedNextOffset);
-      }
     }
     const res = await fetch(validatedUrl, {
       method: 'PATCH',
@@ -852,7 +873,10 @@ async function patchTusChunk(
     if (nextOffset !== null && nextOffset !== expectedNextOffset) {
       throw new Error(`TUS 服务端返回偏移异常：预期 ${expectedNextOffset}，实际 ${nextOffset}`);
     }
-    return nextOffset ?? expectedNextOffset;
+    return {
+      nextOffset: nextOffset ?? expectedNextOffset,
+      lengthDeclared: declaredUploadLength !== null,
+    };
   };
 
   let attempt = 0;
@@ -867,7 +891,35 @@ async function patchTusChunk(
       // Probe server offset before re-sending PATCH to avoid duplicate-offset 409s.
       const probed = await queryTusOffset(cfg, validatedUrl, secrets);
       if (!probed.exists) throw err;
-      if (probed.offset === expectedNextOffset) return expectedNextOffset;
+      if (chunk.byteLength === 0) {
+        // An empty PATCH cannot advance Upload-Offset; only a confirmed Upload-Length
+        // on a previously deferred finalization proves the PATCH already landed.
+        if (
+          options.isFinal &&
+          options.deferredLength &&
+          declaredUploadLength !== null &&
+          probed.uploadLength === declaredUploadLength
+        ) {
+          return { nextOffset: expectedNextOffset, lengthDeclared: true };
+        }
+        if (probed.offset !== offset) {
+          throw new Error(`TUS 续传偏移发生漂移（本地 ${offset}，远端 ${probed.offset}），请重试 resume 对齐`);
+        }
+        continue;
+      }
+      if (probed.offset === expectedNextOffset) {
+        const lengthConfirmed =
+          declaredUploadLength === null || probed.uploadLength === declaredUploadLength;
+        if (options.isFinal && !lengthConfirmed) {
+          throw new Error(
+            `TUS 最终分片未确认 Upload-Length（预期 ${String(declaredUploadLength)}，服务端 ${String(probed.uploadLength)}），请重试 resume 完成提交`,
+          );
+        }
+        return {
+          nextOffset: expectedNextOffset,
+          lengthDeclared: declaredUploadLength !== null && probed.uploadLength === declaredUploadLength,
+        };
+      }
       if (probed.offset !== offset) {
         throw new Error(`TUS 续传偏移发生漂移（本地 ${offset}，远端 ${probed.offset}），请重试 resume 对齐`);
       }
@@ -944,7 +996,16 @@ async function copyObjectViaTus(
   if (!options.force) {
     const saved = readTusSession(state, obj.bucketId, obj.name);
     if (saved) {
-      const probed = await queryTusOffset(cfg, saved.uploadUrl, secrets);
+      let probed: { exists: boolean; offset: number; uploadLength: number | null };
+      try {
+        probed = await queryTusOffset(cfg, saved.uploadUrl, secrets);
+      } catch (err) {
+        if (err instanceof TusOriginError) {
+          await options.initialResponse?.body?.cancel().catch(() => undefined);
+          clearTusSession(state, obj.bucketId, obj.name);
+        }
+        throw err;
+      }
       if (probed.exists) {
         if (totalLength !== null && saved.size !== null && saved.size !== totalLength) {
           await options.initialResponse?.body?.cancel().catch(() => undefined);
@@ -958,6 +1019,13 @@ async function copyObjectViaTus(
           clearTusSession(state, obj.bucketId, obj.name);
           throw new Error(
             `TUS 续传大小不一致 ${obj.bucketId}/${obj.name}：服务端 Upload-Length ${probed.uploadLength}B，当前源对象 ${totalLength}B（已清理旧会话）`,
+          );
+        }
+        if (saved.size !== null && probed.uploadLength !== null && saved.size !== probed.uploadLength) {
+          await options.initialResponse?.body?.cancel().catch(() => undefined);
+          clearTusSession(state, obj.bucketId, obj.name);
+          throw new Error(
+            `TUS 续传大小不一致 ${obj.bucketId}/${obj.name}：已保存 ${saved.size}B，服务端 Upload-Length ${probed.uploadLength}B（已清理旧会话）`,
           );
         }
         const effectiveSavedLength = totalLength ?? probed.uploadLength ?? saved.size;
@@ -978,13 +1046,29 @@ async function copyObjectViaTus(
         // Preserve deferredLength until the server reports a concrete Upload-Length.
         deferredLength = probed.uploadLength === null ? saved.deferredLength : false;
 
-        // Only treat the upload as already complete when non-zero bytes reached Upload-Length,
-        // or when a deferred-length 0-byte upload already received Upload-Length: 0 on server.
+        // Only treat the upload as already complete when the upload length is confirmed
+        // (not still deferred) and non-zero bytes reached Upload-Length, or when a
+        // deferred-length 0-byte upload already received Upload-Length: 0 on server.
         const alreadyCompleted =
-          (totalLength !== null && totalLength > 0 && currentOffset === totalLength) ||
+          (!deferredLength && totalLength !== null && totalLength > 0 && currentOffset === totalLength) ||
           (probed.uploadLength === 0 && currentOffset === 0 && saved.deferredLength);
         if (alreadyCompleted) {
           await options.initialResponse?.body?.cancel().catch(() => undefined);
+          clearTusSession(state, obj.bucketId, obj.name);
+          return { bytes: currentOffset, usedTus: true };
+        }
+
+        // All bytes are already on the server, but the deferred upload still needs finalization.
+        if (deferredLength && totalLength !== null && totalLength > 0 && currentOffset === totalLength) {
+          await options.initialResponse?.body?.cancel().catch(() => undefined);
+          await patchTusChunk(
+            cfg,
+            uploadUrl,
+            currentOffset,
+            new Uint8Array(0),
+            { isFinal: true, deferredLength: true, uploadLength: totalLength },
+            secrets,
+          );
           clearTusSession(state, obj.bucketId, obj.name);
           return { bytes: currentOffset, usedTus: true };
         }
@@ -1002,7 +1086,17 @@ async function copyObjectViaTus(
   if (currentOffset > 0) {
     // Discard any offset-0 response and request from the server's committed TUS offset.
     await sourceRes?.body?.cancel().catch(() => undefined);
-    sourceRes = await openSourceDownload(cfg, obj, secrets, currentOffset);
+    try {
+      sourceRes = await openSourceDownload(cfg, obj, secrets, currentOffset);
+    } catch (err) {
+      if (err instanceof HttpStatusError && err.status === 416) {
+        clearTusSession(state, obj.bucketId, obj.name);
+        throw new Error(
+          `源对象长度小于 TUS 已提交偏移 ${obj.bucketId}/${obj.name}（HTTP 416，偏移 ${currentOffset}B，已清理旧会话）`,
+        );
+      }
+      throw err;
+    }
     if (sourceRes.status === 206) {
       const rangeInfo = parseContentRange(sourceRes.headers.get('content-range'));
       if (!rangeInfo || rangeInfo.start !== currentOffset) {
@@ -1021,17 +1115,48 @@ async function copyObjectViaTus(
         }
         if (totalLength === null) {
           totalLength = rangeInfo.total;
+          if (uploadUrl) {
+            saveTusSession(state, obj.bucketId, obj.name, {
+              uploadUrl,
+              offset: currentOffset,
+              size: totalLength,
+              deferredLength,
+              contentType,
+              updatedAt: new Date().toISOString(),
+            });
+          }
+        }
+        if (rangeInfo.end !== null && rangeInfo.end + 1 !== rangeInfo.total) {
+          await sourceRes.body?.cancel().catch(() => undefined);
+          throw new Error(
+            `源端 206 Range 未覆盖至对象末尾 ${obj.bucketId}/${obj.name}（收到 bytes ${rangeInfo.start}-${rangeInfo.end}/${rangeInfo.total}）`,
+          );
         }
       }
     } else {
       // Source ignored Range header and returned 200 from byte 0; skip already-uploaded bytes.
       const fullLen = responseUncompressedLength(sourceRes);
-      if (fullLen !== null && (fullLen < currentOffset || (totalLength !== null && fullLen !== totalLength))) {
-        await sourceRes.body?.cancel().catch(() => undefined);
-        clearTusSession(state, obj.bucketId, obj.name);
-        throw new Error(
-          `源对象长度与已保存 TUS 会话不一致 ${obj.bucketId}/${obj.name}（会话 ${String(totalLength)}B，偏移 ${currentOffset}B，源端 ${fullLen}B）`,
-        );
+      if (fullLen !== null) {
+        if (fullLen < currentOffset || (totalLength !== null && fullLen !== totalLength)) {
+          await sourceRes.body?.cancel().catch(() => undefined);
+          clearTusSession(state, obj.bucketId, obj.name);
+          throw new Error(
+            `源对象长度与已保存 TUS 会话不一致 ${obj.bucketId}/${obj.name}（会话 ${String(totalLength)}B，偏移 ${currentOffset}B，源端 ${fullLen}B）`,
+          );
+        }
+        if (totalLength === null) {
+          totalLength = fullLen;
+          if (uploadUrl) {
+            saveTusSession(state, obj.bucketId, obj.name, {
+              uploadUrl,
+              offset: currentOffset,
+              size: totalLength,
+              deferredLength,
+              contentType,
+              updatedAt: new Date().toISOString(),
+            });
+          }
+        }
       }
       skipLeadingBytes = currentOffset;
     }
@@ -1051,8 +1176,17 @@ async function copyObjectViaTus(
         );
       }
       totalLength = headerLength;
-      // Keep deferredLength true when reusing an existing deferred-length session.
-      if (!uploadUrl) {
+      if (uploadUrl) {
+        // Persist newly learned length while keeping deferredLength true until the next PATCH declares it.
+        saveTusSession(state, obj.bucketId, obj.name, {
+          uploadUrl,
+          offset: currentOffset,
+          size: totalLength,
+          deferredLength,
+          contentType,
+          updatedAt: new Date().toISOString(),
+        });
+      } else {
         deferredLength = false;
       }
     }
@@ -1073,7 +1207,14 @@ async function copyObjectViaTus(
   const reader = sourceRes.body?.getReader();
   if (!reader) {
     if ((totalLength === 0 || totalLength === null) && currentOffset === 0) {
-      await patchTusChunk(cfg, uploadUrl, 0, new Uint8Array(0), true, deferredLength, secrets);
+      await patchTusChunk(
+        cfg,
+        uploadUrl,
+        0,
+        new Uint8Array(0),
+        { isFinal: true, deferredLength, uploadLength: totalLength },
+        secrets,
+      );
       clearTusSession(state, obj.bucketId, obj.name);
       return { bytes: 0, usedTus: true };
     }
@@ -1083,6 +1224,36 @@ async function copyObjectViaTus(
   const buffer = new ChunkAccumulator();
   let remainingSkip = skipLeadingBytes;
   let bytesSentThisRun = 0;
+
+  const sendNonFinalChunk = async (piece: Uint8Array): Promise<void> => {
+    if (totalLength !== null && currentOffset + piece.byteLength > totalLength) {
+      clearTusSession(state, obj.bucketId, obj.name);
+      throw new Error(
+        `TUS 上传流超过预期长度 ${obj.bucketId}/${obj.name}：预期 ${totalLength} 字节，收到超过 ${currentOffset + piece.byteLength} 字节（已清理旧会话）`,
+      );
+    }
+    const patched = await patchTusChunk(
+      cfg,
+      uploadUrl!,
+      currentOffset,
+      piece,
+      { isFinal: false, deferredLength, uploadLength: totalLength },
+      secrets,
+    );
+    currentOffset = patched.nextOffset;
+    if (patched.lengthDeclared) {
+      deferredLength = false;
+    }
+    bytesSentThisRun += piece.byteLength;
+    saveTusSession(state, obj.bucketId, obj.name, {
+      uploadUrl: uploadUrl!,
+      offset: currentOffset,
+      size: totalLength,
+      deferredLength,
+      contentType,
+      updatedAt: new Date().toISOString(),
+    });
+  };
 
   try {
     for (;;) {
@@ -1102,25 +1273,7 @@ async function copyObjectViaTus(
 
       // Hold back at least 1 byte while streaming so the final chunk always carries Tus-Complete: 1.
       while (buffer.length > chunkBytes) {
-        const piece = buffer.take(chunkBytes);
-        currentOffset = await patchTusChunk(
-          cfg,
-          uploadUrl,
-          currentOffset,
-          piece,
-          false,
-          deferredLength,
-          secrets,
-        );
-        bytesSentThisRun += piece.byteLength;
-        saveTusSession(state, obj.bucketId, obj.name, {
-          uploadUrl,
-          offset: currentOffset,
-          size: totalLength,
-          deferredLength,
-          contentType,
-          updatedAt: new Date().toISOString(),
-        });
+        await sendNonFinalChunk(buffer.take(chunkBytes));
       }
 
       if (done) {
@@ -1132,38 +1285,32 @@ async function copyObjectViaTus(
         }
 
         while (buffer.length > chunkBytes) {
-          const piece = buffer.take(chunkBytes);
-          currentOffset = await patchTusChunk(
-            cfg,
-            uploadUrl,
-            currentOffset,
-            piece,
-            false,
-            deferredLength,
-            secrets,
-          );
-          bytesSentThisRun += piece.byteLength;
-          saveTusSession(state, obj.bucketId, obj.name, {
-            uploadUrl,
-            offset: currentOffset,
-            size: totalLength,
-            deferredLength,
-            contentType,
-            updatedAt: new Date().toISOString(),
-          });
+          await sendNonFinalChunk(buffer.take(chunkBytes));
         }
 
         const finalChunk = buffer.takeAll();
-        if (finalChunk.byteLength > 0 || bytesSentThisRun === 0) {
-          currentOffset = await patchTusChunk(
+        const finalOffset = currentOffset + finalChunk.byteLength;
+        if (totalLength !== null && finalOffset !== totalLength) {
+          if (finalOffset > totalLength) {
+            clearTusSession(state, obj.bucketId, obj.name);
+          }
+          throw new Error(
+            `TUS 上传流长度与预期不一致 ${obj.bucketId}/${obj.name}：预期 ${totalLength} 字节，收到 ${finalOffset} 字节（未提交完成标记）`,
+          );
+        }
+        if (finalChunk.byteLength > 0 || bytesSentThisRun === 0 || deferredLength) {
+          const patched = await patchTusChunk(
             cfg,
             uploadUrl,
             currentOffset,
             finalChunk,
-            true,
-            deferredLength,
+            { isFinal: true, deferredLength, uploadLength: totalLength },
             secrets,
           );
+          currentOffset = patched.nextOffset;
+          if (patched.lengthDeclared) {
+            deferredLength = false;
+          }
           bytesSentThisRun += finalChunk.byteLength;
         }
         break;

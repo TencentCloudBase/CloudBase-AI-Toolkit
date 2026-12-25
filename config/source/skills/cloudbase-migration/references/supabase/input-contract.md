@@ -16,7 +16,7 @@ target:
   databaseUrlEnv: CLOUDBASE_DATABASE_URL # 可选；缺失时 schema 走官方 migration API，data/auth/realtime/cron 走 SQL API（需 AK/SK）
   gatewayUrl: ""                        # 可选（国际站必填，或 CLOUDBASE_GATEWAY_URL）；缺省国内站 https://<envId>.api.tcloudbasegateway.com
   auth:
-    apiKeyEnv: CLOUDBASE_API_KEY        # 启用 storage 模块必填（或 CLOUDBASE_API_KEY / --target-api-key）；缺省会导致 storage 被跳过
+    apiKeyEnv: CLOUDBASE_API_KEY        # 启用 storage 模块必填（或 CLOUDBASE_API_KEY / --target-api-key）；缺省时默认全模块迁移跳过 storage，显式 --modules storage 会失败退出
     secretIdEnv: TENCENTCLOUD_SECRET_ID
     secretKeyEnv: TENCENTCLOUD_SECRET_KEY
     cli: false                          # 是否允许复用 CloudBase CLI 登录态
