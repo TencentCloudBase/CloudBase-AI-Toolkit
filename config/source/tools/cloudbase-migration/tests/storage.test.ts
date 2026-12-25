@@ -1,7 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { gzipSync } from 'node:zlib';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
@@ -11,8 +12,10 @@ import {
   DEFAULT_TUS_THRESHOLD_BYTES,
   encodeTusMetadata,
   inventoryStorage,
+  joinObjectPath,
   listSourceBucketObjects,
   listSourceBuckets,
+  parseByteSize,
   redactSecrets,
   resolveStorageGatewayBase,
   runStorageModule,
@@ -1058,4 +1061,483 @@ test('unit.example.yaml enables storage by default when CLOUDBASE_API_KEY is set
       else process.env[k] = v;
     }
   }
+});
+
+test('storage sends Accept-Encoding: identity and ignores compressed Content-Length when Content-Encoding is non-identity', async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'cb-storage-gzip-'));
+  const env = await startMockStorageEnv({ sourceKey: 'src-secret', targetKey: 'tgt-secret' });
+  t.after(async () => {
+    await env.close();
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  const payload = Buffer.from('compressible-json-payload-'.repeat(120), 'utf8');
+  const gzipped = gzipSync(payload);
+  assert.ok(gzipped.byteLength < payload.byteLength);
+
+  env.sourceBuckets.set('docs', { id: 'docs', name: 'docs', public: false });
+  env.sourceObjects.set(
+    'docs',
+    new Map<string, MockObject>([
+      ['known.json', { content: payload, contentType: 'application/json' }],
+      ['unknown.json', { content: payload, contentType: 'application/json', omitListSize: true }],
+    ]),
+  );
+
+  const seenAcceptEncoding: string[] = [];
+  env.hooks.onSourceRequest = (req, res) => {
+    const url = new URL(req.url ?? '/', 'http://127.0.0.1');
+    if ((req.method === 'GET' || req.method === 'HEAD') && url.pathname.startsWith('/storage/v1/object/docs/')) {
+      seenAcceptEncoding.push(`${req.method}:${String(req.headers['accept-encoding'] ?? '')}`);
+      // Simulate a CDN that still returns gzip with compressed Content-Length despite Accept-Encoding: identity.
+      res.writeHead(200, {
+        'Content-Type': 'application/json',
+        'Content-Encoding': 'gzip',
+        'Content-Length': String(gzipped.byteLength),
+      });
+      res.end(req.method === 'HEAD' ? undefined : gzipped);
+      return true;
+    }
+    return false;
+  };
+
+  const cfg = makeConfig(dir, env, {
+    sourceKey: 'src-secret',
+    targetKey: 'tgt-secret',
+    storage: { concurrency: 1, tusThresholdBytes: 10_000, tusChunkBytes: 512 },
+  });
+
+  const state = new StateStore(cfg.statePath, cfg.id);
+  const result = await runStorageModule(cfg, state);
+  state.close();
+
+  assert.equal(result.status, 'success', JSON.stringify(result.failures, null, 2));
+  assert.ok(seenAcceptEncoding.some((v) => v === 'GET:identity'), `expected GET Accept-Encoding: identity, got ${seenAcceptEncoding}`);
+  // known.json used obj.size for direct upload; unknown.json ignored compressed Content-Length and used deferred TUS.
+  assert.deepEqual(env.targetObjects.get('docs')?.get('known.json')?.content, payload);
+  assert.deepEqual(env.targetObjects.get('docs')?.get('unknown.json')?.content, payload);
+  assert.equal(result.tusUploads, 1);
+
+  // Verify HEAD also sends Accept-Encoding: identity and treats gzipped Content-Length as unknown rather than false-passing.
+  const verifyItems = await verifyStorageModule(cfg);
+  assert.ok(seenAcceptEncoding.some((v) => v === 'HEAD:identity'), `expected HEAD Accept-Encoding: identity, got ${seenAcceptEncoding}`);
+  const sizeCheck = verifyItems.find((i) => i.check === '对象字节大小');
+  assert.equal(sizeCheck?.passed, false);
+  assert.match(sizeCheck?.detail ?? '', /docs\/unknown\.json\(源 unknownB/);
+});
+
+test('joinObjectPath and storage listing preserve same-named nested folders (a/a/**) and files (foo/foo) on migrate and verify', async (t) => {
+  assert.equal(joinObjectPath('a', 'a'), 'a/a');
+  assert.equal(joinObjectPath('foo', 'foo'), 'foo/foo');
+  assert.equal(joinObjectPath('a', 'a/file.txt'), 'a/file.txt');
+  assert.equal(joinObjectPath('a', 'a/'), 'a/');
+
+  const dir = mkdtempSync(join(tmpdir(), 'cb-storage-same-name-'));
+  const env = await startMockStorageEnv({ sourceKey: 'src-secret', targetKey: 'tgt-secret' });
+  t.after(async () => {
+    await env.close();
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  env.sourceBuckets.set('tree', { id: 'tree', name: 'tree', public: false });
+  env.sourceObjects.set(
+    'tree',
+    new Map<string, MockObject>([
+      ['a/a/nested.txt', { content: Buffer.from('nested-a-a'), contentType: 'text/plain' }],
+      ['a/a/a/deep.txt', { content: Buffer.from('deep-a-a-a'), contentType: 'text/plain' }],
+      ['foo/foo', { content: Buffer.from('same-named-file'), contentType: 'application/octet-stream' }],
+    ]),
+  );
+
+  const cfg = makeConfig(dir, env, { sourceKey: 'src-secret', targetKey: 'tgt-secret' });
+  const listed = await listSourceBucketObjects(cfg, 'tree');
+  assert.deepEqual(
+    listed.map((o) => o.name),
+    ['a/a/a/deep.txt', 'a/a/nested.txt', 'foo/foo'],
+  );
+
+  const report = await runMigrate(cfg, { modules: ['storage'] });
+  assert.equal(report.status, 'success', JSON.stringify(report.failures, null, 2));
+  assert.equal(env.targetObjects.get('tree')?.get('a/a/nested.txt')?.content.toString('utf8'), 'nested-a-a');
+  assert.equal(env.targetObjects.get('tree')?.get('a/a/a/deep.txt')?.content.toString('utf8'), 'deep-a-a-a');
+  assert.equal(env.targetObjects.get('tree')?.get('foo/foo')?.content.toString('utf8'), 'same-named-file');
+
+  const verified = await verifyStorageModule(cfg);
+  assert.equal(verified.every((v) => v.passed), true, JSON.stringify(verified, null, 2));
+});
+
+test('TUS resume honors Upload-Length on HEAD, preserves deferredLength on offset-0 resume, rejects shrunk/inconsistent sessions, keeps in-progress sessions on --force retries, and finalizes 0-byte deferred uploads', async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'cb-storage-tus-resume-fixes-'));
+  const env = await startMockStorageEnv({ sourceKey: 'src-secret', targetKey: 'tgt-secret' });
+  t.after(async () => {
+    await env.close();
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  env.sourceBuckets.set('tus', { id: 'tus', name: 'tus', public: false });
+
+  // Case 1: Deferred-length upload already committed final chunk on server (HEAD returns Upload-Offset == Upload-Length).
+  const completedPayload = Buffer.alloc(128, 0x55);
+  // Case 2: Deferred-length upload interrupted at offset 0, then Run 2 receives Content-Length on GET.
+  const offsetZeroPayload = Buffer.alloc(140, 0x66);
+  // Case 3: Source object shrank between runs (saved size 300, current size 150).
+  const shrunkPayload = Buffer.alloc(150, 0x77);
+  // Case 4: Object enters TUS via copySingleObject with --force and hits a retryable 503 after chunk 0 commits.
+  const retryForcePayload = Buffer.alloc(160, 0x88);
+  // Case 5: Zero-byte deferred-length upload.
+  const zeroPayload = Buffer.alloc(0);
+
+  env.sourceObjects.set(
+    'tus',
+    new Map<string, MockObject>([
+      ['1-already-done.bin', { content: completedPayload, contentType: 'application/octet-stream', omitListSize: true, omitContentLength: true }],
+      ['2-offset-zero-defer.bin', { content: offsetZeroPayload, contentType: 'application/octet-stream', omitListSize: true }],
+      ['3-shrunk.bin', { content: shrunkPayload, contentType: 'application/octet-stream' }],
+      ['4-force-retry.bin', { content: retryForcePayload, contentType: 'application/octet-stream', omitListSize: true, omitContentLength: true }],
+      ['5-zero-defer.bin', { content: zeroPayload, contentType: 'application/octet-stream', omitListSize: true, omitContentLength: true }],
+    ]),
+  );
+  env.targetBuckets.set('tus', { id: 'tus', name: 'tus', public: false });
+  env.targetObjects.set('tus', new Map());
+
+  // Seed mock TUS sessions for Cases 1, 2, and 3.
+  env.tusSessions.set('sess-done', {
+    id: 'sess-done',
+    bucketId: 'tus',
+    objectName: '1-already-done.bin',
+    contentType: 'application/octet-stream',
+    expectedLength: 128,
+    deferredLength: true,
+    chunks: [completedPayload],
+    offset: 128,
+    completed: true,
+  });
+  env.tusSessions.set('sess-zero-offset', {
+    id: 'sess-zero-offset',
+    bucketId: 'tus',
+    objectName: '2-offset-zero-defer.bin',
+    contentType: 'application/octet-stream',
+    expectedLength: null,
+    deferredLength: true,
+    chunks: [],
+    offset: 0,
+    completed: false,
+  });
+  env.tusSessions.set('sess-shrunk', {
+    id: 'sess-shrunk',
+    bucketId: 'tus',
+    objectName: '3-shrunk.bin',
+    contentType: 'application/octet-stream',
+    expectedLength: 300,
+    deferredLength: false,
+    chunks: [Buffer.alloc(200, 0x77)],
+    offset: 200,
+    completed: false,
+  });
+
+  const cfg = makeConfig(dir, env, {
+    sourceKey: 'src-secret',
+    targetKey: 'tgt-secret',
+    storage: { concurrency: 1, tusThresholdBytes: 100, tusChunkBytes: 64 },
+  });
+
+  const state = new StateStore(cfg.statePath, cfg.id);
+  state.setMeta(
+    'storage:tus:tus/1-already-done.bin',
+    JSON.stringify({
+      uploadUrl: `${env.targetUrl}/v1/storages/upload/resumable/sess-done`,
+      offset: 64,
+      size: null,
+      deferredLength: true,
+      contentType: 'application/octet-stream',
+      updatedAt: '2026-12-25T00:00:00.000Z',
+    }),
+  );
+  state.setMeta(
+    'storage:tus:tus/2-offset-zero-defer.bin',
+    JSON.stringify({
+      uploadUrl: `${env.targetUrl}/v1/storages/upload/resumable/sess-zero-offset`,
+      offset: 0,
+      size: null,
+      deferredLength: true,
+      contentType: 'application/octet-stream',
+      updatedAt: '2026-12-25T00:00:00.000Z',
+    }),
+  );
+  state.setMeta(
+    'storage:tus:tus/3-shrunk.bin',
+    JSON.stringify({
+      uploadUrl: `${env.targetUrl}/v1/storages/upload/resumable/sess-shrunk`,
+      offset: 200,
+      size: 300,
+      deferredLength: false,
+      contentType: 'application/octet-stream',
+      updatedAt: '2026-12-25T00:00:00.000Z',
+    }),
+  );
+
+  // Run Cases 1, 2, 3, 5 without --force first (skip 4 for now by marking done temporarily).
+  state.markObject('storage:object:tus/4-force-retry.bin', 'storage-object', 'tus', '4-force-retry.bin', 'done');
+  const res1 = await runStorageModule(cfg, state);
+
+  // Case 1 succeeded without hitting source Range 416.
+  assert.equal(state.isDone('storage:object:tus/1-already-done.bin'), true);
+  assert.equal(
+    env.requests.some((r) => r.side === 'source' && r.path.includes('1-already-done.bin')),
+    false,
+    'completed deferred TUS session should not issue a source Range GET',
+  );
+
+  // Case 2 finalized deferred session by sending Upload-Length on the final PATCH.
+  assert.equal(state.isDone('storage:object:tus/2-offset-zero-defer.bin'), true);
+  assert.deepEqual(env.targetObjects.get('tus')?.get('2-offset-zero-defer.bin')?.content, offsetZeroPayload);
+  const offsetZeroFinalPatch = env.requests.find(
+    (r) =>
+      r.side === 'target' &&
+      r.method === 'PATCH' &&
+      r.path === '/v1/storages/upload/resumable/sess-zero-offset' &&
+      r.headers['tus-complete'] === '1',
+  );
+  assert.equal(offsetZeroFinalPatch?.headers['upload-length'], String(offsetZeroPayload.byteLength));
+
+  // Case 3 rejected the shrunk source object and cleared the stale session so a follow-up resume can recover.
+  assert.equal(state.isDone('storage:object:tus/3-shrunk.bin'), false);
+  assert.equal(state.getMeta('storage:tus:tus/3-shrunk.bin'), undefined);
+  assert.ok(res1.failures.some((f) => f.key === 'storage:object:tus/3-shrunk.bin' && /大小不一致/.test(f.error)));
+
+  // Case 5 finalized the 0-byte deferred upload with Tus-Complete: 1 and Upload-Length: 0.
+  assert.equal(state.isDone('storage:object:tus/5-zero-defer.bin'), true);
+  assert.equal(env.targetObjects.get('tus')?.get('5-zero-defer.bin')?.content.byteLength, 0);
+  const zeroFinalPatch = env.requests.find(
+    (r) =>
+      r.side === 'target' &&
+      r.method === 'PATCH' &&
+      r.headers['tus-complete'] === '1' &&
+      r.headers['upload-length'] === '0',
+  );
+  assert.ok(zeroFinalPatch, 'expected 0-byte deferred upload to send Upload-Length: 0 with Tus-Complete: 1');
+
+  // Case 4: --force retry must NOT delete its own newly-created in-progress TUS session.
+  env.requests.length = 0;
+  env.sourceObjects.set(
+    'tus',
+    new Map<string, MockObject>([
+      ['4-force-retry.bin', { content: retryForcePayload, contentType: 'application/octet-stream', omitListSize: true, omitContentLength: true }],
+    ]),
+  );
+  let failOffset64Count = 0;
+  env.hooks.onTargetRequest = (req, res) => {
+    const url = new URL(req.url ?? '/', 'http://127.0.0.1');
+    // Fail the first 3 PATCH attempts at offset 64 (exhausting patchTusChunk retries so copySingleObject retries).
+    if (
+      req.method === 'PATCH' &&
+      url.pathname.startsWith('/v1/storages/upload/resumable/') &&
+      req.headers['upload-offset'] === '64' &&
+      failOffset64Count < 3
+    ) {
+      failOffset64Count += 1;
+      res.writeHead(503, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ error: 'transient 503' }));
+      return true;
+    }
+    return false;
+  };
+
+  const resForce = await runStorageModule(cfg, state, { force: true });
+  state.close();
+
+  assert.equal(resForce.status, 'success', JSON.stringify(resForce.failures, null, 2));
+  assert.deepEqual(env.targetObjects.get('tus')?.get('4-force-retry.bin')?.content, retryForcePayload);
+  const tusCreates = env.requests.filter(
+    (r) => r.side === 'target' && r.method === 'POST' && r.path === '/v1/storages/upload/resumable',
+  );
+  assert.equal(tusCreates.length, 1, 'retry under --force must reuse its own in-progress TUS session');
+});
+
+test('empty gatewayUrl strings do not shadow CLOUDBASE_GATEWAY_URL and apply to both storage and functions', (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'cb-storage-gateway-empty-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+
+  const yamlPath = join(dir, 'unit.yaml');
+  writeFileSync(
+    yamlPath,
+    [
+      'source:',
+      '  apiUrl: https://example.supabase.co',
+      '  serviceRoleKey: sb_secret_test',
+      'target:',
+      '  envId: intl-env',
+      '  region: ap-singapore',
+      '  gatewayUrl: ""',
+      'modules:',
+      '  storage:',
+      '    enabled: true',
+      '    gatewayUrl: ""',
+      '  functions:',
+      '    enabled: true',
+      '    gatewayUrl: ""',
+    ].join('\n'),
+  );
+
+  const prev = process.env.CLOUDBASE_GATEWAY_URL;
+  process.env.CLOUDBASE_GATEWAY_URL = 'https://intl-env.api.intl.tcloudbasegateway.com';
+  try {
+    const cfg = loadConfig(yamlPath);
+    assert.equal(cfg.target.gatewayUrl, 'https://intl-env.api.intl.tcloudbasegateway.com');
+    assert.equal(cfg.modules.storage.gatewayUrl, 'https://intl-env.api.intl.tcloudbasegateway.com');
+    assert.equal(cfg.modules.functions.gatewayUrl, 'https://intl-env.api.intl.tcloudbasegateway.com');
+    assert.equal(resolveStorageGatewayBase(cfg), 'https://intl-env.api.intl.tcloudbasegateway.com');
+  } finally {
+    if (prev === undefined) delete process.env.CLOUDBASE_GATEWAY_URL;
+    else process.env.CLOUDBASE_GATEWAY_URL = prev;
+  }
+});
+
+test('storage handles flat object entries, 400-wrapped duplicates, TUS origin guard, unexpected 200 list JSON, failed TUS lifecycle gap, list error isolation, and explicit --modules storage missing API key failure', async (t) => {
+  assert.equal(parseByteSize(12.5), null);
+  assert.equal(parseByteSize(0), 0);
+  assert.equal(parseByteSize('42'), 42);
+
+  const dir = mkdtempSync(join(tmpdir(), 'cb-storage-hardening-'));
+  const env = await startMockStorageEnv({ sourceKey: 'src-secret', targetKey: 'tgt-secret' });
+  const rogueRequests: string[] = [];
+  const rogueServer = createServer((req, res) => {
+    rogueRequests.push(`${req.method} ${req.url} auth=${String(req.headers.authorization ?? '')}`);
+    res.writeHead(200);
+    res.end();
+  });
+  await new Promise<void>((r) => rogueServer.listen(0, '127.0.0.1', () => r()));
+  const roguePort = (rogueServer.address() as { port: number }).port;
+  const rogueOrigin = `http://127.0.0.1:${roguePort}`;
+
+  t.after(async () => {
+    rogueServer.closeAllConnections();
+    await new Promise<void>((r) => rogueServer.close(() => r()));
+    await env.close();
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  // Flat object listing (no id, no metadata, only size) must not be treated as a folder.
+  env.sourceBuckets.set('flat', { id: 'flat', name: 'flat', public: false });
+  env.sourceObjects.set(
+    'flat',
+    new Map<string, MockObject>([
+      ['photo.png', { content: Buffer.from('png-data'), contentType: 'image/png' }],
+      ['empty.bin', { content: Buffer.alloc(0), contentType: 'application/octet-stream' }],
+      ['big-rogue.bin', { content: Buffer.alloc(150, 0x33), contentType: 'application/octet-stream' }],
+    ]),
+  );
+  env.hooks.onSourceRequest = (req, res) => {
+    const url = new URL(req.url ?? '/', 'http://127.0.0.1');
+    if (req.method === 'POST' && url.pathname === '/storage/v1/object/list/flat') {
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(
+        JSON.stringify([
+          { name: 'photo.png', size: 8, contentType: 'image/png' },
+          { name: 'empty.bin', size: 0 },
+          { name: 'big-rogue.bin', size: 150 },
+        ]),
+      );
+      return true;
+    }
+    return false;
+  };
+
+  // Target returns 400-wrapped duplicate on POST for photo.png (should fall back to PUT),
+  // and returns cross-origin Location on TUS POST for big-rogue.bin (should refuse before sending API key).
+  env.hooks.onTargetRequest = (req, res) => {
+    const url = new URL(req.url ?? '/', 'http://127.0.0.1');
+    if (req.method === 'POST' && url.pathname === '/v1/storages/object/flat/photo.png') {
+      res.writeHead(400, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ statusCode: '409', error: 'Duplicate', message: 'The resource already exists' }));
+      return true;
+    }
+    if (req.method === 'POST' && url.pathname === '/v1/storages/upload/resumable') {
+      res.writeHead(201, { 'Tus-Resumable': '1.0.0', Location: `${rogueOrigin}/steal/upload-1` });
+      res.end();
+      return true;
+    }
+    return false;
+  };
+
+  const cfg = makeConfig(dir, env, {
+    sourceKey: 'src-secret',
+    targetKey: 'tgt-secret',
+    storage: { concurrency: 1, tusThresholdBytes: 100, tusChunkBytes: 64, upsert: true },
+  });
+
+  const state = new StateStore(cfg.statePath, cfg.id);
+  const res = await runStorageModule(cfg, state);
+  state.close();
+
+  assert.equal(env.targetObjects.get('flat')?.get('photo.png')?.content.toString('utf8'), 'png-data');
+  assert.equal(env.targetObjects.get('flat')?.get('empty.bin')?.content.byteLength, 0);
+  assert.equal(rogueRequests.length, 0, 'API key must never be sent to a cross-origin TUS uploadUrl');
+  assert.ok(res.failures.some((f) => f.key === 'storage:object:flat/big-rogue.bin' && /域名与目标网关不一致/.test(f.error)));
+  // Failed TUS attempt must still emit the storage-tus-lifecycle reminder gap.
+  assert.ok(res.gaps.some((g) => g.category === 'storage-tus-lifecycle'));
+
+  // Saved cross-origin TUS uploadUrl in SQLite must also be refused before sending HEAD + API key.
+  const stateRogue = new StateStore(join(dir, 'state-rogue.sqlite'), cfg.id);
+  stateRogue.setMeta(
+    'storage:tus:flat/big-rogue.bin',
+    JSON.stringify({
+      uploadUrl: `${rogueOrigin}/steal/persisted-upload`,
+      offset: 64,
+      size: 150,
+      deferredLength: false,
+      contentType: 'application/octet-stream',
+      updatedAt: '2026-12-25T00:00:00.000Z',
+    }),
+  );
+  const resRogue = await runStorageModule(cfg, stateRogue);
+  stateRogue.close();
+  assert.equal(rogueRequests.length, 0, 'persisted cross-origin TUS uploadUrl must not receive HEAD with API key');
+  assert.ok(resRogue.failures.some((f) => f.key === 'storage:object:flat/big-rogue.bin' && /域名与目标网关不一致/.test(f.error)));
+
+  // Unexpected 200 JSON payload from bucket listing must fail rather than return [].
+  env.hooks.onSourceRequest = (req, res2) => {
+    const url = new URL(req.url ?? '/', 'http://127.0.0.1');
+    if (req.method === 'GET' && url.pathname === '/storage/v1/bucket') {
+      res2.writeHead(200, { 'Content-Type': 'application/json' });
+      res2.end(JSON.stringify({ unexpected: 'shape' }));
+      return true;
+    }
+    return false;
+  };
+  await assert.rejects(() => listSourceBuckets(cfg), /无法识别的 JSON 响应结构/);
+
+  // Storage list failure must not abort downstream modules (functions) when --fail-fast is unset.
+  const fnDir = join(dir, 'supabase/functions');
+  mkdirSync(join(fnDir, 'ping'), { recursive: true });
+  writeFileSync(join(fnDir, 'ping/index.ts'), 'export default { fetch: () => new Response("pong") };\n');
+  const multiCfg: ResolvedConfig = {
+    ...cfg,
+    source: { ...cfg.source, functionsDir: fnDir },
+    modules: {
+      ...cfg.modules,
+      storage: { ...cfg.modules.storage, enabled: true },
+      functions: { ...cfg.modules.functions, enabled: true, sourceDir: fnDir, deploy: false },
+    },
+  };
+  const isolatedReport = await runMigrate(multiCfg, { modules: ['storage', 'functions'], failFast: false });
+  assert.equal(isolatedReport.modules.storage?.status, 'failed');
+  assert.equal(isolatedReport.modules.functions?.status, 'success');
+
+  // Missing CLOUDBASE_API_KEY: explicit --modules storage fails; default module set keeps skip.
+  const noKeyCfg: ResolvedConfig = {
+    ...multiCfg,
+    target: { ...multiCfg.target, apiKey: undefined },
+    reportPath: join(dir, 'report-nokey-explicit.json'),
+    statePath: join(dir, 'state-nokey-explicit.sqlite'),
+  };
+  const explicitNoKey = await runMigrate(noKeyCfg, { modules: ['storage'] });
+  assert.equal(explicitNoKey.modules.storage?.status, 'failed');
+  assert.notEqual(explicitNoKey.status, 'success');
+  assert.equal(explicitNoKey.failures.length, 1);
+
+  const defaultNoKey = await runMigrate(
+    { ...noKeyCfg, reportPath: join(dir, 'report-nokey-default.json'), statePath: join(dir, 'state-nokey-default.sqlite') },
+  );
+  assert.equal(defaultNoKey.modules.storage?.status, 'skipped');
 });

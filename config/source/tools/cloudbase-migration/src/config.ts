@@ -64,6 +64,12 @@ function parseOpaMode(value: unknown): 'prompt' | 'auto' | 'off' {
   throw new Error(`modules.functions.opa 只支持 prompt / auto / off，收到 ${String(value)}`);
 }
 
+function nonEmpty(value: unknown): string | undefined {
+  if (typeof value !== 'string') return undefined;
+  const trimmed = value.trim();
+  return trimmed.length > 0 ? trimmed : undefined;
+}
+
 function parsePositiveInt(value: unknown, fallback: number, label: string): number {
   if (value === undefined || value === null || value === '') return fallback;
   const n = Number(value);
@@ -135,9 +141,9 @@ export function loadConfig(configPath?: string, overrides: InputOverrides = {}):
     process.env.TCB_DATABASE_URL;
 
   const targetGatewayUrl =
-    target.gatewayUrl ??
-    envValue(target.gatewayUrlEnv) ??
-    process.env.CLOUDBASE_GATEWAY_URL;
+    nonEmpty(target.gatewayUrl) ??
+    nonEmpty(envValue(target.gatewayUrlEnv)) ??
+    nonEmpty(process.env.CLOUDBASE_GATEWAY_URL);
 
   const apiKey =
     overrides.targetApiKey ??
@@ -209,7 +215,7 @@ export function loadConfig(configPath?: string, overrides: InputOverrides = {}):
       DEFAULT_TUS_CHUNK_BYTES,
       'modules.storage.tusChunkBytes',
     ),
-    gatewayUrl: storageRaw.gatewayUrl ?? targetGatewayUrl,
+    gatewayUrl: nonEmpty(storageRaw.gatewayUrl) ?? targetGatewayUrl,
     upsert: storageRaw.upsert ?? true,
   };
 
@@ -246,7 +252,7 @@ export function loadConfig(configPath?: string, overrides: InputOverrides = {}):
     opa: parseOpaMode(fnRaw.opa),
     deploy: fnRaw.deploy ?? false,
     deployCommand: fnRaw.deployCommand,
-    gatewayUrl: fnRaw.gatewayUrl ?? target.gatewayUrl,
+    gatewayUrl: nonEmpty(fnRaw.gatewayUrl) ?? targetGatewayUrl,
     env: fnRaw.env,
     adapters,
     functionAdapters,

@@ -37,6 +37,7 @@ interface TusSessionState {
   uploadUrl: string;
   offset: number;
   size: number | null;
+  deferredLength: boolean;
   contentType: string;
   updatedAt: string;
 }
@@ -152,17 +153,26 @@ function targetHeaders(cfg: ResolvedConfig, extra: Record<string, string> = {}):
   };
 }
 
-function parseByteSize(value: unknown): number | null {
-  if (typeof value === 'number' && Number.isFinite(value) && value >= 0) return value;
-  if (typeof value === 'string' && /^\d+$/.test(value.trim())) return Number(value.trim());
+export function parseByteSize(value: unknown): number | null {
+  if (typeof value === 'number' && Number.isSafeInteger(value) && value >= 0) return value;
+  if (typeof value === 'string' && /^\d+$/.test(value.trim())) {
+    const parsed = Number(value.trim());
+    return Number.isSafeInteger(parsed) ? parsed : null;
+  }
   return null;
 }
 
-function joinObjectPath(prefix: string, name: string): string {
+function responseUncompressedLength(res: Response): number | null {
+  const encoding = res.headers.get('content-encoding')?.trim().toLowerCase();
+  if (encoding && encoding !== 'identity') return null;
+  return parseByteSize(res.headers.get('content-length'));
+}
+
+export function joinObjectPath(prefix: string, name: string): string {
   const cleanPrefix = prefix.replace(/^\/+|\/+$/g, '');
   const cleanName = name.replace(/^\/+/, '');
   if (!cleanPrefix) return cleanName;
-  if (cleanName === cleanPrefix || cleanName.startsWith(`${cleanPrefix}/`)) return cleanName;
+  if (cleanName.startsWith(`${cleanPrefix}/`)) return cleanName;
   return `${cleanPrefix}/${cleanName}`;
 }
 
@@ -182,11 +192,38 @@ function resolveContentType(headerType: string | null, metadataType?: string): s
   return header || 'application/octet-stream';
 }
 
-function parseContentRangeStart(header: string | null): number | null {
+function parseContentRange(header: string | null): { start: number; total: number | null } | null {
   if (!header) return null;
   const match = /^bytes\s+(\d+)-(\d+|\*)\/(\d+|\*)$/i.exec(header.trim());
   if (!match) return null;
-  return Number(match[1]);
+  const start = parseByteSize(match[1]);
+  if (start === null) return null;
+  const total = match[3] === '*' ? null : parseByteSize(match[3]);
+  return { start, total };
+}
+
+function isDuplicateResponse(status: number, snippet: string): boolean {
+  if (status === 409) return true;
+  if (status === 400 && /already\s+exists|duplicate|"statusCode"\s*:\s*"?409\b/i.test(snippet)) {
+    return true;
+  }
+  return false;
+}
+
+function assertStorageGatewayOrigin(cfg: ResolvedConfig, rawUrl: string): string {
+  const expectedOrigin = resolveStorageGatewayBase(cfg);
+  let parsed: URL;
+  try {
+    parsed = new URL(rawUrl);
+  } catch {
+    throw new Error(`TUS 上传地址无效：${sanitizeSessionUrl(rawUrl)}`);
+  }
+  if (parsed.origin !== expectedOrigin) {
+    throw new Error(
+      `TUS 上传地址域名与目标网关不一致（预期 ${expectedOrigin}，收到 ${parsed.origin}），拒绝发送 API Key`,
+    );
+  }
+  return parsed.toString();
 }
 
 function isRetryableStatus(status: number): boolean {
@@ -231,7 +268,7 @@ function normalizeBucketItem(raw: Record<string, any>): StorageBucketInfo | null
   };
 }
 
-function extractArrayPayload(payload: unknown, keys: string[]): Record<string, any>[] {
+function extractArrayPayload(payload: unknown, keys: string[], context: string): Record<string, any>[] {
   if (Array.isArray(payload)) return payload as Record<string, any>[];
   if (payload && typeof payload === 'object') {
     for (const k of keys) {
@@ -239,7 +276,7 @@ function extractArrayPayload(payload: unknown, keys: string[]): Record<string, a
       if (Array.isArray(value)) return value as Record<string, any>[];
     }
   }
-  return [];
+  throw new Error(`${context}返回了无法识别的 JSON 响应结构（预期数组或包含 ${keys.join('/')} 数组字段）`);
 }
 
 async function listBucketsFromEndpoint(
@@ -259,7 +296,7 @@ async function listBucketsFromEndpoint(
         );
       }
       const raw = await res.json();
-      const rows = extractArrayPayload(raw, ['data', 'buckets', 'items']);
+      const rows = extractArrayPayload(raw, ['data', 'buckets', 'items'], '列出 Bucket ');
       return rows
         .map(normalizeBucketItem)
         .filter((b): b is StorageBucketInfo => b !== null)
@@ -310,7 +347,7 @@ async function listObjectsFromEndpoint(
             );
           }
           const raw = await res.json();
-          return extractArrayPayload(raw, ['data', 'objects', 'items']);
+          return extractArrayPayload(raw, ['data', 'objects', 'items'], `列出 Bucket ${bucketId} 对象`);
         },
         {
           retries: 2,
@@ -325,7 +362,13 @@ async function listObjectsFromEndpoint(
         if (!itemName) continue;
         const metadata = item.metadata && typeof item.metadata === 'object' ? (item.metadata as Record<string, unknown>) : null;
         const hasId = item.id !== null && item.id !== undefined && item.id !== '';
-        const isFolder = item.isFolder === true || (!hasId && metadata === null);
+        const flatSize = parseByteSize(item.size ?? item.contentLength ?? item.content_length);
+        const hasFlatObjectFields =
+          flatSize !== null ||
+          (typeof item.contentType === 'string' && item.contentType.length > 0) ||
+          (typeof item.mimetype === 'string' && item.mimetype.length > 0) ||
+          (typeof item.etag === 'string' && item.etag.length > 0);
+        const isFolder = item.isFolder === true || (!hasId && metadata === null && !hasFlatObjectFields);
         const fullPath = joinObjectPath(prefix, itemName);
 
         if (isFolder) {
@@ -338,7 +381,12 @@ async function listObjectsFromEndpoint(
         }
 
         const size = parseByteSize(
-          metadata?.size ?? metadata?.contentLength ?? metadata?.content_length ?? item.size,
+          metadata?.size ??
+            metadata?.contentLength ??
+            metadata?.content_length ??
+            item.size ??
+            item.contentLength ??
+            item.content_length,
         );
         const contentTypeRaw =
           metadata?.mimetype ?? metadata?.contentType ?? metadata?.['content-type'] ?? item.contentType ?? item.mimetype;
@@ -424,7 +472,10 @@ async function headObjectSize(
 ): Promise<number | null> {
   return withRetry(
     async () => {
-      const res = await fetch(url, { method: 'HEAD', headers });
+      const res = await fetch(url, {
+        method: 'HEAD',
+        headers: { ...headers, 'Accept-Encoding': 'identity' },
+      });
       if (res.status === 404) return null;
       if (!res.ok) {
         const snippet = await readErrorSnippet(res, secrets);
@@ -434,7 +485,7 @@ async function headObjectSize(
           isRetryableStatus(res.status),
         );
       }
-      return parseByteSize(res.headers.get('content-length'));
+      return responseUncompressedLength(res);
     },
     {
       retries: 2,
@@ -471,7 +522,7 @@ async function createTargetBucket(
         return true;
       }
       const snippet = await readErrorSnippet(res, secrets);
-      if (res.status === 409 || /already\s+exists|duplicate/i.test(snippet)) {
+      if (isDuplicateResponse(res.status, snippet)) {
         return false;
       }
       throw new HttpStatusError(
@@ -532,10 +583,13 @@ function readTusSession(state: StateStore, bucketId: string, objectName: string)
   try {
     const parsed = JSON.parse(raw) as Partial<TusSessionState>;
     if (typeof parsed.uploadUrl !== 'string' || !parsed.uploadUrl) return undefined;
+    const size = parseByteSize(parsed.size);
+    const offset = parseByteSize(parsed.offset) ?? 0;
     return {
       uploadUrl: parsed.uploadUrl,
-      offset: typeof parsed.offset === 'number' && parsed.offset >= 0 ? parsed.offset : 0,
-      size: typeof parsed.size === 'number' && parsed.size >= 0 ? parsed.size : null,
+      offset,
+      size,
+      deferredLength: typeof parsed.deferredLength === 'boolean' ? parsed.deferredLength : size === null,
       contentType: typeof parsed.contentType === 'string' && parsed.contentType ? parsed.contentType : 'application/octet-stream',
       updatedAt: typeof parsed.updatedAt === 'string' ? parsed.updatedAt : '',
     };
@@ -549,6 +603,7 @@ function saveTusSession(state: StateStore, bucketId: string, objectName: string,
     uploadUrl: sanitizeSessionUrl(session.uploadUrl),
     offset: session.offset,
     size: session.size,
+    deferredLength: session.deferredLength,
     contentType: session.contentType,
     updatedAt: new Date().toISOString(),
   };
@@ -566,7 +621,9 @@ async function openSourceDownload(
   rangeStart?: number,
 ): Promise<Response> {
   const url = `${cfg.source.apiUrl}/storage/v1/object/${encodeURIComponent(obj.bucketId)}/${encodeObjectPath(obj.name)}`;
-  const extra: Record<string, string> = {};
+  const extra: Record<string, string> = {
+    'Accept-Encoding': 'identity',
+  };
   if (rangeStart !== undefined && rangeStart > 0) {
     extra.Range = `bytes=${rangeStart}-`;
   }
@@ -649,7 +706,7 @@ async function uploadDirectStream(
     return { status: targetRes.status, bytes: transferredBytes };
   }
   const snippet = await readErrorSnippet(targetRes, secrets);
-  if (targetRes.status === 409 && method === 'POST' && cfg.modules.storage.upsert) {
+  if (isDuplicateResponse(targetRes.status, snippet) && method === 'POST' && cfg.modules.storage.upsert) {
     return { status: 409, bytes: transferredBytes };
   }
   throw new HttpStatusError(
@@ -663,15 +720,16 @@ async function queryTusOffset(
   cfg: ResolvedConfig,
   uploadUrl: string,
   secrets: string[],
-): Promise<{ exists: boolean; offset: number }> {
+): Promise<{ exists: boolean; offset: number; uploadLength: number | null }> {
+  const validatedUrl = assertStorageGatewayOrigin(cfg, uploadUrl);
   return withRetry(
     async () => {
-      const res = await fetch(uploadUrl, {
+      const res = await fetch(validatedUrl, {
         method: 'HEAD',
         headers: targetHeaders(cfg, { 'Tus-Resumable': TUS_VERSION }),
       });
       if (res.status === 404 || res.status === 410) {
-        return { exists: false, offset: 0 };
+        return { exists: false, offset: 0, uploadLength: null };
       }
       if (!res.ok) {
         const snippet = await readErrorSnippet(res, secrets);
@@ -685,7 +743,8 @@ async function queryTusOffset(
       if (offset === null) {
         throw new Error('目标 TUS HEAD 响应缺少有效的 Upload-Offset 头');
       }
-      return { exists: true, offset };
+      const uploadLength = parseByteSize(res.headers.get('upload-length'));
+      return { exists: true, offset, uploadLength };
     },
     {
       retries: 2,
@@ -739,7 +798,8 @@ async function createTusSession(
       if (!location) {
         throw new Error(`目标 TUS 创建响应缺少 Location 头（${obj.bucketId}/${obj.name}）`);
       }
-      return new URL(location, createUrl).toString();
+      const resolvedUrl = new URL(location, createUrl).toString();
+      return assertStorageGatewayOrigin(cfg, resolvedUrl);
     },
     {
       retries: 2,
@@ -759,6 +819,7 @@ async function patchTusChunk(
   deferredLength: boolean,
   secrets: string[],
 ): Promise<number> {
+  const validatedUrl = assertStorageGatewayOrigin(cfg, uploadUrl);
   const expectedNextOffset = offset + chunk.byteLength;
   const sendPatch = async (): Promise<number> => {
     const headers: Record<string, string> = targetHeaders(cfg, {
@@ -773,7 +834,7 @@ async function patchTusChunk(
         headers['Upload-Length'] = String(expectedNextOffset);
       }
     }
-    const res = await fetch(uploadUrl, {
+    const res = await fetch(validatedUrl, {
       method: 'PATCH',
       headers,
       body: chunk as unknown as BodyInit,
@@ -804,7 +865,7 @@ async function patchTusChunk(
       if (attempt > maxRetries || !isRetryableError(err)) throw err;
       await new Promise((r) => setTimeout(r, 200 * 2 ** (attempt - 1)));
       // Probe server offset before re-sending PATCH to avoid duplicate-offset 409s.
-      const probed = await queryTusOffset(cfg, uploadUrl, secrets);
+      const probed = await queryTusOffset(cfg, validatedUrl, secrets);
       if (!probed.exists) throw err;
       if (probed.offset === expectedNextOffset) return expectedNextOffset;
       if (probed.offset !== offset) {
@@ -869,8 +930,10 @@ async function copyObjectViaTus(
     initialResponse?: Response;
     initialContentType?: string;
     initialLength?: number | null;
+    onTusUsed?: () => void;
   } = {},
 ): Promise<{ bytes: number; usedTus: true }> {
+  options.onTusUsed?.();
   const chunkBytes = Math.max(1, cfg.modules.storage.tusChunkBytes);
   let uploadUrl: string | undefined;
   let currentOffset = 0;
@@ -883,17 +946,47 @@ async function copyObjectViaTus(
     if (saved) {
       const probed = await queryTusOffset(cfg, saved.uploadUrl, secrets);
       if (probed.exists) {
+        if (totalLength !== null && saved.size !== null && saved.size !== totalLength) {
+          await options.initialResponse?.body?.cancel().catch(() => undefined);
+          clearTusSession(state, obj.bucketId, obj.name);
+          throw new Error(
+            `TUS 续传大小不一致 ${obj.bucketId}/${obj.name}：已保存 ${saved.size}B，当前源对象 ${totalLength}B（已清理旧会话）`,
+          );
+        }
+        if (totalLength !== null && probed.uploadLength !== null && probed.uploadLength !== totalLength) {
+          await options.initialResponse?.body?.cancel().catch(() => undefined);
+          clearTusSession(state, obj.bucketId, obj.name);
+          throw new Error(
+            `TUS 续传大小不一致 ${obj.bucketId}/${obj.name}：服务端 Upload-Length ${probed.uploadLength}B，当前源对象 ${totalLength}B（已清理旧会话）`,
+          );
+        }
+        const effectiveSavedLength = totalLength ?? probed.uploadLength ?? saved.size;
+        if (effectiveSavedLength !== null && probed.offset > effectiveSavedLength) {
+          await options.initialResponse?.body?.cancel().catch(() => undefined);
+          clearTusSession(state, obj.bucketId, obj.name);
+          throw new Error(
+            `TUS 续传偏移超出对象长度 ${obj.bucketId}/${obj.name}：服务端偏移 ${probed.offset}B > 对象长度 ${effectiveSavedLength}B（已清理旧会话）`,
+          );
+        }
+
         uploadUrl = saved.uploadUrl;
         currentOffset = probed.offset;
         contentType = saved.contentType;
-        if (totalLength === null && saved.size !== null) {
-          totalLength = saved.size;
-          deferredLength = false;
+        if (totalLength === null && effectiveSavedLength !== null) {
+          totalLength = effectiveSavedLength;
         }
-        if (totalLength !== null && currentOffset === totalLength) {
+        // Preserve deferredLength until the server reports a concrete Upload-Length.
+        deferredLength = probed.uploadLength === null ? saved.deferredLength : false;
+
+        // Only treat the upload as already complete when non-zero bytes reached Upload-Length,
+        // or when a deferred-length 0-byte upload already received Upload-Length: 0 on server.
+        const alreadyCompleted =
+          (totalLength !== null && totalLength > 0 && currentOffset === totalLength) ||
+          (probed.uploadLength === 0 && currentOffset === 0 && saved.deferredLength);
+        if (alreadyCompleted) {
           await options.initialResponse?.body?.cancel().catch(() => undefined);
           clearTusSession(state, obj.bucketId, obj.name);
-          return { bytes: totalLength, usedTus: true };
+          return { bytes: currentOffset, usedTus: true };
         }
       } else {
         clearTusSession(state, obj.bucketId, obj.name);
@@ -911,15 +1004,35 @@ async function copyObjectViaTus(
     await sourceRes?.body?.cancel().catch(() => undefined);
     sourceRes = await openSourceDownload(cfg, obj, secrets, currentOffset);
     if (sourceRes.status === 206) {
-      const rangeStart = parseContentRangeStart(sourceRes.headers.get('content-range'));
-      if (rangeStart !== currentOffset) {
+      const rangeInfo = parseContentRange(sourceRes.headers.get('content-range'));
+      if (!rangeInfo || rangeInfo.start !== currentOffset) {
         await sourceRes.body?.cancel().catch(() => undefined);
         throw new Error(
-          `源端 206 Range 起始偏移不匹配（预期 ${currentOffset}，收到 ${String(rangeStart)}）`,
+          `源端 206 Range 起始偏移不匹配（预期 ${currentOffset}，收到 ${String(rangeInfo?.start ?? null)}）`,
         );
+      }
+      if (rangeInfo.total !== null) {
+        if (rangeInfo.total < currentOffset || (totalLength !== null && rangeInfo.total !== totalLength)) {
+          await sourceRes.body?.cancel().catch(() => undefined);
+          clearTusSession(state, obj.bucketId, obj.name);
+          throw new Error(
+            `源端 206 Range 总长度与 TUS 会话不一致 ${obj.bucketId}/${obj.name}（会话 ${String(totalLength)}B，偏移 ${currentOffset}B，源端 ${rangeInfo.total}B）`,
+          );
+        }
+        if (totalLength === null) {
+          totalLength = rangeInfo.total;
+        }
       }
     } else {
       // Source ignored Range header and returned 200 from byte 0; skip already-uploaded bytes.
+      const fullLen = responseUncompressedLength(sourceRes);
+      if (fullLen !== null && (fullLen < currentOffset || (totalLength !== null && fullLen !== totalLength))) {
+        await sourceRes.body?.cancel().catch(() => undefined);
+        clearTusSession(state, obj.bucketId, obj.name);
+        throw new Error(
+          `源对象长度与已保存 TUS 会话不一致 ${obj.bucketId}/${obj.name}（会话 ${String(totalLength)}B，偏移 ${currentOffset}B，源端 ${fullLen}B）`,
+        );
+      }
       skipLeadingBytes = currentOffset;
     }
   } else if (!sourceRes) {
@@ -928,10 +1041,20 @@ async function copyObjectViaTus(
 
   if (currentOffset === 0) {
     contentType = resolveContentType(sourceRes.headers.get('content-type'), obj.contentType);
-    const headerLength = parseByteSize(sourceRes.headers.get('content-length'));
+    const headerLength = responseUncompressedLength(sourceRes);
     if (headerLength !== null) {
+      if (uploadUrl && totalLength !== null && headerLength !== totalLength) {
+        await sourceRes.body?.cancel().catch(() => undefined);
+        clearTusSession(state, obj.bucketId, obj.name);
+        throw new Error(
+          `源对象长度与已保存 TUS 会话不一致 ${obj.bucketId}/${obj.name}（会话 ${totalLength}B，当前 ${headerLength}B）`,
+        );
+      }
       totalLength = headerLength;
-      deferredLength = false;
+      // Keep deferredLength true when reusing an existing deferred-length session.
+      if (!uploadUrl) {
+        deferredLength = false;
+      }
     }
   }
 
@@ -941,6 +1064,7 @@ async function copyObjectViaTus(
       uploadUrl,
       offset: 0,
       size: totalLength,
+      deferredLength,
       contentType,
       updatedAt: new Date().toISOString(),
     });
@@ -948,7 +1072,7 @@ async function copyObjectViaTus(
 
   const reader = sourceRes.body?.getReader();
   if (!reader) {
-    if (totalLength === 0 && currentOffset === 0) {
+    if ((totalLength === 0 || totalLength === null) && currentOffset === 0) {
       await patchTusChunk(cfg, uploadUrl, 0, new Uint8Array(0), true, deferredLength, secrets);
       clearTusSession(state, obj.bucketId, obj.name);
       return { bytes: 0, usedTus: true };
@@ -993,12 +1117,20 @@ async function copyObjectViaTus(
           uploadUrl,
           offset: currentOffset,
           size: totalLength,
+          deferredLength,
           contentType,
           updatedAt: new Date().toISOString(),
         });
       }
 
       if (done) {
+        if (remainingSkip > 0) {
+          clearTusSession(state, obj.bucketId, obj.name);
+          throw new Error(
+            `源对象长度小于 TUS 已提交偏移 ${obj.bucketId}/${obj.name}（服务端偏移 ${currentOffset}B，缺少 ${remainingSkip}B）`,
+          );
+        }
+
         while (buffer.length > chunkBytes) {
           const piece = buffer.take(chunkBytes);
           currentOffset = await patchTusChunk(
@@ -1015,6 +1147,7 @@ async function copyObjectViaTus(
             uploadUrl,
             offset: currentOffset,
             size: totalLength,
+            deferredLength,
             contentType,
             updatedAt: new Date().toISOString(),
           });
@@ -1055,28 +1188,37 @@ async function copySingleObject(
   obj: StorageObjectInfo,
   state: StateStore,
   secrets: string[],
-  options: { force?: boolean },
+  options: { force?: boolean; onTusUsed?: () => void },
 ): Promise<{ bytes: number; usedTus: boolean }> {
   const threshold = cfg.modules.storage.tusThresholdBytes;
+  // Clear any prior TUS session once up front when --force is set so retries
+  // inside this call can resume the newly created session instead of deleting it.
+  if (options.force) {
+    clearTusSession(state, obj.bucketId, obj.name);
+  }
   const hasSavedTus = !options.force && Boolean(readTusSession(state, obj.bucketId, obj.name));
 
   if (hasSavedTus || (obj.size !== null && obj.size > threshold)) {
-    return copyObjectViaTus(cfg, obj, state, secrets, { force: options.force });
+    return copyObjectViaTus(cfg, obj, state, secrets, { force: false, onTusUsed: options.onTusUsed });
   }
 
   return withRetry(
     async () => {
+      if (readTusSession(state, obj.bucketId, obj.name)) {
+        return copyObjectViaTus(cfg, obj, state, secrets, { force: false, onTusUsed: options.onTusUsed });
+      }
       const sourceRes = await openSourceDownload(cfg, obj, secrets);
       const contentType = resolveContentType(sourceRes.headers.get('content-type'), obj.contentType);
-      const headerLength = parseByteSize(sourceRes.headers.get('content-length'));
+      const headerLength = responseUncompressedLength(sourceRes);
       const effectiveLength = headerLength ?? obj.size;
 
       if (effectiveLength === null || effectiveLength > threshold) {
         return copyObjectViaTus(cfg, obj, state, secrets, {
-          force: options.force,
+          force: false,
           initialResponse: sourceRes,
           initialContentType: contentType,
           initialLength: effectiveLength,
+          onTusUsed: options.onTusUsed,
         });
       }
 
@@ -1122,7 +1264,26 @@ export async function runStorageModule(
   const failures: Array<{ key: string; error: string }> = [];
   const gaps: GapReportItem[] = [];
 
-  const sourceBuckets = await listSourceBuckets(cfg);
+  let sourceBuckets: StorageBucketInfo[];
+  try {
+    sourceBuckets = await listSourceBuckets(cfg);
+  } catch (err) {
+    const message = redactSecrets(err instanceof Error ? err.message : String(err), secrets);
+    failures.push({ key: 'storage:list-source-buckets', error: message });
+    return {
+      status: 'failed',
+      detail: `列出源端 Storage Bucket 失败：${message}`,
+      bucketsChecked: 0,
+      bucketsCreated: 0,
+      objectsCopied: 0,
+      objectsSkipped: 0,
+      bytesCopied: 0,
+      tusUploads: 0,
+      failures,
+      gaps,
+    };
+  }
+
   if (sourceBuckets.length === 0) {
     return {
       status: 'success',
@@ -1138,7 +1299,26 @@ export async function runStorageModule(
     };
   }
 
-  const targetBuckets = await listTargetBuckets(cfg);
+  let targetBuckets: StorageBucketInfo[];
+  try {
+    targetBuckets = await listTargetBuckets(cfg);
+  } catch (err) {
+    const message = redactSecrets(err instanceof Error ? err.message : String(err), secrets);
+    failures.push({ key: 'storage:list-target-buckets', error: message });
+    return {
+      status: 'failed',
+      detail: `列出目标端 Storage Bucket 失败：${message}`,
+      bucketsChecked: sourceBuckets.length,
+      bucketsCreated: 0,
+      objectsCopied: 0,
+      objectsSkipped: 0,
+      bytesCopied: 0,
+      tusUploads: 0,
+      failures,
+      gaps,
+    };
+  }
+
   const targetBucketIds = new Set(targetBuckets.map((b) => b.id));
   let bucketsCreated = 0;
 
@@ -1169,6 +1349,7 @@ export async function runStorageModule(
   let objectsSkipped = 0;
   let bytesCopied = 0;
   let tusUploads = 0;
+  let tusAttempted = 0;
   let stop = options.failFast === true && failures.length > 0;
 
   const concurrency = Math.max(1, options.concurrency ?? cfg.modules.storage.concurrency);
@@ -1185,7 +1366,12 @@ export async function runStorageModule(
       }
       state.beginObject(objectKey, 'storage-object', obj.bucketId, obj.name);
       try {
-        const result = await copySingleObject(cfg, obj, state, secrets, { force: options.force });
+        const result = await copySingleObject(cfg, obj, state, secrets, {
+          force: options.force,
+          onTusUsed: () => {
+            tusAttempted += 1;
+          },
+        });
         state.markObject(objectKey, 'storage-object', obj.bucketId, obj.name, 'done');
         objectsCopied += 1;
         bytesCopied += result.bytes;
@@ -1212,7 +1398,7 @@ export async function runStorageModule(
     detail: `涉及 Bucket：${sourceBuckets.map((b) => `${b.id}${b.public ? '(public)' : ''}`).join(', ')}`,
   });
 
-  if (tusUploads > 0) {
+  if (tusUploads > 0 || tusAttempted > 0) {
     gaps.push({
       category: 'storage-tus-lifecycle',
       name: 'Tus-Complete=false',

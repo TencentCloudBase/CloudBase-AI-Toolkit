@@ -310,8 +310,23 @@ export async function runMigrate(cfg: ResolvedConfig, options: MigrateOptions = 
 
     if (modules.includes('storage')) {
       const cap = capabilities.storage;
+      const explicitlyRequested = Boolean(options.modules?.includes('storage'));
       if (!cap.executable) {
-        markModuleSkipped(report, 'storage', cap.reason ?? 'storage 模块不可执行');
+        const reason = cap.reason ?? 'storage 模块不可执行';
+        if (explicitlyRequested && !cfg.target.apiKey) {
+          report.modules.storage = { status: 'failed', detail: reason };
+          report.failures.push({
+            key: 'module:storage',
+            kind: 'storage',
+            schema: 'storage',
+            name: 'storage',
+            status: 'failed',
+            attempts: 0,
+            error: reason,
+          });
+        } else {
+          markModuleSkipped(report, 'storage', reason);
+        }
       } else {
         const storageResult = await runStorageModule(cfg, state, {
           failFast: options.failFast,
