@@ -105,12 +105,14 @@ function deriveCapabilities(
 ): Record<ModuleName, ModuleCapability> {
   const hasSourceDb = Boolean(cfg.source.databaseUrl);
   const hasTargetDb = Boolean(cfg.target.databaseUrl) && !options.targetDbUnavailable;
+  // Allow AK/SK cloud-API fallback even when target.apiKey is also provided for storage.
+  const hasAkSk = authMethod === 'aksk' || Boolean(cfg.target.secretId && cfg.target.secretKey);
 
   const schema: ModuleCapability = !hasSourceDb
     ? { executable: false, reason: '缺少 source.databaseUrl，无法读取源端结构' }
     : hasTargetDb
       ? { executable: true, channel: 'direct' }
-      : authMethod === 'aksk'
+      : hasAkSk
         ? { executable: true, channel: 'migration-api' }
         : authMethod === 'none'
           ? { executable: false, reason: '缺少 target.databaseUrl 与目标端认证（CLI/API Key/AK/SK）' }
@@ -123,7 +125,7 @@ function deriveCapabilities(
     ? { executable: false, reason: '数据搬运需要 source.databaseUrl' }
     : hasTargetDb
       ? { executable: true, channel: cfg.modules.data.transport }
-      : authMethod === 'aksk'
+      : hasAkSk
         ? { executable: true, channel: 'sql-api' }
         : { executable: false, reason: '数据搬运需要 target.databaseUrl，或腾讯云 AK/SK 走 ExecutePGSQL 小数据量兜底' };
 
@@ -131,7 +133,7 @@ function deriveCapabilities(
     ? { executable: false, reason: 'Auth 账号迁移需要 source.databaseUrl' }
     : hasTargetDb
       ? { executable: true, channel: 'direct' }
-      : authMethod === 'aksk'
+      : hasAkSk
         ? { executable: true, channel: 'sql-api' }
         : { executable: false, reason: 'Auth 账号迁移需要 target.databaseUrl，或腾讯云 AK/SK 走 ExecutePGSQL 兜底' };
 
@@ -139,7 +141,7 @@ function deriveCapabilities(
     ? { executable: false, reason: 'Realtime 迁移需要 source.databaseUrl 读取 publication' }
     : hasTargetDb
       ? { executable: true, channel: 'direct' }
-      : authMethod === 'aksk'
+      : hasAkSk
         ? { executable: true, channel: 'sql-api' }
         : { executable: false, reason: 'Realtime 迁移需要 target.databaseUrl，或腾讯云 AK/SK 走云 API（含 enablePGRealtime）' };
 
@@ -147,7 +149,7 @@ function deriveCapabilities(
     ? { executable: false, reason: 'pg_cron 任务迁移需要 source.databaseUrl 读取 cron.job' }
     : hasTargetDb
       ? { executable: true, channel: 'direct' }
-      : authMethod === 'aksk'
+      : hasAkSk
         ? { executable: true, channel: 'sql-api' }
         : { executable: false, reason: 'pg_cron 任务迁移需要 target.databaseUrl，或腾讯云 AK/SK 走云 API' };
 

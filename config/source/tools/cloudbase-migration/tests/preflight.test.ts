@@ -87,6 +87,22 @@ test('只有 API Key 认证且无目标库时 schema 不可执行并给出原因
   assert.equal(caps.storage.channel, 'storage-api');
 });
 
+test('同时提供 API Key 与 AK/SK 且无目标库时，storage 走 storage-api，数据库模块仍可走 AK/SK 云 API', () => {
+  const cfg = baseConfig(
+    { databaseUrl: 'postgres://src' },
+    { databaseUrl: undefined, apiKey: 'api-key', secretId: 'id', secretKey: 'key' },
+  );
+  const authMethod = resolveTargetAuthMethod(cfg);
+  assert.equal(authMethod, 'apiKey');
+  const caps = deriveCapabilities(cfg, authMethod);
+  assert.equal(caps.storage.executable, true);
+  assert.equal(caps.storage.channel, 'storage-api');
+  assert.equal(caps.schema.executable, true);
+  assert.equal(caps.schema.channel, 'migration-api');
+  assert.equal(caps.data.executable, true);
+  assert.equal(caps.data.channel, 'sql-api');
+});
+
 test('缺少目标 API Key 时 storage 不可执行并给出原因', () => {
   const cfg = baseConfig({ databaseUrl: 'postgres://src' }, { databaseUrl: 'postgres://tgt' });
   const caps = deriveCapabilities(cfg, resolveTargetAuthMethod(cfg));

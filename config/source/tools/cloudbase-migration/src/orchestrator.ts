@@ -153,8 +153,8 @@ export async function runMigrate(cfg: ResolvedConfig, options: MigrateOptions = 
         target = await createTarget(cfg);
       } catch (err) {
         const message = err instanceof Error ? err.message : String(err);
-        if (preflight.authMethod === 'aksk') {
-          // 目标直连不可达时降级到云 API 通道（migration-api / sql-api）
+        if (preflight.authMethod === 'aksk' || Boolean(cfg.target.secretId && cfg.target.secretKey)) {
+          // Fall back to CloudBase cloud-API channels (migration-api / sql-api) when direct PG is unreachable.
           gaps.push({
             category: 'target-connect',
             name: 'targetDatabase',

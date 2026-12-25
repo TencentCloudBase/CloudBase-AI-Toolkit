@@ -1,0 +1,42 @@
+name: CloudBase Migration Tool CI
+
+on:
+  pull_request:
+    paths:
+      - 'config/source/tools/cloudbase-migration/**'
+      - 'config/source/skills/cloudbase-migration/scripts/cloudbase-migrate.mjs'
+      - '.github/workflows/cloudbase-migration-tool-ci.yml'
+  push:
+    branches:
+      - main
+    paths:
+      - 'config/source/tools/cloudbase-migration/**'
+      - 'config/source/skills/cloudbase-migration/scripts/cloudbase-migrate.mjs'
+      - '.github/workflows/cloudbase-migration-tool-ci.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  migration-tool:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.2.2
+
+      - name: Setup Node.js
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: '22'
+
+      - name: Install migration tool devDependencies
+        run: npm --prefix config/source/tools/cloudbase-migration install --no-package-lock --ignore-scripts
+
+      - name: Typecheck migration tool
+        run: npm --prefix config/source/tools/cloudbase-migration run typecheck
+
+      - name: Check single-file bundle matches source
+        run: npm --prefix config/source/tools/cloudbase-migration run check:bundle
+
+      - name: Run migration tool tests (including storage tests)
+        run: npm --prefix config/source/tools/cloudbase-migration test

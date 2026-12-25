@@ -14,9 +14,13 @@ import {
   listSourceBucketObjects,
   listSourceBuckets,
   redactSecrets,
+  resolveStorageGatewayBase,
   runStorageModule,
   verifyStorageModule,
 } from '../src/modules/storage.ts';
+import { loadConfig } from '../src/config.ts';
+import { deriveCapabilities, resolveTargetAuthMethod } from '../src/preflight.ts';
+import { fileURLToPath } from 'node:url';
 import { runMigrate, runVerify } from '../src/orchestrator.ts';
 import type { ResolvedConfig } from '../src/types.ts';
 
@@ -1007,4 +1011,51 @@ test('storage resume recovers cleanly from expired TUS session (404) and falls b
     true,
     'expected HEAD check on stale TUS session before recreating',
   );
+});
+
+test('unit.example.yaml enables storage by default when CLOUDBASE_API_KEY is set and gatewayUrl priority is deterministic', () => {
+  const skillExample = fileURLToPath(
+    new URL('../../../skills/cloudbase-migration/assets/examples/unit.example.yaml', import.meta.url),
+  );
+  const saved = {
+    SUPABASE_SERVICE_ROLE_KEY: process.env.SUPABASE_SERVICE_ROLE_KEY,
+    CLOUDBASE_API_KEY: process.env.CLOUDBASE_API_KEY,
+    CLOUDBASE_GATEWAY_URL: process.env.CLOUDBASE_GATEWAY_URL,
+  };
+  process.env.SUPABASE_SERVICE_ROLE_KEY = 'sb_secret_example';
+  process.env.CLOUDBASE_API_KEY = 'cb_api_key_example';
+  delete process.env.CLOUDBASE_GATEWAY_URL;
+
+  try {
+    const cfg = loadConfig(skillExample);
+    assert.equal(cfg.modules.storage.enabled, true);
+    assert.equal(cfg.target.apiKey, 'cb_api_key_example');
+    const caps = deriveCapabilities(cfg, resolveTargetAuthMethod(cfg));
+    assert.equal(caps.storage.executable, true);
+    assert.equal(caps.storage.channel, 'storage-api');
+
+    // Priority 4: domestic default when no gateway override is set.
+    assert.equal(resolveStorageGatewayBase(cfg), 'https://your-env-id.api.tcloudbasegateway.com');
+
+    // Priority 3: modules.functions.gatewayUrl.
+    cfg.modules.functions.gatewayUrl = 'https://fn.api.intl.tcloudbasegateway.com/extra';
+    assert.equal(resolveStorageGatewayBase(cfg), 'https://fn.api.intl.tcloudbasegateway.com');
+
+    // Priority 2: target.gatewayUrl / CLOUDBASE_GATEWAY_URL.
+    process.env.CLOUDBASE_GATEWAY_URL = 'https://env.api.intl.tcloudbasegateway.com';
+    const cfgFromEnv = loadConfig(skillExample);
+    assert.equal(resolveStorageGatewayBase(cfgFromEnv), 'https://env.api.intl.tcloudbasegateway.com');
+
+    cfg.target.gatewayUrl = 'https://target.api.intl.tcloudbasegateway.com';
+    assert.equal(resolveStorageGatewayBase(cfg), 'https://target.api.intl.tcloudbasegateway.com');
+
+    // Priority 1: modules.storage.gatewayUrl overrides everything else.
+    cfg.modules.storage.gatewayUrl = 'https://storage.api.intl.tcloudbasegateway.com/v1';
+    assert.equal(resolveStorageGatewayBase(cfg), 'https://storage.api.intl.tcloudbasegateway.com');
+  } finally {
+    for (const [k, v] of Object.entries(saved)) {
+      if (v === undefined) delete process.env[k];
+      else process.env[k] = v;
+    }
+  }
 });

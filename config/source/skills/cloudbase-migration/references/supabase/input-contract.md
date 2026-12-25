@@ -14,8 +14,9 @@ target:
   envId: your-env-id                    # 必填，或 CLOUDBASE_ENV_ID / TCB_ENV_ID / --target-env-id
   region: ap-shanghai                   # 必填，或 CLOUDBASE_REGION / TCB_REGION / --target-region
   databaseUrlEnv: CLOUDBASE_DATABASE_URL # 可选；缺失时 schema 走官方 migration API，data/auth/realtime/cron 走 SQL API（需 AK/SK）
+  gatewayUrl: ""                        # 可选（国际站必填，或 CLOUDBASE_GATEWAY_URL）；缺省国内站 https://<envId>.api.tcloudbasegateway.com
   auth:
-    apiKeyEnv: CLOUDBASE_API_KEY
+    apiKeyEnv: CLOUDBASE_API_KEY        # 启用 storage 模块必填（或 CLOUDBASE_API_KEY / --target-api-key）；缺省会导致 storage 被跳过
     secretIdEnv: TENCENTCLOUD_SECRET_ID
     secretKeyEnv: TENCENTCLOUD_SECRET_KEY
     cli: false                          # 是否允许复用 CloudBase CLI 登录态
@@ -48,7 +49,7 @@ modules:
     concurrency: 4
     tusThresholdBytes: 200000000        # 超过该字节数或未知长度流切 TUS 可续传上传（默认 200 MB）
     tusChunkBytes: 6291456              # TUS 分片大小（默认 6 MiB）
-    gatewayUrl: ""                      # 可选，覆盖目标网关域名（缺省继承 target.gatewayUrl 或国内站默认域名）
+    gatewayUrl: ""                      # 可选，覆盖目标网关域名；优先级：storage.gatewayUrl → target.gatewayUrl / CLOUDBASE_GATEWAY_URL → functions.gatewayUrl → 国内站 https://<envId>.api.tcloudbasegateway.com（国际站必须显式配置）
     upsert: true                        # 默认 true，覆盖已存在同名对象
   realtime:
     enabled: true
@@ -112,7 +113,8 @@ CLI 登录态这里只是检测，不会自动读取并复用 CLI 密钥；API K
 操作平面、只读/写入规则与凭据矩阵以 [操作方式规范](../_shared/channels.md) 为准；本节只说明入参如何决定模块通道。
 
 - 模块的可用性与通道由 `deriveCapabilities` 按 `source`/`target` 入参推导：目标有直连用 `target-db`；无直连且认证为 AK/SK 时 schema 走 migration API（`target-cloud-api`），其余数据库模块走 `ExecutePGSQL` 小数据量兜底；仅 API Key / CLI 时数据库模块不可执行并写明原因。
-- `storage` 模块只需 `source.apiUrl`、`source.serviceRoleKey` 与 `target.apiKey`（通道 `storage-api`，写入 `target-storage-api`），不依赖源/目标数据库连接串或 AK/SK；缺少 `target.apiKey` 时不可执行并写明原因。
+- `storage` 模块默认启用，执行时**必填** `source.apiUrl`、`source.serviceRoleKey` 与目标端 API Key（`CLOUDBASE_API_KEY` / `--target-api-key` / `target.auth.apiKeyEnv`），走 `storage-api` 通道写入 `target-storage-api`，不依赖源/目标数据库连接串或 AK/SK；未提供目标 API Key 时 preflight 会判定不可执行并在报告中标为 `skipped`（而非报错），务必在运行默认配置前注入 `CLOUDBASE_API_KEY`。
+- **Storage 网关地址优先级**：`modules.storage.gatewayUrl` → `target.gatewayUrl` / `target.gatewayUrlEnv` / `CLOUDBASE_GATEWAY_URL` → `modules.functions.gatewayUrl` → 国内站默认 `https://<envId>.api.tcloudbasegateway.com`。**国际站环境必须显式配置网关地址**（如 `https://<envId>.api.intl.tcloudbasegateway.com`），否则会请求国内站域名。
 - 源端不降级：缺少 `source.databaseUrl` 时 schema/data/auth/realtime/cron 不可执行；storage 只需 `source.apiUrl` + `source.serviceRoleKey`；functions 只需 `source.functionsDir`。
 - 目标直连在迁移时失败且认证为 AK/SK 会自动降级到 `target-cloud-api` 并写 gap；`plan`/`inventory` 输出 `preflight.capabilities`、`preflight.authMethod` 与 `planes`（各模块读/写平面）。
 
@@ -135,4 +137,4 @@ node "$SKILL_DIR/scripts/cloudbase-migrate.mjs" <inventory|plan|migrate|resume|v
 | `--out <path>` | inventory/plan/report 输出 |
 | `--json` | report 输出 JSON |
 
-常用环境变量：`SUPABASE_URL`、`SUPABASE_SERVICE_ROLE_KEY`、`SUPABASE_DB_URL`、`SUPABASE_FUNCTIONS_DIR`、`CLOUDBASE_ENV_ID`、`CLOUDBASE_REGION`、`CLOUDBASE_DATABASE_URL`、`CLOUDBASE_API_KEY`、`TENCENTCLOUD_SECRET_ID`、`TENCENTCLOUD_SECRET_KEY`（以及 `TCB_*` 别名）。
+常用环境变量：`SUPABASE_URL`、`SUPABASE_SERVICE_ROLE_KEY`、`SUPABASE_DB_URL`、`SUPABASE_FUNCTIONS_DIR`、`CLOUDBASE_ENV_ID`、`CLOUDBASE_REGION`、`CLOUDBASE_DATABASE_URL`、`CLOUDBASE_GATEWAY_URL`、`CLOUDBASE_API_KEY`、`TENCENTCLOUD_SECRET_ID`、`TENCENTCLOUD_SECRET_KEY`（以及 `TCB_*` 别名）。

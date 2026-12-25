@@ -11,7 +11,7 @@
 | 源 | `source-files` | 本地 `functionsDir` | 静态扫描，只读 |
 | 目标 | `target-db` | 目标库 PG 直连 | DDL、COPY、auth/realtime/cron 写入；首选 |
 | 目标 | `target-cloud-api` | 腾讯云 API（TC3 签名，所有 `tcb` 请求强制目标 EnvId） | migration API（schema）、`ExecutePGSQL`（数据/Auth/Realtime/Cron 兜底）、函数 `CreateFunction`/`UpdateFunctionCode`/`UpdateFunctionConfiguration`、OPA `DescribeEnvConfig`/`ModifyEnvConfig`、仅显式 `entry: gateway-route|both` 时的 `CreateHTTPServiceRoute`/`ModifyHTTPServiceRoute`、`DescribeApiKeyList`/`CreateApiKey`、`ModifyPGRealtimeSettings`、PG 实例参数调整 |
-| 目标 | `target-storage-api` | `<envId>.api.tcloudbasegateway.com/v1/storages/*`（国际站用 `gatewayUrl` 显式覆盖） | CloudBase 原生 PG Storage HTTP API（`Authorization: Bearer <API Key>`）：创建缺失 Bucket、流式直传与 TUS 可续传上传、校验列表与 `HEAD`；不创建或改写 Storage RLS 策略 |
+| 目标 | `target-storage-api` | `<envId>.api.tcloudbasegateway.com/v1/storages/*`（优先级：`storage.gatewayUrl` → `target.gatewayUrl` / `CLOUDBASE_GATEWAY_URL` → `functions.gatewayUrl` → 国内站默认域名；国际站必须显式配置） | CloudBase 原生 PG Storage HTTP API（`Authorization: Bearer <API Key>`）：创建缺失 Bucket、流式直传与 TUS 可续传上传、校验列表与 `HEAD`；不创建或改写 Storage RLS 策略 |
 | 目标 | `target-compat` | `<envId>.api.tcloudbasegateway.com/supabase` 兼容端点（国际站为 `<envId>.api.intl.tcloudbasegateway.com`，用 `modules.functions.gatewayUrl` 显式覆盖） | 仅函数运行时（`withSupabase`）与验收探测：health、登录、角色隔离；工具不通过它写 Auth。函数调用走 HTTP API `/v1/functions/<name>`（`target-cloud-api` 入口的公开 HTTP 路径），不经过 `/supabase` |
 | 目标 | `local-output` | 本地产物 | 函数编译产物（`outDir`）、`cron-jobs.sql`、报告与状态库 |
 
