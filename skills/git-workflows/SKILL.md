@@ -14,7 +14,7 @@ Use this skill when the user asks to:
 - run a commit workflow (conventional-changelog style)
 - push changes with safe branching and open a PR
 - generate release notes from git history / GitHub context
-- publish a version from `main` (including bilingual README Recent updates on minor bumps)
+- publish a version from `main` (including bilingual README Recent updates on minor bumps and regenerating `doc/changelog.md` / `doc/en/changelog.md` from the published release)
 - analyze the latest failed GitHub Actions workflow, attempt a fix in an isolated worktree, and submit a PR
 - move your own uncommitted changes onto a clean branch when the current workspace also holds someone else's edits
 - check IDE icon configuration consistency across document components and source files
@@ -43,7 +43,8 @@ This skill describes how to apply them consistently across agents/editors withou
 - **`pnpm install` fails inside the sandbox** with `ERR_PNPM_CODEBUDDY_BROKER_DENY` (symlink ENOENT), and the failed run deletes the package directory that was previously there. Re-run the same command with sandbox disabled before concluding anything about the build.
 - **`npm run build` succeeds even when the last step is blocked.** The build's `rm -rf dist/types` is refused by the safe-delete hook (325 files > threshold), so the log ends with a `SAFE_DELETE_BULK_CONFIRM_REQUIRED` line and `dist/types/` is left behind. Judge the build by whether webpack printed `ERROR in`, not by that trailing message.
 - **Release-note scope is `git log <previous-tag>..HEAD`**, including merge commits. A PR number lower than the current version does not mean it already shipped — PRs often merge after the tag that "should" have contained them.
-- **`CHANGELOG.md`'s `## Unreleased` is not rotated on release** in this repo; publish a GitHub Release and leave the changelog alone unless asked.
+- **Root `CHANGELOG.md`'s `## Unreleased` is not rotated on release** in this repo; publish a GitHub Release and leave that file alone unless asked. The in-site version history under `doc/` is a separate surface and must be refreshed on release (next bullet).
+- **Publishing a GitHub Release also refreshes the in-site version history.** After the release is published, run `node scripts/releases/generate-doc-changelog.mjs`; it writes `doc/changelog.md` and `doc/en/changelog.md` from the same release list (30 most recent versions, identical `##` counts on both sides). The English page links to each release instead of carrying Chinese release-note text, so do not translate by hand. Both files are mirrored into the docs site by the weekly sync MR, where a Chinese-only update fails `check-i18n-docs` (`##` count difference >= 2) in a blocking MR gate. Guard the output with `npm run check:doc-en`, `node scripts/releases/generate-doc-changelog.mjs --check`, and `npx docusaurus-mdx-checker` (bare `<placeholder>` in a `.md` file is parsed as JSX under Docusaurus v3).
 - **Version bump surface**: `mcp/package.json` + `config/source/**` skill versions (`node scripts/sync-skill-versions.mjs --version X.Y.Z`) + optional README bullets (patch: only for clearly user-visible capability, and both `README.md` and `README.zh-CN.md`, verified with `npm run check:readme-sync`).
 
 ## Redacting internal references from a pushed PR
