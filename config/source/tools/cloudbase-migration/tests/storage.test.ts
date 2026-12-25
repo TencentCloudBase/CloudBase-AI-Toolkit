@@ -1862,4 +1862,130 @@ test('storage TUS rejects truncated 206 before finalization, requires proof for 
   assert.equal(failFastReport.modules.functions, undefined, 'downstream functions must not run under --fail-fast');
   assert.notEqual(failFastReport.status, 'success');
   assert.ok(failFastReport.failures.some((f) => f.key === 'storage:list-source-buckets'));
+
+  // 5. Short 206 with unknown total (bytes 4-9/* delivering only 4 bytes) must NOT finalize at 8.
+  env.requests.length = 0;
+  env.hooks.onSourceRequest = (req, res) => {
+    const url = new URL(req.url ?? '/', 'http://127.0.0.1');
+    if (req.method === 'GET' && url.pathname === '/storage/v1/object/edge/trunc-star.bin') {
+      res.writeHead(206, {
+        'Content-Type': 'application/octet-stream',
+        'Content-Range': 'bytes 4-9/*',
+      });
+      res.end(full10.subarray(4, 8));
+      return true;
+    }
+    return false;
+  };
+  env.sourceObjects.set(
+    'edge',
+    new Map<string, MockObject>([
+      ['trunc-star.bin', { content: full10, contentType: 'application/octet-stream', omitListSize: true }],
+    ]),
+  );
+  env.tusSessions.set('sess-trunc-star', {
+    id: 'sess-trunc-star',
+    bucketId: 'edge',
+    objectName: 'trunc-star.bin',
+    contentType: 'application/octet-stream',
+    expectedLength: null,
+    deferredLength: true,
+    chunks: [full10.subarray(0, 4)],
+    offset: 4,
+    completed: false,
+  });
+  const state5 = new StateStore(join(dir, 'state-trunc-star.sqlite'), cfg.id);
+  state5.setMeta(
+    'storage:tus:edge/trunc-star.bin',
+    JSON.stringify({
+      uploadUrl: `${env.targetUrl}/v1/storages/upload/resumable/sess-trunc-star`,
+      offset: 4,
+      size: null,
+      deferredLength: true,
+      contentType: 'application/octet-stream',
+      updatedAt: '2026-12-25T00:00:00.000Z',
+    }),
+  );
+  const resTruncStar = await runStorageModule(cfg, state5);
+  assert.equal(resTruncStar.status, 'failed');
+  assert.equal(state5.isDone('storage:object:edge/trunc-star.bin'), false);
+  assert.equal(env.tusSessions.get('sess-trunc-star')?.completed, false);
+  assert.equal(
+    env.requests.some(
+      (r) =>
+        r.side === 'target' &&
+        r.method === 'PATCH' &&
+        r.path.endsWith('sess-trunc-star') &&
+        r.headers['tus-complete'] === '1',
+    ),
+    false,
+    'short 206 with unknown total (*) must never finalize with Tus-Complete: 1',
+  );
+  state5.close();
+  env.hooks.onSourceRequest = undefined;
+
+  // 6. Contradictory HEAD (Upload-Length: 4, Upload-Offset: 0) after 503 on empty final PATCH at offset 4
+  // must fail with offset drift instead of marking the object done.
+  env.requests.length = 0;
+  env.sourceObjects.set(
+    'edge',
+    new Map<string, MockObject>([
+      ['defer-drift.bin', { content: fourBytes, contentType: 'application/octet-stream' }],
+    ]),
+  );
+  env.tusSessions.set('sess-defer-drift', {
+    id: 'sess-defer-drift',
+    bucketId: 'edge',
+    objectName: 'defer-drift.bin',
+    contentType: 'application/octet-stream',
+    expectedLength: null,
+    deferredLength: true,
+    chunks: [fourBytes],
+    offset: 4,
+    completed: false,
+  });
+  let headCount = 0;
+  env.hooks.onTargetRequest = (req, res) => {
+    const url = new URL(req.url ?? '/', 'http://127.0.0.1');
+    if (url.pathname.endsWith('sess-defer-drift')) {
+      if (req.method === 'PATCH') {
+        res.writeHead(503, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ error: 'transient 503' }));
+        return true;
+      }
+      if (req.method === 'HEAD') {
+        headCount += 1;
+        if (headCount >= 2) {
+          // Contradictory HEAD during retry probe: Upload-Length matches 4, but Upload-Offset regressed to 0.
+          res.writeHead(200, {
+            'Tus-Resumable': '1.0.0',
+            'Upload-Offset': '0',
+            'Upload-Length': '4',
+          });
+          res.end();
+          return true;
+        }
+      }
+    }
+    return false;
+  };
+  const state6 = new StateStore(join(dir, 'state-defer-drift.sqlite'), cfg.id);
+  state6.setMeta(
+    'storage:tus:edge/defer-drift.bin',
+    JSON.stringify({
+      uploadUrl: `${env.targetUrl}/v1/storages/upload/resumable/sess-defer-drift`,
+      offset: 4,
+      size: null,
+      deferredLength: true,
+      contentType: 'application/octet-stream',
+      updatedAt: '2026-12-25T00:00:00.000Z',
+    }),
+  );
+  const resDrift = await runStorageModule(cfg, state6);
+  assert.equal(resDrift.status, 'failed');
+  assert.equal(state6.isDone('storage:object:edge/defer-drift.bin'), false);
+  assert.ok(state6.getMeta('storage:tus:edge/defer-drift.bin'), 'session must remain retained on contradictory HEAD');
+  assert.ok(resDrift.failures.some((f) => /偏移发生漂移/.test(f.error)));
+  state6.close();
+  env.hooks.onTargetRequest = undefined;
 });

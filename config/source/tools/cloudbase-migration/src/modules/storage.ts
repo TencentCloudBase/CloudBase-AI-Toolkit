@@ -892,18 +892,19 @@ async function patchTusChunk(
       const probed = await queryTusOffset(cfg, validatedUrl, secrets);
       if (!probed.exists) throw err;
       if (chunk.byteLength === 0) {
-        // An empty PATCH cannot advance Upload-Offset; only a confirmed Upload-Length
-        // on a previously deferred finalization proves the PATCH already landed.
+        if (probed.offset !== offset) {
+          throw new Error(`TUS 续传偏移发生漂移（本地 ${offset}，远端 ${probed.offset}），请重试 resume 对齐`);
+        }
+        // An empty PATCH cannot advance Upload-Offset; require both matching Upload-Offset
+        // and confirmed Upload-Length on a previously deferred finalization.
         if (
           options.isFinal &&
           options.deferredLength &&
           declaredUploadLength !== null &&
+          probed.offset === expectedNextOffset &&
           probed.uploadLength === declaredUploadLength
         ) {
           return { nextOffset: expectedNextOffset, lengthDeclared: true };
-        }
-        if (probed.offset !== offset) {
-          throw new Error(`TUS 续传偏移发生漂移（本地 ${offset}，远端 ${probed.offset}），请重试 resume 对齐`);
         }
         continue;
       }
@@ -1082,6 +1083,7 @@ async function copyObjectViaTus(
 
   let sourceRes = options.initialResponse;
   let skipLeadingBytes = 0;
+  let expectedRangeEndOffset: number | null = null;
 
   if (currentOffset > 0) {
     // Discard any offset-0 response and request from the server's committed TUS offset.
@@ -1104,6 +1106,14 @@ async function copyObjectViaTus(
         throw new Error(
           `源端 206 Range 起始偏移不匹配（预期 ${currentOffset}，收到 ${String(rangeInfo?.start ?? null)}）`,
         );
+      }
+      if (rangeInfo.end !== null) {
+        expectedRangeEndOffset = rangeInfo.end + 1;
+      } else {
+        const rangeBodyLen = responseUncompressedLength(sourceRes);
+        if (rangeBodyLen !== null) {
+          expectedRangeEndOffset = currentOffset + rangeBodyLen;
+        }
       }
       if (rangeInfo.total !== null) {
         if (rangeInfo.total < currentOffset || (totalLength !== null && rangeInfo.total !== totalLength)) {
@@ -1132,6 +1142,11 @@ async function copyObjectViaTus(
             `源端 206 Range 未覆盖至对象末尾 ${obj.bucketId}/${obj.name}（收到 bytes ${rangeInfo.start}-${rangeInfo.end}/${rangeInfo.total}）`,
           );
         }
+      } else if (expectedRangeEndOffset !== null && totalLength !== null && expectedRangeEndOffset !== totalLength) {
+        await sourceRes.body?.cancel().catch(() => undefined);
+        throw new Error(
+          `源端 206 Range 未覆盖至对象末尾 ${obj.bucketId}/${obj.name}（预期 ${totalLength}B，收到结束偏移 ${expectedRangeEndOffset}B）`,
+        );
       }
     } else {
       // Source ignored Range header and returned 200 from byte 0; skip already-uploaded bytes.
@@ -1226,10 +1241,13 @@ async function copyObjectViaTus(
   let bytesSentThisRun = 0;
 
   const sendNonFinalChunk = async (piece: Uint8Array): Promise<void> => {
-    if (totalLength !== null && currentOffset + piece.byteLength > totalLength) {
-      clearTusSession(state, obj.bucketId, obj.name);
+    const maxExpectedOffset = totalLength ?? expectedRangeEndOffset;
+    if (maxExpectedOffset !== null && currentOffset + piece.byteLength > maxExpectedOffset) {
+      if (totalLength !== null) {
+        clearTusSession(state, obj.bucketId, obj.name);
+      }
       throw new Error(
-        `TUS 上传流超过预期长度 ${obj.bucketId}/${obj.name}：预期 ${totalLength} 字节，收到超过 ${currentOffset + piece.byteLength} 字节（已清理旧会话）`,
+        `TUS 上传流超过预期长度 ${obj.bucketId}/${obj.name}：预期 ${maxExpectedOffset} 字节，收到超过 ${currentOffset + piece.byteLength} 字节`,
       );
     }
     const patched = await patchTusChunk(
@@ -1290,12 +1308,13 @@ async function copyObjectViaTus(
 
         const finalChunk = buffer.takeAll();
         const finalOffset = currentOffset + finalChunk.byteLength;
-        if (totalLength !== null && finalOffset !== totalLength) {
-          if (finalOffset > totalLength) {
+        const expectedEndOffset = totalLength ?? expectedRangeEndOffset;
+        if (expectedEndOffset !== null && finalOffset !== expectedEndOffset) {
+          if (totalLength !== null && finalOffset > totalLength) {
             clearTusSession(state, obj.bucketId, obj.name);
           }
           throw new Error(
-            `TUS 上传流长度与预期不一致 ${obj.bucketId}/${obj.name}：预期 ${totalLength} 字节，收到 ${finalOffset} 字节（未提交完成标记）`,
+            `TUS 上传流长度与预期不一致 ${obj.bucketId}/${obj.name}：预期 ${expectedEndOffset} 字节，收到 ${finalOffset} 字节（未提交完成标记）`,
           );
         }
         if (finalChunk.byteLength > 0 || bytesSentThisRun === 0 || deferredLength) {
