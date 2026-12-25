@@ -169,10 +169,11 @@ function assertInventory(inventory) {
     ),
     'inventory did not include the probe table',
   );
+  const objectKinds = [...new Set(inventory.inventory.objects.map((object) => object.kind))];
   for (const kind of ['sequence', 'rls', 'policy']) {
     assert.ok(
       inventory.inventory.objects.some((object) => object.kind === kind),
-      `inventory did not include a ${kind} object`,
+      `inventory did not include a ${kind} object (found kinds: ${objectKinds.join(', ') || 'none'})`,
     );
   }
 }
