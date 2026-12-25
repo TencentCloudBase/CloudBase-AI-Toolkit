@@ -2,7 +2,7 @@
 
 ## 根据环境ID查询环境详情
 
-最近更新时间：2026-12-14 02:37:09
+最近更新时间：2026-12-25 02:39:28
 
 -   微信扫一扫 
 -   QQ
@@ -46,6 +46,10 @@ API Explorer 提供了在线调用、签名验证、SDK 代码生成和快速检
 
 | 参数名称 | 类型 | 描述 |
 | --- | --- | --- |
+| EnvInfo | [EnvInfoInner](/document/api/876/34822#EnvInfoInner) | 
+环境资源详情
+
+ |
 | RequestId | String | 唯一请求 ID，由服务端生成，每次请求都会返回（若请求因其他原因未能抵达服务端，则该次请求不会获得 RequestId）。定位问题时需要提供该次请求的 RequestId。 |
 
 ## 4\. 示例
@@ -71,6 +75,9 @@ X-TC-Action: DescribeEnvInfo
 ```json
 {
     "Response": {
+        "EnvInfo": {
+            "CircleEndTime": "2026-06-07 23:59:59"
+        },
         "RequestId": "048dc7d7-fa7d-4007-bcc2-e6fb675bd763"
     }
 }
