@@ -7,10 +7,11 @@
 | 侧 | 平面 | 方式 | 说明 |
 |---|---|---|---|
 | 源 | `source-db` | 源库 PG 直连 | 自省、快照读取、`auth.users`、publication、`cron.job`；会话级 `default_transaction_read_only = on` |
-| 源 | `source-api` | Supabase HTTP API（service role key） | 仅预检 `GET /auth/v1/admin/users?per_page=1` |
+| 源 | `source-api` | Supabase HTTP API（service role key） | 预检 `GET /auth/v1/admin/users?per_page=1` 与 `storage` 只读列出 Bucket/对象及流式下载字节 |
 | 源 | `source-files` | 本地 `functionsDir` | 静态扫描，只读 |
 | 目标 | `target-db` | 目标库 PG 直连 | DDL、COPY、auth/realtime/cron 写入；首选 |
 | 目标 | `target-cloud-api` | 腾讯云 API（TC3 签名，所有 `tcb` 请求强制目标 EnvId） | migration API（schema）、`ExecutePGSQL`（数据/Auth/Realtime/Cron 兜底）、函数 `CreateFunction`/`UpdateFunctionCode`/`UpdateFunctionConfiguration`、OPA `DescribeEnvConfig`/`ModifyEnvConfig`、仅显式 `entry: gateway-route|both` 时的 `CreateHTTPServiceRoute`/`ModifyHTTPServiceRoute`、`DescribeApiKeyList`/`CreateApiKey`、`ModifyPGRealtimeSettings`、PG 实例参数调整 |
+| 目标 | `target-storage-api` | `<envId>.api.tcloudbasegateway.com/v1/storages/*`（国际站用 `gatewayUrl` 显式覆盖） | CloudBase 原生 PG Storage HTTP API（`Authorization: Bearer <API Key>`）：创建缺失 Bucket、流式直传与 TUS 可续传上传、校验列表与 `HEAD`；不创建或改写 Storage RLS 策略 |
 | 目标 | `target-compat` | `<envId>.api.tcloudbasegateway.com/supabase` 兼容端点（国际站为 `<envId>.api.intl.tcloudbasegateway.com`，用 `modules.functions.gatewayUrl` 显式覆盖） | 仅函数运行时（`withSupabase`）与验收探测：health、登录、角色隔离；工具不通过它写 Auth。函数调用走 HTTP API `/v1/functions/<name>`（`target-cloud-api` 入口的公开 HTTP 路径），不经过 `/supabase` |
 | 目标 | `local-output` | 本地产物 | 函数编译产物（`outDir`）、`cron-jobs.sql`、报告与状态库 |
 
@@ -41,6 +42,7 @@
 | data (`transport: copy`) | `source-db` | `target-db`（COPY）→ `sql-api`（`ExecutePGSQL`，小数据量） | 目标直连；或 AK/SK |
 | data (`transport: dts`) | — | 文档流程，工具跳过 | 用户授权 DTS |
 | auth | `source-db` | `target-db` → `target-cloud-api`（`ExecutePGSQL`） | 目标直连；或 AK/SK |
+| storage | `source-api` | `target-storage-api`（`/v1/storages/*` + TUS） | 源 service role key + 目标 API Key |
 | realtime | `source-db` | `target-db` → `target-cloud-api`（`ExecutePGSQL` + `ModifyPGRealtimeSettings`） | 目标直连；或 AK/SK |
 | cron | `source-db` | `target-db` → `target-cloud-api`；无通道时仅输出 `cron-jobs.sql` | 目标直连；或 AK/SK |
 | functions | `source-files` | `local-output` → `target-cloud-api`（`deploy: true`，默认 HTTP API 入口，不建网关路由）→ `deployCommand` | 构建无需凭据；部署需 AK/SK |

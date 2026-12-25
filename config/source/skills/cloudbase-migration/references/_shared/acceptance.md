@@ -15,7 +15,7 @@ Do NOT wait until final cutover to discover permission, gateway, or runtime mism
 
 ### 工具证据的使用
 
-`cloudbase-migrate verify/report` 为 CP1 的结构/行数/哈希/Auth 及 CP2 的 Realtime/cron 元数据提供部分输入，不等于 CP1/CP2 全通过，更不覆盖 CP3/CP4。`functions-manifest.json` 中 built 只证明构建；deployed 仍需真实调用。将每个结果映射到下述七态：双边真实一致才 match，单边探测 pass-single，未执行 unknown/manual，失败 gap。Storage、登录/RLS、浏览器与切换验证须另做。
+`cloudbase-migrate verify/report` 为 CP1 的结构/行数/哈希/Auth 及 CP2 的 Storage Bucket/对象计数与字节大小、Realtime/cron 元数据提供部分输入，不等于 CP1/CP2 全通过，更不覆盖 CP3/CP4。`functions-manifest.json` 中 built 只证明构建；deployed 仍需真实调用。将每个结果映射到下述七态：双边真实一致才 match，单边探测 pass-single，未执行 unknown/manual，失败 gap。Storage RLS 策略与角色读写、登录/RLS、浏览器与切换验证须另做。
 
 ## 2. Pairwise Verification Ledger & Status Enum
 

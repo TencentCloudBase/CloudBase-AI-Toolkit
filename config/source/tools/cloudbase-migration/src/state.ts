@@ -138,4 +138,8 @@ export class StateStore {
       | undefined;
     return row?.value;
   }
+
+  deleteMeta(key: string): void {
+    this.db.prepare('DELETE FROM meta WHERE unit_id = ? AND key = ?').run(this.unitId, key);
+  }
 }

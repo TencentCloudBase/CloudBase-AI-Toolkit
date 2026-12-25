@@ -26,6 +26,7 @@ function baseConfig(overrides: Partial<ResolvedConfig['source']> = {}, target: P
       schema: { enabled: true },
       data: { enabled: true, transport: 'copy', concurrency: 1, chunkRows: 100, fastLoad: true, snapshot: true },
       auth: { enabled: true, passwordHash: 'auto', includeAnonymous: true },
+      storage: { enabled: true, concurrency: 2, tusThresholdBytes: 200_000_000, tusChunkBytes: 6 * 1024 * 1024, upsert: true },
       realtime: { enabled: true },
       cron: { enabled: true },
       functions: { enabled: true, outDir: '/tmp/out', type: 'http', entry: 'http-api', opa: 'prompt', deploy: false },
@@ -77,11 +78,20 @@ test('有源库无目标库且具备 AK/SK 时 schema 走官方 migration API', 
   assert.equal(caps.cron.channel, 'sql-api');
 });
 
-test('只有 API Key 认证且无目标库时 schema 不可执行并给出原因', () => {
+test('只有 API Key 认证且无目标库时 schema 不可执行并给出原因，但 storage 可执行', () => {
   const cfg = baseConfig({ databaseUrl: 'postgres://src' }, { databaseUrl: undefined, apiKey: 'api-key' });
   const caps = deriveCapabilities(cfg, resolveTargetAuthMethod(cfg));
   assert.equal(caps.schema.executable, false);
   assert.match(caps.schema.reason!, /AK\/SK|databaseUrl/);
+  assert.equal(caps.storage.executable, true);
+  assert.equal(caps.storage.channel, 'storage-api');
+});
+
+test('缺少目标 API Key 时 storage 不可执行并给出原因', () => {
+  const cfg = baseConfig({ databaseUrl: 'postgres://src' }, { databaseUrl: 'postgres://tgt' });
+  const caps = deriveCapabilities(cfg, resolveTargetAuthMethod(cfg));
+  assert.equal(caps.storage.executable, false);
+  assert.match(caps.storage.reason!, /API Key/);
 });
 
 test('认证方式优先级：apiKey > aksk > cli > none', () => {

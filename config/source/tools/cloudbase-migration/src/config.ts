@@ -12,8 +12,10 @@ import type {
   RealtimeModuleConfig,
   ResolvedConfig,
   SchemaModuleConfig,
+  StorageModuleConfig,
 } from './types.ts';
 import { DEFAULT_SOURCE_PROVIDER, getSourceProvider } from './providers/registry.ts';
+import { DEFAULT_TUS_CHUNK_BYTES, DEFAULT_TUS_THRESHOLD_BYTES } from './modules/storage.ts';
 
 export type { InputOverrides } from './types.ts';
 
@@ -60,6 +62,15 @@ function parseOpaMode(value: unknown): 'prompt' | 'auto' | 'off' {
   const v = String(value).toLowerCase();
   if (v === 'prompt' || v === 'auto' || v === 'off') return v;
   throw new Error(`modules.functions.opa 只支持 prompt / auto / off，收到 ${String(value)}`);
+}
+
+function parsePositiveInt(value: unknown, fallback: number, label: string): number {
+  if (value === undefined || value === null || value === '') return fallback;
+  const n = Number(value);
+  if (!Number.isInteger(n) || n <= 0) {
+    throw new Error(`${label} 必须是正整数，收到 ${String(value)}`);
+  }
+  return n;
 }
 
 function required(value: string | undefined, label: string, hints: string[]): string {
@@ -123,6 +134,11 @@ export function loadConfig(configPath?: string, overrides: InputOverrides = {}):
     process.env.CLOUDBASE_DATABASE_URL ??
     process.env.TCB_DATABASE_URL;
 
+  const targetGatewayUrl =
+    target.gatewayUrl ??
+    envValue(target.gatewayUrlEnv) ??
+    process.env.CLOUDBASE_GATEWAY_URL;
+
   const apiKey =
     overrides.targetApiKey ??
     targetAuth.apiKey ??
@@ -175,6 +191,26 @@ export function loadConfig(configPath?: string, overrides: InputOverrides = {}):
     enabled: authRaw.enabled ?? true,
     passwordHash: authRaw.passwordHash ?? 'auto',
     includeAnonymous: authRaw.includeAnonymous ?? true,
+  };
+
+  const storageRaw = modules.storage ?? {};
+  const storage: StorageModuleConfig = {
+    enabled: storageRaw.enabled ?? true,
+    includeBuckets: storageRaw.includeBuckets,
+    excludeBuckets: storageRaw.excludeBuckets,
+    concurrency: parsePositiveInt(storageRaw.concurrency, 4, 'modules.storage.concurrency'),
+    tusThresholdBytes: parsePositiveInt(
+      storageRaw.tusThresholdBytes,
+      DEFAULT_TUS_THRESHOLD_BYTES,
+      'modules.storage.tusThresholdBytes',
+    ),
+    tusChunkBytes: parsePositiveInt(
+      storageRaw.tusChunkBytes,
+      DEFAULT_TUS_CHUNK_BYTES,
+      'modules.storage.tusChunkBytes',
+    ),
+    gatewayUrl: storageRaw.gatewayUrl ?? targetGatewayUrl,
+    upsert: storageRaw.upsert ?? true,
   };
 
   const realtimeRaw = modules.realtime ?? {};
@@ -231,6 +267,7 @@ export function loadConfig(configPath?: string, overrides: InputOverrides = {}):
       envId: required(envId, 'target.envId', ['--target-env-id', 'CLOUDBASE_ENV_ID / TCB_ENV_ID', 'target.envId']),
       region: required(region, 'target.region', ['--target-region', 'CLOUDBASE_REGION / TCB_REGION', 'target.region']),
       databaseUrl: targetDatabaseUrl,
+      gatewayUrl: targetGatewayUrl,
       apiKey,
       secretId,
       secretKey,
@@ -239,7 +276,7 @@ export function loadConfig(configPath?: string, overrides: InputOverrides = {}):
     preflight: {
       checkSourceApi: raw.preflight?.checkSourceApi ?? process.env.MIGRATION_SKIP_SOURCE_API_CHECK !== '1',
     },
-    modules: { schema, data, auth, realtime, cron, functions },
+    modules: { schema, data, auth, storage, realtime, cron, functions },
     statePath,
     reportPath,
   };
@@ -256,6 +293,7 @@ export function enabledModules(cfg: ResolvedConfig): ModuleNameList {
   if (cfg.modules.schema.enabled) list.push('schema');
   if (cfg.modules.data.enabled) list.push('data');
   if (cfg.modules.auth.enabled) list.push('auth');
+  if (cfg.modules.storage.enabled) list.push('storage');
   if (cfg.modules.realtime.enabled) list.push('realtime');
   if (cfg.modules.cron.enabled) list.push('cron');
   if (cfg.modules.functions.enabled) list.push('functions');

@@ -20,7 +20,7 @@ If a referenced sibling skill file is missing from this environment, ask the use
 
 # CloudBase Migration
 
-统一入口、按 provider 扩展；当前只支持 `supabase`。数据库、Auth、Realtime、cron、函数用随 skill 分发的工具自动化；Stage 0、Storage/TUS、网络、第三方登录与完整验收由按需文档编排。官方概览：<https://docs.cloudbase.net/quick-start/migration/>。
+统一入口、按 provider 扩展；当前只支持 `supabase`。数据库、Auth、Storage 字节搬运（含 TUS 大文件续传与计数/大小校验）、Realtime、cron、函数用随 skill 分发的工具自动化；Stage 0、Storage RLS 策略与权限核验、网络、第三方登录与完整验收由按需文档编排。官方概览：<https://docs.cloudbase.net/quick-start/migration/>。
 
 ## 执行约束
 
@@ -50,7 +50,7 @@ node "$SKILL_DIR/scripts/cloudbase-migrate.mjs" report --config migration.yaml
 1. **Stage 0**：收集 source provider/API/密钥与目标 EnvId/region；只读探测 PG、Auth、函数后端、兼容端点、网络和权限。
 2. **数据路径决策**：先推荐 [DTS 文档流程](references/_shared/dts.md)（含 T-0 预检、超大表拆批、失败定界、`NOT VALID` 约束与全库 `setval` 序列对齐），但它可选且不自动执行。只有用户明确不用 DTS 时才回退 COPY / SQL API；配置默认 `copy` 不代表用户已做决策。不做 pg_dump 编排。
 3. **计划与执行**：从 [单元模板](assets/examples/unit.example.yaml) 编写配置；运行 `inventory/plan`，确认可执行模块及通道后迁移。DTS 和工具不要重复写同一批表；支持 [批量清单](assets/examples/manifest.example.yaml)。
-4. **函数与后置项**：扫描每个函数入口、鉴权与专有 API；保留编译 + shim + 按需适配器，默认 HTTP，纯 JSON 场景显式选 Event。按主题完成 Storage、第三方登录、扩展、cron、Realtime 和网络。
+4. **Storage、函数与后置项**：用工具 `--modules storage` 迁移 Bucket 与对象字节（含大文件 TUS 续传及计数/大小校验），但 **Storage RLS 策略与角色权限必须按主题文档人工核对与创建**（工具不自动改写策略）。扫描每个函数入口、鉴权与专有 API；保留编译 + shim + 按需适配器，默认 HTTP，纯 JSON 场景显式选 Event。按主题完成第三方登录、扩展、cron、Realtime 和网络。
 5. **校验与切换**：`verify/report` 作为 CP1/CP2 的部分证据；真实客户端做 CP3；写入/任务冻结和切换后的回归做 CP4。逐项给出七态台账及残留清单，关键 gap 未解决不切流量。
 
 ## 按需加载

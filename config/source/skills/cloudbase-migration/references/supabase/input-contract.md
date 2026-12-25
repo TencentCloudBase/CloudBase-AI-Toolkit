@@ -41,6 +41,15 @@ modules:
     enabled: true
     passwordHash: auto                  # auto：保留 bcrypt，其它置空；reset：全部置空
     includeAnonymous: true
+  storage:
+    enabled: true
+    includeBuckets: []                  # 可选 Bucket 白名单
+    excludeBuckets: []                  # 可选 Bucket 黑名单
+    concurrency: 4
+    tusThresholdBytes: 200000000        # 超过该字节数或未知长度流切 TUS 可续传上传（默认 200 MB）
+    tusChunkBytes: 6291456              # TUS 分片大小（默认 6 MiB）
+    gatewayUrl: ""                      # 可选，覆盖目标网关域名（缺省继承 target.gatewayUrl 或国内站默认域名）
+    upsert: true                        # 默认 true，覆盖已存在同名对象
   realtime:
     enabled: true
     publication: cloudbase_realtime     # 示例；须先核对目标实际 publication，工具缺省沿用源端
@@ -102,8 +111,9 @@ CLI 登录态这里只是检测，不会自动读取并复用 CLI 密钥；API K
 
 操作平面、只读/写入规则与凭据矩阵以 [操作方式规范](../_shared/channels.md) 为准；本节只说明入参如何决定模块通道。
 
-- 模块的可用性与通道由 `deriveCapabilities` 按 `source`/`target` 入参推导：目标有直连用 `target-db`；无直连且认证为 AK/SK 时 schema 走 migration API（`target-cloud-api`），其余模块走 `ExecutePGSQL` 小数据量兜底；仅 API Key / CLI 时不可执行并写明原因。
-- 源端不降级：缺少 `source.databaseUrl` 时 schema/data/auth/realtime/cron 不可执行；functions 只需 `source.functionsDir`。
+- 模块的可用性与通道由 `deriveCapabilities` 按 `source`/`target` 入参推导：目标有直连用 `target-db`；无直连且认证为 AK/SK 时 schema 走 migration API（`target-cloud-api`），其余数据库模块走 `ExecutePGSQL` 小数据量兜底；仅 API Key / CLI 时数据库模块不可执行并写明原因。
+- `storage` 模块只需 `source.apiUrl`、`source.serviceRoleKey` 与 `target.apiKey`（通道 `storage-api`，写入 `target-storage-api`），不依赖源/目标数据库连接串或 AK/SK；缺少 `target.apiKey` 时不可执行并写明原因。
+- 源端不降级：缺少 `source.databaseUrl` 时 schema/data/auth/realtime/cron 不可执行；storage 只需 `source.apiUrl` + `source.serviceRoleKey`；functions 只需 `source.functionsDir`。
 - 目标直连在迁移时失败且认证为 AK/SK 会自动降级到 `target-cloud-api` 并写 gap；`plan`/`inventory` 输出 `preflight.capabilities`、`preflight.authMethod` 与 `planes`（各模块读/写平面）。
 
 ## 3. CLI
@@ -116,7 +126,7 @@ node "$SKILL_DIR/scripts/cloudbase-migrate.mjs" <inventory|plan|migrate|resume|v
 |---|---|
 | `--config <path>` | 单个迁移单元 YAML（不传时仅用参数/环境变量） |
 | `--manifest <path>` | 批量清单 `units: [{ id, config }]` |
-| `--modules <a,b>` | 限定模块：`schema,data,auth,realtime,cron,functions` |
+| `--modules <a,b>` | 限定模块：`schema,data,auth,storage,realtime,cron,functions` |
 | `--source-provider <name>` | 指定源提供商（缺省 `supabase`） |
 | `--source-api-url` / `--source-service-role-key` / `--source-db-url` / `--source-functions-dir` | 覆盖源端（supabase provider） |
 | `--target-env-id` / `--target-region` / `--target-db-url` / `--target-api-key` / `--secret-id` / `--secret-key` | 覆盖目标端 |

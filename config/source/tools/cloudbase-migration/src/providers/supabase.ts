@@ -151,12 +151,24 @@ function deriveCapabilities(
         ? { executable: true, channel: 'sql-api' }
         : { executable: false, reason: 'pg_cron 任务迁移需要 target.databaseUrl，或腾讯云 AK/SK 走云 API' };
 
+  const hasSourceApi = Boolean(cfg.source.apiUrl && cfg.source.serviceRoleKey);
+  const hasTargetApiKey = Boolean(cfg.target.apiKey);
+  const storage: ModuleCapability = !hasSourceApi
+    ? { executable: false, reason: 'Storage 迁移需要 source.apiUrl 与 source.serviceRoleKey' }
+    : hasTargetApiKey
+      ? { executable: true, channel: 'storage-api' }
+      : {
+          executable: false,
+          reason:
+            'Storage 迁移需要目标端 API Key（target.auth.apiKeyEnv / CLOUDBASE_API_KEY / --target-api-key）调用 PG Storage HTTP API',
+        };
+
   const hasFunctionsDir = Boolean(cfg.source.functionsDir);
   const functions: ModuleCapability = hasFunctionsDir
     ? { executable: true, channel: 'adapter' }
     : { executable: false, reason: '启用 functions 模块需要 source.functionsDir（supabase/functions 目录）' };
 
-  return { schema, data, auth, realtime, cron, functions };
+  return { schema, data, auth, storage, realtime, cron, functions };
 }
 
 async function loadPlan(cfg: ResolvedConfig) {

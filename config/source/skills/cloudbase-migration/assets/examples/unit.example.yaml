@@ -31,6 +31,14 @@ modules:
     enabled: true
     passwordHash: auto                # auto：bcrypt 保留，其它置空要求重置；reset：全部要求重置
     includeAnonymous: true
+  storage:
+    enabled: true
+    concurrency: 4
+    tusThresholdBytes: 200000000      # 超过 200 MB 或未知长度流自动切 TUS 可续传上传
+    tusChunkBytes: 6291456            # TUS 分片大小（默认 6 MiB）
+    upsert: true
+    # includeBuckets: [avatars]
+    # excludeBuckets: [temp]
   realtime:
     enabled: true
     # publication: cloudbase_realtime  # 须根据目标实际配置确认

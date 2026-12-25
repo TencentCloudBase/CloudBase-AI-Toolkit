@@ -17,7 +17,7 @@ node "$SKILL_DIR/scripts/cloudbase-migrate.mjs" report --config migration.yaml -
 - `--manifest <yaml>` 批量执行单元；每个目标使用独立的 state/report 路径。
 - `--force` 重做成功对象，并非清理目标；不要删除 state 或 truncate 表来掩盖失败。
 - `--fail-fast` 遇错即停。失败、跳过、gaps 都须进入验收台账，不以 `success` 字段独立签收。
-- `plan` 的 preflight 检查源端 API 与模块执行条件，不会代替 Stage 0 的目标 Auth/PG/网关检查。`verify` 主要检查对象/行数/哈希/Auth/Realtime/cron 元数据，不会自动完成登录、角色隔离、浏览器和流式客户端测试。
+- `plan` 的 preflight 检查源端 API 与模块执行条件，不会代替 Stage 0 的目标 Auth/PG/网关检查。`verify` 主要检查对象/行数/哈希/Auth/Storage Bucket 与对象计数及字节大小/Realtime/cron 元数据，不会自动完成 Storage RLS 角色权限、登录、角色隔离、浏览器和流式客户端测试。
 - 工具开发保留 provider 接口；当前只注册 Supabase，没有实现其他来源。
 
 ## 操作方式

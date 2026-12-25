@@ -17,6 +17,7 @@ import { verifyWithConnections } from './verify/verify.ts';
 import { verifyViaSqlApi } from './verify/verifySqlApi.ts';
 import { runRealtimeModule } from './modules/realtime.ts';
 import { runCronModule } from './modules/cron.ts';
+import { inventoryStorage, runStorageModule, verifyStorageModule } from './modules/storage.ts';
 import { deriveCapabilities, describeAuthMethod, runPreflight, type PreflightResult } from './preflight.ts';
 import { getSourceProvider } from './providers/registry.ts';
 import type {
@@ -25,6 +26,7 @@ import type {
   MigrationReport,
   ModuleName,
   ResolvedConfig,
+  StorageInventorySummary,
   VerificationItem,
 } from './types.ts';
 
@@ -56,7 +58,12 @@ export async function loadPlan(cfg: ResolvedConfig): Promise<SchemaPlan> {
 
 export async function runInventory(
   cfg: ResolvedConfig,
-): Promise<{ plan: SchemaPlan; functions?: FunctionCompatReport[]; preflight: PreflightResult }> {
+): Promise<{
+  plan: SchemaPlan;
+  functions?: FunctionCompatReport[];
+  storage?: StorageInventorySummary;
+  preflight: PreflightResult;
+}> {
   const preflight = await runPreflight(cfg);
   const plan = cfg.source.databaseUrl ? await loadPlan(cfg) : emptyPlan();
   let functions: FunctionCompatReport[] | undefined;
@@ -65,11 +72,15 @@ export async function runInventory(
     // inventory 只读：只做静态扫描，不构建产物
     functions = scanFunctions(fnDir).map(toCompatReport);
   }
-  return { plan, functions, preflight };
+  let storage: StorageInventorySummary | undefined;
+  if (cfg.modules.storage.enabled && cfg.source.apiUrl && cfg.source.serviceRoleKey) {
+    storage = await inventoryStorage(cfg);
+  }
+  return { plan, functions, storage, preflight };
 }
 
 function moduleList(cfg: ResolvedConfig, options: MigrateOptions): ModuleName[] {
-  const all: ModuleName[] = ['schema', 'data', 'auth', 'realtime', 'cron', 'functions'];
+  const all: ModuleName[] = ['schema', 'data', 'auth', 'storage', 'realtime', 'cron', 'functions'];
   const configured = all.filter((m) => cfg.modules[m].enabled);
   if (!options.modules?.length) return configured;
   return configured.filter((m) => options.modules!.includes(m));
@@ -133,10 +144,11 @@ export async function runMigrate(cfg: ResolvedConfig, options: MigrateOptions = 
       });
     }
 
-    const plan = cfg.source.databaseUrl ? await loadPlan(cfg) : emptyPlan();
+    const needsDb = modules.some((m) => m !== 'storage' && m !== 'functions');
+    const plan = needsDb && cfg.source.databaseUrl ? await loadPlan(cfg) : emptyPlan();
     gaps.push(...plan.gaps);
 
-    if (modules.length > 0 && cfg.target.databaseUrl) {
+    if (needsDb && cfg.target.databaseUrl) {
       try {
         target = await createTarget(cfg);
       } catch (err) {
@@ -296,6 +308,31 @@ export async function runMigrate(cfg: ResolvedConfig, options: MigrateOptions = 
       }
     }
 
+    if (modules.includes('storage')) {
+      const cap = capabilities.storage;
+      if (!cap.executable) {
+        markModuleSkipped(report, 'storage', cap.reason ?? 'storage 模块不可执行');
+      } else {
+        const storageResult = await runStorageModule(cfg, state, {
+          failFast: options.failFast,
+          force: options.force,
+        });
+        report.modules.storage = { status: storageResult.status, detail: storageResult.detail };
+        for (const f of storageResult.failures) {
+          report.failures.push({
+            key: f.key,
+            kind: 'storage',
+            schema: 'storage',
+            name: f.key.replace(/^storage:(?:bucket|object):/, ''),
+            status: 'failed',
+            attempts: 1,
+            error: f.error,
+          });
+        }
+        if (storageResult.gaps.length) gaps.push(...storageResult.gaps);
+      }
+    }
+
     if (modules.includes('realtime')) {
       const cap = capabilities.realtime;
       if (!cap.executable) {
@@ -439,39 +476,51 @@ export async function runVerify(
   cfg: ResolvedConfig,
   modules: ModuleName[],
 ): Promise<{ items: VerificationItem[]; passed: boolean }> {
-  if (!cfg.source.databaseUrl) {
-    const items: VerificationItem[] = modules.map((m) => ({
-      module: m,
-      check: '预检',
-      passed: false,
-      detail: '校验需要 source.databaseUrl',
-    }));
-    return { items, passed: false };
-  }
-  const plan = await loadPlan(cfg);
+  const hasStorage = modules.includes('storage');
+  const dbModules = modules.filter((m) => m !== 'storage');
+  let plan: SchemaPlan = emptyPlan();
   let target: Target | null = null;
-  let items: VerificationItem[];
+  const items: VerificationItem[] = [];
+
   try {
-    let usedSqlApi = false;
-    if (cfg.target.databaseUrl) {
-      try {
-        target = await createTarget(cfg);
-      } catch (err) {
-        if (!(cfg.target.secretId && cfg.target.secretKey)) throw err;
-        usedSqlApi = true;
+    if (dbModules.length > 0) {
+      if (!cfg.source.databaseUrl) {
+        for (const m of dbModules) {
+          items.push({
+            module: m,
+            check: '预检',
+            passed: false,
+            detail: '校验需要 source.databaseUrl',
+          });
+        }
+      } else {
+        plan = await loadPlan(cfg);
+        let usedSqlApi = false;
+        if (cfg.target.databaseUrl) {
+          try {
+            target = await createTarget(cfg);
+          } catch (err) {
+            if (!(cfg.target.secretId && cfg.target.secretKey)) throw err;
+            usedSqlApi = true;
+          }
+        } else if (cfg.target.secretId && cfg.target.secretKey) {
+          usedSqlApi = true;
+        } else {
+          throw new Error('verify 需要 target.databaseUrl，或腾讯云 AK/SK 走 ExecutePGSql 校验');
+        }
+
+        if (usedSqlApi) {
+          items.push(...(await verifyViaSqlApi(cfg, plan, new SqlApiClient(cfg), dbModules)));
+        } else if (target instanceof DirectTarget) {
+          items.push(...(await verifyWithConnections(cfg, plan, { modules: dbModules }, target.raw)));
+        } else {
+          throw new Error('verify 需要目标端 PG 协议直连（target.databaseUrl）');
+        }
       }
-    } else if (cfg.target.secretId && cfg.target.secretKey) {
-      usedSqlApi = true;
-    } else {
-      throw new Error('verify 需要 target.databaseUrl，或腾讯云 AK/SK 走 ExecutePGSql 校验');
     }
 
-    if (usedSqlApi) {
-      items = await verifyViaSqlApi(cfg, plan, new SqlApiClient(cfg), modules);
-    } else if (target instanceof DirectTarget) {
-      items = await verifyWithConnections(cfg, plan, { modules }, target.raw);
-    } else {
-      throw new Error('verify 需要目标端 PG 协议直连（target.databaseUrl）');
+    if (hasStorage) {
+      items.push(...(await verifyStorageModule(cfg)));
     }
 
     const report = readReport(cfg);

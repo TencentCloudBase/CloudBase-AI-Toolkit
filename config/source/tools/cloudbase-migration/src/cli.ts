@@ -21,7 +21,7 @@ const HELP = `用法：cloudbase-migrate <command> [options]
   plan       输出迁移计划与不兼容清单（不写入目标）
   migrate    执行迁移（可重复执行，已成功对象跳过）
   resume     migrate 的别名
-  verify     校验迁移结果（清单 diff、行数与哈希、Auth 计数）
+  verify     校验迁移结果（清单 diff、行数与哈希、Auth 计数、Storage 计数与字节大小）
   report     渲染迁移报告（markdown/json）
 
 选项：
@@ -35,9 +35,9 @@ const HELP = `用法：cloudbase-migrate <command> [options]
   --target-env-id <id>                目标 CloudBase 环境 ID
   --target-region <region>            目标 CloudBase 地域
   --target-db-url <url>               目标数据库连接串（可选，按需）
-  --target-api-key <key>              目标 CloudBase API Key（可选）
+  --target-api-key <key>              目标 CloudBase API Key（可选，Storage 迁移需要）
   --secret-id <id> / --secret-key <k> 目标腾讯云 AK/SK（可选）
-  --modules <a,b>       限定模块：schema,data,auth,realtime,cron,functions
+  --modules <a,b>       限定模块：schema,data,auth,storage,realtime,cron,functions
   --fail-fast           遇错即停
   --force               忽略状态库，重做已成功对象
   --out <path>          inventory/plan/report 输出文件
@@ -148,7 +148,7 @@ async function main(): Promise<number> {
     console.log(`\n== 单元 ${cfg.id} ==`);
     switch (args.command) {
       case 'inventory': {
-        const { plan, functions, preflight } = await runInventory(cfg);
+        const { plan, functions, storage, preflight } = await runInventory(cfg);
         const payload = {
           unit: cfg.id,
           preflight: {
@@ -157,6 +157,7 @@ async function main(): Promise<number> {
             capabilities: preflight.capabilities,
           },
           inventory: plan.inventory,
+          storage,
           gaps: plan.gaps,
           rewrites: plan.rewrites,
           functions,
@@ -166,7 +167,7 @@ async function main(): Promise<number> {
         break;
       }
       case 'plan': {
-        const { plan, preflight } = await runInventory(cfg);
+        const { plan, storage, preflight } = await runInventory(cfg);
         const payload = {
           unit: cfg.id,
           preflight: {
@@ -181,6 +182,7 @@ async function main(): Promise<number> {
           objectsByPhase: countBy(plan.objects, (o) => o.phase),
           tables: plan.tables.length,
           sequences: plan.sequences.length,
+          storage,
           gaps: plan.gaps,
           rewrites: plan.rewrites,
         };

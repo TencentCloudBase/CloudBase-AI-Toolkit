@@ -33,7 +33,7 @@ target:
     assert.equal(cfg.target.envId, 'env-abc');
     assert.equal(cfg.target.region, 'ap-shanghai');
     assert.equal(cfg.target.databaseUrl, 'postgres://user@host/target');
-    assert.deepEqual(enabledModules(cfg), ['schema', 'data', 'auth', 'realtime', 'cron', 'functions']);
+    assert.deepEqual(enabledModules(cfg), ['schema', 'data', 'auth', 'storage', 'realtime', 'cron', 'functions']);
     assert.equal(cfg.modules.data.transport, 'copy');
     assert.equal(cfg.modules.data.fastLoad, true);
     assert.equal(cfg.statePath, join(dir, '.migration-state.sqlite'));
