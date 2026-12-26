@@ -17,7 +17,7 @@ node "$SKILL_DIR/scripts/cloudbase-migrate.mjs" report --config migration.yaml -
 - `--manifest <yaml>` 批量执行单元；每个目标使用独立的 state/report 路径。
 - `--force` 重做成功对象，并非清理目标；不要删除 state 或 truncate 表来掩盖失败。
 - `--fail-fast` 遇错即停。失败、跳过、gaps 都须进入验收台账，不以 `success` 字段独立签收。
-- `plan` 的 preflight 检查源端 API 与模块执行条件，不会代替 Stage 0 的目标 Auth/PG/网关检查。`verify` 主要检查对象/行数/哈希/Auth/Realtime/cron 元数据，不会自动完成登录、角色隔离、浏览器和流式客户端测试。
+- `plan` 的 preflight 检查源端 API 与模块执行条件，不会代替 Stage 0 的目标 Auth/PG/网关检查。`verify` 主要检查对象/行数/哈希/Auth/Storage Bucket 与对象计数及字节大小/Realtime/cron 元数据，不会自动完成 Storage RLS 角色权限、登录、角色隔离、浏览器和流式客户端测试。
 - 工具开发保留 provider 接口；当前只注册 Supabase，没有实现其他来源。
 
 ## 操作方式
@@ -37,11 +37,11 @@ node "$SKILL_DIR/scripts/cloudbase-migrate.mjs" report --config migration.yaml -
 唯一发布源：Toolkit 的 `config/source/skills/cloudbase-migration/`。开发源码/测试在 `config/source/tools/cloudbase-migration/`；ADR/GLOSSARY 留在开发文档，不要求运行 skill 时加载。
 
 ```bash
-npm --prefix config/source/tools/cloudbase-migration ci --ignore-scripts
-npm --prefix config/source/tools/cloudbase-migration run build
-npm --prefix config/source/tools/cloudbase-migration run typecheck
-npm --prefix config/source/tools/cloudbase-migration test
-npm --prefix config/source/tools/cloudbase-migration run check:bundle
+pnpm install --frozen-lockfile --ignore-scripts --filter @cloudbase/migration-tool
+pnpm --filter @cloudbase/migration-tool run build
+pnpm --filter @cloudbase/migration-tool run typecheck
+pnpm --filter @cloudbase/migration-tool test
+pnpm --filter @cloudbase/migration-tool run check:bundle
 ```
 
 这些是维护者命令，不是 skill 使用者安装步骤。产物提交到 skill 的 `scripts/`，各渠道直接复制，不打包 node_modules 或开发源码。`check:bundle` 逐字节检查源码与发布物一致；隔离测试只复制单文件，PATH 仅有 Node，验证无 npm、无项目依赖时编译并运行 HTTP/withSupabase。
