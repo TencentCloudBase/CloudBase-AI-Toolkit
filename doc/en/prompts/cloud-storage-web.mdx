@@ -163,7 +163,7 @@ Source: [webv3/classic/storage.md](https://docs.cloudbase.net/api-reference/webv
 | 公开桶（`storage.buckets.public = true`） | 直链，无需登录态，可直接进 `<img src>` | `app.storage.from('covers').getPublicUrl('a.png')` → `{ data: { publicUrl } }` |
 | 私有桶 | 签名 URL，带过期时间 | `app.storage.from('covers').createSignedUrl('a.png', 3600)` |
 
-- 公开桶直链能否访问取决于 `storage.objects` 的 RLS SELECT 策略是否放行 anon —— 建桶 SQL 与策略模板见 `postgresql-development-cloudbase/references/storage-pg.md` "Public-read bucket template"。
+- 公开桶（`storage.buckets.public = true`）的对象直链读由网关按 `service_role` 绕过 RLS（与 Supabase 一致），无需为直链读额外给 `anon` 建 `storage.objects` 的 `SELECT` 策略；但 `list` 与写操作（`INSERT`/`UPDATE`/`DELETE`）仍严格受 RLS 约束，**切勿为直链读盲目添加全桶 `SELECT` 策略**（否则会暴露匿名 `list()` 遍历）。建桶 SQL 与策略模板见 `postgresql-development-cloudbase/references/storage-pg.md` "Public-read bucket template"。
 - 展示层做 `onerror` 兜底（直链被策略拦下时降级到签名 URL），不要硬依赖单一取址流程。
 - 业务表只存 bucket + key（或 SDK 解析出的最终 URL），不要在浏览器手工拼接 URL。
 

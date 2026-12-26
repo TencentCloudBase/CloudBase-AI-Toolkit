@@ -200,7 +200,7 @@ The browser SDK cannot create buckets. Create the PG storage bucket **before** w
 |--------|------|-------------|
 | `id` | `text` | Bucket ID (primary key), e.g. `avatars` |
 | `name` | `text` | Bucket display name (≤ 100 chars) |
-| `public` | `boolean` | Whether public read is allowed (default `false`). Does **not** bypass RLS. |
+| `public` | `boolean` | Whether public read is allowed (default `false`). When `true`, object reads bypass RLS via `service_role` (matching Supabase), while `list` and writes still enforce RLS. |
 | `file_size_limit` | `bigint` | Max file size in bytes |
 | `allowed_mime_types` | `text[]` | Allowed MIME types whitelist |
 | `owner_id` | `text` | Creator user ID |
@@ -216,11 +216,13 @@ Call via `managePgDatabase(action="execute", confirm=true, sql="...")`.
 
 ### Via HTTP API (service_role only)
 
+Note: CloudBase OpenAPI `createBucket` requires **`id`** (unlike Supabase where only `name` is required).
+
 ```bash
 curl -X POST "https://{envId}.api.tcloudbasegateway.com/v1/storages/bucket/" \
   -H "Authorization: Bearer {service_role_token}" \
   -H "Content-Type: application/json" \
-  -d '{"name": "avatars", "public": false, "file_size_limit": 5242880, "allowed_mime_types": ["image/png", "image/jpeg"]}'
+  -d '{"id": "avatars", "name": "avatars", "public": false, "file_size_limit": 5242880, "allowed_mime_types": ["image/png", "image/jpeg"]}'
 ```
 
 ### Via queryPgStorage (get executable example)
@@ -279,35 +281,38 @@ CREATE POLICY avatars_delete_own ON storage.objects
 
 Key points:
 - `storage.foldername(name)` is a built-in helper that splits `'<uid>/avatar.png'` into `{'<uid>'}`.
-- On Auth v3, `auth.uid()` returns **`text`**, matching `storage.foldername(name)` path segments directly; on Auth v4 / Supabase-compatible envs where `auth.uid()` returns **`uuid`** (verify via `SELECT pg_typeof(auth.uid());`), cast `auth.uid()::text` when comparing to text path segments.
+- `auth.uid()` return type depends on the environment's `AuthKind`: default **`pg-auth`** returns **`text`** (matching `storage.foldername(name)` path segments directly), whereas **`supabase-auth`** returns **`uuid`** (always verify via `SELECT pg_typeof(auth.uid());` and cast `auth.uid()::text` when comparing to text path segments).
 - `storage.objects` does **not** need extra `GRANT` — `anon`/`authenticated`/`service_role` already have `ALL`; RLS is the only gate.
-- Do **not** `DELETE FROM storage.objects` directly — a `protect_delete` trigger blocks it. Use SDK / Storage API.
+- Do **not** `DELETE FROM storage.objects` directly — a `protect_delete` trigger blocks it (`SQLSTATE 42501`). Use SDK / Storage API (note: Supabase-compatible `remove()` caps at **20** objects per call; native PG HTTP batch delete caps at **100**).
+- PG Storage has **no S3-compatible protocol endpoint** and **no built-in Image Transformation (`/render/image`)**; workloads requiring S3 protocol clients or real-time image transforms should use Direct Tencent COS + Cloud Infinite (CI).
 - For simpler authenticated-only access (not per-user), use `TO authenticated` with `USING (true)` / `WITH CHECK (true)`. The `TO` clause is the role gate; an additional `auth.role()` row predicate is redundant.
 
 ### Public-read bucket template (e.g. `models`, `covers` shown to everyone)
 
-Use when any signed-in user writes and everyone (including `anon`) reads — image galleries, model-sharing sites, public attachments. Create the bucket with `public = true` (via the SQL path above or HTTP API), then:
+Use when any signed-in user writes and everyone (including `anon`) reads individual files by public URL — image galleries, model-sharing sites, public attachments. Create the bucket with `public = true` (via the SQL path above or HTTP API), then configure write/delete policies (and only add a `SELECT` policy if you intentionally allow listing keys):
 
 ```sql
--- anon 可读：配合 getPublicUrl 直链在 <img src> 直接展示
-CREATE POLICY objects_public_read ON storage.objects
-  FOR SELECT USING (bucket_id = 'models');
-
 -- 登录用户可上传（不限定子目录）
 CREATE POLICY objects_insert ON storage.objects
   FOR INSERT TO authenticated
   WITH CHECK (bucket_id = 'models');
 
--- 仅上传者本人可删除
+-- 仅上传者本人可删除（先核对 pg_typeof(auth.uid()) 与 owner_id 列类型）
 CREATE POLICY objects_owner_delete ON storage.objects
   FOR DELETE TO authenticated
   USING (bucket_id = 'models' AND owner_id = auth.uid());
+
+-- 可选：仅当业务确实需要允许匿名或登录客户端调用 list() 枚举桶内全部对象时，才添加 SELECT Policy；
+-- 公开直链读（getPublicUrl）不需要此策略！
+-- CREATE POLICY objects_list_models ON storage.objects
+--   FOR SELECT TO authenticated
+--   USING (bucket_id = 'models');
 ```
 
 Key points:
-- `public = true` on `storage.buckets` alone does **not** bypass RLS — the anon SELECT policy above is what makes direct public URLs work.
+- `public = true` on `storage.buckets` lets object reads (`/v1/storages/object/public/*`, authenticated read routes, and `info`) execute as `service_role` bypassing RLS (matching Supabase), while **`list` and writes (`INSERT`/`UPDATE`/`DELETE`) still enforce RLS**. **Do not add a blanket `FOR SELECT` policy on a public bucket just for direct reads** — doing so exposes anonymous `list()` enumeration of all keys in the bucket. Always verify direct-link read, `list`, overwrite, and delete separately per role on the target environment.
 - `storage.objects.owner_id` records the uploading user; constrain UPDATE/DELETE with `owner_id = auth.uid()`.
-- `storage.objects.owner_id` is `text` on Auth v3 (compare directly with `auth.uid()`); on Auth v4 where `auth.uid()` returns `uuid`, verify `owner_id`'s column type and cast `auth.uid()::text` if `owner_id` is `text`.
+- Check both `SELECT pg_typeof(auth.uid());` (`pg-auth` default returns `text`; `supabase-auth` returns `uuid`) and `storage.objects.owner_id`'s column type, casting `auth.uid()::text` if `owner_id` is `text` while `auth.uid()` is `uuid`.
 
 ### Frontend URL resolution: public bucket vs private bucket
 
@@ -321,7 +326,7 @@ Key points:
 
 ### Signed downloads: object metadata and response cache headers
 
-Do not assume that `storage.objects` metadata read by `info()` determines the final response headers of a private signed download. Object metadata and edge-cache headers are separate: an object may report `cacheControl: "no-store"` while a signed GET response carries an edge `s-maxage` value.
+Do not assume that `storage.objects` metadata read by `info()` determines the final response headers of a private signed download. Successful `200` signed-download responses set **`Expires`** (derived from the signed JWT `exp`) and **do NOT emit `Cache-Control: no-store`** (`no-store` appears only on certain `404` responses). Object metadata and edge-cache headers are separate: an object may report `cacheControl: "no-store"` while a signed GET response carries an edge `s-maxage` value.
 
 - `cacheNonce` makes a signed URL unique so a request does not reuse the same edge-cache entry. It changes the URL, not the response's `Cache-Control` header. See the [Web v3 Storage API](https://docs.cloudbase.net/api-reference/webv3/storage).
 - The HTTP Gateway `CacheTime` option maps to `s-maxage`; `MaxAgeTime` maps to browser `max-age`. These rules apply to configured custom domains, not as a general override for the final response of every signed storage URL. The `NoCache` gateway option returns `no-cache`, which is different from `no-store`. See [HTTP Gateway cache configuration](https://docs.cloudbase.net/service/cache).

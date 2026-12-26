@@ -42,7 +42,7 @@ Official docs: [挂载对象存储](https://docs.cloudbase.net/run/deploy/config
 - `SrcPath` 是 COS 目录 / CFS 源路径（默认 `/`），`DstPath` 是**容器内挂载位置**（默认 `/mnt`）。镜像文档里 `-v host:container` 的 container 路径对应 `DstPath`。
 - 不能挂：`/`、`/proc`、`/sys`、`/dev`、`/var/run`、`/app/cert`（控制台 `ExcludedDstPath`）。
 - 改 `volumesConf` 会触发新版本部署（`needUpdateVersion=true`, `effectVersionTime='newVersion'`），不是原地生效。
-- 控制台 `ArrayInput maxLength=1`；MCP schema 允许 10 项，平台是否接受多卷未实证，先按 1 项配。
+- 平台后端支持总计最多 8 卷（COS ≤ 4 + CFS ≤ 4），但控制台 UI 当前仍限 1 项（`ArrayInput maxLength=1`）；通过 API/MCP 配多卷前建议先在目标环境验证。
 
 ## 算 / 不算
 

@@ -5,8 +5,20 @@
 - [Stage 0](./_shared/prerequisites.md)：调用者、目标、只读探测与变更边界。
 - [工具](./_shared/tool.md)：单文件命令、分发、维护者构建与验证。
 - [DTS](./_shared/dts.md)：通用 PostgreSQL DTS 文档流程，可选且不自动执行。
+- [对象存储边界](./_shared/storage-boundary.md)：`pgstore` / Legacy COS / 腾讯云原生 COS 三平面分界、外部工具路由与平台硬限制唯一真源。
 - [CP1–CP4](./_shared/acceptance.md)：双边证据、七态台账与清理。
 - [Supabase 后端矩阵](./supabase/index.md#target-backend-compatibility-matrix)：V1/V2 与 Auth 的能力需按实际环境探测。
+
+## 来源分类与路由边界（P0 / P1 / P2）
+
+不要把通用数据库或其他平台的迁移文档混同为已实现的 `cloudbase-migrate` provider，也不要把上游 "Migrate to Supabase" 文档步骤当作 CloudBase 目标步骤：
+
+| 分级 | 典型来源 | 当前处理方式与路由 |
+| --- | --- | --- |
+| **P0（已自动化实现）** | **Supabase（Hosted Cloud / Self-Hosted）** | 使用本 skill 与 `cloudbase-migrate`（`source.provider: supabase`），见 [Supabase 索引](./supabase/index.md) |
+| **P1（延后：通用 PG 家族）** | `Postgres`、`Neon`、`Vercel Postgres`、`Amazon RDS`（PostgreSQL）、`Heroku`（Postgres）、`Render`（Postgres） | 暂未实现独立 `cloudbase-migrate` provider，**不得**传入 `supabase` provider；数据库走 [DTS 文档流程](./_shared/dts.md)，伴随对象存储按 [对象存储边界](./_shared/storage-boundary.md) 分流 |
+| **P2 / 超出 P0 范围** | `Auth0`、`Firebase Auth`、`Firestore Data`、`Firebase Storage`、`MySQL`、`Microsoft SQL Server`、`InstantDB`（以及纯对象存储来源 S3 / R2 / OSS / Vercel Blob） | 不走 `supabase` provider；对象存储按 [对象存储边界](./_shared/storage-boundary.md) 分流，其余评估对应目标能力 skill（如 `auth-tool-cloudbase`、`cloudbase-document-database-web-sdk`、`postgresql-development-cloudbase`、`cloud-api-operations`） |
+| **非迁移类 Postgres 运维文档** | 索引优化、性能调优、备份策略、常规扩展使用 | 路由到 `../../postgresql-development-cloudbase/SKILL.md` 或 `../../postgresql-best-practices-cloudbase/SKILL.md` |
 
 ## 验证范围
 
