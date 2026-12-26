@@ -45,12 +45,15 @@ async function waitTask(api: CloudApi, taskId: string): Promise<void> {
 
 class MigrationPusher {
   private api: CloudApi;
+  private prefix: string;
   private baseMs = Date.now();
   private seq = 0;
   private remote: MigrationInput[] = [];
 
   constructor(cfg: ResolvedConfig) {
     this.api = CloudApi.fromConfig(cfg, '官方 PG migration API 通道');
+    const sanitized = cfg.source.provider.toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '');
+    this.prefix = sanitized || 'migration';
   }
 
   async loadRemote(): Promise<void> {
@@ -78,7 +81,7 @@ class MigrationPusher {
     this.seq += 1;
     return {
       Version: formatVersion(this.baseMs, idx),
-      Name: `supabase_${indexToLetters(idx)}`,
+      Name: `${this.prefix}_${indexToLetters(idx)}`,
       Query: objs.map((o) => o.sql).join('\n\n'),
     };
   }

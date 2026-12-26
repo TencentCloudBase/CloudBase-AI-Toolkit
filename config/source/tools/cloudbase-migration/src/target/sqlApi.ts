@@ -14,11 +14,17 @@ export class SqlApiClient {
 
   async query<Row = Record<string, unknown>>(sql: string): Promise<Row[]> {
     const res = await this.api.tcb('ExecutePGSql', { Sql: sql });
-    const rows = (res.Rows ?? []) as string[];
-    const columns = (res.Columns ?? []) as string[];
+    if (!Array.isArray(res.Rows)) {
+      throw new Error('ExecutePGSql 返回缺少 Rows 数组，无法确认查询结果');
+    }
+    const rows = res.Rows as string[];
     return rows.map((raw) => {
       const parsed = JSON.parse(raw);
       if (Array.isArray(parsed)) {
+        if (!Array.isArray(res.Columns) || res.Columns.length < parsed.length) {
+          throw new Error('ExecutePGSql 返回位置数组行但缺少足够的 Columns，无法确认查询结果');
+        }
+        const columns = res.Columns as string[];
         const obj: Record<string, unknown> = {};
         columns.forEach((c, i) => {
           obj[c] = parsed[i];

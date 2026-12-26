@@ -1,4 +1,11 @@
-import type { InputOverrides, ModuleName, ResolvedConfig, SourceConfig } from '../types.ts';
+import type {
+  InputOverrides,
+  ModuleName,
+  ResolvedConfig,
+  RoleStrategy,
+  SourceConfig,
+  TargetProbeContext,
+} from '../types.ts';
 import type { SchemaPlan } from '../schema/introspect.ts';
 
 export type TargetAuthMethod = 'apiKey' | 'aksk' | 'cli' | 'none';
@@ -9,40 +16,93 @@ export interface ModuleCapability {
   reason?: string;
 }
 
+export interface SourceProbeMeta {
+  kind: 'http-api' | 'postgres';
+  serverVersion?: string;
+  serverVersionNum?: number;
+  database?: string;
+  currentUser?: string;
+  inRecovery?: boolean;
+  detectedFlavor?: string;
+  totalBytes?: number;
+  largestTable?: { schema: string; name: string; bytes: number; estRows: number };
+  recommendedTransport?: 'copy' | 'dts' | 'sql-api';
+  warnings?: string[];
+}
+
 export interface SourceProbeResult {
   checked: boolean;
   ok: boolean;
   error?: string;
+  meta?: SourceProbeMeta;
+}
+
+export interface IntrospectProfile {
+  /** Schemas excluded before user includeSchemas/excludeSchemas (replaces hardcoded PLATFORM_SCHEMAS). */
+  ignoredSchemas: ReadonlySet<string>;
+  /** Optional predicate for dynamic vendor-internal schema prefixes (e.g. _timescaledb_*). */
+  isIgnoredSchema?: (schema: string) => boolean;
+  /** Target-reserved schemas that trigger collision checks if selected from source. */
+  reservedTargetSchemas?: ReadonlySet<string>;
+  /** Rewrite auth.uid() -> auth.uid()::uuid; 'auto' defers to targetProbe when available. */
+  rewriteAuthUid: boolean | 'auto';
+  /** Skip FK referencing auth.users(uuid); 'auto' defers to targetProbe when available. */
+  skipAuthUsersUuidFk: boolean | 'auto';
+  /** Inspect Supabase-specific objects (supabase_realtime publication, supabase_functions.hooks, pg_graphql). */
+  inspectSupabaseObjects: boolean;
+  /** Handling strategy for non-standard roles in pg_policies and GRANTs. */
+  roleStrategy: RoleStrategy;
+  /** Explicit source-role -> target-role mapping used when roleStrategy is 'map'. */
+  roleMap?: Record<string, string>;
+  /** Built-in target roles allowed without explicit mapping. */
+  allowedTargetRoles?: ReadonlySet<string>;
+  /** Vendor-internal extensions ignored as informational rather than blocking gaps. */
+  ignoredVendorExtensions?: ReadonlySet<string>;
+}
+
+export interface LoadPlanOptions {
+  targetProbe?: TargetProbeContext;
+  profile?: IntrospectProfile;
+}
+
+export interface SourceProbeOptions {
+  modules?: ModuleName[];
 }
 
 export interface SourceResolveContext {
-  /** YAML 中 source 下的原始对象，字段由 provider 自行解析 */
+  /** Raw source object from YAML; fields are parsed by the provider. */
   rawSource: Record<string, unknown>;
-  /** YAML 中 modules 下的原始对象（provider 可读取模块相关配置，如 functions.sourceDir） */
+  /** Raw modules object from YAML (providers may read module fields such as functions.sourceDir). */
   rawModules: Record<string, any>;
   baseDir: string;
   overrides: InputOverrides;
 }
 
 /**
- * 源提供商扩展接口。
- * 工具核心只依赖该接口：配置解析、源端预检、模块能力声明、结构自省；
- * 目标连接/通道选择、状态、重试、报告与模块编排由核心负责。
+ * Source provider extension contract.
+ * Core depends only on this interface for config resolution, source preflight,
+ * capability derivation, introspection profile, and schema plan loading.
  */
 export interface SourceProvider {
-  /** 提供商标识，对应配置 source.provider */
+  /** Canonical provider identifier matching source.provider. */
   name: string;
+  /** Optional aliases normalized to this provider. */
+  aliases?: readonly string[];
   description?: string;
-  /** 解析并校验该 provider 的源端入参，字段形态由 provider 自行定义 */
+  /** Modules disabled by default unless explicitly enabled in YAML. */
+  defaultDisabledModules?: readonly ModuleName[];
+  /** Parse and validate provider-specific source configuration. */
   resolveSource(ctx: SourceResolveContext): SourceConfig;
-  /** 源端连通性/凭据探测（可选） */
-  probeSource?(cfg: ResolvedConfig): Promise<SourceProbeResult>;
-  /** 声明各迁移模块在该源上的可执行性与默认通道 */
+  /** Optional source connectivity / credential probe. */
+  probeSource?(cfg: ResolvedConfig, options?: SourceProbeOptions): Promise<SourceProbeResult>;
+  /** Declare module executability and default execution channels for this provider. */
   deriveCapabilities(
     cfg: ResolvedConfig,
     authMethod: TargetAuthMethod,
     options?: { targetDbUnavailable?: boolean },
   ): Record<ModuleName, ModuleCapability>;
-  /** 读取源端结构并产出迁移计划（可选；不支持结构自省的 provider 可省略） */
-  loadPlan?(cfg: ResolvedConfig): Promise<SchemaPlan>;
+  /** Return the provider's schema introspection profile. */
+  getIntrospectProfile?(cfg: ResolvedConfig): IntrospectProfile;
+  /** Introspect source schema and build a migration plan. */
+  loadPlan?(cfg: ResolvedConfig, options?: LoadPlanOptions): Promise<SchemaPlan>;
 }

@@ -1,5 +1,25 @@
 export type ModuleName = 'schema' | 'data' | 'auth' | 'storage' | 'realtime' | 'cron' | 'functions';
 
+export type RoleStrategy = 'strip' | 'map';
+
+export type TargetAuthKind = 'pg-auth' | 'supabase-auth' | 'unknown';
+
+export type TargetProbeStatus = 'verified' | 'unverifiable' | 'skipped';
+
+export interface TargetProbeContext {
+  status: TargetProbeStatus;
+  channel?: 'direct' | 'sql-api' | 'none';
+  targetAuthKind: TargetAuthKind;
+  authUidReturnType?: string;
+  authUsersIdType?: string;
+  /** Reserved target schemas that already contain relations on the target DB. */
+  occupiedReservedSchemas?: string[];
+  /** Target roles confirmed to exist in pg_roles on the target DB. */
+  existingRoles?: string[];
+  /** Explanation when target probe was skipped or could not verify target state. */
+  reason?: string;
+}
+
 export type ObjectKind =
   | 'schema'
   | 'extension'
@@ -113,14 +133,18 @@ export interface InputOverrides {
  */
 export interface SourceConfig {
   provider: string;
-  /** 数据库连接串（PG 系源的结构自省 / 直连搬运 / 校验 / DTS 需要） */
+  /** Database connection string (required for PG introspection, direct copy, verify, and DTS). */
   databaseUrl?: string;
-  /** Edge Functions 源码目录（supabase provider，启用 functions 模块时必填） */
+  /** Edge Functions source directory (required when functions module is enabled for supabase provider). */
   functionsDir?: string;
-  /** Supabase Project API 地址 */
+  /** Supabase Project API URL. */
   apiUrl?: string;
-  /** Supabase service_role JWT 或新版 sb_secret_ 密钥 */
+  /** Supabase service_role JWT or sb_secret_ key. */
   serviceRoleKey?: string;
+  /** Strategy for non-standard roles in RLS policies and GRANTs ('strip' | 'map'). */
+  roleStrategy?: RoleStrategy;
+  /** Explicit source-role to target-role mapping when roleStrategy is 'map'. */
+  roleMap?: Record<string, string>;
   [key: string]: unknown;
 }
 
@@ -131,7 +155,7 @@ export interface ResolvedConfig {
   target: {
     envId: string;
     region: string;
-    /** 可选：目标 PG 连接串，直连搬运与校验需要 */
+    /** Optional target PG connection string for direct copy and verification. */
     databaseUrl?: string;
     gatewayUrl?: string;
     apiKey?: string;
@@ -141,6 +165,11 @@ export interface ResolvedConfig {
   };
   preflight: {
     checkSourceApi: boolean;
+    /**
+     * When true (the default), require a verified target probe before allowing DB writes.
+     * Set false only as an explicit opt-in bypass of the fail-closed probe gate.
+     */
+    requireTargetProbe?: boolean;
   };
   modules: {
     schema: SchemaModuleConfig;
@@ -172,6 +201,8 @@ export interface GapReportItem {
   name: string;
   reason: string;
   detail?: string;
+  /** When true, this gap blocks migration writes before any target mutation occurs. */
+  blocking?: boolean;
 }
 
 export interface Inventory {
@@ -273,5 +304,6 @@ export interface MigrationReport {
     authMethod: string;
     sourceApi: { checked: boolean; ok: boolean; error?: string };
     capabilities: Record<ModuleName, { executable: boolean; channel?: string; reason?: string }>;
+    targetProbe?: TargetProbeContext;
   };
 }

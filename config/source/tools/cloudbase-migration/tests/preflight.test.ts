@@ -188,6 +188,24 @@ test('Audit Medium 9: --fail-fast 在 schema 失败后立即停止，不执行 a
   globalThis.fetch = (async (_url: string | URL | Request, init?: RequestInit) => {
     const action = (init?.headers as Record<string, string> | undefined)?.['X-TC-Action'] ?? 'unknown';
     actions.push(action);
+    if (action === 'ExecutePGSql') {
+      const payload = typeof init?.body === 'string' ? (JSON.parse(init.body) as { Sql?: string }) : {};
+      const sql = payload.Sql ?? '';
+      const rows =
+        sql.includes('pg_get_function_result')
+          ? [{ uid_type: 'text' }]
+          : sql.includes('FROM pg_attribute a')
+            ? [{ id_type: 'character varying(64)' }]
+            : sql.includes('FROM pg_roles')
+              ? [{ rolname: 'authenticated' }]
+              : [];
+      return Response.json({
+        Response: {
+          Columns: rows[0] ? Object.keys(rows[0]) : [],
+          Rows: rows.map((row) => JSON.stringify(row)),
+        },
+      });
+    }
     if (action === 'ListPGUserMigrations') {
       return Response.json({ Response: { Migrations: [] } });
     }
@@ -216,8 +234,10 @@ test('Audit Medium 9: --fail-fast 在 schema 失败后立即停止，不执行 a
       1,
       'schema-post must not invoke PreviewPGUserMigrations after schema-pre failure under --fail-fast',
     );
+    const previewIndex = actions.indexOf('PreviewPGUserMigrations');
+    assert.ok(previewIndex >= 0);
     assert.equal(
-      actions.includes('ExecutePGSql'),
+      actions.slice(previewIndex + 1).includes('ExecutePGSql'),
       false,
       'auth/data must not invoke ExecutePGSql after schema failure under --fail-fast',
     );
