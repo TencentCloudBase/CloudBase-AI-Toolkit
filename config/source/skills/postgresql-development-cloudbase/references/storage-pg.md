@@ -285,7 +285,7 @@ Key points:
 - `storage.objects` does **not** need extra `GRANT` — `anon`/`authenticated`/`service_role` already have `ALL`; RLS is the only gate.
 - Do **not** `DELETE FROM storage.objects` directly — a `protect_delete` trigger blocks it (`SQLSTATE 42501`). Use SDK / Storage API (note: Supabase-compatible `remove()` caps at **20** objects per call; native PG HTTP batch delete caps at **100**).
 - PG Storage has **no S3-compatible protocol endpoint** and **no built-in Image Transformation (`/render/image`)**; workloads requiring S3 protocol clients or real-time image transforms should use Direct Tencent COS + Cloud Infinite (CI).
-- For simpler authenticated-only access (not per-user), use `TO authenticated` with `USING (true)` / `WITH CHECK (true)`. The `TO` clause is the role gate; an additional `auth.role()` row predicate is redundant.
+- For simpler authenticated-only access (not per-user), still scope every policy to a specific bucket, for example `TO authenticated` with `USING (bucket_id = 'shared-files')` / `WITH CHECK (bucket_id = 'shared-files')`. Never recommend unscoped `USING (true)` / `WITH CHECK (true)` across all buckets — that would expose private buckets to every signed-in user. Per-user private buckets must additionally check owner or folder prefix, for example `(storage.foldername(name))[1] = auth.uid()`. The `TO` clause is the role gate; an additional `auth.role()` row predicate is redundant.
 
 ### Public-read bucket template (e.g. `models`, `covers` shown to everyone)
 

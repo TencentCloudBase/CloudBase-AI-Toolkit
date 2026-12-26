@@ -1,16 +1,18 @@
 # Single migration unit config example: Supabase project -> CloudBase PG environment
-# Input precedence: CLI flags > explicit YAML literal values > environment variables (*Env / default env vars)
+# Input precedence is field-specific. CLI flags always win.
+# Explicit YAML literals (source.apiUrl, source.serviceRoleKey, target.envId, target.region) override *Env / default env vars; comment out / omit a literal to let env vars win.
+# databaseUrlEnv takes precedence over databaseUrl on both source and target (CLI > databaseUrlEnv > databaseUrl > default env vars).
 id: unit-001
 source:
   provider: supabase                     # Source provider (currently built-in: supabase)
   apiUrl: http://127.0.0.1:54321         # Explicit literal overrides SUPABASE_URL; comment out / omit to read SUPABASE_URL
   serviceRoleKeyEnv: SUPABASE_SERVICE_ROLE_KEY
-  databaseUrlEnv: SUPABASE_DB_URL        # Optional: required for schema introspection / direct copy / verify / DTS
+  databaseUrlEnv: SUPABASE_DB_URL        # Optional: required for schema introspection / direct copy / verify / DTS; overrides source.databaseUrl when both are set
   functionsDir: ./supabase/functions     # Optional: required when modules.functions.enabled is true
 target:
   envId: your-env-id                     # Explicit literal overrides CLOUDBASE_ENV_ID / TCB_ENV_ID; comment out / omit to read from env
   region: ap-shanghai                    # Explicit literal overrides CLOUDBASE_REGION / TCB_REGION; comment out / omit to read from env
-  databaseUrlEnv: CLOUDBASE_DATABASE_URL # Optional: required for direct copy & verify; schema falls back to migration API with AK/SK
+  databaseUrlEnv: CLOUDBASE_DATABASE_URL # Optional: required for direct copy & verify; overrides target.databaseUrl when both are set; schema falls back to migration API with AK/SK
   # gatewayUrl: https://your-env-id.api.intl.tcloudbasegateway.com  # Required for international sites (or CLOUDBASE_GATEWAY_URL); defaults to domestic <envId>.api.tcloudbasegateway.com
   auth:
     apiKeyEnv: CLOUDBASE_API_KEY         # Required when modules.storage.enabled is true (or CLOUDBASE_API_KEY / --target-api-key)

@@ -64,7 +64,7 @@ Official docs: [挂载对象存储](https://docs.cloudbase.net/run/deploy/config
 
 ## 平台对 `KeyID` 的校验
 
-`Type=COS` 不带 `KeyID` 提交 `tcbr/SubmitServerConfigChangeDiff` 会被服务端 precheck 拒绝：`cos volume KeyID must be non-empty`。填一个不存在的 ID，报错变成 `empty SecretId/SecretKey from tcblinker, keyId:<id>`。平台按 `KeyID` 从连接管理（tcblinker）取真实的 SecretId/SecretKey，用来给 COS 请求签名；服务配置里只存这个引用 ID，密钥本体不进 `VolumesConf`。所以 `KeyID` 不是可选装饰，是 COS 直连的凭据入口；CFS 走 NFS / VPC 内网，不需要它。
+`Type=COS` 不带 `KeyID` 提交 `tcbr/SubmitServerConfigChangeDiff` 会被服务端 precheck 拒绝：`cos volume KeyID must be non-empty`。填一个不存在的 ID，请求会失败，因为 CloudBase storage mount service 无法为该 `KeyID` 解析出 SecretId/SecretKey。平台按 `KeyID` 从 CloudBase storage mount service（连接管理）取真实的 SecretId/SecretKey，用来给 COS 请求签名；服务配置里只存这个引用 ID，密钥本体不进 `VolumesConf`。所以 `KeyID` 不是可选装饰，是 COS 直连的凭据入口；CFS 走 NFS / VPC 内网，不需要它。
 
 `cloud-api` 密钥模板（`tcb/GetUserKeyTemplateList`，AuthType=32）要求 `SecretId` 与 `SecretKey`（password）。创建密钥必须由人在控制台提交真实 AK/SK，AI 不生成、不落盘、不回显这些值。`tcb/GetUserKeyList` 返回 0 条时，先让人加连接密钥，再配挂载；不要反复用猜测的 ID 试提交。
 
