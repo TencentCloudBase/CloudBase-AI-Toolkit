@@ -43,22 +43,29 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.2.2
 
+      - name: Enable corepack
+        working-directory: .
+        run: corepack enable
+
       - name: Setup Node.js
         uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: "22"
+          cache: "pnpm"
+          cache-dependency-path: "pnpm-lock.yaml"
 
       - name: Install migration tool dependencies
-        run: npm install --ignore-scripts --no-audit --no-fund
+        working-directory: .
+        run: pnpm install --frozen-lockfile --ignore-scripts --filter @cloudbase/migration-tool...
 
       - name: Typecheck migration tool
-        run: npm run typecheck
+        run: pnpm run typecheck
 
       - name: Check migration tool bundle
-        run: npm run check:bundle
+        run: pnpm run check:bundle
 
       - name: Run tests with PostgreSQL integration required
-        run: npm test
+        run: pnpm test
 
   local-supabase-source-probe:
     name: Local Supabase source probe
@@ -76,13 +83,20 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.2.2
 
+      - name: Enable corepack
+        working-directory: .
+        run: corepack enable
+
       - name: Setup Node.js
         uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: "22"
+          cache: "pnpm"
+          cache-dependency-path: "pnpm-lock.yaml"
 
       - name: Install migration tool dependencies
-        run: npm install --ignore-scripts --no-audit --no-fund
+        working-directory: .
+        run: pnpm install --frozen-lockfile --ignore-scripts --filter @cloudbase/migration-tool...
 
       - name: Install pinned Supabase CLI
         run: |
