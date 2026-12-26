@@ -13,7 +13,7 @@ import { SqlApiClient } from './target/sqlApi.ts';
 import { runAuthModule } from './modules/auth.ts';
 import { runFunctionsModule } from './modules/functions/index.ts';
 import { scanFunctions, toCompatReport } from './modules/functions/scan.ts';
-import { verifyAll, verifyFunctionsModule, verifyWithConnections } from './verify/verify.ts';
+import { verifyFunctionsModule, verifyWithConnections } from './verify/verify.ts';
 import { verifyViaSqlApi } from './verify/verifySqlApi.ts';
 import { runRealtimeModule } from './modules/realtime.ts';
 import { runCronModule } from './modules/cron.ts';
