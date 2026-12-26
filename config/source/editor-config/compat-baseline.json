@@ -1,6 +1,6 @@
 {
   "version": 2,
-  "generatedAt": "2026-12-26T12:29:52.832Z",
+  "generatedAt": "2026-12-26T12:37:13.548Z",
   "groups": {
     "machine": {
       "description": "Machine-consumable configuration files. Missing, extra, or content drift blocks CI.",
@@ -26,10 +26,10 @@
         "mcp.json"
       ],
       "files": {
-        ".agents/skills/cloudbase-migration/scripts/cloudbase-migrate.mjs": "adf98a9d802bec0e1391f1c570fb4aeaefca7474ed77b5d5cacd8b8f94d8e29c",
+        ".agents/skills/cloudbase-migration/scripts/cloudbase-migrate.mjs": "72b0c70776b68b784bcce477e7440764c708f918288f2279d48fd03aa465ba65",
         ".claude/settings.local.json": "deab0c27b9361033dad3512ffa7afda962146361715e0760257acb84052e95f9",
-        ".claude/skills/cloudbase-migration/scripts/cloudbase-migrate.mjs": "adf98a9d802bec0e1391f1c570fb4aeaefca7474ed77b5d5cacd8b8f94d8e29c",
-        ".codebuddy/skills/cloudbase-migration/scripts/cloudbase-migrate.mjs": "adf98a9d802bec0e1391f1c570fb4aeaefca7474ed77b5d5cacd8b8f94d8e29c",
+        ".claude/skills/cloudbase-migration/scripts/cloudbase-migrate.mjs": "72b0c70776b68b784bcce477e7440764c708f918288f2279d48fd03aa465ba65",
+        ".codebuddy/skills/cloudbase-migration/scripts/cloudbase-migrate.mjs": "72b0c70776b68b784bcce477e7440764c708f918288f2279d48fd03aa465ba65",
         ".codex/config.toml": "8c65d9287c4434098b10faacce985db491ab1e3b6198682c656867a69a54e151",
         ".comate/mcp.json": "652435b3235551ced23d793e79e0d634cc3003b38a77854cbcab49361c4a8681",
         ".cursor/mcp.json": "f73839821a1de40d4d919f0b03dfd95c011abc396adfda0b56fd8751363e96fc",
@@ -40,7 +40,7 @@
         ".opencode.json": "46e77642a29a52f590bd70283564fb642bc20cd47a89cfc905e1fa0aa903d391",
         ".qwen/settings.json": "cf04800953e09e9d871a1a72db3b107fb802e3d26205dbc616c784bb02a48432",
         ".roo/mcp.json": "b2c659c89fc1241ff053b1d7c88724bbaf5423bed58131c4c982d287c54ae94e",
-        ".trae/skills/cloudbase-migration/scripts/cloudbase-migrate.mjs": "adf98a9d802bec0e1391f1c570fb4aeaefca7474ed77b5d5cacd8b8f94d8e29c",
+        ".trae/skills/cloudbase-migration/scripts/cloudbase-migrate.mjs": "72b0c70776b68b784bcce477e7440764c708f918288f2279d48fd03aa465ba65",
         ".vscode/mcp.json": "d5cab85f26f1c699e996e30594e371839bd7fcd5e18a4e74c17922cd1a7a4ac6",
         ".vscode/settings.json": "0da45fb6ddfb825ee572420af3553f8c38ed742953594da4fa62c6b16ede4fda",
         "codebuddy-plugin/.codebuddy-plugin/plugin.json": "af2e61e3f6f993da22e949841e989efe52b947b7970554c72aa46d3bf969b7aa",

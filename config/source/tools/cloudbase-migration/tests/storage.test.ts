@@ -1040,7 +1040,7 @@ test('storage resume recovers cleanly from expired TUS session (404) and falls b
   );
 
   // Pre-seed target with an existing bucket/object and force POST 409 so PUT fallback is exercised.
-  env.targetBuckets.set('edge', { id: 'edge', name: 'edge', public: false });
+  env.targetBuckets.set('edge', { id: 'edge', name: 'edge', public: false, created_at: '2026-12-25T00:00:00.000Z' });
   env.targetObjects.set(
     'edge',
     new Map<string, MockObject>([['existing.txt', { content: Buffer.from('old'), contentType: 'text/plain' }]]),
@@ -1063,12 +1063,14 @@ test('storage resume recovers cleanly from expired TUS session (404) and falls b
 
   // Seed a stale TUS session pointing to a non-existent upload ID (returns 404 on HEAD).
   const state = new StateStore(cfg.statePath, cfg.id);
+  state.setMeta('storage:bucket-created-at:edge', '2026-12-25T00:00:00.000Z');
   state.setMeta(
     'storage:tus:edge/expired-tus.bin',
     JSON.stringify({
       uploadUrl: `${env.targetUrl}/v1/storages/upload/resumable/expired-id`,
       offset: 64,
       size: big.byteLength,
+      partsSent: 1,
       contentType: 'application/octet-stream',
       updatedAt: '2026-12-25T00:00:00.000Z',
     }),
@@ -1273,7 +1275,7 @@ test('TUS resume honors Upload-Length on HEAD, preserves deferredLength on offse
       ['5-zero-defer.bin', { content: zeroPayload, contentType: 'application/octet-stream', omitListSize: true, omitContentLength: true }],
     ]),
   );
-  env.targetBuckets.set('tus', { id: 'tus', name: 'tus', public: false });
+  env.targetBuckets.set('tus', { id: 'tus', name: 'tus', public: false, created_at: '2026-12-25T00:00:00.000Z' });
   env.targetObjects.set(
     'tus',
     new Map<string, MockObject>([
@@ -1323,6 +1325,7 @@ test('TUS resume honors Upload-Length on HEAD, preserves deferredLength on offse
   });
 
   const state = new StateStore(cfg.statePath, cfg.id);
+  state.setMeta('storage:bucket-created-at:tus', '2026-12-25T00:00:00.000Z');
   state.setMeta(
     'storage:tus:tus/1-already-done.bin',
     JSON.stringify({
@@ -1330,6 +1333,7 @@ test('TUS resume honors Upload-Length on HEAD, preserves deferredLength on offse
       offset: 64,
       size: null,
       deferredLength: true,
+      partsSent: 1,
       contentType: 'application/octet-stream',
       preExisting: false,
       updatedAt: '2026-12-25T00:00:00.000Z',
@@ -1342,6 +1346,7 @@ test('TUS resume honors Upload-Length on HEAD, preserves deferredLength on offse
       offset: 0,
       size: null,
       deferredLength: true,
+      partsSent: 0,
       contentType: 'application/octet-stream',
       updatedAt: '2026-12-25T00:00:00.000Z',
     }),
@@ -1353,6 +1358,7 @@ test('TUS resume honors Upload-Length on HEAD, preserves deferredLength on offse
       offset: 200,
       size: 300,
       deferredLength: false,
+      partsSent: 4,
       contentType: 'application/octet-stream',
       updatedAt: '2026-12-25T00:00:00.000Z',
     }),
@@ -1645,7 +1651,7 @@ test('storage TUS rejects truncated 206 before finalization, requires proof for 
   });
 
   env.sourceBuckets.set('edge', { id: 'edge', name: 'edge', public: false });
-  env.targetBuckets.set('edge', { id: 'edge', name: 'edge', public: false });
+  env.targetBuckets.set('edge', { id: 'edge', name: 'edge', public: false, created_at: '2026-12-25T00:00:00.000Z' });
   env.targetObjects.set('edge', new Map());
   const cfg = makeConfig(dir, env, {
     sourceKey: 'src-secret',
@@ -1688,6 +1694,7 @@ test('storage TUS rejects truncated 206 before finalization, requires proof for 
   };
 
   const state1 = new StateStore(join(dir, 'state-trunc206.sqlite'), cfg.id);
+  state1.setMeta('storage:bucket-created-at:edge', '2026-12-25T00:00:00.000Z');
   state1.setMeta(
     'storage:tus:edge/trunc206.bin',
     JSON.stringify({
@@ -1695,6 +1702,7 @@ test('storage TUS rejects truncated 206 before finalization, requires proof for 
       offset: 4,
       size: null,
       deferredLength: true,
+      partsSent: 1,
       contentType: 'application/octet-stream',
       updatedAt: '2026-12-25T00:00:00.000Z',
     }),
@@ -1753,6 +1761,7 @@ test('storage TUS rejects truncated 206 before finalization, requires proof for 
     return false;
   };
   const state1b = new StateStore(join(dir, 'state-trunc-eof.sqlite'), cfg.id);
+  state1b.setMeta('storage:bucket-created-at:edge', '2026-12-25T00:00:00.000Z');
   state1b.setMeta(
     'storage:tus:edge/trunc206.bin',
     JSON.stringify({
@@ -1760,6 +1769,7 @@ test('storage TUS rejects truncated 206 before finalization, requires proof for 
       offset: 4,
       size: null,
       deferredLength: true,
+      partsSent: 1,
       contentType: 'application/octet-stream',
       updatedAt: '2026-12-25T00:00:00.000Z',
     }),
@@ -1828,6 +1838,7 @@ test('storage TUS rejects truncated 206 before finalization, requires proof for 
     completed: false,
   });
   const state2b = new StateStore(join(dir, 'state-defer4.sqlite'), cfg.id);
+  state2b.setMeta('storage:bucket-created-at:edge', '2026-12-25T00:00:00.000Z');
   state2b.setMeta(
     'storage:tus:edge/defer-unfinalized.bin',
     JSON.stringify({
@@ -1835,6 +1846,7 @@ test('storage TUS rejects truncated 206 before finalization, requires proof for 
       offset: 4,
       size: null,
       deferredLength: true,
+      partsSent: 1,
       contentType: 'application/octet-stream',
       updatedAt: '2026-12-25T00:00:00.000Z',
     }),
@@ -1874,6 +1886,7 @@ test('storage TUS rejects truncated 206 before finalization, requires proof for 
     completed: false,
   });
   const state3a = new StateStore(join(dir, 'state-416.sqlite'), cfg.id);
+  state3a.setMeta('storage:bucket-created-at:edge', '2026-12-25T00:00:00.000Z');
   state3a.setMeta(
     'storage:tus:edge/shrunk416.bin',
     JSON.stringify({
@@ -1881,6 +1894,7 @@ test('storage TUS rejects truncated 206 before finalization, requires proof for 
       offset: 4,
       size: null,
       deferredLength: true,
+      partsSent: 1,
       contentType: 'application/octet-stream',
       updatedAt: '2026-12-25T00:00:00.000Z',
     }),
@@ -1895,6 +1909,7 @@ test('storage TUS rejects truncated 206 before finalization, requires proof for 
 
   // 3b. Persisted TUS uploadUrl from a different gateway origin is rejected AND cleared so Run 2 succeeds.
   const state3b = new StateStore(join(dir, 'state-origin-clear.sqlite'), cfg.id);
+  state3b.setMeta('storage:bucket-created-at:edge', '2026-12-25T00:00:00.000Z');
   state3b.setMeta(
     'storage:tus:edge/shrunk416.bin',
     JSON.stringify({
@@ -1902,6 +1917,7 @@ test('storage TUS rejects truncated 206 before finalization, requires proof for 
       offset: 2,
       size: 3,
       deferredLength: false,
+      partsSent: 1,
       contentType: 'application/octet-stream',
       updatedAt: '2026-12-25T00:00:00.000Z',
     }),
@@ -1980,6 +1996,7 @@ test('storage TUS rejects truncated 206 before finalization, requires proof for 
     completed: false,
   });
   const state5 = new StateStore(join(dir, 'state-trunc-star.sqlite'), cfg.id);
+  state5.setMeta('storage:bucket-created-at:edge', '2026-12-25T00:00:00.000Z');
   state5.setMeta(
     'storage:tus:edge/trunc-star.bin',
     JSON.stringify({
@@ -1987,6 +2004,7 @@ test('storage TUS rejects truncated 206 before finalization, requires proof for 
       offset: 4,
       size: null,
       deferredLength: true,
+      partsSent: 1,
       contentType: 'application/octet-stream',
       updatedAt: '2026-12-25T00:00:00.000Z',
     }),
@@ -2055,6 +2073,7 @@ test('storage TUS rejects truncated 206 before finalization, requires proof for 
     return false;
   };
   const state6 = new StateStore(join(dir, 'state-defer-drift.sqlite'), cfg.id);
+  state6.setMeta('storage:bucket-created-at:edge', '2026-12-25T00:00:00.000Z');
   state6.setMeta(
     'storage:tus:edge/defer-drift.bin',
     JSON.stringify({
@@ -2062,6 +2081,7 @@ test('storage TUS rejects truncated 206 before finalization, requires proof for 
       offset: 4,
       size: null,
       deferredLength: true,
+      partsSent: 1,
       contentType: 'application/octet-stream',
       updatedAt: '2026-12-25T00:00:00.000Z',
     }),
@@ -2189,7 +2209,7 @@ test('High 3: rejects unsolicited 206, conflicting 200 Content-Length, and defer
   });
 
   env.sourceBuckets.set('b', { id: 'b', name: 'b', public: false });
-  env.targetBuckets.set('b', { id: 'b', name: 'b', public: false });
+  env.targetBuckets.set('b', { id: 'b', name: 'b', public: false, created_at: '2026-12-25T00:00:00.000Z' });
   env.targetObjects.set('b', new Map());
   const full10 = Buffer.from('0123456789');
   env.sourceObjects.set(
@@ -2252,6 +2272,7 @@ test('High 3: rejects unsolicited 206, conflicting 200 Content-Length, and defer
   });
 
   const state = new StateStore(cfg.statePath, cfg.id);
+  state.setMeta('storage:bucket-created-at:b', '2026-12-25T00:00:00.000Z');
   state.setMeta(
     'storage:tus:b/defer-star.bin',
     JSON.stringify({
@@ -2259,6 +2280,7 @@ test('High 3: rejects unsolicited 206, conflicting 200 Content-Length, and defer
       offset: 4,
       size: null,
       deferredLength: true,
+      partsSent: 1,
       contentType: 'application/octet-stream',
       updatedAt: '2026-12-25T00:00:00.000Z',
     }),
@@ -2286,7 +2308,7 @@ test('High 4: single bucket with 130,000 objects streams page-by-page without ca
 
   const TOTAL = 130_000;
   env.sourceBuckets.set('huge', { id: 'huge', name: 'huge', public: false });
-  env.targetBuckets.set('huge', { id: 'huge', name: 'huge', public: false });
+  env.targetBuckets.set('huge', { id: 'huge', name: 'huge', public: false, created_at: '2026-12-25T00:00:00.000Z' });
   env.targetObjects.set('huge', new Map());
 
   env.hooks.onSourceRequest = (req, res) => {
@@ -2355,6 +2377,7 @@ test('High 4: single bucket with 130,000 objects streams page-by-page without ca
   rawDb.close();
 
   const stateRun = new StateStore(cfg.statePath, cfg.id);
+  stateRun.setMeta('storage:bucket-created-at:huge', '2026-12-25T00:00:00.000Z');
   const res = await runStorageModule(cfg, stateRun);
   stateRun.close();
 
@@ -3077,4 +3100,149 @@ test('Audit Final H3/M6/M7/M8: bucket createdAt persistence + duplicate recovery
     () => listSourceBucketObjects(cfg, 'fresh'),
     new RegExp(`目录深度超过上限 ${MAX_FOLDER_DEPTH}`),
   );
+});
+
+test('Final 3 invariants: strict createdAt trust (H3), untrusted partsSent TUS restart (M6), and DFS folder depth bound (M8)', async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'cb-storage-final-3-'));
+  const env = await startMockStorageEnv({ sourceKey: 'src-secret', targetKey: 'tgt-secret' });
+  t.after(async () => {
+    await env.close();
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  // 1. H3: Missing storedCreatedAt OR missing currentCreatedAt must clear cached done/TUS state (never skip).
+  env.sourceBuckets.set('strict', { id: 'strict', name: 'strict', public: false });
+  env.sourceObjects.set('strict', new Map([['f.txt', { content: Buffer.from('fresh-bytes'), contentType: 'text/plain' }]]));
+  env.targetBuckets.set('strict', { id: 'strict', name: 'strict', public: false, created_at: '2026-12-26T05:00:00.000Z' });
+  env.targetObjects.set('strict', new Map([['f.txt', { content: Buffer.from('stale-same!'), contentType: 'text/plain' }]]));
+
+  const cfg = makeConfig(dir, env, { sourceKey: 'src-secret', targetKey: 'tgt-secret', storage: { concurrency: 1, tusThresholdBytes: 50, tusChunkBytes: 64 } });
+
+  // 1a. Legacy checkpoint (no storedCreatedAt) must NOT trust cached done entry.
+  const stLegacy = new StateStore(join(dir, 'h3-legacy.sqlite'), cfg.id);
+  stLegacy.markObject('storage:object:strict/f.txt', 'storage-object', 'strict', 'f.txt', 'done');
+  const resLegacy = await runStorageModule(cfg, stLegacy);
+  assert.equal(resLegacy.status, 'success');
+  assert.equal(resLegacy.objectsCopied, 1, 'legacy checkpoint without storedCreatedAt must re-copy');
+  assert.equal(resLegacy.objectsSkipped, 0);
+  assert.equal(stLegacy.getMeta('storage:bucket-created-at:strict'), '2026-12-26T05:00:00.000Z');
+  assert.equal(env.targetObjects.get('strict')?.get('f.txt')?.content.toString('utf8'), 'fresh-bytes');
+
+  // 1b. Now both storedCreatedAt and currentCreatedAt match -> skips cleanly.
+  const resMatch = await runStorageModule(cfg, stLegacy);
+  assert.equal(resMatch.status, 'success');
+  assert.equal(resMatch.objectsCopied, 0);
+  assert.equal(resMatch.objectsSkipped, 1);
+
+  // 1c. Missing currentCreatedAt on target must NOT trust storedCreatedAt either.
+  env.targetBuckets.set('strict', { id: 'strict', name: 'strict', public: false });
+  const resNoCurr = await runStorageModule(cfg, stLegacy);
+  assert.equal(resNoCurr.status, 'success');
+  assert.equal(resNoCurr.objectsCopied, 1, 'missing currentCreatedAt must clear cached state and re-copy');
+  assert.equal(resNoCurr.objectsSkipped, 0);
+  stLegacy.close();
+
+  // 2. M6: Untrusted partsSent on TUS resume (missing partsSent OR serverOffset > saved.offset) restarts from offset 0.
+  const payload = Buffer.alloc(180, 0x4b);
+  env.sourceBuckets.set('m6', { id: 'm6', name: 'm6', public: false });
+  env.sourceObjects.set('m6', new Map([['big.bin', { content: payload, contentType: 'application/octet-stream' }]]));
+  env.targetBuckets.set('m6', { id: 'm6', name: 'm6', public: false, created_at: '2026-12-26T06:00:00.000Z' });
+  env.targetObjects.set('m6', new Map());
+
+  // 2a. Legacy TUS checkpoint missing partsSent with serverOffset=64 -> clears & restarts from offset 0.
+  env.tusSessions.set('sess-no-parts', {
+    id: 'sess-no-parts',
+    bucketId: 'm6',
+    objectName: 'big.bin',
+    contentType: 'application/octet-stream',
+    expectedLength: payload.byteLength,
+    deferredLength: false,
+    chunks: [payload.subarray(0, 64)],
+    offset: 64,
+    completed: false,
+  });
+  const stM6a = new StateStore(join(dir, 'm6a.sqlite'), cfg.id);
+  stM6a.setMeta('storage:bucket-created-at:m6', '2026-12-26T06:00:00.000Z');
+  stM6a.setMeta(
+    'storage:tus:m6/big.bin',
+    JSON.stringify({
+      uploadUrl: `${env.targetUrl}/v1/storages/upload/resumable/sess-no-parts`,
+      offset: 64,
+      size: payload.byteLength,
+      deferredLength: false,
+      contentType: 'application/octet-stream',
+      updatedAt: '2026-12-26T00:00:00.000Z',
+    }),
+  );
+  env.requests.length = 0;
+  const rM6a = await runStorageModule({ ...cfg, modules: { ...cfg.modules, storage: { ...cfg.modules.storage, includeBuckets: ['m6'] } } }, stM6a);
+  stM6a.close();
+  assert.equal(rM6a.status, 'success', JSON.stringify(rM6a.failures, null, 2));
+  assert.deepEqual(env.targetObjects.get('m6')?.get('big.bin')?.content, payload);
+  assert.equal(
+    env.requests.some((r) => r.side === 'target' && r.method === 'POST' && r.path === '/v1/storages/upload/resumable'),
+    true,
+    'missing partsSent at offset > 0 must restart with a fresh TUS session',
+  );
+
+  // 2b. Server HEAD offset (128) ahead of saved offset (64) -> partsSent untrusted, restarts from offset 0.
+  env.targetObjects.set('m6', new Map());
+  env.tusSessions.set('sess-ahead', {
+    id: 'sess-ahead',
+    bucketId: 'm6',
+    objectName: 'big.bin',
+    contentType: 'application/octet-stream',
+    expectedLength: payload.byteLength,
+    deferredLength: false,
+    chunks: [payload.subarray(0, 128)],
+    offset: 128,
+    completed: false,
+  });
+  const stM6b = new StateStore(join(dir, 'm6b.sqlite'), cfg.id);
+  stM6b.setMeta('storage:bucket-created-at:m6', '2026-12-26T06:00:00.000Z');
+  stM6b.setMeta(
+    'storage:tus:m6/big.bin',
+    JSON.stringify({
+      uploadUrl: `${env.targetUrl}/v1/storages/upload/resumable/sess-ahead`,
+      offset: 64,
+      size: payload.byteLength,
+      deferredLength: false,
+      partsSent: 1,
+      contentType: 'application/octet-stream',
+      updatedAt: '2026-12-26T00:00:00.000Z',
+    }),
+  );
+  env.requests.length = 0;
+  const rM6b = await runStorageModule({ ...cfg, modules: { ...cfg.modules, storage: { ...cfg.modules.storage, includeBuckets: ['m6'] } } }, stM6b);
+  stM6b.close();
+  assert.equal(rM6b.status, 'success', JSON.stringify(rM6b.failures, null, 2));
+  assert.deepEqual(env.targetObjects.get('m6')?.get('big.bin')?.content, payload);
+  assert.equal(
+    env.requests.some((r) => r.side === 'target' && r.method === 'POST' && r.path === '/v1/storages/upload/resumable'),
+    true,
+    'serverOffset > saved.offset must clear untrusted session and restart from offset 0',
+  );
+
+  // 3. M8: Broken server ignoring prefix and returning 100 folders per page must hit MAX_FOLDER_DEPTH in O(depth) requests via DFS.
+  let listCalls = 0;
+  env.hooks.onSourceRequest = (req, res) => {
+    const url = new URL(req.url ?? '/', 'http://127.0.0.1');
+    if (req.method === 'POST' && url.pathname === '/storage/v1/object/list/strict') {
+      listCalls += 1;
+      const hundredFolders = Array.from({ length: 100 }, (_, i) => ({
+        name: `d${i}`,
+        id: null,
+        metadata: null,
+      }));
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify(hundredFolders));
+      return true;
+    }
+    return false;
+  };
+  await assert.rejects(
+    () => listSourceBucketObjects(cfg, 'strict'),
+    new RegExp(`目录深度超过上限 ${MAX_FOLDER_DEPTH}`),
+  );
+  assert.ok(listCalls <= MAX_FOLDER_DEPTH + 2, `DFS must hit MAX_FOLDER_DEPTH in ~${MAX_FOLDER_DEPTH} calls, took ${listCalls}`);
 });

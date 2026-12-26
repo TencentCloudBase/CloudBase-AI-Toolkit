@@ -14,6 +14,7 @@ export const DEFAULT_TUS_CHUNK_BYTES = 6 * 1024 * 1024;
 export const MAX_TUS_PARTS = 10_000;
 export const MAX_TUS_OBJECT_BYTES = 100 * 1024 * 1024 * 1024;
 export const MAX_FOLDER_DEPTH = 128;
+export const MAX_PENDING_FOLDERS = 100_000;
 const ONE_MIB = 1024 * 1024;
 const MAX_ERROR_BODY_BYTES = 4096;
 const MAX_ERROR_BODY_DEADLINE_MS = 10_000;
@@ -96,7 +97,7 @@ interface TusSessionState {
   offset: number;
   size: number | null;
   deferredLength: boolean;
-  partsSent: number;
+  partsSent?: number;
   contentType: string;
   preExisting?: boolean;
   preExistingEtag?: string;
@@ -630,12 +631,11 @@ async function* iterateSourceBucketObjectPages(
   const listUrl = `${cfg.source.apiUrl}/storage/v1/object/list/${encodeURIComponent(bucketId)}`;
   const headers = sourceHeaders(cfg, { 'Content-Type': 'application/json' });
   const visitedPrefixes = new Set<string>(['']);
-  const prefixQueue: string[] = [''];
-  let prefixIdx = 0;
+  const prefixStack: string[] = [''];
   const seenObjectNames = new Set<string>();
 
-  while (prefixIdx < prefixQueue.length) {
-    const prefix = prefixQueue[prefixIdx++];
+  while (prefixStack.length > 0) {
+    const prefix = prefixStack.pop()!;
     const seenFoldersInPrefix = new Set<string>();
     let offset = 0;
 
@@ -679,6 +679,7 @@ async function* iterateSourceBucketObjectPages(
       );
 
       const pageObjects: StorageObjectInfo[] = [];
+      const pageFolders: string[] = [];
       let newEntriesInPage = 0;
       for (let i = 0; i < page.length; i += 1) {
         const parsed = parseObjectEntry(page[i], bucketId, prefix, i);
@@ -693,7 +694,7 @@ async function* iterateSourceBucketObjectPages(
           newEntriesInPage += 1;
           if (!visitedPrefixes.has(parsed.folderPrefix)) {
             visitedPrefixes.add(parsed.folderPrefix);
-            prefixQueue.push(parsed.folderPrefix);
+            pageFolders.push(parsed.folderPrefix);
           }
           continue;
         }
@@ -703,6 +704,15 @@ async function* iterateSourceBucketObjectPages(
         seenObjectNames.add(parsed.object.name);
         newEntriesInPage += 1;
         pageObjects.push(parsed.object);
+      }
+
+      // Push discovered folders in reverse so DFS (pop) visits child folders in ascending order
+      // and hits MAX_FOLDER_DEPTH in O(depth) requests if a server ignores prefix.
+      for (let i = pageFolders.length - 1; i >= 0; i -= 1) {
+        if (prefixStack.length >= MAX_PENDING_FOLDERS) {
+          throw new Error(`源端列出 Bucket ${bucketId} 待遍历目录数超过上限 ${MAX_PENDING_FOLDERS}，已中止遍历`);
+        }
+        prefixStack.push(pageFolders[i]);
       }
 
       if (pageObjects.length > 0) {
@@ -732,12 +742,11 @@ async function listTargetBucketObjects(
   const headers = targetHeaders(cfg, { 'Content-Type': 'application/json' });
 
   const visitedPrefixes = new Set<string>(['']);
-  const prefixQueue: string[] = [''];
-  let prefixIdx = 0;
+  const prefixStack: string[] = [''];
   const objectsByName = new Map<string, StorageObjectInfo>();
 
-  while (prefixIdx < prefixQueue.length) {
-    const prefix = prefixQueue[prefixIdx++];
+  while (prefixStack.length > 0) {
+    const prefix = prefixStack.pop()!;
     let cursor: string | undefined;
     const seenCursors = new Set<string>();
 
@@ -803,6 +812,7 @@ async function listTargetBucketObjects(
       }
 
       const folders = (payload.folders as unknown[] | undefined) ?? [];
+      const pageFolders: string[] = [];
       for (let i = 0; i < folders.length; i += 1) {
         const entry = folders[i];
         if (!entry || typeof entry !== 'object' || Array.isArray(entry)) {
@@ -823,9 +833,15 @@ async function listTargetBucketObjects(
           assertFolderDepth(bucketId, folderPrefix);
           if (!visitedPrefixes.has(folderPrefix)) {
             visitedPrefixes.add(folderPrefix);
-            prefixQueue.push(folderPrefix);
+            pageFolders.push(folderPrefix);
           }
         }
+      }
+      for (let i = pageFolders.length - 1; i >= 0; i -= 1) {
+        if (prefixStack.length >= MAX_PENDING_FOLDERS) {
+          throw new Error(`目标端列出 Bucket ${bucketId} 待遍历目录数超过上限 ${MAX_PENDING_FOLDERS}，已中止遍历`);
+        }
+        prefixStack.push(pageFolders[i]);
       }
 
       const objects = (payload.objects as unknown[] | undefined) ?? [];
@@ -1119,7 +1135,7 @@ function readTusSession(state: StateStore, bucketId: string, objectName: string)
       offset,
       size,
       deferredLength: typeof parsed.deferredLength === 'boolean' ? parsed.deferredLength : size === null,
-      partsSent: parseByteSize(parsed.partsSent) ?? 0,
+      partsSent: parseByteSize(parsed.partsSent) ?? undefined,
       contentType: typeof parsed.contentType === 'string' && parsed.contentType ? parsed.contentType : 'application/octet-stream',
       preExisting: typeof parsed.preExisting === 'boolean' ? parsed.preExisting : undefined,
       preExistingEtag: typeof parsed.preExistingEtag === 'string' && parsed.preExistingEtag ? parsed.preExistingEtag : undefined,
@@ -1136,7 +1152,7 @@ function saveTusSession(state: StateStore, bucketId: string, objectName: string,
     offset: session.offset,
     size: session.size,
     deferredLength: session.deferredLength,
-    partsSent: session.partsSent,
+    ...(session.partsSent !== undefined ? { partsSent: session.partsSent } : {}),
     contentType: session.contentType,
     ...(session.preExisting !== undefined ? { preExisting: session.preExisting } : {}),
     ...(session.preExistingEtag ? { preExistingEtag: session.preExistingEtag } : {}),
@@ -1703,7 +1719,6 @@ async function copyObjectViaTus(
 
           uploadUrl = saved.uploadUrl;
           currentOffset = probed.offset;
-          partsSent = saved.partsSent;
           contentType = saved.contentType;
           preExisting = saved.preExisting;
           preExistingEtag = saved.preExistingEtag;
@@ -1722,6 +1737,16 @@ async function copyObjectViaTus(
             clearTusSession(state, obj.bucketId, obj.name);
             return { bytes: currentOffset, usedTus: true };
           }
+
+          // When serverOffset > 0, refuse to assume partsSent=0 if partsSent is missing (legacy checkpoint)
+          // or HEAD moved ahead of our saved offset; clear and restart cleanly from offset 0.
+          if (currentOffset > 0 && (saved.partsSent === undefined || currentOffset > saved.offset)) {
+            clearTusSession(state, obj.bucketId, obj.name);
+            throw new TusSessionExpiredError(
+              `TUS 续传分片计数不可信 ${obj.bucketId}/${obj.name}（已保存偏移 ${saved.offset}B/分片 ${String(saved.partsSent ?? 'unknown')}，服务端偏移 ${currentOffset}B），已清理会话并从头重传`,
+            );
+          }
+          partsSent = saved.partsSent ?? 0;
 
           // All bytes are already on the server, but the deferred upload still needs finalization.
           if (deferredLength && totalLength !== null && totalLength > 0 && currentOffset === totalLength) {
@@ -2306,12 +2331,17 @@ export async function runStorageModule(
         state.markObject(bucketKey, 'storage-bucket', 'storage', bucket.id, 'done');
       } else {
         const savedCreatedAt = state.getMeta(bucketCreatedAtKey(bucket.id));
-        if (existingTargetBucket.createdAt && savedCreatedAt && existingTargetBucket.createdAt !== savedCreatedAt) {
-          // External same-ID bucket recreation detected via created_at fingerprint.
+        const currentCreatedAt =
+          existingTargetBucket.createdAt ?? (await fetchTargetBucketCreatedAt(cfg, bucket.id, secrets));
+        const createdAtTrusted = Boolean(savedCreatedAt && currentCreatedAt && savedCreatedAt === currentCreatedAt);
+        if (!createdAtTrusted) {
+          // Only trust cached done/TUS state when both stored and current bucket createdAt are present and match.
           state.clearStorageBucketState(bucket.id);
         }
-        if (existingTargetBucket.createdAt) {
-          state.setMeta(bucketCreatedAtKey(bucket.id), existingTargetBucket.createdAt);
+        if (currentCreatedAt) {
+          state.setMeta(bucketCreatedAtKey(bucket.id), currentCreatedAt);
+        } else {
+          state.deleteMeta(bucketCreatedAtKey(bucket.id));
         }
         if (!state.isDone(bucketKey)) {
           state.markObject(bucketKey, 'storage-bucket', 'storage', bucket.id, 'done');
