@@ -92,7 +92,7 @@ test('发布单文件在无 node_modules、无 npm 的目录独立编译 withSup
       source: { apiUrl: 'http://127.0.0.1:1', serviceRoleKey: 'test-only', functionsDir: './functions' },
       target: { envId: 'test-env', region: 'ap-shanghai' },
       preflight: { checkSourceApi: false },
-      modules: { schema: { enabled: false }, data: { enabled: false }, auth: { enabled: false }, realtime: { enabled: false }, cron: { enabled: false }, functions: { enabled: true, deploy: false } },
+      modules: { schema: { enabled: false }, data: { enabled: false }, auth: { enabled: false }, storage: { enabled: false }, realtime: { enabled: false }, cron: { enabled: false }, functions: { enabled: true, deploy: false } },
     }));
     const env = { PATH: join(dir, 'bin'), HOME: dir, NODE_OPTIONS: '' };
     assert.match(execFileSync(process.execPath, [join(dir, 'cloudbase-migrate.mjs'), '--help'], { cwd: dir, env, encoding: 'utf8' }), /cloudbase-migrate/);

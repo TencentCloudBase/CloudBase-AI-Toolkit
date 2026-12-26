@@ -138,4 +138,36 @@ export class StateStore {
       | undefined;
     return row?.value;
   }
+
+  deleteMeta(key: string): void {
+    this.db.prepare('DELETE FROM meta WHERE unit_id = ? AND key = ?').run(this.unitId, key);
+  }
+
+  /** Check whether any storage objects in this bucket are currently marked done using a PK index range scan. */
+  hasDoneStorageObjects(bucketId: string): boolean {
+    const lower = `storage:object:${bucketId}/`;
+    const upper = `storage:object:${bucketId}0`;
+    const row = this.db
+      .prepare(
+        `SELECT 1 AS found FROM objects
+         WHERE unit_id = ? AND object_key >= ? AND object_key < ? AND status = 'done'
+         LIMIT 1`,
+      )
+      .get(this.unitId, lower, upper);
+    return Boolean(row);
+  }
+
+  /** Clear cached object and TUS checkpoints for a bucket using PK index range deletes. */
+  clearStorageBucketState(bucketId: string): void {
+    const objectLower = `storage:object:${bucketId}/`;
+    const objectUpper = `storage:object:${bucketId}0`;
+    const tusLower = `storage:tus:${bucketId}/`;
+    const tusUpper = `storage:tus:${bucketId}0`;
+    this.db
+      .prepare('DELETE FROM objects WHERE unit_id = ? AND object_key >= ? AND object_key < ?')
+      .run(this.unitId, objectLower, objectUpper);
+    this.db
+      .prepare('DELETE FROM meta WHERE unit_id = ? AND key >= ? AND key < ?')
+      .run(this.unitId, tusLower, tusUpper);
+  }
 }

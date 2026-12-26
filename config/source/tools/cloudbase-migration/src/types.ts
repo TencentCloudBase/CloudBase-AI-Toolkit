@@ -1,4 +1,4 @@
-export type ModuleName = 'schema' | 'data' | 'auth' | 'realtime' | 'cron' | 'functions';
+export type ModuleName = 'schema' | 'data' | 'auth' | 'storage' | 'realtime' | 'cron' | 'functions';
 
 export type ObjectKind =
   | 'schema'
@@ -39,6 +39,24 @@ export interface AuthModuleConfig {
   enabled: boolean;
   passwordHash: 'auto' | 'compatible' | 'reset';
   includeAnonymous: boolean;
+}
+
+export interface StorageModuleConfig {
+  enabled: boolean;
+  /** Optional bucket allowlist (bucket id or name). */
+  includeBuckets?: string[];
+  /** Optional bucket denylist (bucket id or name). */
+  excludeBuckets?: string[];
+  /** Concurrent object copy workers. */
+  concurrency: number;
+  /** Byte-size threshold above which TUS resumable upload is used. */
+  tusThresholdBytes: number;
+  /** Chunk size in bytes for TUS PATCH requests. */
+  tusChunkBytes: number;
+  /** Target gateway base URL override (e.g. international site). */
+  gatewayUrl?: string;
+  /** Whether to overwrite existing target objects on upload. */
+  upsert: boolean;
 }
 
 export interface RealtimeModuleConfig {
@@ -115,6 +133,7 @@ export interface ResolvedConfig {
     region: string;
     /** 可选：目标 PG 连接串，直连搬运与校验需要 */
     databaseUrl?: string;
+    gatewayUrl?: string;
     apiKey?: string;
     secretId?: string;
     secretKey?: string;
@@ -127,6 +146,7 @@ export interface ResolvedConfig {
     schema: SchemaModuleConfig;
     data: DataModuleConfig;
     auth: AuthModuleConfig;
+    storage: StorageModuleConfig;
     realtime: RealtimeModuleConfig;
     cron: CronModuleConfig;
     functions: FunctionsModuleConfig;
@@ -195,6 +215,40 @@ export interface ObjectResult {
   status: 'done' | 'failed' | 'skipped';
   attempts: number;
   error?: string;
+}
+
+export interface StorageBucketInfo {
+  id: string;
+  name: string;
+  public: boolean;
+  fileSizeLimit: number | null;
+  allowedMimeTypes: string[] | null;
+  createdAt?: string;
+}
+
+export interface StorageObjectInfo {
+  bucketId: string;
+  name: string;
+  size: number | null;
+  contentType?: string;
+  cacheControl?: string;
+  etag?: string;
+  updatedAt?: string;
+}
+
+export interface StorageInventorySummary {
+  ok: boolean;
+  error?: string;
+  buckets: Array<{
+    id: string;
+    name: string;
+    public: boolean;
+    objectCount: number;
+    totalBytes: number;
+    unknownSizeCount: number;
+  }>;
+  totalObjects: number;
+  totalBytes: number;
 }
 
 export interface VerificationItem {

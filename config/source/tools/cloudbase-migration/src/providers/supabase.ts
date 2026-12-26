@@ -105,12 +105,14 @@ function deriveCapabilities(
 ): Record<ModuleName, ModuleCapability> {
   const hasSourceDb = Boolean(cfg.source.databaseUrl);
   const hasTargetDb = Boolean(cfg.target.databaseUrl) && !options.targetDbUnavailable;
+  // Allow AK/SK cloud-API fallback even when target.apiKey is also provided for storage.
+  const hasAkSk = authMethod === 'aksk' || Boolean(cfg.target.secretId && cfg.target.secretKey);
 
   const schema: ModuleCapability = !hasSourceDb
     ? { executable: false, reason: '缺少 source.databaseUrl，无法读取源端结构' }
     : hasTargetDb
       ? { executable: true, channel: 'direct' }
-      : authMethod === 'aksk'
+      : hasAkSk
         ? { executable: true, channel: 'migration-api' }
         : authMethod === 'none'
           ? { executable: false, reason: '缺少 target.databaseUrl 与目标端认证（CLI/API Key/AK/SK）' }
@@ -119,19 +121,27 @@ function deriveCapabilities(
               reason: `官方 PG migration API 通道当前需要腾讯云 AK/SK（当前认证方式：${authMethod}），或提供 target.databaseUrl 走直连`,
             };
 
-  const data: ModuleCapability = !hasSourceDb
-    ? { executable: false, reason: '数据搬运需要 source.databaseUrl' }
-    : hasTargetDb
-      ? { executable: true, channel: cfg.modules.data.transport }
-      : authMethod === 'aksk'
-        ? { executable: true, channel: 'sql-api' }
-        : { executable: false, reason: '数据搬运需要 target.databaseUrl，或腾讯云 AK/SK 走 ExecutePGSQL 小数据量兜底' };
+  const data: ModuleCapability =
+    cfg.modules.data.transport === 'dts'
+      ? {
+          executable: false,
+          channel: 'dts',
+          reason:
+            'DTS 为可选文档流程：需按 DTS 文档在腾讯云 DTS 控制台/API 创建全量与增量任务，工具不自动编排；完成后运行 verify，或明确不用 DTS 时改用 transport: copy 回退',
+        }
+      : !hasSourceDb
+        ? { executable: false, reason: '数据搬运需要 source.databaseUrl' }
+        : hasTargetDb
+          ? { executable: true, channel: cfg.modules.data.transport }
+          : hasAkSk
+            ? { executable: true, channel: 'sql-api' }
+            : { executable: false, reason: '数据搬运需要 target.databaseUrl，或腾讯云 AK/SK 走 ExecutePGSQL 小数据量兜底' };
 
   const auth: ModuleCapability = !hasSourceDb
     ? { executable: false, reason: 'Auth 账号迁移需要 source.databaseUrl' }
     : hasTargetDb
       ? { executable: true, channel: 'direct' }
-      : authMethod === 'aksk'
+      : hasAkSk
         ? { executable: true, channel: 'sql-api' }
         : { executable: false, reason: 'Auth 账号迁移需要 target.databaseUrl，或腾讯云 AK/SK 走 ExecutePGSQL 兜底' };
 
@@ -139,7 +149,7 @@ function deriveCapabilities(
     ? { executable: false, reason: 'Realtime 迁移需要 source.databaseUrl 读取 publication' }
     : hasTargetDb
       ? { executable: true, channel: 'direct' }
-      : authMethod === 'aksk'
+      : hasAkSk
         ? { executable: true, channel: 'sql-api' }
         : { executable: false, reason: 'Realtime 迁移需要 target.databaseUrl，或腾讯云 AK/SK 走云 API（含 enablePGRealtime）' };
 
@@ -147,16 +157,28 @@ function deriveCapabilities(
     ? { executable: false, reason: 'pg_cron 任务迁移需要 source.databaseUrl 读取 cron.job' }
     : hasTargetDb
       ? { executable: true, channel: 'direct' }
-      : authMethod === 'aksk'
+      : hasAkSk
         ? { executable: true, channel: 'sql-api' }
         : { executable: false, reason: 'pg_cron 任务迁移需要 target.databaseUrl，或腾讯云 AK/SK 走云 API' };
+
+  const hasSourceApi = Boolean(cfg.source.apiUrl && cfg.source.serviceRoleKey);
+  const hasTargetApiKey = Boolean(cfg.target.apiKey);
+  const storage: ModuleCapability = !hasSourceApi
+    ? { executable: false, reason: 'Storage 迁移需要 source.apiUrl 与 source.serviceRoleKey' }
+    : hasTargetApiKey
+      ? { executable: true, channel: 'storage-api' }
+      : {
+          executable: false,
+          reason:
+            'Storage 迁移需要目标端 API Key（target.auth.apiKeyEnv / CLOUDBASE_API_KEY / --target-api-key）调用 PG Storage HTTP API',
+        };
 
   const hasFunctionsDir = Boolean(cfg.source.functionsDir);
   const functions: ModuleCapability = hasFunctionsDir
     ? { executable: true, channel: 'adapter' }
     : { executable: false, reason: '启用 functions 模块需要 source.functionsDir（supabase/functions 目录）' };
 
-  return { schema, data, auth, realtime, cron, functions };
+  return { schema, data, auth, storage, realtime, cron, functions };
 }
 
 async function loadPlan(cfg: ResolvedConfig) {

@@ -33,7 +33,7 @@ target:
     assert.equal(cfg.target.envId, 'env-abc');
     assert.equal(cfg.target.region, 'ap-shanghai');
     assert.equal(cfg.target.databaseUrl, 'postgres://user@host/target');
-    assert.deepEqual(enabledModules(cfg), ['schema', 'data', 'auth', 'realtime', 'cron', 'functions']);
+    assert.deepEqual(enabledModules(cfg), ['schema', 'data', 'auth', 'storage', 'realtime', 'cron', 'functions']);
     assert.equal(cfg.modules.data.transport, 'copy');
     assert.equal(cfg.modules.data.fastLoad, true);
     assert.equal(cfg.statePath, join(dir, '.migration-state.sqlite'));
@@ -92,6 +92,59 @@ test('未知 transport 校验，secretId/secretKey 必须成对', () => {
       `source:\n  apiUrl: https://x.supabase.co\n  serviceRoleKey: k\ntarget:\n  envId: e\n  region: r\n  auth:\n    secretId: id\n`,
     );
     assert.throws(() => loadConfig(p), /成对/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('Medium 1: storage YAML 配置严格校验布尔值与字符串数组，拒绝引号 "false" 与标量 includeBuckets', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'cb-mig-cfg-m1-'));
+  try {
+    const p = join(dir, 'unit.yaml');
+    const base = `source:\n  apiUrl: https://x.supabase.co\n  serviceRoleKey: k\ntarget:\n  envId: e\n  region: r\n  auth:\n    cli: false\nmodules:\n  storage:\n`;
+
+    writeFileSync(p, `${base}    enabled: "false"\n`);
+    assert.throws(() => loadConfig(p), /modules\.storage\.enabled 必须是布尔值/);
+
+    writeFileSync(p, `${base}    upsert: "false"\n`);
+    assert.throws(() => loadConfig(p), /modules\.storage\.upsert 必须是布尔值/);
+
+    writeFileSync(p, `${base}    includeBuckets: avatars\n`);
+    assert.throws(() => loadConfig(p), /modules\.storage\.includeBuckets 必须是非空字符串数组/);
+
+    writeFileSync(p, `${base}    excludeBuckets:\n      - ""\n`);
+    assert.throws(() => loadConfig(p), /modules\.storage\.excludeBuckets 的每一项都必须是非空字符串/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('Audit High 4 & Low 10: 非对象 modules.storage 与非数字正整数配置校验', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'cb-mig-cfg-audit-'));
+  try {
+    const p = join(dir, 'unit.yaml');
+    const head = `source:\n  apiUrl: https://x.supabase.co\n  serviceRoleKey: k\ntarget:\n  envId: e\n  region: r\n  auth:\n    cli: false\nmodules:\n`;
+
+    // Boolean false cleanly disables storage.
+    writeFileSync(p, `${head}  storage: false\n`);
+    assert.equal(loadConfig(p).modules.storage.enabled, false);
+
+    // Non-object / invalid scalar values must throw instead of silently enabling all defaults.
+    writeFileSync(p, `${head}  storage: "false"\n`);
+    assert.throws(() => loadConfig(p), /modules\.storage 必须是配置对象或布尔值/);
+
+    writeFileSync(p, `${head}  storage: [avatars]\n`);
+    assert.throws(() => loadConfig(p), /modules\.storage 必须是配置对象或布尔值/);
+
+    // Low 10: booleans, arrays, and strings must not coerce to positive integers.
+    writeFileSync(p, `${head}  storage:\n    tusChunkBytes: true\n`);
+    assert.throws(() => loadConfig(p), /modules\.storage\.tusChunkBytes 必须是正整数/);
+
+    writeFileSync(p, `${head}  storage:\n    concurrency: [4]\n`);
+    assert.throws(() => loadConfig(p), /modules\.storage\.concurrency 必须是正整数/);
+
+    writeFileSync(p, `${head}  storage:\n    tusThresholdBytes: "100"\n`);
+    assert.throws(() => loadConfig(p), /modules\.storage\.tusThresholdBytes 必须是正整数/);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

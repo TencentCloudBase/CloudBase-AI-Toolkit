@@ -11,10 +11,10 @@ target:
   envId: your-env-id                  # 或环境变量 CLOUDBASE_ENV_ID / TCB_ENV_ID
   region: ap-shanghai                 # 或环境变量 CLOUDBASE_REGION / TCB_REGION
   databaseUrlEnv: CLOUDBASE_DATABASE_URL  # 可选：直连搬运与校验需要；缺失时 schema 可走官方 migration API
+  # gatewayUrl: https://your-env-id.api.intl.tcloudbasegateway.com  # 国际站必填（或环境变量 CLOUDBASE_GATEWAY_URL）；缺省走国内站 <envId>.api.tcloudbasegateway.com
   auth:
-    # 三种认证方式任选其一/按优先级解析，密钥建议用环境变量传入：
-    # apiKeyEnv: CLOUDBASE_API_KEY
-    # secretIdEnv: TENCENTCLOUD_SECRET_ID
+    apiKeyEnv: CLOUDBASE_API_KEY      # 启用 storage 模块必填（或环境变量 CLOUDBASE_API_KEY / --target-api-key）
+    # secretIdEnv: TENCENTCLOUD_SECRET_ID  # 可选：无目标直连时的云 API 兜底及自动部署云函数需要
     # secretKeyEnv: TENCENTCLOUD_SECRET_KEY
     cli: false                        # 只做登录态探测，不自动复用 CLI 密钥
 modules:
@@ -31,6 +31,15 @@ modules:
     enabled: true
     passwordHash: auto                # auto：bcrypt 保留，其它置空要求重置；reset：全部要求重置
     includeAnonymous: true
+  storage:
+    enabled: true
+    concurrency: 4
+    tusThresholdBytes: 200000000      # 超过 200 MB 或未知长度流自动切 TUS 可续传上传
+    tusChunkBytes: 6291456            # TUS 分片大小（默认 6 MiB）
+    upsert: true
+    # gatewayUrl: https://your-env-id.api.intl.tcloudbasegateway.com  # 可选，优先于 target.gatewayUrl / CLOUDBASE_GATEWAY_URL / functions.gatewayUrl；国际站必须显式配置，否则走国内站域名
+    # includeBuckets: [avatars]
+    # excludeBuckets: [temp]
   realtime:
     enabled: true
     # publication: cloudbase_realtime  # 须根据目标实际配置确认

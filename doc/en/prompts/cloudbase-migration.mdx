@@ -55,7 +55,7 @@ If a referenced sibling skill file is missing from this environment, ask the use
 
 # CloudBase Migration
 
-Unified provider-extensible entry point (currently implementing `supabase`). Database, Auth, Realtime, cron, and functions are automated by the single-file tool shipped with the skill; Stage 0, Storage/TUS, networking, third-party auth, and full acceptance are orchestrated via on-demand reference docs. Official overview: <https://docs.cloudbase.net/en/quick-start/migration/>.
+Unified provider-extensible entry point (currently implementing `supabase`). Database, Auth, Storage byte copy (including TUS resumable uploads and count/size verification), Realtime, cron, and functions are automated by the single-file tool shipped with the skill; Stage 0, Storage RLS policies and permissions, networking, third-party auth, and full acceptance are orchestrated via on-demand reference docs. Official overview: <https://docs.cloudbase.net/en/quick-start/migration/>.
 
 ## Execution Constraints
 
@@ -85,7 +85,7 @@ See [Tool Usage](https://cnb.cool/tencent/cloud/cloudbase/CloudBase-AI-Toolkit/-
 1. **Stage 0**: Gather source provider/API/credentials and target `EnvId`/region; run read-only probes for PG, Auth, function backend, `/supabase` compat, network, and permissions.
 2. **Data Track Decision**: Recommend the [DTS workflow](https://cnb.cool/tencent/cloud/cloudbase/CloudBase-AI-Toolkit/-/git/raw/main/config/source/skills/cloudbase-migration/references/_shared/dts.md) first (including T-0 physical-table diff, rolling-window `CHECK` + `NOT VALID`, oversized-table isolation, failure triage, and full-DB `setval` sequence alignment), without auto-starting DTS. Fall back to COPY / SQL API only when the user explicitly declines DTS.
 3. **Plan & Execute**: Author config from the unit template, run `inventory/plan`, confirm executable modules/channels, and migrate without letting DTS and the tool write the same tables twice.
-4. **Functions & Manual Items**: Scan entrypoints, auth, and platform APIs; compile with shim and adapters (default HTTP, explicit Event for JSON-only), then complete Storage, third-party login, extensions, cron, Realtime, and network topics.
+4. **Storage, Functions & Manual Items**: Run `--modules storage` to copy buckets and object bytes (with TUS resumable uploads and count/size verification), while keeping **Storage RLS policies and role permissions** skill-guided (the tool does not auto-rewrite policies). Scan function entrypoints, auth, and platform APIs; compile with shim and adapters (default HTTP, explicit Event for JSON-only), then complete third-party login, extensions, cron, Realtime, and network topics.
 5. **Verify & Cutover**: Combine `verify/report` with CP1–CP4 checks (including 100% full-database sequence alignment, real-client CP3 smoke, and CP4 cutover freeze). Produce the 7-state verification ledger and residual inventory; do not cut over with unresolved critical gaps.
 
 ## On-Demand References

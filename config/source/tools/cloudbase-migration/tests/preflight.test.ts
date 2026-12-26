@@ -26,6 +26,7 @@ function baseConfig(overrides: Partial<ResolvedConfig['source']> = {}, target: P
       schema: { enabled: true },
       data: { enabled: true, transport: 'copy', concurrency: 1, chunkRows: 100, fastLoad: true, snapshot: true },
       auth: { enabled: true, passwordHash: 'auto', includeAnonymous: true },
+      storage: { enabled: true, concurrency: 2, tusThresholdBytes: 200_000_000, tusChunkBytes: 6 * 1024 * 1024, upsert: true },
       realtime: { enabled: true },
       cron: { enabled: true },
       functions: { enabled: true, outDir: '/tmp/out', type: 'http', entry: 'http-api', opa: 'prompt', deploy: false },
@@ -77,11 +78,160 @@ test('有源库无目标库且具备 AK/SK 时 schema 走官方 migration API', 
   assert.equal(caps.cron.channel, 'sql-api');
 });
 
-test('只有 API Key 认证且无目标库时 schema 不可执行并给出原因', () => {
+test('只有 API Key 认证且无目标库时 schema 不可执行并给出原因，但 storage 可执行', () => {
   const cfg = baseConfig({ databaseUrl: 'postgres://src' }, { databaseUrl: undefined, apiKey: 'api-key' });
   const caps = deriveCapabilities(cfg, resolveTargetAuthMethod(cfg));
   assert.equal(caps.schema.executable, false);
   assert.match(caps.schema.reason!, /AK\/SK|databaseUrl/);
+  assert.equal(caps.storage.executable, true);
+  assert.equal(caps.storage.channel, 'storage-api');
+});
+
+test('同时提供 API Key 与 AK/SK 且无目标库时，storage 走 storage-api，数据库模块仍可走 AK/SK 云 API', () => {
+  const cfg = baseConfig(
+    { databaseUrl: 'postgres://src' },
+    { databaseUrl: undefined, apiKey: 'api-key', secretId: 'id', secretKey: 'key' },
+  );
+  const authMethod = resolveTargetAuthMethod(cfg);
+  assert.equal(authMethod, 'apiKey');
+  const caps = deriveCapabilities(cfg, authMethod);
+  assert.equal(caps.storage.executable, true);
+  assert.equal(caps.storage.channel, 'storage-api');
+  assert.equal(caps.schema.executable, true);
+  assert.equal(caps.schema.channel, 'migration-api');
+  assert.equal(caps.data.executable, true);
+  assert.equal(caps.data.channel, 'sql-api');
+});
+
+test('High 2: 混合 API Key + AK/SK 且 transport=dts 时不回退 sql-api，零 SQL 写入并记跳过与 gap', async () => {
+  const { mkdtempSync, rmSync } = await import('node:fs');
+  const { tmpdir } = await import('node:os');
+  const { join } = await import('node:path');
+  const { runMigrate } = await import('../src/orchestrator.ts');
+  const { runDataViaSqlApi } = await import('../src/modules/dataSqlApi.ts');
+  const { StateStore } = await import('../src/state.ts');
+  const dir = mkdtempSync(join(tmpdir(), 'cb-dts-guard-'));
+  const originalFetch = globalThis.fetch;
+  const fetchCalls: string[] = [];
+  globalThis.fetch = (async (input: string | URL | Request) => {
+    fetchCalls.push(typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url);
+    throw new Error('unexpected SQL API call during transport: dts');
+  }) as typeof fetch;
+
+  try {
+    const cfg = baseConfig(
+      { databaseUrl: 'postgres://src' },
+      { databaseUrl: undefined, apiKey: 'api-key', secretId: 'id', secretKey: 'key' },
+    );
+    cfg.modules.data.transport = 'dts';
+    cfg.statePath = join(dir, 'state.sqlite');
+    cfg.reportPath = join(dir, 'report.json');
+
+    const caps = deriveCapabilities(cfg, resolveTargetAuthMethod(cfg));
+    assert.equal(caps.data.executable, false);
+    assert.equal(caps.data.channel, 'dts');
+
+    const report = await runMigrate(cfg, { modules: ['data'] });
+    assert.equal(report.status, 'success');
+    assert.equal(report.modules.data?.status, 'skipped');
+    assert.ok(report.gaps.some((g) => g.category === 'data-transport' && g.name === 'dts'));
+    assert.equal(fetchCalls.length, 0, 'transport=dts must execute zero SQL API calls');
+
+    // Defensive check on runDataViaSqlApi directly as well.
+    const state = new StateStore(cfg.statePath, cfg.id);
+    const directRes = await runDataViaSqlApi(cfg, { schemas: [], objects: [], gaps: [], tables: [], sequences: [], inventory: { schemas: [], extensions: [], objects: [], tables: [], gaps: [] }, rewrites: [] }, state, {} as any);
+    state.close();
+    assert.equal(directRes.status, 'skipped');
+    assert.equal(fetchCalls.length, 0);
+  } finally {
+    globalThis.fetch = originalFetch;
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('Audit Medium 9: --fail-fast 在 schema 失败后立即停止，不执行 auth SQL 与 schema-post 写入', async () => {
+  const { mkdtempSync, rmSync } = await import('node:fs');
+  const { tmpdir } = await import('node:os');
+  const { join } = await import('node:path');
+  const { runMigrate } = await import('../src/orchestrator.ts');
+  const { registerSourceProvider } = await import('../src/providers/registry.ts');
+  const dir = mkdtempSync(join(tmpdir(), 'cb-failfast-schema-'));
+
+  registerSourceProvider({
+    name: 'failfast-test-provider',
+    resolveSource: () => ({ provider: 'failfast-test-provider', databaseUrl: 'postgres://unused' }),
+    deriveCapabilities: () => ({
+      schema: { executable: true, channel: 'migration-api' },
+      data: { executable: true, channel: 'sql-api' },
+      auth: { executable: true, channel: 'sql-api' },
+      storage: { executable: false, reason: 'disabled' },
+      realtime: { executable: false, reason: 'disabled' },
+      cron: { executable: false, reason: 'disabled' },
+      functions: { executable: false, reason: 'disabled' },
+    }),
+    loadPlan: async () => ({
+      schemas: ['public'],
+      objects: [
+        { key: 'table:public.t', kind: 'table', schema: 'public', name: 't', sql: 'CREATE TABLE public.t (id int);', phase: 'pre' },
+        { key: 'index:public.t_idx', kind: 'index', schema: 'public', name: 't_idx', sql: 'CREATE INDEX t_idx ON public.t (id);', phase: 'post' },
+      ],
+      gaps: [],
+      tables: [],
+      sequences: [],
+      inventory: { schemas: ['public'], extensions: [], objects: [], tables: [], gaps: [] },
+      rewrites: [],
+    }),
+  });
+
+  const actions: string[] = [];
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = (async (_url: string | URL | Request, init?: RequestInit) => {
+    const action = (init?.headers as Record<string, string> | undefined)?.['X-TC-Action'] ?? 'unknown';
+    actions.push(action);
+    if (action === 'ListPGUserMigrations') {
+      return Response.json({ Response: { Migrations: [] } });
+    }
+    if (action === 'PreviewPGUserMigrations') {
+      return Response.json({ Response: { Error: { Code: 'FailedOperation', Message: 'simulated schema pre failure' } } });
+    }
+    throw new Error(`unexpected cloud API action after --fail-fast: ${action}`);
+  }) as typeof fetch;
+
+  try {
+    const cfg = baseConfig(
+      { provider: 'failfast-test-provider', databaseUrl: 'postgres://unused' },
+      { databaseUrl: undefined, secretId: 'akid', secretKey: 'akkey' },
+    );
+    cfg.modules.data.fastLoad = true;
+    cfg.statePath = join(dir, 'state.sqlite');
+    cfg.reportPath = join(dir, 'report.json');
+
+    const report = await runMigrate(cfg, { modules: ['schema', 'data', 'auth'], failFast: true });
+    assert.equal(report.status, 'partial');
+    assert.equal(report.modules.schema?.status, 'failed');
+    assert.equal(report.modules.data, undefined, 'data must not run after schema failure under --fail-fast');
+    assert.equal(report.modules.auth, undefined, 'auth must not run after schema failure under --fail-fast');
+    assert.equal(
+      actions.filter((a) => a === 'PreviewPGUserMigrations').length,
+      1,
+      'schema-post must not invoke PreviewPGUserMigrations after schema-pre failure under --fail-fast',
+    );
+    assert.equal(
+      actions.includes('ExecutePGSql'),
+      false,
+      'auth/data must not invoke ExecutePGSql after schema failure under --fail-fast',
+    );
+  } finally {
+    globalThis.fetch = originalFetch;
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('缺少目标 API Key 时 storage 不可执行并给出原因', () => {
+  const cfg = baseConfig({ databaseUrl: 'postgres://src' }, { databaseUrl: 'postgres://tgt' });
+  const caps = deriveCapabilities(cfg, resolveTargetAuthMethod(cfg));
+  assert.equal(caps.storage.executable, false);
+  assert.match(caps.storage.reason!, /API Key/);
 });
 
 test('认证方式优先级：apiKey > aksk > cli > none', () => {

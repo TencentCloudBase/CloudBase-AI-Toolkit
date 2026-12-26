@@ -12,8 +12,10 @@ import type {
   RealtimeModuleConfig,
   ResolvedConfig,
   SchemaModuleConfig,
+  StorageModuleConfig,
 } from './types.ts';
 import { DEFAULT_SOURCE_PROVIDER, getSourceProvider } from './providers/registry.ts';
+import { DEFAULT_TUS_CHUNK_BYTES, DEFAULT_TUS_THRESHOLD_BYTES } from './modules/storage.ts';
 
 export type { InputOverrides } from './types.ts';
 
@@ -62,6 +64,50 @@ function parseOpaMode(value: unknown): 'prompt' | 'auto' | 'off' {
   throw new Error(`modules.functions.opa 只支持 prompt / auto / off，收到 ${String(value)}`);
 }
 
+function nonEmpty(value: unknown): string | undefined {
+  if (typeof value !== 'string') return undefined;
+  const trimmed = value.trim();
+  return trimmed.length > 0 ? trimmed : undefined;
+}
+
+function parsePositiveInt(value: unknown, fallback: number, label: string): number {
+  if (value === undefined || value === null || value === '') return fallback;
+  if (typeof value !== 'number' || !Number.isSafeInteger(value) || value <= 0) {
+    throw new Error(`${label} 必须是正整数，收到 ${JSON.stringify(value)}`);
+  }
+  return value;
+}
+
+function parseModuleSection(value: unknown, label: string): Record<string, any> {
+  if (value === undefined || value === null) return {};
+  if (typeof value === 'boolean') return { enabled: value };
+  if (typeof value !== 'object' || Array.isArray(value)) {
+    throw new Error(`${label} 必须是配置对象或布尔值，收到 ${JSON.stringify(value)}`);
+  }
+  return value as Record<string, any>;
+}
+
+function parseBoolean(value: unknown, fallback: boolean, label: string): boolean {
+  if (value === undefined || value === null) return fallback;
+  if (typeof value === 'boolean') return value;
+  throw new Error(`${label} 必须是布尔值 true 或 false，收到 ${JSON.stringify(value)}`);
+}
+
+function parseStringArray(value: unknown, label: string): string[] | undefined {
+  if (value === undefined || value === null) return undefined;
+  if (!Array.isArray(value)) {
+    throw new Error(`${label} 必须是非空字符串数组，收到 ${JSON.stringify(value)}`);
+  }
+  const out: string[] = [];
+  for (const item of value) {
+    if (typeof item !== 'string' || item.trim().length === 0) {
+      throw new Error(`${label} 的每一项都必须是非空字符串，收到 ${JSON.stringify(item)}`);
+    }
+    out.push(item.trim());
+  }
+  return out;
+}
+
 function required(value: string | undefined, label: string, hints: string[]): string {
   if (value !== undefined && value !== '') return value;
   throw new Error(`缺少必填入参 ${label}（可通过 ${hints.join(' / ')} 提供）`);
@@ -86,7 +132,10 @@ export function loadConfig(configPath?: string, overrides: InputOverrides = {}):
   const rawSource = (raw.source ?? {}) as Record<string, unknown>;
   const target = raw.target ?? {};
   const targetAuth = target.auth ?? {};
-  const modules = raw.modules ?? {};
+  if (raw.modules !== undefined && raw.modules !== null && (typeof raw.modules !== 'object' || Array.isArray(raw.modules))) {
+    throw new Error(`modules 必须是配置对象，收到 ${JSON.stringify(raw.modules)}`);
+  }
+  const modules = (raw.modules ?? {}) as Record<string, unknown>;
 
   // 源端入参由源提供商解析：核心只确定 provider，具体字段允许各 provider 自行定义与扩展
   const providerName = String(
@@ -123,6 +172,11 @@ export function loadConfig(configPath?: string, overrides: InputOverrides = {}):
     process.env.CLOUDBASE_DATABASE_URL ??
     process.env.TCB_DATABASE_URL;
 
+  const targetGatewayUrl =
+    nonEmpty(target.gatewayUrl) ??
+    nonEmpty(envValue(target.gatewayUrlEnv)) ??
+    nonEmpty(process.env.CLOUDBASE_GATEWAY_URL);
+
   const apiKey =
     overrides.targetApiKey ??
     targetAuth.apiKey ??
@@ -146,7 +200,7 @@ export function loadConfig(configPath?: string, overrides: InputOverrides = {}):
   const cliLoggedIn =
     targetAuth.cli === false ? false : targetAuth.cli === true ? true : detectCliLogin();
 
-  const schemaRaw = modules.schema ?? {};
+  const schemaRaw = parseModuleSection(modules.schema, 'modules.schema');
   const schema: SchemaModuleConfig = {
     enabled: schemaRaw.enabled ?? true,
     includeSchemas: schemaRaw.includeSchemas,
@@ -155,7 +209,7 @@ export function loadConfig(configPath?: string, overrides: InputOverrides = {}):
     excludeTables: schemaRaw.excludeTables,
   };
 
-  const dataRaw = modules.data ?? {};
+  const dataRaw = parseModuleSection(modules.data, 'modules.data');
   const data: DataModuleConfig = {
     enabled: dataRaw.enabled ?? true,
     transport: dataRaw.transport ?? 'copy',
@@ -170,26 +224,46 @@ export function loadConfig(configPath?: string, overrides: InputOverrides = {}):
     throw new Error(`不支持的 modules.data.transport：${data.transport}`);
   }
 
-  const authRaw = modules.auth ?? {};
+  const authRaw = parseModuleSection(modules.auth, 'modules.auth');
   const auth: AuthModuleConfig = {
     enabled: authRaw.enabled ?? true,
     passwordHash: authRaw.passwordHash ?? 'auto',
     includeAnonymous: authRaw.includeAnonymous ?? true,
   };
 
-  const realtimeRaw = modules.realtime ?? {};
+  const storageRaw = parseModuleSection(modules.storage, 'modules.storage');
+  const storage: StorageModuleConfig = {
+    enabled: parseBoolean(storageRaw.enabled, true, 'modules.storage.enabled'),
+    includeBuckets: parseStringArray(storageRaw.includeBuckets, 'modules.storage.includeBuckets'),
+    excludeBuckets: parseStringArray(storageRaw.excludeBuckets, 'modules.storage.excludeBuckets'),
+    concurrency: parsePositiveInt(storageRaw.concurrency, 4, 'modules.storage.concurrency'),
+    tusThresholdBytes: parsePositiveInt(
+      storageRaw.tusThresholdBytes,
+      DEFAULT_TUS_THRESHOLD_BYTES,
+      'modules.storage.tusThresholdBytes',
+    ),
+    tusChunkBytes: parsePositiveInt(
+      storageRaw.tusChunkBytes,
+      DEFAULT_TUS_CHUNK_BYTES,
+      'modules.storage.tusChunkBytes',
+    ),
+    gatewayUrl: nonEmpty(storageRaw.gatewayUrl) ?? targetGatewayUrl,
+    upsert: parseBoolean(storageRaw.upsert, true, 'modules.storage.upsert'),
+  };
+
+  const realtimeRaw = parseModuleSection(modules.realtime, 'modules.realtime');
   const realtime: RealtimeModuleConfig = {
     enabled: realtimeRaw.enabled ?? true,
     publication: realtimeRaw.publication,
   };
 
-  const cronRaw = modules.cron ?? {};
+  const cronRaw = parseModuleSection(modules.cron, 'modules.cron');
   const cron: CronModuleConfig = {
     enabled: cronRaw.enabled ?? true,
     outputPath: resolvePath(baseDir, cronRaw.outputPath),
   };
 
-  const fnRaw = modules.functions ?? {};
+  const fnRaw = parseModuleSection(modules.functions, 'modules.functions');
   const resolveModuleSpec = (spec: string): string =>
     spec.startsWith('.') || isAbsolute(spec) ? (isAbsolute(spec) ? spec : resolve(baseDir, spec)) : spec;
   const adapters = ((fnRaw.adapters ?? []) as string[]).map(resolveModuleSpec);
@@ -210,7 +284,7 @@ export function loadConfig(configPath?: string, overrides: InputOverrides = {}):
     opa: parseOpaMode(fnRaw.opa),
     deploy: fnRaw.deploy ?? false,
     deployCommand: fnRaw.deployCommand,
-    gatewayUrl: fnRaw.gatewayUrl ?? target.gatewayUrl,
+    gatewayUrl: nonEmpty(fnRaw.gatewayUrl) ?? targetGatewayUrl,
     env: fnRaw.env,
     adapters,
     functionAdapters,
@@ -231,6 +305,7 @@ export function loadConfig(configPath?: string, overrides: InputOverrides = {}):
       envId: required(envId, 'target.envId', ['--target-env-id', 'CLOUDBASE_ENV_ID / TCB_ENV_ID', 'target.envId']),
       region: required(region, 'target.region', ['--target-region', 'CLOUDBASE_REGION / TCB_REGION', 'target.region']),
       databaseUrl: targetDatabaseUrl,
+      gatewayUrl: targetGatewayUrl,
       apiKey,
       secretId,
       secretKey,
@@ -239,7 +314,7 @@ export function loadConfig(configPath?: string, overrides: InputOverrides = {}):
     preflight: {
       checkSourceApi: raw.preflight?.checkSourceApi ?? process.env.MIGRATION_SKIP_SOURCE_API_CHECK !== '1',
     },
-    modules: { schema, data, auth, realtime, cron, functions },
+    modules: { schema, data, auth, storage, realtime, cron, functions },
     statePath,
     reportPath,
   };
@@ -256,6 +331,7 @@ export function enabledModules(cfg: ResolvedConfig): ModuleNameList {
   if (cfg.modules.schema.enabled) list.push('schema');
   if (cfg.modules.data.enabled) list.push('data');
   if (cfg.modules.auth.enabled) list.push('auth');
+  if (cfg.modules.storage.enabled) list.push('storage');
   if (cfg.modules.realtime.enabled) list.push('realtime');
   if (cfg.modules.cron.enabled) list.push('cron');
   if (cfg.modules.functions.enabled) list.push('functions');

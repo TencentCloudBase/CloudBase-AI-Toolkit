@@ -12,6 +12,14 @@
 - `auth` 搬 `auth.users/auth.identities`，按目标列排除生成列，`aud` 改为目标 EnvId；bcrypt 保留，其它哈希或显式 reset 需重新设密码。会话、JWT signing keys、自定义登录、OAuth 不自动迁移。平台内置管理员不得清理。
 - 物化视图迁移后单独刷新；触发器产生的审计数据与源数据核对，重跑不要无确认清空目标。
 
+## storage
+
+- 从源端 `source-api`（Supabase Storage REST API，只读）列出 Bucket 与递归分页对象，向目标端 `target-storage-api`（CloudBase 原生 PG Storage HTTP API `<gateway>/v1/storages/*`）创建缺失 Bucket 并流式复制对象字节，保持字节与 `storage.objects` 元数据耦合，不依赖数据库连接串。**必填目标 API Key**（`CLOUDBASE_API_KEY` / `--target-api-key` / `target.auth.apiKeyEnv`），缺失时默认全模块迁移记为跳过，显式 `--modules storage` 直接失败退出；网关地址按 `modules.storage.gatewayUrl` → `target.gatewayUrl` / `CLOUDBASE_GATEWAY_URL` → `modules.functions.gatewayUrl` → 国内站 `https://<envId>.api.tcloudbasegateway.com` 解析，**国际站必须显式配置**。
+- 保留 `Content-Type` 与 `Cache-Control`（直传支持完整指令并回退源下载响应头；TUS `Upload-Metadata.cacheControl` 按 OpenAPI 仅传纯数字秒数，非纯数字指令记 gap）；已知长度且 `<= tusThresholdBytes`（默认 200 MB）走流式直传（`POST` + `x-upsert: true`，遇 409 或 400 包装的重复对象错误回退 `PUT`），超过阈值或未知长度流自动切 TUS 1.0 可续传上传（`POST /v1/storages/upload/resumable` + `PATCH` 分片，严格校验 `204` `Upload-Offset` 与服务端 `Tus-Complete: 1` 响应头或目标 `HEAD` 落盘确认）。
+- 续跑覆盖对象级（SQLite `objects` 表跳过已完成项）与 TUS 分片级（`meta` 表记录非敏感 `uploadUrl`/偏移，续跑先 `HEAD` 确认服务端 `Upload-Offset` 再向源端发 `Range` 续传，过期会话自动重建）；错误与状态库对密钥脱敏。
+- `verify --modules storage` 校验 Bucket 清单、对象数量（缺失/多出）与逐对象及总字节大小（列表缺大小时 `HEAD` 兜底，不把 `null` 当 `0`）。
+- **边界（必须由 skill 引导完成）**：工具绝不生成、复制或改写 `storage.buckets` / `storage.objects` RLS 策略（报告输出 `storage-policy` 提醒），也不改写业务表硬编码 URL、不配置 COS 生命周期规则、不保留源端对象 UUID / `owner_id` / 自定义扩展元数据、不做增量 CDC 或全量字节哈希。策略重建与角色权限验收见 [data-migration](data-migration.md)。
+
 ## realtime
 
 先开通 PG Realtime（官方 `ModifyPGRealtimeSettings`，`Suspend=false`），再创建 publication、加入表并授权 connector。工具默认沿用源 publication；**目标实际需要的 publication 不一定与源一致**，Stage 0/CP3 查证后用 `modules.realtime.publication` 覆盖。catalog 校验通过也不能替代真实订阅事件。见 [Realtime 文档](realtime-and-schema.md)。

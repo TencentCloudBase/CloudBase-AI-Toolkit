@@ -6,7 +6,7 @@ import { dataTables } from './data.ts';
 import type { SqlApiClient } from '../target/sqlApi.ts';
 
 export interface SqlApiRunResult {
-  status: 'success' | 'failed';
+  status: 'success' | 'failed' | 'skipped';
   detail: string;
   failures: Array<{ key: string; error: string }>;
 }
@@ -100,6 +100,14 @@ export async function runDataViaSqlApi(
   api: SqlApiClient,
   options: { force?: boolean; failFast?: boolean } = {},
 ): Promise<SqlApiRunResult> {
+  if (cfg.modules.data.transport === 'dts') {
+    return {
+      status: 'skipped',
+      detail:
+        'DTS 为可选文档流程：需按 DTS 文档在腾讯云 DTS 控制台/API 创建全量与增量任务，工具不自动编排；完成后运行 verify，或明确不用 DTS 时改用 transport: copy 回退',
+      failures: [],
+    };
+  }
   const failures: Array<{ key: string; error: string }> = [];
   const selectedTables = dataTables(plan, cfg);
   const source = await connectSourcePg(cfg.source.databaseUrl!);
