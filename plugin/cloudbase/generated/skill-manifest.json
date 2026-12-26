@@ -1,6 +1,6 @@
 {
   "version": 2,
-  "generatedAt": "2026-12-24T12:00:41.152Z",
+  "generatedAt": "2026-12-26T15:00:32.418Z",
   "skills": {
     "ai-model-nodejs": {
       "name": "ai-model-nodejs",
@@ -1288,7 +1288,10 @@
           "cloudbase-migrate",
           "Supabase 迁移",
           "迁移到 CloudBase",
-          "migration.yaml"
+          "migration.yaml",
+          "对象存储迁移",
+          "Supabase Storage 迁移",
+          "S3 迁移"
         ],
         "allOf": [
           [
@@ -1298,13 +1301,23 @@
           [
             "CloudBase",
             "迁入"
+          ],
+          [
+            "对象存储",
+            "迁移"
+          ],
+          [
+            "pgstore",
+            "迁移"
           ]
         ],
         "anyOf": [
           "DTS",
           "pg_cron",
           "Edge Functions",
-          "Realtime"
+          "Realtime",
+          "pgstore",
+          "TUS"
         ],
         "noneOf": [],
         "minScore": 6
@@ -1312,21 +1325,27 @@
       "retrieval": {
         "aliases": [
           "统一迁移",
-          "Supabase 迁移"
+          "Supabase 迁移",
+          "对象存储迁移"
         ],
         "intents": [
           "迁移已有应用到 CloudBase",
           "迁移校验与报告",
-          "评估 DTS 数据路径"
+          "评估 DTS 数据路径",
+          "对象存储路径分界与迁移（pgstore vs COS）"
         ],
         "entities": [
           "Supabase",
           "cloudbase-migrate",
-          "migration.yaml"
+          "migration.yaml",
+          "pgstore",
+          "coscli",
+          "rclone"
         ],
         "examples": [
           "/cloudbase-migration 把 Supabase 项目迁入 CloudBase，先只读盘点",
-          "迁移 Edge Functions、pg_cron 和 Realtime 并验收"
+          "迁移 Edge Functions、pg_cron 和 Realtime 并验收",
+          "评估 Supabase Storage 或 S3 迁入 pgstore 还是腾讯云 COS"
         ]
       },
       "pathRegexSources": [],

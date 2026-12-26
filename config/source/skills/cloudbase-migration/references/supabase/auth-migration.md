@@ -43,6 +43,13 @@ Equivalent HTTP API 3.0: `POST /`, `Host: tcb.tencentcloudapi.com`, `X-TC-Action
 
 Supabase UUID 与 customUserId 的约束不是简单字符串裁剪问题：先明确身份映射和 RLS，再设计换票流程；不要自动删 UUID 连字符、重写所有用户 ID/外键或放宽 RLS。目标 SDK 的 auth.getSession 读取会话不等于服务端验签，校验走平台用户接口/JWKS。私钥只在服务端保存，按实际响应处理 TTL。
 
+### Outbound OAuth2 / OIDC IdP Boundary & `/.well-known/*` Interception
+
+If the migrated workload expects CloudBase to act as an **Outbound OAuth2/OIDC Identity Provider** for third-party Relying Parties (distinct from inbound OAuth/SSO login):
+
+- **Implemented endpoints vs missing surfaces**: `pg-auth` exposes `/.well-known/openid-configuration`, `/auth/v1/token` (`authorization_code` / `refresh_token` / `client_credentials` / `device_code`), `/auth/v1/user/me`, `/auth/v1/certs` (JWKS RS256 2048-bit), `/auth/v1/user/authorize`, and `auth.oauth_clients` (Discovery points `authorization_endpoint` to `<baseURL>/oauth/`). However, there is **no built-in hosted consent UI** and **no third-party app self-registration surface** — serving as an outbound IdP requires building a custom OAuth consent frontend or deploying a dedicated IdP.
+- **Gateway global pre-Host interception of `/.well-known/*`**: The CloudBase gateway **globally intercepts** `/.well-known/openid-configuration` and `/.well-known/oauth-authorization-server` **before Host routing** (including on custom domains) and proxies them to platform Auth. Any self-hosted OIDC provider or app serving custom `/.well-known/*` discovery metadata on a custom domain MUST plan domain/path separation before cutover.
+
 ## Pitfalls
 
 - **Ticket format discrepancy (explicit warning)**: `POST /auth/v1/signin/custom` accepts **`<private_key_id>/@@/<JWT>`** (verified) with `RS256`. The `CreateCustomLoginKey` API doc (`876/130046`) describes `ProviderToken` as `{KeyID}/{algorithm}/{signedJWT}` — do NOT "correct" working `/@@/` Tickets to `/{algorithm}/` without live endpoint verification.
