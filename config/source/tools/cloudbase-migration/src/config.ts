@@ -72,11 +72,19 @@ function nonEmpty(value: unknown): string | undefined {
 
 function parsePositiveInt(value: unknown, fallback: number, label: string): number {
   if (value === undefined || value === null || value === '') return fallback;
-  const n = Number(value);
-  if (!Number.isInteger(n) || n <= 0) {
-    throw new Error(`${label} 必须是正整数，收到 ${String(value)}`);
+  if (typeof value !== 'number' || !Number.isSafeInteger(value) || value <= 0) {
+    throw new Error(`${label} 必须是正整数，收到 ${JSON.stringify(value)}`);
   }
-  return n;
+  return value;
+}
+
+function parseModuleSection(value: unknown, label: string): Record<string, any> {
+  if (value === undefined || value === null) return {};
+  if (typeof value === 'boolean') return { enabled: value };
+  if (typeof value !== 'object' || Array.isArray(value)) {
+    throw new Error(`${label} 必须是配置对象或布尔值，收到 ${JSON.stringify(value)}`);
+  }
+  return value as Record<string, any>;
 }
 
 function parseBoolean(value: unknown, fallback: boolean, label: string): boolean {
@@ -124,7 +132,10 @@ export function loadConfig(configPath?: string, overrides: InputOverrides = {}):
   const rawSource = (raw.source ?? {}) as Record<string, unknown>;
   const target = raw.target ?? {};
   const targetAuth = target.auth ?? {};
-  const modules = raw.modules ?? {};
+  if (raw.modules !== undefined && raw.modules !== null && (typeof raw.modules !== 'object' || Array.isArray(raw.modules))) {
+    throw new Error(`modules 必须是配置对象，收到 ${JSON.stringify(raw.modules)}`);
+  }
+  const modules = (raw.modules ?? {}) as Record<string, unknown>;
 
   // 源端入参由源提供商解析：核心只确定 provider，具体字段允许各 provider 自行定义与扩展
   const providerName = String(
@@ -189,7 +200,7 @@ export function loadConfig(configPath?: string, overrides: InputOverrides = {}):
   const cliLoggedIn =
     targetAuth.cli === false ? false : targetAuth.cli === true ? true : detectCliLogin();
 
-  const schemaRaw = modules.schema ?? {};
+  const schemaRaw = parseModuleSection(modules.schema, 'modules.schema');
   const schema: SchemaModuleConfig = {
     enabled: schemaRaw.enabled ?? true,
     includeSchemas: schemaRaw.includeSchemas,
@@ -198,7 +209,7 @@ export function loadConfig(configPath?: string, overrides: InputOverrides = {}):
     excludeTables: schemaRaw.excludeTables,
   };
 
-  const dataRaw = modules.data ?? {};
+  const dataRaw = parseModuleSection(modules.data, 'modules.data');
   const data: DataModuleConfig = {
     enabled: dataRaw.enabled ?? true,
     transport: dataRaw.transport ?? 'copy',
@@ -213,14 +224,14 @@ export function loadConfig(configPath?: string, overrides: InputOverrides = {}):
     throw new Error(`不支持的 modules.data.transport：${data.transport}`);
   }
 
-  const authRaw = modules.auth ?? {};
+  const authRaw = parseModuleSection(modules.auth, 'modules.auth');
   const auth: AuthModuleConfig = {
     enabled: authRaw.enabled ?? true,
     passwordHash: authRaw.passwordHash ?? 'auto',
     includeAnonymous: authRaw.includeAnonymous ?? true,
   };
 
-  const storageRaw = modules.storage ?? {};
+  const storageRaw = parseModuleSection(modules.storage, 'modules.storage');
   const storage: StorageModuleConfig = {
     enabled: parseBoolean(storageRaw.enabled, true, 'modules.storage.enabled'),
     includeBuckets: parseStringArray(storageRaw.includeBuckets, 'modules.storage.includeBuckets'),
@@ -240,19 +251,19 @@ export function loadConfig(configPath?: string, overrides: InputOverrides = {}):
     upsert: parseBoolean(storageRaw.upsert, true, 'modules.storage.upsert'),
   };
 
-  const realtimeRaw = modules.realtime ?? {};
+  const realtimeRaw = parseModuleSection(modules.realtime, 'modules.realtime');
   const realtime: RealtimeModuleConfig = {
     enabled: realtimeRaw.enabled ?? true,
     publication: realtimeRaw.publication,
   };
 
-  const cronRaw = modules.cron ?? {};
+  const cronRaw = parseModuleSection(modules.cron, 'modules.cron');
   const cron: CronModuleConfig = {
     enabled: cronRaw.enabled ?? true,
     outputPath: resolvePath(baseDir, cronRaw.outputPath),
   };
 
-  const fnRaw = modules.functions ?? {};
+  const fnRaw = parseModuleSection(modules.functions, 'modules.functions');
   const resolveModuleSpec = (spec: string): string =>
     spec.startsWith('.') || isAbsolute(spec) ? (isAbsolute(spec) ? spec : resolve(baseDir, spec)) : spec;
   const adapters = ((fnRaw.adapters ?? []) as string[]).map(resolveModuleSpec);

@@ -271,7 +271,7 @@ export async function runMigrate(cfg: ResolvedConfig, options: MigrateOptions = 
       }
     }
 
-    if (modules.includes('auth')) {
+    if (!shouldStop() && modules.includes('auth')) {
       const cap = capabilities.auth;
       if (!cap.executable) {
         markModuleSkipped(report, 'auth', cap.reason ?? 'auth 模块不可执行');
@@ -308,7 +308,7 @@ export async function runMigrate(cfg: ResolvedConfig, options: MigrateOptions = 
       }
     }
 
-    if (schemaPostPending && runSchema) {
+    if (!shouldStop() && schemaPostPending && runSchema) {
       if (schemaPostChannel === 'migration-api') {
         const postObjs = plan.objects.filter((o) => o.phase === 'post');
         const apiPost = await runSchemaViaMigrationApi(cfg, postObjs, state, options);

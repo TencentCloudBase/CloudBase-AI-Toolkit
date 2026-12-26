@@ -143,6 +143,20 @@ export class StateStore {
     this.db.prepare('DELETE FROM meta WHERE unit_id = ? AND key = ?').run(this.unitId, key);
   }
 
+  /** Check whether any storage objects in this bucket are currently marked done. */
+  hasDoneStorageObjects(bucketId: string): boolean {
+    const objectPrefix = `storage:object:${bucketId}/`;
+    const row = this.db
+      .prepare(
+        `SELECT 1 AS found FROM objects
+         WHERE unit_id = ? AND status = 'done'
+           AND ((kind = 'storage-object' AND schema_name = ?) OR substr(object_key, 1, ?) = ?)
+         LIMIT 1`,
+      )
+      .get(this.unitId, bucketId, objectPrefix.length, objectPrefix);
+    return Boolean(row);
+  }
+
   /** Clear cached object and TUS checkpoints for a bucket after it is newly created on target. */
   clearStorageBucketState(bucketId: string): void {
     const objectPrefix = `storage:object:${bucketId}/`;

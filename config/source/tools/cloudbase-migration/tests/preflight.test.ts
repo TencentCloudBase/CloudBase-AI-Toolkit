@@ -149,6 +149,84 @@ test('High 2: 混合 API Key + AK/SK 且 transport=dts 时不回退 sql-api，�
   }
 });
 
+test('Audit Medium 9: --fail-fast 在 schema 失败后立即停止，不执行 auth SQL 与 schema-post 写入', async () => {
+  const { mkdtempSync, rmSync } = await import('node:fs');
+  const { tmpdir } = await import('node:os');
+  const { join } = await import('node:path');
+  const { runMigrate } = await import('../src/orchestrator.ts');
+  const { registerSourceProvider } = await import('../src/providers/registry.ts');
+  const dir = mkdtempSync(join(tmpdir(), 'cb-failfast-schema-'));
+
+  registerSourceProvider({
+    name: 'failfast-test-provider',
+    resolveSource: () => ({ provider: 'failfast-test-provider', databaseUrl: 'postgres://unused' }),
+    deriveCapabilities: () => ({
+      schema: { executable: true, channel: 'migration-api' },
+      data: { executable: true, channel: 'sql-api' },
+      auth: { executable: true, channel: 'sql-api' },
+      storage: { executable: false, reason: 'disabled' },
+      realtime: { executable: false, reason: 'disabled' },
+      cron: { executable: false, reason: 'disabled' },
+      functions: { executable: false, reason: 'disabled' },
+    }),
+    loadPlan: async () => ({
+      schemas: ['public'],
+      objects: [
+        { key: 'table:public.t', kind: 'table', schema: 'public', name: 't', sql: 'CREATE TABLE public.t (id int);', phase: 'pre' },
+        { key: 'index:public.t_idx', kind: 'index', schema: 'public', name: 't_idx', sql: 'CREATE INDEX t_idx ON public.t (id);', phase: 'post' },
+      ],
+      gaps: [],
+      tables: [],
+      sequences: [],
+      inventory: { schemas: ['public'], extensions: [], objects: [], tables: [], gaps: [] },
+      rewrites: [],
+    }),
+  });
+
+  const actions: string[] = [];
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = (async (_url: string | URL | Request, init?: RequestInit) => {
+    const action = (init?.headers as Record<string, string> | undefined)?.['X-TC-Action'] ?? 'unknown';
+    actions.push(action);
+    if (action === 'ListPGUserMigrations') {
+      return Response.json({ Response: { Migrations: [] } });
+    }
+    if (action === 'PreviewPGUserMigrations') {
+      return Response.json({ Response: { Error: { Code: 'FailedOperation', Message: 'simulated schema pre failure' } } });
+    }
+    throw new Error(`unexpected cloud API action after --fail-fast: ${action}`);
+  }) as typeof fetch;
+
+  try {
+    const cfg = baseConfig(
+      { provider: 'failfast-test-provider', databaseUrl: 'postgres://unused' },
+      { databaseUrl: undefined, secretId: 'akid', secretKey: 'akkey' },
+    );
+    cfg.modules.data.fastLoad = true;
+    cfg.statePath = join(dir, 'state.sqlite');
+    cfg.reportPath = join(dir, 'report.json');
+
+    const report = await runMigrate(cfg, { modules: ['schema', 'data', 'auth'], failFast: true });
+    assert.equal(report.status, 'partial');
+    assert.equal(report.modules.schema?.status, 'failed');
+    assert.equal(report.modules.data, undefined, 'data must not run after schema failure under --fail-fast');
+    assert.equal(report.modules.auth, undefined, 'auth must not run after schema failure under --fail-fast');
+    assert.equal(
+      actions.filter((a) => a === 'PreviewPGUserMigrations').length,
+      1,
+      'schema-post must not invoke PreviewPGUserMigrations after schema-pre failure under --fail-fast',
+    );
+    assert.equal(
+      actions.includes('ExecutePGSql'),
+      false,
+      'auth/data must not invoke ExecutePGSql after schema failure under --fail-fast',
+    );
+  } finally {
+    globalThis.fetch = originalFetch;
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test('缺少目标 API Key 时 storage 不可执行并给出原因', () => {
   const cfg = baseConfig({ databaseUrl: 'postgres://src' }, { databaseUrl: 'postgres://tgt' });
   const caps = deriveCapabilities(cfg, resolveTargetAuthMethod(cfg));

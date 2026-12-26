@@ -11,8 +11,20 @@ import { withRetry } from '../retry.ts';
 
 export const DEFAULT_TUS_THRESHOLD_BYTES = 200 * 1000 * 1000;
 export const DEFAULT_TUS_CHUNK_BYTES = 6 * 1024 * 1024;
+export const MAX_TUS_PARTS = 10_000;
+const ONE_MIB = 1024 * 1024;
+const MAX_ERROR_BODY_BYTES = 4096;
 const LIST_PAGE_LIMIT = 1000;
 const TUS_VERSION = '1.0.0';
+
+/** Scale effective TUS chunk size so known-length uploads stay within the 10,000-part COS/TUS limit. */
+export function computeEffectiveTusChunkBytes(configuredChunkBytes: number, totalLength: number | null): number {
+  const base = Math.max(1, configuredChunkBytes);
+  if (totalLength === null || totalLength <= 0) return base;
+  const minForPartLimit = Math.ceil(totalLength / MAX_TUS_PARTS);
+  if (minForPartLimit <= base) return base;
+  return Math.ceil(minForPartLimit / ONE_MIB) * ONE_MIB;
+}
 
 /** Configurable timeouts (ms) for storage HTTP calls; overridable in tests. */
 export const storageTimeouts = {
@@ -46,7 +58,16 @@ interface TusSessionState {
   size: number | null;
   deferredLength: boolean;
   contentType: string;
+  preExisting?: boolean;
+  preExistingEtag?: string;
   updatedAt: string;
+}
+
+class TusSessionExpiredError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'TusSessionExpiredError';
+  }
 }
 
 class HttpStatusError extends Error {
@@ -311,12 +332,16 @@ function isRetryableError(err: unknown): boolean {
   return Boolean(e.message && /fetch failed|network|timeout|ECONNRESET|socket/i.test(e.message));
 }
 
-async function fetchWithTimeout(
-  url: string,
-  init: RequestInit & { duplex?: 'half' },
+function sourceObjectUrl(cfg: ResolvedConfig, bucketId: string, objectName: string): string {
+  // Always use Supabase's authenticated object route so buckets named "public", "sign", etc. never collide.
+  return `${cfg.source.apiUrl}/storage/v1/object/authenticated/${encodeURIComponent(bucketId)}/${encodeObjectPath(objectName)}`;
+}
+
+async function runWithTimeout<T>(
   timeoutMs: number,
   label: string,
-): Promise<Response> {
+  fn: (signal: AbortSignal) => Promise<T>,
+): Promise<T> {
   const controller = new AbortController();
   let timedOut = false;
   const timer = setTimeout(() => {
@@ -325,7 +350,7 @@ async function fetchWithTimeout(
   }, timeoutMs);
   timer.unref?.();
   try {
-    return await fetch(url, { ...init, signal: controller.signal });
+    return await fn(controller.signal);
   } catch (err) {
     if (timedOut) {
       throw new RequestTimeoutError(`${label}超时（${timeoutMs}ms）`);
@@ -334,6 +359,15 @@ async function fetchWithTimeout(
   } finally {
     clearTimeout(timer);
   }
+}
+
+async function fetchWithTimeout(
+  url: string,
+  init: RequestInit & { duplex?: 'half' },
+  timeoutMs: number,
+  label: string,
+): Promise<Response> {
+  return runWithTimeout(timeoutMs, label, (signal) => fetch(url, { ...init, signal }));
 }
 
 async function readChunkWithIdleTimeout(
@@ -355,9 +389,27 @@ async function readChunkWithIdleTimeout(
   }
 }
 
+/** Incrementally read at most MAX_ERROR_BODY_BYTES from an error response without buffering arbitrary payloads. */
 async function readErrorSnippet(res: Response, secrets: string[]): Promise<string> {
   try {
-    const text = await res.text();
+    if (!res.body) return '';
+    const reader = res.body.getReader();
+    const parts: Buffer[] = [];
+    let total = 0;
+    try {
+      while (total < MAX_ERROR_BODY_BYTES) {
+        const { done, value } = await readChunkWithIdleTimeout(reader, storageTimeouts.metadataMs, '读取错误响应');
+        if (done) break;
+        if (!value || value.byteLength === 0) continue;
+        const remaining = MAX_ERROR_BODY_BYTES - total;
+        const slice = value.byteLength > remaining ? value.subarray(0, remaining) : value;
+        parts.push(Buffer.from(slice.buffer, slice.byteOffset, slice.byteLength));
+        total += slice.byteLength;
+      }
+    } finally {
+      await reader.cancel().catch(() => undefined);
+    }
+    const text = Buffer.concat(parts).toString('utf8');
     const compact = text.replace(/\s+/g, ' ').trim().slice(0, 240);
     return redactSecrets(compact, secrets);
   } catch {
@@ -378,12 +430,14 @@ function normalizeBucketItem(raw: unknown, index: number): StorageBucketInfo {
   const fileSizeLimit = parseByteSize(obj.file_size_limit ?? obj.fileSizeLimit);
   const allowedRaw = obj.allowed_mime_types ?? obj.allowedMimeTypes;
   const allowedMimeTypes = Array.isArray(allowedRaw) ? allowedRaw.map(String) : null;
+  const createdAtRaw = obj.created_at ?? obj.createdAt;
   return {
     id,
     name,
     public: Boolean(obj.public),
     fileSizeLimit,
     allowedMimeTypes,
+    createdAt: typeof createdAtRaw === 'string' && createdAtRaw.trim() ? createdAtRaw.trim() : undefined,
   };
 }
 
@@ -405,16 +459,18 @@ async function listBucketsFromEndpoint(
 ): Promise<StorageBucketInfo[]> {
   return withRetry(
     async () => {
-      const res = await fetchWithTimeout(url, { method: 'GET', headers }, storageTimeouts.metadataMs, '列出 Bucket ');
-      if (!res.ok) {
-        const snippet = await readErrorSnippet(res, secrets);
-        throw new HttpStatusError(
-          res.status,
-          `列出 Bucket 失败（HTTP ${res.status}${snippet ? `: ${snippet}` : ''}）`,
-          isRetryableStatus(res.status),
-        );
-      }
-      const raw = await res.json();
+      const raw = await runWithTimeout(storageTimeouts.metadataMs, '列出 Bucket ', async (signal) => {
+        const res = await fetch(url, { method: 'GET', headers, signal });
+        if (!res.ok) {
+          const snippet = await readErrorSnippet(res, secrets);
+          throw new HttpStatusError(
+            res.status,
+            `列出 Bucket 失败（HTTP ${res.status}${snippet ? `: ${snippet}` : ''}）`,
+            isRetryableStatus(res.status),
+          );
+        }
+        return res.json();
+      });
       const rows = extractArrayPayload(raw, ['data', 'buckets', 'items'], '列出 Bucket ');
       const seenIds = new Set<string>();
       const out: StorageBucketInfo[] = [];
@@ -456,10 +512,15 @@ function parseObjectEntry(
     throw new Error(`列出 Bucket ${bucketId} 返回了缺少名称的异常条目（prefix=${prefix || '/'}，索引 ${index}）`);
   }
 
+  if (item.metadata !== undefined && item.metadata !== null) {
+    if (typeof item.metadata !== 'object' || Array.isArray(item.metadata)) {
+      throw new Error(
+        `列出 Bucket ${bucketId} 返回了非法 metadata 字段（必须为对象或 null，prefix=${prefix || '/'}，索引 ${index}）`,
+      );
+    }
+  }
   const metadata =
-    item.metadata && typeof item.metadata === 'object' && !Array.isArray(item.metadata)
-      ? (item.metadata as Record<string, unknown>)
-      : null;
+    item.metadata && typeof item.metadata === 'object' ? (item.metadata as Record<string, unknown>) : null;
   const fullPath = joinObjectPath(prefix, itemName);
 
   if (!options.assumeFile) {
@@ -531,35 +592,38 @@ async function* iterateSourceBucketObjectPages(
 
   while (prefixIdx < prefixQueue.length) {
     const prefix = prefixQueue[prefixIdx++];
+    const seenFoldersInPrefix = new Set<string>();
     let offset = 0;
 
     for (;;) {
       const page = await withRetry(
         async () => {
-          const res = await fetchWithTimeout(
-            listUrl,
-            {
-              method: 'POST',
-              headers,
-              body: JSON.stringify({
-                prefix,
-                limit: LIST_PAGE_LIMIT,
-                offset,
-                sortBy: { column: 'name', order: 'asc' },
-              }),
-            },
+          const raw = await runWithTimeout(
             storageTimeouts.metadataMs,
             `列出源 Bucket ${bucketId} 对象`,
+            async (signal) => {
+              const res = await fetch(listUrl, {
+                method: 'POST',
+                headers,
+                body: JSON.stringify({
+                  prefix,
+                  limit: LIST_PAGE_LIMIT,
+                  offset,
+                  sortBy: { column: 'name', order: 'asc' },
+                }),
+                signal,
+              });
+              if (!res.ok) {
+                const snippet = await readErrorSnippet(res, secrets);
+                throw new HttpStatusError(
+                  res.status,
+                  `列出 Bucket ${bucketId} 对象失败（HTTP ${res.status}${snippet ? `: ${snippet}` : ''}）`,
+                  isRetryableStatus(res.status),
+                );
+              }
+              return res.json();
+            },
           );
-          if (!res.ok) {
-            const snippet = await readErrorSnippet(res, secrets);
-            throw new HttpStatusError(
-              res.status,
-              `列出 Bucket ${bucketId} 对象失败（HTTP ${res.status}${snippet ? `: ${snippet}` : ''}）`,
-              isRetryableStatus(res.status),
-            );
-          }
-          const raw = await res.json();
           return extractArrayPayload(raw, ['data', 'objects', 'items'], `列出 Bucket ${bucketId} 对象`);
         },
         {
@@ -571,9 +635,17 @@ async function* iterateSourceBucketObjectPages(
       );
 
       const pageObjects: StorageObjectInfo[] = [];
+      let newEntriesInPage = 0;
       for (let i = 0; i < page.length; i += 1) {
         const parsed = parseObjectEntry(page[i], bucketId, prefix, i);
         if (parsed.kind === 'folder') {
+          if (seenFoldersInPrefix.has(parsed.folderPrefix)) {
+            throw new Error(
+              `源端列出 Bucket ${bucketId} 分页返回重复目录（prefix=${prefix || '/'}，offset=${offset}，目录 ${parsed.folderPrefix}），已中止分页`,
+            );
+          }
+          seenFoldersInPrefix.add(parsed.folderPrefix);
+          newEntriesInPage += 1;
           if (!visitedPrefixes.has(parsed.folderPrefix)) {
             visitedPrefixes.add(parsed.folderPrefix);
             prefixQueue.push(parsed.folderPrefix);
@@ -584,6 +656,7 @@ async function* iterateSourceBucketObjectPages(
           throw new Error(`源端列出 Bucket ${bucketId} 返回了重复对象键：${parsed.object.name}`);
         }
         seenObjectNames.add(parsed.object.name);
+        newEntriesInPage += 1;
         pageObjects.push(parsed.object);
       }
 
@@ -592,6 +665,9 @@ async function* iterateSourceBucketObjectPages(
       }
 
       if (page.length < LIST_PAGE_LIMIT) break;
+      if (newEntriesInPage === 0) {
+        throw new Error(`源端列出 Bucket ${bucketId} 分页未前进（prefix=${prefix || '/'}，offset=${offset}），已中止分页`);
+      }
       offset += page.length;
     }
   }
@@ -632,25 +708,27 @@ async function listTargetBucketObjects(
           if (cursor !== undefined) {
             reqBody.cursor = cursor;
           }
-          const res = await fetchWithTimeout(
-            listUrl,
-            {
-              method: 'POST',
-              headers,
-              body: JSON.stringify(reqBody),
-            },
+          const raw = await runWithTimeout(
             storageTimeouts.metadataMs,
             `列出目标 Bucket ${bucketId} 对象`,
+            async (signal) => {
+              const res = await fetch(listUrl, {
+                method: 'POST',
+                headers,
+                body: JSON.stringify(reqBody),
+                signal,
+              });
+              if (!res.ok) {
+                const snippet = await readErrorSnippet(res, secrets);
+                throw new HttpStatusError(
+                  res.status,
+                  `列出目标 Bucket ${bucketId} 对象失败（HTTP ${res.status}${snippet ? `: ${snippet}` : ''}）`,
+                  isRetryableStatus(res.status),
+                );
+              }
+              return res.json();
+            },
           );
-          if (!res.ok) {
-            const snippet = await readErrorSnippet(res, secrets);
-            throw new HttpStatusError(
-              res.status,
-              `列出目标 Bucket ${bucketId} 对象失败（HTTP ${res.status}${snippet ? `: ${snippet}` : ''}）`,
-              isRetryableStatus(res.status),
-            );
-          }
-          const raw = await res.json();
           if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
             throw new Error(
               `列出目标 Bucket ${bucketId} 对象返回了非 ListObjectsV2Response 对象结构`,
@@ -780,28 +858,31 @@ async function headObjectSize(
   url: string,
   headers: Record<string, string>,
   secrets: string[],
-): Promise<{ exists: boolean; size: number | null }> {
+): Promise<{ exists: boolean; size: number | null; etag?: string }> {
   return withRetry(
     async () => {
-      const res = await fetchWithTimeout(
-        url,
-        {
+      return runWithTimeout(storageTimeouts.metadataMs, 'HEAD 查询对象大小', async (signal) => {
+        const res = await fetch(url, {
           method: 'HEAD',
           headers: { ...headers, 'Accept-Encoding': 'identity' },
-        },
-        storageTimeouts.metadataMs,
-        'HEAD 查询对象大小',
-      );
-      if (res.status === 404) return { exists: false, size: null };
-      if (!res.ok) {
-        const snippet = await readErrorSnippet(res, secrets);
-        throw new HttpStatusError(
-          res.status,
-          `HEAD 查询对象大小失败（HTTP ${res.status}${snippet ? `: ${snippet}` : ''}）`,
-          isRetryableStatus(res.status),
-        );
-      }
-      return { exists: true, size: responseUncompressedLength(res) };
+          signal,
+        });
+        if (res.status === 404) {
+          await res.body?.cancel().catch(() => undefined);
+          return { exists: false, size: null };
+        }
+        if (!res.ok) {
+          const snippet = await readErrorSnippet(res, secrets);
+          throw new HttpStatusError(
+            res.status,
+            `HEAD 查询对象大小失败（HTTP ${res.status}${snippet ? `: ${snippet}` : ''}）`,
+            isRetryableStatus(res.status),
+          );
+        }
+        await res.body?.cancel().catch(() => undefined);
+        const etag = res.headers.get('etag')?.trim() || undefined;
+        return { exists: true, size: responseUncompressedLength(res), etag };
+      });
     },
     {
       retries: 2,
@@ -812,16 +893,34 @@ async function headObjectSize(
   );
 }
 
+async function probeTargetObject(
+  cfg: ResolvedConfig,
+  obj: StorageObjectInfo,
+  secrets: string[],
+): Promise<{ exists: boolean; size: number | null; etag?: string }> {
+  const base = resolveStorageGatewayBase(cfg);
+  const url = `${base}/v1/storages/object/${encodeURIComponent(obj.bucketId)}/${encodeObjectPath(obj.name)}`;
+  return headObjectSize(url, targetHeaders(cfg), secrets);
+}
+
+/**
+ * Confirm target object commit via HEAD only when we can distinguish a newly written object
+ * from a stale pre-existing same-length target object (either object did not pre-exist,
+ * or its ETag changed to a new non-empty value).
+ */
 async function verifyTargetObjectCommitted(
   cfg: ResolvedConfig,
   obj: StorageObjectInfo,
   expectedBytes: number,
+  preState: { preExisting?: boolean; preExistingEtag?: string },
   secrets: string[],
 ): Promise<boolean> {
-  const base = resolveStorageGatewayBase(cfg);
-  const url = `${base}/v1/storages/object/${encodeURIComponent(obj.bucketId)}/${encodeObjectPath(obj.name)}`;
-  const probed = await headObjectSize(url, targetHeaders(cfg), secrets);
-  return probed.exists && probed.size === expectedBytes;
+  if (preState.preExisting === undefined) return false;
+  if (preState.preExisting === true && !preState.preExistingEtag) return false;
+  const probed = await probeTargetObject(cfg, obj, secrets);
+  if (!probed.exists || probed.size !== expectedBytes) return false;
+  if (preState.preExisting === false) return true;
+  return Boolean(probed.etag && probed.etag !== preState.preExistingEtag);
 }
 
 async function createTargetBucket(
@@ -927,6 +1026,8 @@ function readTusSession(state: StateStore, bucketId: string, objectName: string)
       size,
       deferredLength: typeof parsed.deferredLength === 'boolean' ? parsed.deferredLength : size === null,
       contentType: typeof parsed.contentType === 'string' && parsed.contentType ? parsed.contentType : 'application/octet-stream',
+      preExisting: typeof parsed.preExisting === 'boolean' ? parsed.preExisting : undefined,
+      preExistingEtag: typeof parsed.preExistingEtag === 'string' && parsed.preExistingEtag ? parsed.preExistingEtag : undefined,
       updatedAt: typeof parsed.updatedAt === 'string' ? parsed.updatedAt : '',
     };
   } catch {
@@ -941,6 +1042,8 @@ function saveTusSession(state: StateStore, bucketId: string, objectName: string,
     size: session.size,
     deferredLength: session.deferredLength,
     contentType: session.contentType,
+    ...(session.preExisting !== undefined ? { preExisting: session.preExisting } : {}),
+    ...(session.preExistingEtag ? { preExistingEtag: session.preExistingEtag } : {}),
     updatedAt: new Date().toISOString(),
   };
   state.setMeta(tusMetaKey(bucketId, objectName), JSON.stringify(safeSession));
@@ -956,7 +1059,7 @@ async function openSourceDownload(
   secrets: string[],
   rangeStart?: number,
 ): Promise<Response> {
-  const url = `${cfg.source.apiUrl}/storage/v1/object/${encodeURIComponent(obj.bucketId)}/${encodeObjectPath(obj.name)}`;
+  const url = sourceObjectUrl(cfg, obj.bucketId, obj.name);
   const requestedRange = rangeStart !== undefined && rangeStart > 0;
   const extra: Record<string, string> = {
     'Accept-Encoding': 'identity',
@@ -1045,9 +1148,31 @@ async function uploadDirectStream(
 
   try {
     if (contentLength === 0) {
-      await sourceRes.body?.cancel().catch(() => undefined);
+      // Never cancel an unread body when manifest claims 0 bytes: verify the stream is truly empty.
+      if (sourceRes.body) {
+        const emptyReader = sourceRes.body.getReader();
+        streamHandedToFetch = true;
+        try {
+          for (;;) {
+            const { done, value } = await readChunkWithIdleTimeout(
+              emptyReader,
+              storageTimeouts.streamIdleMs,
+              `校验空对象 ${obj.bucketId}/${obj.name}`,
+            );
+            if (done) break;
+            if (value && value.byteLength > 0) {
+              throw new Error(
+                `源对象 ${obj.bucketId}/${obj.name} 清单声明 0 字节，但下载响应流返回了非空数据（至少 ${value.byteLength} 字节），拒绝截断为 0 字节`,
+              );
+            }
+          }
+        } finally {
+          await emptyReader.cancel().catch(() => undefined);
+        }
+      } else {
+        streamHandedToFetch = true;
+      }
       body = new Uint8Array(0);
-      streamHandedToFetch = true;
     } else {
       if (!sourceRes.body) {
         throw new Error(`源对象 ${obj.bucketId}/${obj.name} 响应体为空`);
@@ -1293,16 +1418,10 @@ async function patchTusChunk(
       // Probe server offset before re-sending PATCH to avoid duplicate-offset 409s.
       const probed = await queryTusOffset(cfg, validatedUrl, secrets);
       if (!probed.exists) {
-        // On a final chunk, the server may have completed and cleaned up the TUS session;
-        // let the caller verify object commitment via HEAD /v1/storages/object/{bucket}/{name}.
-        if (options.isFinal) {
-          return {
-            nextOffset: expectedNextOffset,
-            lengthDeclared: declaredUploadLength !== null,
-            completeConfirmed: false,
-          };
-        }
-        throw err;
+        // Never fabricate completion from 404/410: an existing same-length target object could be stale.
+        throw new TusSessionExpiredError(
+          `TUS 会话在重试期间失效（HTTP 404/410，offset=${offset}），已拒绝按旧目标对象推定完成`,
+        );
       }
       if (chunk.byteLength === 0) {
         if (probed.offset !== offset) {
@@ -1414,13 +1533,15 @@ async function copyObjectViaTus(
   } = {},
 ): Promise<{ bytes: number; usedTus: true }> {
   options.onTusUsed?.();
-  const chunkBytes = Math.max(1, cfg.modules.storage.tusChunkBytes);
   let uploadUrl: string | undefined;
   let currentOffset = 0;
   let totalLength: number | null = options.initialLength !== undefined ? options.initialLength : obj.size;
+  let chunkBytes = computeEffectiveTusChunkBytes(cfg.modules.storage.tusChunkBytes, totalLength);
   let contentType = options.initialContentType ?? obj.contentType ?? 'application/octet-stream';
   let rawCacheControl = options.initialCacheControl ?? obj.cacheControl;
   let deferredLength = totalLength === null;
+  let preExisting: boolean | undefined;
+  let preExistingEtag: string | undefined;
 
   let sourceRes = options.initialResponse;
   let reader: ReadableStreamDefaultReader<Uint8Array> | undefined;
@@ -1430,10 +1551,16 @@ async function copyObjectViaTus(
     finalBytes: number,
   ): Promise<void> => {
     if (confirmedByPatchHeader) return;
-    const committed = await verifyTargetObjectCommitted(cfg, obj, finalBytes, secrets);
+    const committed = await verifyTargetObjectCommitted(
+      cfg,
+      obj,
+      finalBytes,
+      { preExisting, preExistingEtag },
+      secrets,
+    );
     if (!committed) {
       throw new Error(
-        `TUS 上传未获服务端完成确认（未收到 Tus-Complete: 1 且目标 HEAD 未匹配 ${finalBytes}B），已保留续传状态`,
+        `TUS 上传未获服务端完成确认（未收到 Tus-Complete: 1 且无法排除旧同名对象干扰），已拒绝标记完成`,
       );
     }
   };
@@ -1481,6 +1608,8 @@ async function copyObjectViaTus(
           uploadUrl = saved.uploadUrl;
           currentOffset = probed.offset;
           contentType = saved.contentType;
+          preExisting = saved.preExisting;
+          preExistingEtag = saved.preExistingEtag;
           if (totalLength === null && effectiveSavedLength !== null) {
             totalLength = effectiveSavedLength;
           }
@@ -1568,6 +1697,8 @@ async function copyObjectViaTus(
                 size: totalLength,
                 deferredLength,
                 contentType,
+                preExisting,
+                preExistingEtag,
                 updatedAt: new Date().toISOString(),
               });
             }
@@ -1610,6 +1741,8 @@ async function copyObjectViaTus(
                 size: totalLength,
                 deferredLength,
                 contentType,
+                preExisting,
+                preExistingEtag,
                 updatedAt: new Date().toISOString(),
               });
             }
@@ -1642,6 +1775,8 @@ async function copyObjectViaTus(
             size: totalLength,
             deferredLength,
             contentType,
+            preExisting,
+            preExistingEtag,
             updatedAt: new Date().toISOString(),
           });
         } else {
@@ -1650,7 +1785,13 @@ async function copyObjectViaTus(
       }
     }
 
+    // Recompute effective chunk size after totalLength settles so uploads up to 100 GiB stay <= 10,000 parts.
+    chunkBytes = computeEffectiveTusChunkBytes(cfg.modules.storage.tusChunkBytes, totalLength);
+
     if (!uploadUrl) {
+      const preProbe = await probeTargetObject(cfg, obj, secrets);
+      preExisting = preProbe.exists;
+      preExistingEtag = preProbe.etag;
       const tusCache = formatTusCacheControlSeconds(rawCacheControl);
       if (tusCache.unsupported) {
         options.onUnsupportedCacheControl?.(`${obj.bucketId}/${obj.name}`, tusCache.unsupported);
@@ -1662,6 +1803,8 @@ async function copyObjectViaTus(
         size: totalLength,
         deferredLength,
         contentType,
+        preExisting,
+        preExistingEtag,
         updatedAt: new Date().toISOString(),
       });
     }
@@ -1718,6 +1861,8 @@ async function copyObjectViaTus(
         size: totalLength,
         deferredLength,
         contentType,
+        preExisting,
+        preExistingEtag,
         updatedAt: new Date().toISOString(),
       });
     };
@@ -1798,12 +1943,40 @@ async function copyObjectViaTus(
     await ensureConfirmedFinalization(finalCompleteConfirmed, currentOffset);
     clearTusSession(state, obj.bucketId, obj.name);
     return { bytes: currentOffset, usedTus: true };
+  } catch (err) {
+    if (err instanceof TusSessionExpiredError) {
+      clearTusSession(state, obj.bucketId, obj.name);
+    }
+    throw err;
   } finally {
     if (reader) {
       await reader.cancel().catch(() => undefined);
     } else if (sourceRes?.body) {
       await sourceRes.body.cancel().catch(() => undefined);
     }
+  }
+}
+
+async function runTusWithExpiredRestart(
+  cfg: ResolvedConfig,
+  obj: StorageObjectInfo,
+  state: StateStore,
+  secrets: string[],
+  tusOptions: Parameters<typeof copyObjectViaTus>[4],
+): Promise<{ bytes: number; usedTus: true }> {
+  try {
+    return await copyObjectViaTus(cfg, obj, state, secrets, tusOptions);
+  } catch (err) {
+    if (err instanceof TusSessionExpiredError) {
+      // Stale TUS session expired on server (404/410); restart cleanly from byte 0 once.
+      clearTusSession(state, obj.bucketId, obj.name);
+      return copyObjectViaTus(cfg, obj, state, secrets, {
+        force: false,
+        onTusUsed: tusOptions?.onTusUsed,
+        onUnsupportedCacheControl: tusOptions?.onUnsupportedCacheControl,
+      });
+    }
+    throw err;
   }
 }
 
@@ -1827,7 +2000,7 @@ async function copySingleObject(
   const hasSavedTus = !options.force && Boolean(readTusSession(state, obj.bucketId, obj.name));
 
   if (hasSavedTus || (obj.size !== null && obj.size > threshold)) {
-    return copyObjectViaTus(cfg, obj, state, secrets, {
+    return runTusWithExpiredRestart(cfg, obj, state, secrets, {
       force: false,
       onTusUsed: options.onTusUsed,
       onUnsupportedCacheControl: options.onUnsupportedCacheControl,
@@ -1837,7 +2010,7 @@ async function copySingleObject(
   return withRetry(
     async () => {
       if (readTusSession(state, obj.bucketId, obj.name)) {
-        return copyObjectViaTus(cfg, obj, state, secrets, {
+        return runTusWithExpiredRestart(cfg, obj, state, secrets, {
           force: false,
           onTusUsed: options.onTusUsed,
           onUnsupportedCacheControl: options.onUnsupportedCacheControl,
@@ -1854,7 +2027,7 @@ async function copySingleObject(
 
         if (effectiveLength === null || effectiveLength > threshold) {
           consumed = true;
-          return await copyObjectViaTus(cfg, obj, state, secrets, {
+          return await runTusWithExpiredRestart(cfg, obj, state, secrets, {
             force: false,
             initialResponse: sourceRes,
             initialContentType: contentType,
@@ -1984,25 +2157,48 @@ export async function runStorageModule(
     };
   }
 
-  const targetBucketIds = new Set(targetBuckets.map((b) => b.id));
+  const targetBucketsById = new Map(targetBuckets.map((b) => [b.id, b]));
   let bucketsCreated = 0;
   const readyBuckets: StorageBucketInfo[] = [];
+  const targetObjectIndexByBucket = new Map<string, Map<string, number | null>>();
+  const bucketCreatedAtKey = (bucketId: string): string => `storage:bucket-created-at:${bucketId}`;
 
   for (const bucket of sourceBuckets) {
     const bucketKey = `storage:bucket:${bucket.id}`;
     try {
-      if (!targetBucketIds.has(bucket.id)) {
+      const existingTargetBucket = targetBucketsById.get(bucket.id);
+      if (!existingTargetBucket) {
         state.beginObject(bucketKey, 'storage-bucket', 'storage', bucket.id);
         const created = await createTargetBucket(cfg, bucket, secrets);
         if (created) {
           bucketsCreated += 1;
           // Target bucket was newly created (or recreated); drop stale object/TUS checkpoints.
           state.clearStorageBucketState(bucket.id);
+          state.deleteMeta(bucketCreatedAtKey(bucket.id));
+        } else if (!options.force && state.hasDoneStorageObjects(bucket.id)) {
+          // Create retry saw duplicate (lost initial response); reconcile against actual target objects.
+          const tgtObjects = await listTargetBucketObjects(cfg, bucket.id);
+          targetObjectIndexByBucket.set(bucket.id, new Map(tgtObjects.map((o) => [o.name, o.size])));
         }
-        targetBucketIds.add(bucket.id);
+        targetBucketsById.set(bucket.id, bucket);
         state.markObject(bucketKey, 'storage-bucket', 'storage', bucket.id, 'done');
-      } else if (!state.isDone(bucketKey)) {
-        state.markObject(bucketKey, 'storage-bucket', 'storage', bucket.id, 'done');
+      } else {
+        const savedCreatedAt = state.getMeta(bucketCreatedAtKey(bucket.id));
+        if (existingTargetBucket.createdAt && savedCreatedAt && existingTargetBucket.createdAt !== savedCreatedAt) {
+          // External same-ID bucket recreation detected via created_at fingerprint.
+          state.clearStorageBucketState(bucket.id);
+        }
+        if (existingTargetBucket.createdAt) {
+          state.setMeta(bucketCreatedAtKey(bucket.id), existingTargetBucket.createdAt);
+        }
+        if (!state.isDone(bucketKey)) {
+          state.markObject(bucketKey, 'storage-bucket', 'storage', bucket.id, 'done');
+        }
+        // Before trusting any cached `done` checkpoints for an existing bucket, verify actual target object presence.
+        if (!options.force && state.hasDoneStorageObjects(bucket.id)) {
+          const tgtObjects = await listTargetBucketObjects(cfg, bucket.id);
+          targetObjectIndexByBucket.set(bucket.id, new Map(tgtObjects.map((o) => [o.name, o.size])));
+        }
       }
       readyBuckets.push(bucket);
     } catch (err) {
@@ -2084,8 +2280,19 @@ export async function runStorageModule(
       if (!obj) break;
       const objectKey = `storage:object:${obj.bucketId}/${obj.name}`;
       if (!options.force && state.isDone(objectKey)) {
-        objectsSkipped += 1;
-        continue;
+        const targetIndex = targetObjectIndexByBucket.get(obj.bucketId);
+        const verifiedPresent =
+          !targetIndex ||
+          (targetIndex.has(obj.name) &&
+            (obj.size === null ||
+              targetIndex.get(obj.name) === null ||
+              targetIndex.get(obj.name) === obj.size));
+        if (verifiedPresent) {
+          objectsSkipped += 1;
+          continue;
+        }
+        // Cached `done` object is missing or size-mismatched on target (e.g. external bucket recreation); re-copy.
+        clearTusSession(state, obj.bucketId, obj.name);
       }
       state.beginObject(objectKey, 'storage-object', obj.bucketId, obj.name);
       try {
@@ -2173,7 +2380,7 @@ async function resolveObjectSizeForVerify(
 ): Promise<number | null> {
   if (obj.size !== null) return obj.size;
   if (side === 'source') {
-    const url = `${cfg.source.apiUrl}/storage/v1/object/${encodeURIComponent(obj.bucketId)}/${encodeObjectPath(obj.name)}`;
+    const url = sourceObjectUrl(cfg, obj.bucketId, obj.name);
     return (await headObjectSize(url, sourceHeaders(cfg), secrets)).size;
   }
   const base = resolveStorageGatewayBase(cfg);

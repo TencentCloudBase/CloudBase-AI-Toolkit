@@ -223,6 +223,7 @@ export interface StorageBucketInfo {
   public: boolean;
   fileSizeLimit: number | null;
   allowedMimeTypes: string[] | null;
+  createdAt?: string;
 }
 
 export interface StorageObjectInfo {

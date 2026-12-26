@@ -10,6 +10,8 @@ import { StateStore } from '../src/state.ts';
 import {
   DEFAULT_TUS_CHUNK_BYTES,
   DEFAULT_TUS_THRESHOLD_BYTES,
+  MAX_TUS_PARTS,
+  computeEffectiveTusChunkBytes,
   encodeTusMetadata,
   inventoryStorage,
   joinObjectPath,
@@ -34,6 +36,7 @@ interface MockBucket {
   public: boolean;
   file_size_limit?: number | null;
   allowed_mime_types?: string[] | null;
+  created_at?: string;
 }
 
 interface MockObject {
@@ -41,6 +44,7 @@ interface MockObject {
   contentType: string;
   cacheControl?: string;
   responseCacheControl?: string;
+  etag?: string;
   omitListSize?: boolean;
   omitContentLength?: boolean;
   omitHeadContentLength?: boolean;
@@ -213,7 +217,11 @@ async function startMockStorageEnv(opts: {
       return;
     }
 
-    const objMatch = /^\/storage\/v1\/object\/([^/]+)\/(.+)$/.exec(url.pathname);
+    // Mirror real Supabase Storage routing: /object/authenticated/:bucket/:key is unambiguous,
+    // whereas /object/public/:bucket/:key collides with a bucket literally named "public".
+    const authObjMatch = /^\/storage\/v1\/object\/authenticated\/([^/]+)\/(.+)$/.exec(url.pathname);
+    const publicRouteMatch = !authObjMatch ? /^\/storage\/v1\/object\/public\/([^/]+)\/(.+)$/.exec(url.pathname) : null;
+    const objMatch = authObjMatch ?? publicRouteMatch ?? /^\/storage\/v1\/object\/([^/]+)\/(.+)$/.exec(url.pathname);
     if ((req.method === 'GET' || req.method === 'HEAD') && objMatch) {
       const bucketId = decodeURIComponent(objMatch[1]);
       const objectName = objMatch[2].split('/').map(decodeURIComponent).join('/');
@@ -488,6 +496,7 @@ async function startMockStorageEnv(opts: {
         }
         const headers: Record<string, string> = { 'Content-Type': obj.contentType };
         if (!obj.omitHeadContentLength) headers['Content-Length'] = String(obj.content.byteLength);
+        if (obj.etag) headers.ETag = obj.etag;
         res.writeHead(200, headers);
         res.end();
         return;
@@ -1137,7 +1146,7 @@ test('storage sends Accept-Encoding: identity and ignores compressed Content-Len
   const seenAcceptEncoding: string[] = [];
   env.hooks.onSourceRequest = (req, res) => {
     const url = new URL(req.url ?? '/', 'http://127.0.0.1');
-    if ((req.method === 'GET' || req.method === 'HEAD') && url.pathname.startsWith('/storage/v1/object/docs/')) {
+    if ((req.method === 'GET' || req.method === 'HEAD') && url.pathname.startsWith('/storage/v1/object/authenticated/docs/')) {
       seenAcceptEncoding.push(`${req.method}:${String(req.headers['accept-encoding'] ?? '')}`);
       // Simulate a CDN that still returns gzip with compressed Content-Length despite Accept-Encoding: identity.
       res.writeHead(200, {
@@ -1305,6 +1314,7 @@ test('TUS resume honors Upload-Length on HEAD, preserves deferredLength on offse
       size: null,
       deferredLength: true,
       contentType: 'application/octet-stream',
+      preExisting: false,
       updatedAt: '2026-12-25T00:00:00.000Z',
     }),
   );
@@ -1648,7 +1658,7 @@ test('storage TUS rejects truncated 206 before finalization, requires proof for 
   });
   env.hooks.onSourceRequest = (req, res) => {
     const url = new URL(req.url ?? '/', 'http://127.0.0.1');
-    if (req.method === 'GET' && url.pathname === '/storage/v1/object/edge/trunc206.bin') {
+    if (req.method === 'GET' && url.pathname === '/storage/v1/object/authenticated/edge/trunc206.bin') {
       res.writeHead(206, {
         'Content-Type': 'application/octet-stream',
         'Content-Length': '4',
@@ -1715,7 +1725,7 @@ test('storage TUS rejects truncated 206 before finalization, requires proof for 
   });
   env.hooks.onSourceRequest = (req, res) => {
     const url = new URL(req.url ?? '/', 'http://127.0.0.1');
-    if (req.method === 'GET' && url.pathname === '/storage/v1/object/edge/trunc206.bin') {
+    if (req.method === 'GET' && url.pathname === '/storage/v1/object/authenticated/edge/trunc206.bin') {
       res.writeHead(206, {
         'Content-Type': 'application/octet-stream',
         'Content-Range': 'bytes 4-9/10',
@@ -1925,7 +1935,7 @@ test('storage TUS rejects truncated 206 before finalization, requires proof for 
   env.requests.length = 0;
   env.hooks.onSourceRequest = (req, res) => {
     const url = new URL(req.url ?? '/', 'http://127.0.0.1');
-    if (req.method === 'GET' && url.pathname === '/storage/v1/object/edge/trunc-star.bin') {
+    if (req.method === 'GET' && url.pathname === '/storage/v1/object/authenticated/edge/trunc-star.bin') {
       res.writeHead(206, {
         'Content-Type': 'application/octet-stream',
         'Content-Range': 'bytes 4-9/*',
@@ -2188,7 +2198,7 @@ test('High 3: rejects unsolicited 206, conflicting 200 Content-Length, and defer
 
   env.hooks.onSourceRequest = (req, res) => {
     const url = new URL(req.url ?? '/', 'http://127.0.0.1');
-    if (req.method === 'GET' && url.pathname === '/storage/v1/object/b/unsolicited-direct.bin') {
+    if (req.method === 'GET' && url.pathname === '/storage/v1/object/authenticated/b/unsolicited-direct.bin') {
       res.writeHead(206, {
         'Content-Type': 'application/octet-stream',
         'Content-Length': '4',
@@ -2197,7 +2207,7 @@ test('High 3: rejects unsolicited 206, conflicting 200 Content-Length, and defer
       res.end(full10.subarray(0, 4));
       return true;
     }
-    if (req.method === 'GET' && url.pathname === '/storage/v1/object/b/conflict-200.bin') {
+    if (req.method === 'GET' && url.pathname === '/storage/v1/object/authenticated/b/conflict-200.bin') {
       res.writeHead(200, {
         'Content-Type': 'application/octet-stream',
         'Content-Length': '4',
@@ -2205,7 +2215,7 @@ test('High 3: rejects unsolicited 206, conflicting 200 Content-Length, and defer
       res.end(full10.subarray(0, 4));
       return true;
     }
-    if (req.method === 'GET' && url.pathname === '/storage/v1/object/b/defer-star.bin') {
+    if (req.method === 'GET' && url.pathname === '/storage/v1/object/authenticated/b/defer-star.bin') {
       // Valid 4-byte range slice with unknown total (*) — cannot prove byte 7 is EOF.
       res.writeHead(206, {
         'Content-Type': 'application/octet-stream',
@@ -2279,6 +2289,32 @@ test('High 4: single bucket with 130,000 objects streams page-by-page without ca
         }
         res.writeHead(200, { 'Content-Type': 'application/json' });
         res.end(JSON.stringify(rows));
+      });
+      return true;
+    }
+    return false;
+  };
+
+  env.hooks.onTargetRequest = (req, res) => {
+    const url = new URL(req.url ?? '/', 'http://127.0.0.1');
+    if (req.method === 'POST' && url.pathname === '/v1/storages/object/list/huge') {
+      readJsonBody(req).then((body) => {
+        const cursorIndex =
+          typeof body.cursor === 'string' && /^c:(\d+)$/.test(body.cursor) ? Number(body.cursor.slice(2)) : 0;
+        const limit = Number(body.limit ?? 1000);
+        const end = Math.min(TOTAL, cursorIndex + limit);
+        const objects = [];
+        for (let i = cursorIndex; i < end; i += 1) {
+          objects.push({
+            name: `f-${i}.bin`,
+            key: `f-${i}.bin`,
+            id: `id-${i}`,
+            metadata: { size: 1, mimetype: 'application/octet-stream' },
+          });
+        }
+        const hasNext = end < TOTAL;
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ folders: [], objects, hasNext, ...(hasNext ? { nextCursor: `c:${end}` } : {}) }));
       });
       return true;
     }
@@ -2552,7 +2588,7 @@ test('Medium 5: retries TUS 423 lock, closes source stream when TUS create fails
   let sourceStreamClosed = false;
   env.hooks.onSourceRequest = (req, res) => {
     const url = new URL(req.url ?? '/', 'http://127.0.0.1');
-    if (req.method === 'GET' && url.pathname === '/storage/v1/object/lock/locked.bin') {
+    if (req.method === 'GET' && url.pathname === '/storage/v1/object/authenticated/lock/locked.bin') {
       res.writeHead(200, { 'Content-Type': 'application/octet-stream', 'Content-Length': String(big.byteLength) });
       res.write(big.subarray(0, 16));
       res.on('close', () => {
@@ -2589,4 +2625,302 @@ test('Medium 5: retries TUS 423 lock, closes source stream when TUS create fails
     return false;
   };
   await assert.rejects(() => listSourceBuckets(cfg), /超时/);
+});
+
+test('Audit High 1: bucket named "public" uses /storage/v1/object/authenticated/ and avoids /object/public/:bucket route collision', async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'cb-storage-audit-h1-'));
+  const env = await startMockStorageEnv({ sourceKey: 'src-secret', targetKey: 'tgt-secret' });
+  t.after(async () => {
+    await env.close();
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  env.sourceBuckets.set('public', { id: 'public', name: 'public', public: true });
+  env.sourceObjects.set(
+    'public',
+    new Map<string, MockObject>([
+      ['photos/a.png', { content: Buffer.from('real-public-bucket-bytes'), contentType: 'image/png', omitListSize: true }],
+    ]),
+  );
+
+  const cfg = makeConfig(dir, env, { sourceKey: 'src-secret', targetKey: 'tgt-secret' });
+  const state = new StateStore(cfg.statePath, cfg.id);
+  const res = await runStorageModule(cfg, state);
+  state.close();
+
+  assert.equal(res.status, 'success', JSON.stringify(res.failures, null, 2));
+  assert.equal(env.targetObjects.get('public')?.get('photos/a.png')?.content.toString('utf8'), 'real-public-bucket-bytes');
+  assert.equal(
+    env.requests.some((r) => r.side === 'source' && r.path === '/storage/v1/object/authenticated/public/photos/a.png'),
+    true,
+    'must download via /storage/v1/object/authenticated/public/...',
+  );
+  assert.equal(
+    env.requests.some((r) => r.side === 'source' && r.path === '/storage/v1/object/public/photos/a.png'),
+    false,
+    'must never hit colliding /storage/v1/object/public/photos/a.png route',
+  );
+
+  // Verify also uses /authenticated/ for HEAD fallback when list omits size.
+  const items = await verifyStorageModule(cfg);
+  assert.equal(items.every((i) => i.passed), true, JSON.stringify(items, null, 2));
+});
+
+test('Audit High 2: lost final PATCH + expired TUS session (404) never accepts stale same-length target and restarts cleanly from offset 0', async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'cb-storage-audit-h2-'));
+  const env = await startMockStorageEnv({ sourceKey: 'src-secret', targetKey: 'tgt-secret' });
+  t.after(async () => {
+    await env.close();
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  const oldBytes = Buffer.alloc(120, 0x11);
+  const newBytes = Buffer.alloc(120, 0x99);
+  env.sourceBuckets.set('b', { id: 'b', name: 'b', public: false });
+  env.targetBuckets.set('b', { id: 'b', name: 'b', public: false });
+  env.sourceObjects.set('b', new Map([['same-len.bin', { content: newBytes, contentType: 'application/octet-stream' }]]));
+  // Pre-seed target with a STALE object of the EXACT same 120-byte length.
+  env.targetObjects.set(
+    'b',
+    new Map([['same-len.bin', { content: oldBytes, contentType: 'application/octet-stream', etag: '"old-etag"' }]]),
+  );
+
+  // Drop the final PATCH of the first TUS session AND delete that session (HEAD -> 404).
+  let expiredFirstFinal = false;
+  env.hooks.onTargetRequest = (req, res) => {
+    const url = new URL(req.url ?? '/', 'http://127.0.0.1');
+    if (
+      !expiredFirstFinal &&
+      req.method === 'PATCH' &&
+      url.pathname === '/v1/storages/upload/resumable/tus-1' &&
+      req.headers['upload-offset'] === '64'
+    ) {
+      expiredFirstFinal = true;
+      env.tusSessions.delete('tus-1');
+      res.writeHead(503, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ error: 'lost final patch and session expired' }));
+      return true;
+    }
+    return false;
+  };
+
+  const cfg = makeConfig(dir, env, {
+    sourceKey: 'src-secret',
+    targetKey: 'tgt-secret',
+    storage: { concurrency: 1, tusThresholdBytes: 50, tusChunkBytes: 64, upsert: true },
+  });
+
+  const state = new StateStore(cfg.statePath, cfg.id);
+  const res = await runStorageModule(cfg, state);
+  state.close();
+
+  assert.equal(expiredFirstFinal, true);
+  assert.equal(res.status, 'success', JSON.stringify(res.failures, null, 2));
+  // Target MUST hold the NEW bytes (via fresh session tus-2), NOT the stale same-length oldBytes!
+  assert.deepEqual(env.targetObjects.get('b')?.get('same-len.bin')?.content, newBytes);
+  assert.ok(env.tusSessions.has('tus-2'), 'expired session must trigger a fresh TUS upload from offset 0');
+
+  // If BOTH initial and restarted sessions expire on final PATCH, must fail and NEVER mark stale target done.
+  env.targetObjects.set(
+    'b',
+    new Map([['same-len.bin', { content: oldBytes, contentType: 'application/octet-stream', etag: '"old-etag"' }]]),
+  );
+  env.hooks.onTargetRequest = (req, res) => {
+    const url = new URL(req.url ?? '/', 'http://127.0.0.1');
+    if (req.method === 'PATCH' && url.pathname.startsWith('/v1/storages/upload/resumable/') && req.headers['upload-offset'] === '64') {
+      const id = url.pathname.split('/').pop()!;
+      env.tusSessions.delete(id);
+      res.writeHead(503);
+      res.end('expired');
+      return true;
+    }
+    return false;
+  };
+  const stateFail = new StateStore(join(dir, 'fail.sqlite'), cfg.id);
+  const resFail = await runStorageModule(cfg, stateFail);
+  assert.equal(resFail.status, 'failed');
+  assert.equal(stateFail.isDone('storage:object:b/same-len.bin'), false);
+  assert.equal(stateFail.getMeta('storage:tus:b/same-len.bin'), undefined, 'expired TUS session must be cleared');
+  assert.deepEqual(env.targetObjects.get('b')?.get('same-len.bin')?.content, oldBytes);
+  stateFail.close();
+});
+
+test('Audit High 3: external same-ID bucket recreation invalidates stale done checkpoints and re-copies missing objects', async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'cb-storage-audit-h3-'));
+  const env = await startMockStorageEnv({ sourceKey: 'src-secret', targetKey: 'tgt-secret' });
+  t.after(async () => {
+    await env.close();
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  env.sourceBuckets.set('ext', { id: 'ext', name: 'ext', public: false });
+  env.sourceObjects.set('ext', new Map([['doc.txt', { content: Buffer.from('important'), contentType: 'text/plain' }]]));
+  env.targetBuckets.set('ext', { id: 'ext', name: 'ext', public: false, created_at: '2026-12-25T00:00:00Z' });
+  env.targetObjects.set('ext', new Map());
+
+  const cfg = makeConfig(dir, env, { sourceKey: 'src-secret', targetKey: 'tgt-secret' });
+  const state1 = new StateStore(cfg.statePath, cfg.id);
+  const run1 = await runStorageModule(cfg, state1);
+  assert.equal(run1.status, 'success');
+  assert.equal(run1.objectsCopied, 1);
+  assert.equal(state1.isDone('storage:object:ext/doc.txt'), true);
+  state1.close();
+
+  // Case A: External recreation with same ID (empty target bucket, even WITHOUT created_at change).
+  env.targetObjects.set('ext', new Map());
+  const state2 = new StateStore(cfg.statePath, cfg.id);
+  const run2 = await runStorageModule(cfg, state2);
+  state2.close();
+  assert.equal(run2.status, 'success');
+  assert.equal(run2.objectsCopied, 1, 'missing object in externally recreated bucket must be re-copied');
+  assert.equal(run2.objectsSkipped, 0);
+  assert.equal(env.targetObjects.get('ext')?.get('doc.txt')?.content.toString('utf8'), 'important');
+
+  // Case B: External recreation with new created_at fingerprint clears stale TUS sessions as well.
+  env.targetBuckets.set('ext', { id: 'ext', name: 'ext', public: false, created_at: '2026-12-26T12:00:00Z' });
+  env.targetObjects.set('ext', new Map());
+  const state3 = new StateStore(cfg.statePath, cfg.id);
+  state3.setMeta(
+    'storage:tus:ext/doc.txt',
+    JSON.stringify({ uploadUrl: `${env.targetUrl}/v1/storages/upload/resumable/stale`, offset: 4, size: 9, deferredLength: false, contentType: 'text/plain', updatedAt: '' }),
+  );
+  const run3 = await runStorageModule(cfg, state3);
+  assert.equal(run3.status, 'success');
+  assert.equal(run3.objectsCopied, 1);
+  assert.equal(state3.getMeta('storage:tus:ext/doc.txt'), undefined);
+  state3.close();
+});
+
+test('Audit High 5: manifest size 0 with chunked GET returning unexpected bytes fails instead of cancelling unread and uploading 0 bytes', async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'cb-storage-audit-h5-'));
+  const env = await startMockStorageEnv({ sourceKey: 'src-secret', targetKey: 'tgt-secret' });
+  t.after(async () => {
+    await env.close();
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  env.sourceBuckets.set('zero', { id: 'zero', name: 'zero', public: false });
+  env.targetBuckets.set('zero', { id: 'zero', name: 'zero', public: false });
+  env.targetObjects.set('zero', new Map());
+
+  env.hooks.onSourceRequest = (req, res) => {
+    const url = new URL(req.url ?? '/', 'http://127.0.0.1');
+    if (req.method === 'POST' && url.pathname === '/storage/v1/object/list/zero') {
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(
+        JSON.stringify([
+          { name: 'actually-nonempty.txt', id: 'z1', metadata: { size: 0, mimetype: 'text/plain' } },
+          { name: 'truly-empty.txt', id: 'z2', metadata: { size: 0, mimetype: 'text/plain' } },
+        ]),
+      );
+      return true;
+    }
+    if (req.method === 'GET' && url.pathname === '/storage/v1/object/authenticated/zero/actually-nonempty.txt') {
+      // Chunked response without Content-Length that actually delivers non-empty data.
+      res.writeHead(200, { 'Content-Type': 'text/plain' });
+      res.write('unexpected-bytes');
+      res.end();
+      return true;
+    }
+    if (req.method === 'GET' && url.pathname === '/storage/v1/object/authenticated/zero/truly-empty.txt') {
+      res.writeHead(200, { 'Content-Type': 'text/plain' });
+      res.end();
+      return true;
+    }
+    return false;
+  };
+
+  const cfg = makeConfig(dir, env, { sourceKey: 'src-secret', targetKey: 'tgt-secret', storage: { concurrency: 1 } });
+  const state = new StateStore(cfg.statePath, cfg.id);
+  const res = await runStorageModule(cfg, state);
+  assert.equal(res.status, 'failed');
+  assert.equal(state.isDone('storage:object:zero/actually-nonempty.txt'), false);
+  assert.equal(env.targetObjects.get('zero')?.has('actually-nonempty.txt'), false);
+  assert.ok(res.failures.some((f) => f.key === 'storage:object:zero/actually-nonempty.txt' && /返回了非空数据/.test(f.error)));
+  assert.equal(state.isDone('storage:object:zero/truly-empty.txt'), true);
+  assert.equal(env.targetObjects.get('zero')?.get('truly-empty.txt')?.content.byteLength, 0);
+  state.close();
+});
+
+test('Audit Medium 6, 7, 8: TUS 10,000-part chunk scaling, body-read timeout & bounded error snippet, and malformed metadata/infinite folder loop rejection', async (t) => {
+  // Medium 6: 10,000-part auto-scaling.
+  const sixMiB = 6 * 1024 * 1024;
+  assert.equal(computeEffectiveTusChunkBytes(sixMiB, 500 * 1024 * 1024), sixMiB);
+  const scaled60GiB = computeEffectiveTusChunkBytes(sixMiB, 60 * 1024 * 1024 * 1024);
+  assert.equal(scaled60GiB, 7 * 1024 * 1024);
+  assert.ok(Math.ceil((60 * 1024 * 1024 * 1024) / scaled60GiB) <= MAX_TUS_PARTS);
+  const scaled100GiB = computeEffectiveTusChunkBytes(sixMiB, 100 * 1024 * 1024 * 1024);
+  assert.equal(scaled100GiB, 11 * 1024 * 1024);
+  assert.ok(Math.ceil((100 * 1024 * 1024 * 1024) / scaled100GiB) <= MAX_TUS_PARTS);
+
+  const dir = mkdtempSync(join(tmpdir(), 'cb-storage-audit-m678-'));
+  const env = await startMockStorageEnv({ sourceKey: 'src-secret', targetKey: 'tgt-secret' });
+  const savedTimeouts = { ...storageTimeouts };
+  t.after(async () => {
+    Object.assign(storageTimeouts, savedTimeouts);
+    await env.close();
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  env.sourceBuckets.set('b', { id: 'b', name: 'b', public: false });
+  const cfg = makeConfig(dir, env, { sourceKey: 'src-secret', targetKey: 'tgt-secret' });
+
+  // Medium 7a: Headers arrive immediately (200), then JSON body stalls -> must still time out.
+  storageTimeouts.metadataMs = 80;
+  env.hooks.onSourceRequest = (req, res) => {
+    const url = new URL(req.url ?? '/', 'http://127.0.0.1');
+    if (req.method === 'GET' && url.pathname === '/storage/v1/bucket') {
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.write('[{"id":"b"');
+      // Never call res.end() to simulate hung body read after headers.
+      return true;
+    }
+    return false;
+  };
+  await assert.rejects(() => listSourceBuckets(cfg), /超时/);
+  storageTimeouts.metadataMs = savedTimeouts.metadataMs;
+
+  // Medium 7b: Huge error body is read incrementally and bounded (never buffers full error body).
+  env.hooks.onSourceRequest = (req, res) => {
+    const url = new URL(req.url ?? '/', 'http://127.0.0.1');
+    if (req.method === 'GET' && url.pathname === '/storage/v1/bucket') {
+      res.writeHead(403, { 'Content-Type': 'text/plain' });
+      res.end('E'.repeat(256 * 1024));
+      return true;
+    }
+    return false;
+  };
+  await assert.rejects(
+    () => listSourceBuckets(cfg),
+    (err: unknown) => err instanceof Error && err.message.length < 400 && /HTTP 403/.test(err.message),
+  );
+
+  // Medium 8a: Malformed metadata: [] must be rejected instead of treated as folder.
+  env.hooks.onSourceRequest = (req, res) => {
+    const url = new URL(req.url ?? '/', 'http://127.0.0.1');
+    if (req.method === 'POST' && url.pathname === '/storage/v1/object/list/b') {
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify([{ name: 'bad-entry', id: null, metadata: [] }]));
+      return true;
+    }
+    return false;
+  };
+  await assert.rejects(() => listSourceBucketObjects(cfg, 'b'), /非法 metadata 字段/);
+
+  // Medium 8b: Repeated 1,000-folder page (server ignoring offset) must fail instead of looping forever.
+  env.hooks.onSourceRequest = (req, res) => {
+    const url = new URL(req.url ?? '/', 'http://127.0.0.1');
+    if (req.method === 'POST' && url.pathname === '/storage/v1/object/list/b') {
+      const folders = Array.from({ length: 1000 }, (_, i) => ({
+        name: `dir-${i}`,
+        id: null,
+        metadata: null,
+      }));
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify(folders));
+      return true;
+    }
+    return false;
+  };
+  await assert.rejects(() => listSourceBucketObjects(cfg, 'b'), /重复目录/);
 });
