@@ -1,15 +1,15 @@
 # Single migration unit config example: Supabase project -> CloudBase PG environment
-# Input precedence: CLI flags > environment variables > this file
+# Input precedence: CLI flags > explicit YAML literal values > environment variables (*Env / default env vars)
 id: unit-001
 source:
   provider: supabase                     # Source provider (currently built-in: supabase)
-  apiUrl: http://127.0.0.1:54321         # Or env var SUPABASE_URL
+  apiUrl: http://127.0.0.1:54321         # Explicit literal overrides SUPABASE_URL; comment out / omit to read SUPABASE_URL
   serviceRoleKeyEnv: SUPABASE_SERVICE_ROLE_KEY
   databaseUrlEnv: SUPABASE_DB_URL        # Optional: required for schema introspection / direct copy / verify / DTS
   functionsDir: ./supabase/functions     # Optional: required when modules.functions.enabled is true
 target:
-  envId: your-env-id                     # Or env var CLOUDBASE_ENV_ID / TCB_ENV_ID
-  region: ap-shanghai                    # Or env var CLOUDBASE_REGION / TCB_REGION
+  envId: your-env-id                     # Explicit literal overrides CLOUDBASE_ENV_ID / TCB_ENV_ID; comment out / omit to read from env
+  region: ap-shanghai                    # Explicit literal overrides CLOUDBASE_REGION / TCB_REGION; comment out / omit to read from env
   databaseUrlEnv: CLOUDBASE_DATABASE_URL # Optional: required for direct copy & verify; schema falls back to migration API with AK/SK
   # gatewayUrl: https://your-env-id.api.intl.tcloudbasegateway.com  # Required for international sites (or CLOUDBASE_GATEWAY_URL); defaults to domestic <envId>.api.tcloudbasegateway.com
   auth:

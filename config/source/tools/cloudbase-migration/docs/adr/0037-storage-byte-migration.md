@@ -6,7 +6,7 @@
 
 同时，CloudBase PG Storage 与 Supabase Storage 的权限模型存在关键边界：
 
-- `storage.buckets.public = true` 在 CloudBase PG Storage 中对**对象读**（公开直链 `/v1/storages/object/public/*`、认证读与 `info`）由网关按 `service_role` 绕过 RLS（与 Supabase 一致），但 **`list` 与写操作（`INSERT`/`UPDATE`/`DELETE`）仍严格受 RLS 约束**；盲目为公开桶添加全桶 `SELECT` Policy 会意外放开匿名 `list` 遍历风险；
+- `storage.buckets.public = true` 在 CloudBase PG Storage 中对**对象下载**（公开直链 `/v1/storages/object/public/*` 等下载路由）由网关按 `service_role` 绕过 RLS（与 Supabase 一致），但 **`list`、元数据 `info` 与写操作（`INSERT`/`UPDATE`/`DELETE`）仍应按受 RLS 约束处理并在目标环境实测**（本人 `UPDATE`/`DELETE`/upsert 仍需基于所有者的 `SELECT` 可见性）；盲目为公开桶添加全桶 `SELECT` Policy 会意外放开匿名 `list` 遍历风险；
 - `auth.uid()` 返回类型取决于目标环境的 `AuthKind`（默认 `pg-auth` 返回 `text`，`supabase-auth` 返回 `uuid`），需先在目标库实测 `SELECT pg_typeof(auth.uid());`；
 - `storage.objects` 策略依赖业务路径约定与租户隔离规则，静默猜测或改写策略会引入越权风险。
 

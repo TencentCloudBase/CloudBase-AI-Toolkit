@@ -137,31 +137,35 @@ Source: [webv3/classic/storage.md](https://docs.cloudbase.net/api-reference/webv
 
 In **PG / pgstore** environments, storage access control is enforced through **PostgreSQL Row Level Security (RLS) on `storage.buckets` / `storage.objects`** — exactly like Supabase Storage. These tables are already granted to `anon`, `authenticated`, and `service_role`; RLS is the permission gate. Traditional storage permission labels (`READONLY` / `PRIVATE` / `CUSTOM`) and JSON storage safe rules do not apply. The default RLS policy is deny all, so even if the bucket exists, `app.storage.from('covers').upload()` from a browser will fail with `STORAGE_PERMISSION_DENIED` unless you configure policies.
 
-Use `managePgDatabase(action="execute", confirm=true)` to run the following SQL after creating the bucket:
+Use `managePgDatabase(action="execute", confirm=true)` to configure **bucket-scoped and owner-scoped** policies after creating the bucket (never grant unscoped `USING (true)` / `WITH CHECK (true)` across all buckets, which would expose private buckets to every signed-in user):
 
 ```sql
 ALTER TABLE storage.objects ENABLE ROW LEVEL SECURITY;
 
--- Allow authenticated users to upload files
-CREATE POLICY "authenticated_upload" ON storage.objects
-  FOR INSERT TO authenticated
-  WITH CHECK (true);
-
--- Allow authenticated users to read/download files
-CREATE POLICY "authenticated_read" ON storage.objects
+-- Example: per-user isolation in bucket 'avatars' (path: <uid>/filename.png)
+-- First verify SELECT pg_typeof(auth.uid()); (pg-auth default: text; supabase-auth: uuid -> cast auth.uid()::text)
+CREATE POLICY "avatars_select_own" ON storage.objects
   FOR SELECT TO authenticated
-  USING (true);
+  USING (bucket_id = 'avatars' AND (storage.foldername(name))[1] = auth.uid());
 
--- Optional: allow users to update/delete their own files
-CREATE POLICY "users_manage_own" ON storage.objects
+CREATE POLICY "avatars_insert_own" ON storage.objects
+  FOR INSERT TO authenticated
+  WITH CHECK (bucket_id = 'avatars' AND (storage.foldername(name))[1] = auth.uid());
+
+CREATE POLICY "avatars_update_own" ON storage.objects
   FOR UPDATE TO authenticated
-  USING (auth.uid() = owner_id)
-  WITH CHECK (auth.uid() = owner_id);
+  USING (bucket_id = 'avatars' AND (storage.foldername(name))[1] = auth.uid())
+  WITH CHECK (bucket_id = 'avatars' AND (storage.foldername(name))[1] = auth.uid());
+
+CREATE POLICY "avatars_delete_own" ON storage.objects
+  FOR DELETE TO authenticated
+  USING (bucket_id = 'avatars' AND (storage.foldername(name))[1] = auth.uid());
 ```
 
 Key points:
+- **Separate public downloads from listing and mutations**: For a `public = true` bucket, direct object downloads (`getPublicUrl`) bypass RLS via `service_role` and do **not** need an `anon` `SELECT` policy; keep `SELECT` scoped to the owner (needed for `UPDATE`/`DELETE`/upsert row visibility) and only allow broader `SELECT` when bucket `list()` enumeration is intentionally desired.
 - `storage.objects` RLS is **separate** from CloudBase legacy NoSQL storage security rules (`managePermissions` / `ModifyStorageSafeRule`). In PG mode, always configure storage RLS via PG SQL, not the legacy security rule API.
-- Without these policies, the browser receives `STORAGE_PERMISSION_DENIED` when calling `app.storage.from('covers').upload()` in PG mode.
+- Without matching policies for the target bucket and role, browser uploads/mutations receive `STORAGE_PERMISSION_DENIED` in PG mode.
 - Use `IF NOT EXISTS` in a `DO $$` block when re-applying to avoid "policy already exists" errors on re-run.
 
 ## Overview

@@ -119,7 +119,7 @@ Mental model parity with Supabase:
 | Step | Supabase | CloudBase |
 | ---- | -------- | --------- |
 | Create bucket | `supabase.storage.createBucket('covers', { public: true })` (admin-side, with service role) | In PG mode, create a `storage.buckets` bucket through PG storage HTTP API / CLI / console / SQL on `storage.buckets` when appropriate. The browser SDK cannot create one. |
-| Upload | `supabase.storage.from('covers').upload('a.png', file)` | **PG 模式**: `app.storage.from('covers').upload('a.png', file)` — `from(bucketName)` 指定 pgstore 存储桶。<br>**非 PG 模式**: `app.storage.from().upload('covers/a.png', file)` — bucket 名作为路径第一段。|
+| Upload | `supabase.storage.from('covers').upload('a.png', file)` | **PG mode**: `app.storage.from('covers').upload('a.png', file)` — `from(bucketName)` specifies the pgstore bucket.<br>**Non-PG mode**: `app.storage.from().upload('covers/a.png', file)` — bucket name as the first path segment. |
 | Bucket missing error | `Bucket not found` | Browser sees `STORAGE_BUCKET_NOT_FOUND` (PG) or `STORAGE_NOT_EXIST` (NoSQL), then a follow-up `PUT https://undefined/` because the SDK still tries to PUT a missing `metadata.url`. |
 
 Required pre-upload steps in any task that needs browser uploads:
@@ -127,8 +127,8 @@ Required pre-upload steps in any task that needs browser uploads:
 1. List existing buckets first. For PG / pgstore, the legacy NoSQL bucket (the `6d63-…-1409864723` shape returned by `DescribeEnvs.Storages[]`) is NOT a valid pgstore bucket — do not assume it works.
 2. If no usable bucket exists for the upload target (e.g. `covers`), create one through the PG storage management surface BEFORE editing frontend upload code. Adding `covers` as a path prefix in code does not auto-create a bucket.
 3. After creating the bucket, the upload pattern depends on environment:
-   - **PG / pgstore**: `app.storage.from('covers').upload('<file>', file)` — bucket 名传入 `from()`
-   - **Non-PG (NoSQL)**: `app.storage.from().upload('covers/<file>', file)` — bucket 名作为路径第一段
+   - **PG / pgstore**: `app.storage.from('covers').upload('<file>', file)` — pass the bucket name into `from()`
+   - **Non-PG (NoSQL)**: `app.storage.from().upload('covers/<file>', file)` — use the bucket name as the first path segment
 4. If you see `net::ERR_NAME_NOT_RESOLVED` going to `https://undefined/` in DevTools, that is the SDK reacting to a missing `metadata.url` field — almost always because the bucket does not exist or the SDK request was rejected upstream. Inspect the failed `POST .../v1/storages/get-objects-upload-info` response in DevTools first; the `code` field (e.g. `STORAGE_BUCKET_NOT_FOUND`, `STORAGE_CONTENT_LENGTH_REQUIRED`, `INVALID_PARAM`) tells you exactly what to fix.
 
 Do not silently swallow upload failures. If `uploadCoverImage()` rejects, the parent `createArticle()` MUST also reject — never proceed to `db.from(...).insert(...)` with a fabricated URL or a placeholder, and never let the UI show a success toast.
@@ -138,64 +138,68 @@ Do not silently swallow upload failures. If `uploadCoverImage()` rejects, the pa
 In PG / pgstore environments, use `app.storage.from('covers').upload(key, file)` for uploads and `app.storage.from('covers').createSignedUrl(path, expiresIn)` for getting access URLs.
 
 Do NOT use the legacy NoSQL APIs in PG mode:
-- ❌ `app.uploadFile()` — 这是旧 NoSQL 的上传 API
-- ❌ `app.getTempFileURL()` — 这是旧 NoSQL 的获取 URL 方式
-- ❌ `app.storage.from().upload('covers/file', file)` — 没有传 bucket 名
+- ❌ `app.uploadFile()` — legacy NoSQL upload API
+- ❌ `app.getTempFileURL()` — legacy NoSQL URL resolution API
+- ❌ `app.storage.from().upload('covers/file', file)` — missing bucket name in `from()`
 
 Use instead:
-- ✅ `app.storage.from('covers').upload('file', file)` — PG 模式上传
-- ✅ `app.storage.from('covers').createSignedUrl('file', 3600)` — 获取签名 URL（返回 `fullSignedURL` 字段）
+- ✅ `app.storage.from('covers').upload('file', file)` — PG mode upload
+- ✅ `app.storage.from('covers').createSignedUrl('file', 3600)` — get a signed URL (returns the `fullSignedURL` field)
 
 **Return shapes differ between modes (v3 SDK) — copy the right column:**
 
-| call | 传统模式 (`from()` 无参, `cloud://` fileID) | PG 模式 (`from('bucket')`, bucket 内对象名) |
+| call | Classic mode (`from()` with no args, `cloud://` fileID) | PG mode (`from('bucket')`, object key within bucket) |
 |---|---|---|
-| `upload(path, file)` | `{ data: { id, path, fullPath } }`；`upsert` 默认 **true** | `{ data: { id, ... } }`；`upsert` 默认 **false** |
+| `upload(path, file)` | `{ data: { id, path, fullPath } }`; `upsert` defaults to **true** | `{ data: { id, ... } }`; `upsert` defaults to **false** |
 | `createSignedUrl(path, expiresIn)` | `await` → `{ data: { signedUrl } }` | `await` → `{ data: { fullSignedURL } }` |
-| `getPublicUrl(path)` | `await` → `{ data: { publicUrl } }` | **同步调用（不 await）** → `{ data: { publicUrl } }` |
+| `getPublicUrl(path)` | `await` → `{ data: { publicUrl } }` | **Synchronous (do not `await`)** → `{ data: { publicUrl } }` |
 
-Source: [webv3/classic/storage.md](https://docs.cloudbase.net/api-reference/webv3/classic/storage.md) · [webv3/storage.md](https://docs.cloudbase.net/api-reference/webv3/storage.md)（raw markdown）。
+Source: [webv3/classic/storage.md](https://docs.cloudbase.net/api-reference/webv3/classic/storage.md) · [webv3/storage.md](https://docs.cloudbase.net/api-reference/webv3/storage.md) (raw markdown).
 
-### PG mode URL resolution: 公开桶直链 vs 签名 URL
+### PG mode URL resolution: Public bucket direct URL vs Signed URL
 
-| Bucket 类型 | URL 策略 | 代码 |
+| Bucket type | URL strategy | Code |
 |---|---|---|
-| 公开桶（`storage.buckets.public = true`） | 直链，无需登录态，可直接进 `<img src>` | `app.storage.from('covers').getPublicUrl('a.png')` → `{ data: { publicUrl } }` |
-| 私有桶 | 签名 URL，带过期时间 | `app.storage.from('covers').createSignedUrl('a.png', 3600)` |
+| Public bucket (`storage.buckets.public = true`) | Direct URL, no login session required, usable directly in `<img src>` | `app.storage.from('covers').getPublicUrl('a.png')` → `{ data: { publicUrl } }` |
+| Private bucket | Signed URL with expiration time | `app.storage.from('covers').createSignedUrl('a.png', 3600)` |
 
-- 公开桶（`storage.buckets.public = true`）的对象直链读由网关按 `service_role` 绕过 RLS（与 Supabase 一致），无需为直链读额外给 `anon` 建 `storage.objects` 的 `SELECT` 策略；但 `list` 与写操作（`INSERT`/`UPDATE`/`DELETE`）仍严格受 RLS 约束，**切勿为直链读盲目添加全桶 `SELECT` 策略**（否则会暴露匿名 `list()` 遍历）。建桶 SQL 与策略模板见 `postgresql-development-cloudbase/references/storage-pg.md` "Public-read bucket template"。
-- 展示层做 `onerror` 兜底（直链被策略拦下时降级到签名 URL），不要硬依赖单一取址流程。
-- 业务表只存 bucket + key（或 SDK 解析出的最终 URL），不要在浏览器手工拼接 URL。
+- For a public bucket (`storage.buckets.public = true`), direct object downloads (`getPublicUrl`) execute as `service_role` bypassing RLS (matching Supabase), so no extra `anon` `SELECT` policy is required for direct reads; treat `list`, metadata `info`, and write operations (`INSERT`/`UPDATE`/`DELETE`) as RLS-governed, and **never add a blanket `FOR SELECT` policy just for direct reads** (doing so exposes anonymous `list()` enumeration of the whole bucket). See `postgresql-development-cloudbase/references/storage-pg.md` "Public-read bucket template".
+- Add an `onerror` fallback in the presentation layer (fall back to a signed URL if a direct link is blocked by policy) instead of hard-coupling to a single URL resolution flow.
+- Store only `bucket` + `key` (or the final URL resolved by the SDK) in business tables; never hand-assemble storage URLs in the browser.
 
 ### Post-bucket: storage RLS (mandatory in PG / pgstore environments)
 
 In **PG / pgstore** environments, storage access control is enforced through **PostgreSQL Row Level Security (RLS) on `storage.buckets` / `storage.objects`** — exactly like Supabase Storage. These tables are already granted to `anon`, `authenticated`, and `service_role`; RLS is the permission gate. Traditional storage permission labels (`READONLY` / `PRIVATE` / `CUSTOM`) and JSON storage safe rules do not apply. The default RLS policy is deny all, so even if the bucket exists, `app.storage.from('covers').upload()` from a browser will fail with `STORAGE_PERMISSION_DENIED` unless you configure policies.
 
-Use `managePgDatabase(action="execute", confirm=true)` to run the following SQL after creating the bucket:
+Use `managePgDatabase(action="execute", confirm=true)` to configure **bucket-scoped and owner-scoped** policies after creating the bucket (never grant unscoped `USING (true)` / `WITH CHECK (true)` across all buckets, which would expose private buckets to every signed-in user):
 
 ```sql
 ALTER TABLE storage.objects ENABLE ROW LEVEL SECURITY;
 
--- Allow authenticated users to upload files
-CREATE POLICY "authenticated_upload" ON storage.objects
-  FOR INSERT TO authenticated
-  WITH CHECK (true);
-
--- Allow authenticated users to read/download files
-CREATE POLICY "authenticated_read" ON storage.objects
+-- Example: per-user isolation in bucket 'avatars' (path: <uid>/filename.png)
+-- First verify SELECT pg_typeof(auth.uid()); (pg-auth default: text; supabase-auth: uuid -> cast auth.uid()::text)
+CREATE POLICY "avatars_select_own" ON storage.objects
   FOR SELECT TO authenticated
-  USING (true);
+  USING (bucket_id = 'avatars' AND (storage.foldername(name))[1] = auth.uid());
 
--- Optional: allow users to update/delete their own files
-CREATE POLICY "users_manage_own" ON storage.objects
+CREATE POLICY "avatars_insert_own" ON storage.objects
+  FOR INSERT TO authenticated
+  WITH CHECK (bucket_id = 'avatars' AND (storage.foldername(name))[1] = auth.uid());
+
+CREATE POLICY "avatars_update_own" ON storage.objects
   FOR UPDATE TO authenticated
-  USING (auth.uid() = owner_id)
-  WITH CHECK (auth.uid() = owner_id);
+  USING (bucket_id = 'avatars' AND (storage.foldername(name))[1] = auth.uid())
+  WITH CHECK (bucket_id = 'avatars' AND (storage.foldername(name))[1] = auth.uid());
+
+CREATE POLICY "avatars_delete_own" ON storage.objects
+  FOR DELETE TO authenticated
+  USING (bucket_id = 'avatars' AND (storage.foldername(name))[1] = auth.uid());
 ```
 
 Key points:
+- **Separate public downloads from listing and mutations**: For a `public = true` bucket, direct object downloads (`getPublicUrl`) bypass RLS via `service_role` and do **not** need an `anon` `SELECT` policy; keep `SELECT` scoped to the owner (needed for `UPDATE`/`DELETE`/upsert row visibility) and only allow broader `SELECT` when bucket `list()` enumeration is intentionally desired.
 - `storage.objects` RLS is **separate** from CloudBase legacy NoSQL storage security rules (`managePermissions` / `ModifyStorageSafeRule`). In PG mode, always configure storage RLS via PG SQL, not the legacy security rule API.
-- Without these policies, the browser receives `STORAGE_PERMISSION_DENIED` when calling `app.storage.from('covers').upload()` in PG mode.
+- Without matching policies for the target bucket and role, browser uploads/mutations receive `STORAGE_PERMISSION_DENIED` in PG mode.
 - Use `IF NOT EXISTS` in a `DO $$` block when re-applying to avoid "policy already exists" errors on re-run.
 
 ## Overview
@@ -283,7 +287,7 @@ const result = await app.getTempFileURL({
 });
 ```
 
-Use temp URLs when the browser needs to preview or download private files without exposing a permanent public link.
+Use temp URLs when the browser needs to preview or download private files without exposing a permanent public link. In PG / pgstore mode, `createSignedUrl()` returns `{ data: { fullSignedURL } }`, and successful `200` signed downloads set `Expires` only and do **not** emit `Cache-Control: no-store` (if strict `no-store` is required, proxy downloads through a trusted backend).
 
 Typical upload + preview flow:
 
@@ -311,7 +315,7 @@ await app.deleteFile({
 });
 ```
 
-Always inspect per-file results before assuming deletion succeeded.
+Always inspect per-file results before assuming deletion succeeded. In PG / pgstore mode (`app.storage.from("covers").remove(["old-avatar.jpg"])`), Supabase-compatible `remove()` caps at **20** objects per call (native PG HTTP batch delete caps at **100** — split larger batches); PG Storage also does not support Image Transformation (`/render/image`), as `TransformOptions` applies to Classic mode only.
 
 ## Download files
 

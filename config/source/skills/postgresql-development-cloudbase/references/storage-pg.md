@@ -94,7 +94,7 @@ const token = await app.auth.getAuthHeader();
 
 ### 3. anon（匿名、受 RLS 约束）
 
-不需要携带 Authorization 头，或使用 anon key。只能访问 `public` bucket 且 RLS 放行的资源。
+不需要携带 Authorization 头，或使用 anon key。对 `public = true` 桶的对象直链下载由网关以 `service_role` 绕过 RLS（与 Supabase 一致）；其余操作（`list`、元数据 `info`、私有桶下载及所有写操作）仍受 `storage.objects` RLS 约束。
 
 **获取 anon key（即 publishable key）：**
 ```
@@ -289,28 +289,41 @@ Key points:
 
 ### Public-read bucket template (e.g. `models`, `covers` shown to everyone)
 
-Use when any signed-in user writes and everyone (including `anon`) reads individual files by public URL — image galleries, model-sharing sites, public attachments. Create the bucket with `public = true` (via the SQL path above or HTTP API), then configure write/delete policies (and only add a `SELECT` policy if you intentionally allow listing keys):
+Use when any signed-in user writes and everyone (including `anon`) downloads individual files by public URL — image galleries, model-sharing sites, public attachments. Create the bucket with `public = true` (via the SQL path above or HTTP API), then configure bucket-scoped write policies and **owner-scoped `SELECT`** (needed so authenticated users can run filtered `UPDATE`/`DELETE`/upsert on their own objects without exposing whole-bucket listing):
 
 ```sql
--- 登录用户可上传（不限定子目录）
+-- 仅允许上传者本人可见自己的对象行（支撑本人的 UPDATE / DELETE / upsert 过滤，不放开整桶 list）
+-- 先核对 pg_typeof(auth.uid()) 与 owner_id 列类型
+CREATE POLICY objects_select_own ON storage.objects
+  FOR SELECT TO authenticated
+  USING (bucket_id = 'models' AND owner_id = auth.uid());
+
+-- 登录用户可上传（限定目标桶）
 CREATE POLICY objects_insert ON storage.objects
   FOR INSERT TO authenticated
   WITH CHECK (bucket_id = 'models');
 
--- 仅上传者本人可删除（先核对 pg_typeof(auth.uid()) 与 owner_id 列类型）
+-- 仅上传者本人可覆盖/更新
+CREATE POLICY objects_owner_update ON storage.objects
+  FOR UPDATE TO authenticated
+  USING (bucket_id = 'models' AND owner_id = auth.uid())
+  WITH CHECK (bucket_id = 'models' AND owner_id = auth.uid());
+
+-- 仅上传者本人可删除
 CREATE POLICY objects_owner_delete ON storage.objects
   FOR DELETE TO authenticated
   USING (bucket_id = 'models' AND owner_id = auth.uid());
 
--- 可选：仅当业务确实需要允许匿名或登录客户端调用 list() 枚举桶内全部对象时，才添加 SELECT Policy；
--- 公开直链读（getPublicUrl）不需要此策略！
+-- 可选：仅当业务确实需要允许客户端调用 list() 枚举桶内全部对象时，才放宽为整桶 SELECT Policy；
+-- 公开直链下载（getPublicUrl）不需要此策略！
 -- CREATE POLICY objects_list_models ON storage.objects
 --   FOR SELECT TO authenticated
 --   USING (bucket_id = 'models');
 ```
 
 Key points:
-- `public = true` on `storage.buckets` lets object reads (`/v1/storages/object/public/*`, authenticated read routes, and `info`) execute as `service_role` bypassing RLS (matching Supabase), while **`list` and writes (`INSERT`/`UPDATE`/`DELETE`) still enforce RLS**. **Do not add a blanket `FOR SELECT` policy on a public bucket just for direct reads** — doing so exposes anonymous `list()` enumeration of all keys in the bucket. Always verify direct-link read, `list`, overwrite, and delete separately per role on the target environment.
+- `public = true` on `storage.buckets` lets **object downloads** (`/v1/storages/object/public/*` and public object download routes) execute as `service_role` bypassing RLS (matching Supabase), while **`list`, metadata `info`, and writes (`INSERT`/`UPDATE`/`DELETE`) should be treated as RLS-governed** and verified per role on the target environment.
+- Owner-scoped `SELECT` (`owner_id = auth.uid()`) is still required when authenticated users perform filtered `UPDATE`, `DELETE`, or `upsert` on their own rows; **do not add a blanket `anon` or whole-bucket `FOR SELECT` policy just for direct reads** — doing so exposes bucket-wide `list()` enumeration of every key. Always verify direct-link download, `list`, `info`, overwrite, and delete separately per role on the target environment.
 - `storage.objects.owner_id` records the uploading user; constrain UPDATE/DELETE with `owner_id = auth.uid()`.
 - Check both `SELECT pg_typeof(auth.uid());` (`pg-auth` default returns `text`; `supabase-auth` returns `uuid`) and `storage.objects.owner_id`'s column type, casting `auth.uid()::text` if `owner_id` is `text` while `auth.uid()` is `uuid`.
 
