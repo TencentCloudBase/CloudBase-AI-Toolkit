@@ -48,10 +48,10 @@ function parseRoleMap(value: unknown): Record<string, string> | undefined {
   }
   const out: Record<string, string> = {};
   for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
-    if (typeof v !== 'string' || !k.trim() || !v.trim()) {
+    if (typeof v !== 'string' || k === '' || v === '') {
       throw new Error(`source.roleMap 的键值都必须是非空字符串，收到 ${JSON.stringify(k)}: ${JSON.stringify(v)}`);
     }
-    out[k.trim()] = v.trim();
+    out[k] = v;
   }
   return out;
 }

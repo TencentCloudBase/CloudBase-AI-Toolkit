@@ -156,7 +156,16 @@ export async function probeTarget(options: ProbeTargetOptions): Promise<TargetPr
     const roleRows = await runner.query<{ rolname: string }>(
       'SELECT rolname FROM pg_roles ORDER BY rolname',
     );
-    const existingRoles = roleRows.map((r) => String(r.rolname));
+    const existingRoles = roleRows.map((r) => String(r.rolname)).filter((name) => name.length > 0);
+    // A real PostgreSQL instance always has roles; an empty pg_roles result means the probe did not actually read the catalog.
+    if (existingRoles.length === 0) {
+      return {
+        status: 'unverifiable',
+        channel,
+        targetAuthKind: 'unknown',
+        reason: '目标库 pg_roles 探测结果为空，无法核实目标库状态',
+      };
+    }
 
     return {
       status: 'verified',

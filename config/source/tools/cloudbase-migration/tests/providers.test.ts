@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import { loadConfig } from '../src/config.ts';
 import { registerSourceProvider, getSourceProvider } from '../src/providers/registry.ts';
 import type { SourceProvider } from '../src/providers/types.ts';
+import { resolvePolicyRoles } from '../src/schema/rules.ts';
 
 test('source.provider 缺省为 supabase，显式指定也可解析', () => {
   const dir = mkdtempSync(join(tmpdir(), 'cb-mig-provider-'));
@@ -107,6 +108,37 @@ target:
     assert.equal(cfg.source.provider, 'custom-test-provider');
     assert.equal(cfg.source.databaseUrl, 'postgres://custom');
     assert.equal(cfg.source.customFlag, true);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('source.roleMap preserves exact keys and values without trimming', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'cb-mig-rolemap-'));
+  try {
+    const p = join(dir, 'unit.yaml');
+    writeFileSync(
+      p,
+      `source:
+  apiUrl: https://x.supabase.co
+  serviceRoleKey: k
+  roleStrategy: map
+  roleMap:
+    " reader ": " authenticated "
+target:
+  envId: e
+  region: r
+  auth:
+    cli: false
+`,
+    );
+    const cfg = loadConfig(p);
+    assert.deepEqual(cfg.source.roleMap, { ' reader ': ' authenticated ' });
+    const profile = getSourceProvider('supabase').getIntrospectProfile!(cfg);
+    const unmatched = resolvePolicyRoles(['reader'], 'PERMISSIVE', profile);
+    assert.equal(unmatched.ok, false, '" reader " in roleMap must not match reader');
+    const exact = resolvePolicyRoles([' reader '], 'PERMISSIVE', profile);
+    assert.equal(exact.ok, false, 'mapped target " authenticated " is not the canonical authenticated role');
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

@@ -122,6 +122,13 @@ function makeMockPgClient(handlers: {
     privilege: string;
   }>;
   schemaGrants?: Array<{ nspname: string; role: string; privilege: string }>;
+  views?: Array<{
+    nspname: string;
+    relname: string;
+    def: string;
+    reloptions: string[] | null;
+    relkind: 'v' | 'm';
+  }>;
   onQuery?: (sql: string) => void;
 }): PgClient {
   return {
@@ -160,6 +167,9 @@ function makeMockPgClient(handlers: {
       }
       if (sql.includes('FROM pg_policies')) {
         return { rows: handlers.policies ?? [] };
+      }
+      if (sql.includes('pg_get_viewdef')) {
+        return { rows: handlers.views ?? [] };
       }
       if (sql.includes('aclexplode(c.relacl)')) {
         return { rows: handlers.tableGrants ?? [] };
@@ -360,6 +370,21 @@ test('probeTarget classifies target AuthKind, reserved schemas, and unverifiable
   assert.equal(akskUnverifiable.status, 'unverifiable');
   assert.equal(akskUnverifiable.channel, 'none');
   assert.match(akskUnverifiable.reason ?? '', /AK\/SK/);
+
+  const emptyRoles = await probeTarget({
+    channel: 'sql-api',
+    runner: {
+      exec: async () => undefined,
+      query: async (sql: string) => {
+        if (sql.includes('FROM pg_roles')) return [];
+        if (sql.includes('pg_get_function_result')) return [{ uid_type: 'text' }] as any;
+        if (sql.includes('FROM pg_attribute a')) return [{ id_type: 'character varying(64)' }] as any;
+        return [];
+      },
+    },
+  });
+  assert.equal(emptyRoles.status, 'unverifiable');
+  assert.match(emptyRoles.reason ?? '', /pg_roles/);
 });
 
 test('introspectSchema respects IntrospectProfile (ignoredSchemas, inspectSupabaseObjects, vendor extensions)', async () => {
@@ -1083,4 +1108,116 @@ test('orchestrator blocks occupied reserved schema and allows a clean reserved s
     unregisterSourceProvider(providerName);
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test('SQL API ExecutePGSql response with only RequestId is unverifiable and blocks writes', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'cb-mig-sqlapi-empty-probe-'));
+  const providerName = 'prewrite-sqlapi-empty-probe-provider';
+  registerSourceProvider({
+    name: providerName,
+    resolveSource: () => ({ provider: providerName, databaseUrl: 'postgres://mock' }),
+    deriveCapabilities: () => ({
+      schema: { executable: true, channel: 'migration-api' },
+      data: { executable: false, reason: 'disabled' },
+      auth: { executable: false, reason: 'disabled' },
+      storage: { executable: false, reason: 'disabled' },
+      realtime: { executable: false, reason: 'disabled' },
+      cron: { executable: false, reason: 'disabled' },
+      functions: { executable: false, reason: 'disabled' },
+    }),
+    getIntrospectProfile: () => DEFAULT_INTROSPECT_PROFILE,
+    loadPlan: async () => ({
+      schemas: ['public'],
+      objects: [
+        {
+          key: 'table:public.t',
+          kind: 'table',
+          schema: 'public',
+          name: 't',
+          sql: 'CREATE TABLE public.t (id int);',
+          phase: 'pre',
+        },
+      ],
+      gaps: [],
+      tables: [],
+      sequences: [],
+      inventory: { schemas: ['public'], extensions: [], objects: [], tables: [], gaps: [] },
+      rewrites: [],
+    }),
+  });
+
+  const actions: string[] = [];
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = (async (_url: string | URL | Request, init?: RequestInit) => {
+    const action = (init?.headers as Record<string, string> | undefined)?.['X-TC-Action'] ?? 'unknown';
+    actions.push(action);
+    if (action === 'ExecutePGSql') {
+      return Response.json({ Response: { RequestId: 'req-missing-rows' } });
+    }
+    throw new Error(`unexpected write after malformed SQL API probe: ${action}`);
+  }) as typeof fetch;
+
+  try {
+    const cfg = makeConfig(dir, { provider: providerName });
+    const report = await runMigrate(cfg, { modules: ['schema'] });
+    assert.equal(report.preflight?.targetProbe?.status, 'unverifiable');
+    assert.match(report.preflight?.targetProbe?.reason ?? '', /Rows|探测失败|无法核实/);
+    assert.equal(report.status, 'failed');
+    assert.ok(report.gaps.some((g) => g.category === 'target-unverifiable' && g.blocking));
+    assert.equal(report.modules.schema, undefined);
+    assert.equal(actions.some((a) => a !== 'ExecutePGSql'), false, 'malformed SQL API probe must perform ZERO writes');
+  } finally {
+    globalThis.fetch = originalFetch;
+    unregisterSourceProvider(providerName);
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('DEFAULT-only auth.uid() on unknown target type emits blocking auth-uid-unknown gap', async () => {
+  const client = makeMockPgClient({
+    schemas: ['public'],
+    tables: [{ oid: 401, nspname: 'public', relname: 'docs' }],
+    columns: [
+      {
+        attrelid: 401,
+        attname: 'owner_id',
+        type: 'uuid',
+        attnotnull: false,
+        attidentity: '',
+        attgenerated: '',
+        default_expr: 'auth.uid()',
+      },
+    ],
+  });
+  const plan = await introspectSchema(client, {
+    profile: DEFAULT_INTROSPECT_PROFILE,
+    targetProbe: { status: 'verified', channel: 'direct', targetAuthKind: 'unknown' },
+  });
+  assert.equal(plan.objects.some((o) => o.kind === 'policy'), false);
+  assert.equal(plan.objects.some((o) => o.kind === 'view' || o.kind === 'matview'), false);
+  assert.ok(plan.objects.some((o) => o.kind === 'table' && o.sql.includes('DEFAULT auth.uid()')));
+  assert.ok(plan.gaps.some((g) => g.category === 'auth-uid-unknown' && g.blocking === true));
+});
+
+test('VIEW-only auth.uid() on unknown target type emits blocking auth-uid-unknown gap', async () => {
+  const client = makeMockPgClient({
+    schemas: ['public'],
+    views: [
+      {
+        nspname: 'public',
+        relname: 'my_docs',
+        def: 'SELECT id FROM public.docs WHERE owner_id = auth.uid()',
+        reloptions: null,
+        relkind: 'v',
+      },
+    ],
+  });
+  const plan = await introspectSchema(client, {
+    profile: DEFAULT_INTROSPECT_PROFILE,
+    targetProbe: { status: 'verified', channel: 'direct', targetAuthKind: 'unknown' },
+  });
+  assert.equal(plan.objects.some((o) => o.kind === 'policy'), false);
+  assert.equal(plan.objects.some((o) => o.sql.includes('DEFAULT auth.uid()')), false);
+  assert.ok(plan.objects.some((o) => o.kind === 'view' && o.sql.includes('auth.uid()')));
+  assert.ok(plan.gaps.some((g) => g.category === 'auth-uid-unknown' && g.blocking === true));
 });

@@ -472,6 +472,7 @@ export async function introspectSchema(client: PgClient, options: IntrospectOpti
   );
   const columnsByTable = new Map<number, typeof columnRows.rows>();
   for (const col of columnRows.rows) {
+    noteAuthUid(col.default_expr);
     const list = columnsByTable.get(col.attrelid) ?? [];
     list.push(col);
     columnsByTable.set(col.attrelid, list);
@@ -708,6 +709,7 @@ export async function introspectSchema(client: PgClient, options: IntrospectOpti
   );
   for (const row of viewRows.rows) {
     const def = row.def.trim().replace(/;\s*$/, '');
+    noteAuthUid(def);
     if (row.relkind === 'v') {
       const opts = (row.reloptions ?? []).filter((o) => o.startsWith('security_invoker') || o.startsWith('security_barrier'));
       const withClause = opts.length ? ` WITH (${opts.join(', ')})` : '';
