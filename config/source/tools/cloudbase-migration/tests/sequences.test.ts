@@ -169,6 +169,18 @@ test('evaluateSequenceAlignment supports IDENTITY columns, 64-bit bigint, and de
   assert.equal(descAligned.nextValue, '-6');
 });
 
+test('strict CP1 rejects last_value behind max_id even when increment would skip past max', () => {
+  const skippedPastMax = evaluateSequenceAlignment(makeTarget({ incrementBy: '10' }), {
+    lastValue: '4',
+    isCalled: true,
+    maxValue: '5',
+    minValue: '1',
+  });
+  assert.equal(skippedPastMax.aligned, false);
+  assert.equal(skippedPastMax.nextValue, '14');
+  assert.match(skippedPastMax.reason ?? '', /last_value=4/);
+});
+
 interface MockDbFixture {
   namespaces: string[];
   ownedSequences: Array<{
@@ -191,7 +203,10 @@ function makeSequenceSqlMock(fixture: MockDbFixture) {
       return fixture.namespaces.map((nspname) => ({ nspname }));
     }
     if (sql.includes("d.deptype IN ('a', 'i')")) {
-      return fixture.ownedSequences;
+      const inMatch = /tn\.nspname IN \(([^)]+)\)/.exec(sql);
+      if (!inMatch) return fixture.ownedSequences;
+      const allowed = [...inMatch[1].matchAll(/'((?:''|[^'])*)'/g)].map((m) => m[1].replace(/''/g, "'"));
+      return fixture.ownedSequences.filter((seq) => allowed.includes(seq.table_schema));
     }
     const seqMatch = /SELECT last_value::text AS last_value, is_called FROM "([^"]+)"\."([^"]+)"/.exec(sql);
     if (seqMatch) {
@@ -271,18 +286,27 @@ function makeMultiTableFixture(lagIdentityAfterDts: boolean): MockDbFixture {
 }
 
 test('verifySequenceAlignment discovers multi-schema serial + IDENTITY sequences for full-DB post-DTS verification', async () => {
+  const executedSql: string[] = [];
   const runner: SqlRunner = {
     exec: async () => undefined,
-    query: makeSequenceSqlMock(makeMultiTableFixture(true)),
+    query: async (sql: string) => {
+      executedSql.push(sql);
+      return makeSequenceSqlMock(makeMultiTableFixture(true))(sql);
+    },
   };
 
-  // Empty schemas list triggers full-DB schema discovery; fullDatabase=true ignores narrow dataIncludeTables after DTS.
+  // fullDatabase=true must ignore plan.schemas=['public'] and inspect every non-system user schema.
   const failed = await verifySequenceAlignment(runner, {
-    schemas: [],
+    schemas: ['public'],
     dataIncludeTables: ['public.todos'],
     fullDatabase: true,
   });
+  const discoverySql = executedSql.find((sql) => sql.includes("d.deptype IN ('a', 'i')"));
+  assert.ok(discoverySql, 'full-DB verification must emit owned-sequence discovery SQL');
+  assert.equal(discoverySql!.includes("IN ('public')"), false, 'fullDatabase SQL must not restrict to plan.schemas');
+  assert.match(discoverySql!, /'app'/);
   assert.equal(failed.results.length, 4);
+  assert.ok(failed.results.some((r) => r.target.tableSchema === 'app' && r.target.tableName === 'orders'));
   assert.equal(failed.item.passed, false);
   assert.equal(failed.item.check, '全库序列对齐');
   assert.match(failed.item.detail ?? '', /1\/4 个序列落后/);
@@ -349,7 +373,7 @@ test('Direct PG verifyAll and SQL API verifyViaSqlApi share identical sequence a
   });
 
   const emptyTablesPlan: SchemaPlan = {
-    schemas: ['public', 'app'],
+    schemas: ['public'],
     objects: [],
     gaps: [],
     tables: [],

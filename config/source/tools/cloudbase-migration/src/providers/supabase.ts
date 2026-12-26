@@ -238,6 +238,8 @@ async function loadPlan(cfg: ResolvedConfig, options: LoadPlanOptions = {}) {
       excludeSchemas: cfg.modules.schema.excludeSchemas,
       includeTables: cfg.modules.schema.includeTables,
       excludeTables: cfg.modules.schema.excludeTables,
+      dataIncludeTables: cfg.modules.data.includeTables,
+      dataExcludeTables: cfg.modules.data.excludeTables,
       profile: options.profile ?? getIntrospectProfile(cfg),
       targetProbe: options.targetProbe,
     });

@@ -316,9 +316,11 @@ export function loadConfig(configPath?: string, overrides: InputOverrides = {}):
     },
     preflight: {
       checkSourceApi: raw.preflight?.checkSourceApi ?? process.env.MIGRATION_SKIP_SOURCE_API_CHECK !== '1',
+      // Fail closed: DB/schema/data writes require a verified target probe unless
+      // the operator explicitly sets preflight.requireTargetProbe=false.
       requireTargetProbe: parseBoolean(
         raw.preflight?.requireTargetProbe,
-        false,
+        true,
         'preflight.requireTargetProbe',
       ),
     },

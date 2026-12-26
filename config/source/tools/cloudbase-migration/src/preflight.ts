@@ -31,6 +31,7 @@ export const BLOCKING_GAP_CATEGORIES: ReadonlySet<string> = new Set([
   'role-policy',
   'schema-collision',
   'target-unverifiable',
+  'auth-uid-unknown',
 ]);
 
 export interface PreflightResult {
@@ -195,17 +196,18 @@ export interface PreWriteCheckInput {
  * Returns deduplicated blocking gaps; a non-empty list MUST abort migrate with zero writes.
  */
 export function evaluatePreWriteBlocks(input: PreWriteCheckInput): GapReportItem[] {
-  const { cfg, modules, capabilities, plan, targetProbe } = input;
+  const { cfg, modules, plan, targetProbe } = input;
   const profile = input.profile ?? DEFAULT_INTROSPECT_PROFILE;
 
-  const writesDb = modules.some(
+  // Gate on selected DB modules, not on whether those modules are currently executable.
+  // Otherwise schema,storage + API-key-only could skip schema blockers and still write Storage.
+  const dbModulesSelected = modules.some(
     (m) =>
-      (m === 'schema' ||
-        m === 'auth' ||
-        m === 'realtime' ||
-        m === 'cron' ||
-        (m === 'data' && cfg.modules.data.transport !== 'dts')) &&
-      Boolean(capabilities[m]?.executable),
+      m === 'schema' ||
+      m === 'auth' ||
+      m === 'realtime' ||
+      m === 'cron' ||
+      (m === 'data' && cfg.modules.data.transport !== 'dts'),
   );
 
   const blockers: GapReportItem[] = [];
@@ -217,7 +219,7 @@ export function evaluatePreWriteBlocks(input: PreWriteCheckInput): GapReportItem
     blockers.push({ ...gap, blocking: true });
   };
 
-  if (writesDb) {
+  if (dbModulesSelected) {
     for (const gap of plan.gaps) {
       if (isBlockingGap(gap)) {
         addBlocker(gap);
@@ -228,11 +230,13 @@ export function evaluatePreWriteBlocks(input: PreWriteCheckInput): GapReportItem
       addBlocker(gap);
     }
 
-    if (cfg.preflight.requireTargetProbe && (!targetProbe || targetProbe.status !== 'verified')) {
+    // Default fail-closed: unverifiable target blocks writes unless the operator
+    // explicitly sets preflight.requireTargetProbe=false.
+    if (cfg.preflight.requireTargetProbe !== false && (!targetProbe || targetProbe.status !== 'verified')) {
       addBlocker({
         category: 'target-unverifiable',
         name: 'targetProbe',
-        reason: `已启用写前目标探测门禁（preflight.requireTargetProbe=true），但目标库状态无法核实（${targetProbe?.reason ?? '未执行目标探测'}），已阻断写入`,
+        reason: `写前目标探测未能核实目标库状态（${targetProbe?.reason ?? '未执行目标探测'}），已阻断写入。仅当显式设置 preflight.requireTargetProbe=false 时才允许跳过该门禁`,
         detail: targetProbe?.reason,
         blocking: true,
       });

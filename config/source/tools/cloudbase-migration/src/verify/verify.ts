@@ -102,15 +102,16 @@ export async function verifyAll(
           : `${failed} 张表不一致：${failures.join('; ')}${failed > 10 ? ' ...' : ''}`,
     });
 
+    const fullDatabase = cfg.modules.data.transport === 'dts';
     const seqVerification = await verifySequenceAlignment(runnerFromPg(targetRaw), {
-      schemas: plan.schemas,
-      includeSchemas: cfg.modules.schema.includeSchemas,
-      excludeSchemas: cfg.modules.schema.excludeSchemas,
+      schemas: fullDatabase ? [] : plan.schemas,
+      includeSchemas: fullDatabase ? undefined : cfg.modules.schema.includeSchemas,
+      excludeSchemas: fullDatabase ? undefined : cfg.modules.schema.excludeSchemas,
       schemaIncludeTables: cfg.modules.schema.includeTables,
       schemaExcludeTables: cfg.modules.schema.excludeTables,
       dataIncludeTables: cfg.modules.data.includeTables,
       dataExcludeTables: cfg.modules.data.excludeTables,
-      fullDatabase: cfg.modules.data.transport === 'dts',
+      fullDatabase,
       profile,
     });
     items.push(seqVerification.item);

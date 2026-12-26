@@ -2,7 +2,7 @@ import { sqlBool, type SqlRunner } from '../modules/realtime.ts';
 import { qualified, quoteIdent, quoteLiteral } from '../pg.ts';
 import type { IntrospectProfile } from '../providers/types.ts';
 import { selectSchemas } from '../schema/introspect.ts';
-import { isTableSelected } from '../schema/rules.ts';
+import { isSystemSchema, isTableSelected } from '../schema/rules.ts';
 import type { VerificationItem } from '../types.ts';
 
 export interface SequenceTarget {
@@ -93,7 +93,9 @@ export function evaluateSequenceAlignment(
       return { ...base, aligned: true };
     }
     const maxVal = parseBigInt(state.maxValue, 0n);
-    const aligned = nextVal > maxVal;
+    // Strict CP1: called sequences require last_value >= max_id; uncalled require last_value > max_id.
+    // Do not treat next = last + step as aligned when last_value itself is still behind max_id.
+    const aligned = effectiveIsCalled ? effectiveLast >= maxVal && nextVal > maxVal : effectiveLast > maxVal;
     return {
       ...base,
       aligned,
@@ -102,17 +104,17 @@ export function evaluateSequenceAlignment(
         : {
             reason:
               `${target.seqSchema}.${target.seqName} (${kindLabel}, ${target.tableSchema}.${target.tableName}.${target.columnName}): ` +
-              `last_value=${base.lastValue ?? 'NULL'}, is_called=${effectiveIsCalled}, next=${nextVal} <= max=${maxVal}`,
+              `last_value=${base.lastValue ?? 'NULL'}, is_called=${effectiveIsCalled}, next=${nextVal}, max=${maxVal}`,
           }),
     };
   }
 
-  // Descending sequence: next generated value must be strictly below current minimum value.
+  // Descending sequence: called last_value must be <= min; uncalled last_value must be < min.
   if (state.minValue === null) {
     return { ...base, aligned: true };
   }
   const minVal = parseBigInt(state.minValue, 0n);
-  const aligned = nextVal < minVal;
+  const aligned = effectiveIsCalled ? effectiveLast <= minVal && nextVal < minVal : effectiveLast < minVal;
   return {
     ...base,
     aligned,
@@ -121,7 +123,7 @@ export function evaluateSequenceAlignment(
       : {
           reason:
             `${target.seqSchema}.${target.seqName} (${kindLabel}, ${target.tableSchema}.${target.tableName}.${target.columnName}): ` +
-            `last_value=${base.lastValue ?? 'NULL'}, is_called=${effectiveIsCalled}, next=${nextVal} >= min=${minVal}`,
+            `last_value=${base.lastValue ?? 'NULL'}, is_called=${effectiveIsCalled}, next=${nextVal}, min=${minVal}`,
         }),
   };
 }
@@ -135,18 +137,21 @@ export async function discoverOwnedSequences(
   options: VerifySequenceOptions = {},
 ): Promise<SequenceTarget[]> {
   let schemas = options.schemas && options.schemas.length > 0 ? [...options.schemas] : [];
-  if (schemas.length === 0) {
+  if (options.fullDatabase || schemas.length === 0) {
     const nsRows = await runner.query<{ nspname: string }>(
       'SELECT nspname FROM pg_namespace ORDER BY nspname',
     );
-    schemas = selectSchemas(
-      nsRows.map((r) => String(r.nspname)),
-      {
+    const discovered = nsRows.map((r) => String(r.nspname));
+    if (options.fullDatabase) {
+      // Post-DTS full-DB audit: every non-system user schema, not plan.schemas / public-only.
+      schemas = discovered.filter((name) => !isSystemSchema(name)).sort();
+    } else {
+      schemas = selectSchemas(discovered, {
         includeSchemas: options.includeSchemas,
         excludeSchemas: options.excludeSchemas,
         profile: options.profile,
-      },
-    );
+      });
+    }
   }
   if (schemas.length === 0) return [];
 

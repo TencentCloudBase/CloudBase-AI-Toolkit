@@ -22,6 +22,7 @@ import {
   CLOUDBASE_RESERVED_SCHEMAS,
   CLOUDBASE_STANDARD_ROLES,
   DEFAULT_INTROSPECT_PROFILE,
+  resolveGrantRole,
   resolvePolicyRoles,
   shouldRewriteAuthUid,
   shouldSkipAuthUsersUuidFk,
@@ -60,7 +61,7 @@ function makeConfig(
     },
     preflight: {
       checkSourceApi: false,
-      requireTargetProbe: false,
+      requireTargetProbe: true,
       ...overrides.preflight,
     },
     modules: {
@@ -113,6 +114,14 @@ function makeMockPgClient(handlers: {
     qual: string | null;
     with_check: string | null;
   }>;
+  tableGrants?: Array<{
+    nspname: string;
+    relname: string;
+    relkind: string;
+    role: string;
+    privilege: string;
+  }>;
+  schemaGrants?: Array<{ nspname: string; role: string; privilege: string }>;
   onQuery?: (sql: string) => void;
 }): PgClient {
   return {
@@ -152,9 +161,67 @@ function makeMockPgClient(handlers: {
       if (sql.includes('FROM pg_policies')) {
         return { rows: handlers.policies ?? [] };
       }
+      if (sql.includes('aclexplode(c.relacl)')) {
+        return { rows: handlers.tableGrants ?? [] };
+      }
+      if (sql.includes('aclexplode(n.nspacl)')) {
+        return { rows: handlers.schemaGrants ?? [] };
+      }
       return { rows: [] };
     },
   } as unknown as PgClient;
+}
+
+function executePgSqlResponse(rows: Array<Record<string, unknown>>): Response {
+  return Response.json({
+    Response: {
+      Columns: rows[0] ? Object.keys(rows[0]) : [],
+      Rows: rows.map((row) => JSON.stringify(row)),
+    },
+  });
+}
+
+function verifiedTargetProbeRows(sql: string, occupied: string[] = []): Array<Record<string, unknown>> {
+  if (sql.includes('FROM pg_class c') && sql.includes('JOIN pg_namespace n')) {
+    return occupied.map((nspname) => ({ nspname }));
+  }
+  if (sql.includes('pg_get_function_result')) return [{ uid_type: 'text' }];
+  if (sql.includes('FROM pg_attribute a')) return [{ id_type: 'character varying(64)' }];
+  if (sql.includes('FROM pg_roles')) {
+    return [{ rolname: 'anon' }, { rolname: 'authenticated' }, { rolname: 'service_role' }];
+  }
+  return [];
+}
+
+function mockCloudApiFetch(
+  handlers: {
+    occupiedReservedSchemas?: string[];
+    failProbe?: boolean;
+    onAction?: (action: string, sql?: string) => Response | undefined;
+  } = {},
+): { actions: string[]; restore: () => void } {
+  const actions: string[] = [];
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = (async (_url: string | URL | Request, init?: RequestInit) => {
+    const action = (init?.headers as Record<string, string> | undefined)?.['X-TC-Action'] ?? 'unknown';
+    actions.push(action);
+    const payload = typeof init?.body === 'string' ? (JSON.parse(init.body) as { Sql?: string }) : {};
+    const custom = handlers.onAction?.(action, payload.Sql);
+    if (custom) return custom;
+    if (action === 'ExecutePGSql') {
+      if (handlers.failProbe) {
+        return Response.json({ Response: { Error: { Code: 'FailedOperation', Message: 'probe failed' } } });
+      }
+      return executePgSqlResponse(verifiedTargetProbeRows(payload.Sql ?? '', handlers.occupiedReservedSchemas ?? []));
+    }
+    throw new Error(`unexpected cloud API action: ${action}`);
+  }) as typeof fetch;
+  return {
+    actions,
+    restore: () => {
+      globalThis.fetch = originalFetch;
+    },
+  };
 }
 
 test('registry keeps supabase as the only built-in provider and supports aliases + defaultDisabledModules', () => {
@@ -237,6 +304,16 @@ test('IntrospectProfile dynamic auto strategy defers to TargetProbeContext witho
 
   assert.equal(shouldRewriteAuthUid(DEFAULT_INTROSPECT_PROFILE, pgAuthProbe), true);
   assert.equal(shouldRewriteAuthUid(DEFAULT_INTROSPECT_PROFILE, supabaseAuthProbe), false);
+  assert.equal(
+    shouldRewriteAuthUid(DEFAULT_INTROSPECT_PROFILE, {
+      status: 'verified',
+      channel: 'direct',
+      targetAuthKind: 'unknown',
+    }),
+    false,
+    'unknown auth.uid() type must not silently force UUID rewrite',
+  );
+  assert.equal(shouldRewriteAuthUid(DEFAULT_INTROSPECT_PROFILE), false);
   assert.equal(shouldSkipAuthUsersUuidFk(DEFAULT_INTROSPECT_PROFILE, pgAuthProbe), true);
   assert.equal(shouldSkipAuthUsersUuidFk(DEFAULT_INTROSPECT_PROFILE, supabaseAuthProbe), false);
 
@@ -379,23 +456,26 @@ test('Pre-write blocking (a): unmapped custom-role PERMISSIVE and RESTRICTIVE RL
     loadPlan: async () => plan,
   });
 
-  const fetchCalls: string[] = [];
-  const originalFetch = globalThis.fetch;
-  globalThis.fetch = (async (_url: string | URL | Request, init?: RequestInit) => {
-    const action = (init?.headers as Record<string, string> | undefined)?.['X-TC-Action'] ?? 'unknown';
-    fetchCalls.push(action);
-    throw new Error(`unexpected write/API call when pre-write gate must block: ${action}`);
-  }) as typeof fetch;
+  const fetchMock = mockCloudApiFetch({
+    onAction: (action) => {
+      if (action === 'ExecutePGSql') return undefined;
+      throw new Error(`unexpected write/API call when pre-write gate must block: ${action}`);
+    },
+  });
 
   try {
     const cfg = makeConfig(dir, { provider: providerName });
     const report = await runMigrate(cfg, { modules: ['schema'] });
     assert.equal(report.status, 'failed');
-    assert.equal(report.failures.length, 2);
+    assert.equal(report.failures.filter((f) => f.kind === 'prewrite').length, 2);
     assert.equal(report.modules.schema, undefined, 'schema module must not execute when blocked pre-write');
-    assert.equal(fetchCalls.length, 0, 'blocked migration must perform ZERO target writes / API calls');
+    assert.equal(
+      fetchMock.actions.some((a) => a !== 'ExecutePGSql'),
+      false,
+      'blocked migration must perform ZERO target writes',
+    );
   } finally {
-    globalThis.fetch = originalFetch;
+    fetchMock.restore();
     unregisterSourceProvider(providerName);
     rmSync(dir, { recursive: true, force: true });
   }
@@ -488,26 +568,26 @@ test('Pre-write blocking (b): explicitly mapped PERMISSIVE and RESTRICTIVE RLS p
     loadPlan: async () => plan,
   });
 
-  const actions: string[] = [];
-  const originalFetch = globalThis.fetch;
-  globalThis.fetch = (async (_url: string | URL | Request, init?: RequestInit) => {
-    const action = (init?.headers as Record<string, string> | undefined)?.['X-TC-Action'] ?? 'unknown';
-    actions.push(action);
-    if (action === 'ListPGUserMigrations') return Response.json({ Response: { Migrations: [] } });
-    if (action === 'PreviewPGUserMigrations') return Response.json({ Response: { Executable: true } });
-    if (action === 'PushPGUserMigrations') return Response.json({ Response: { TaskId: 'task-1' } });
-    if (action === 'DescribeTaskResult') return Response.json({ Response: { Status: 'succeed' } });
-    throw new Error(`unexpected action: ${action}`);
-  }) as typeof fetch;
+  const fetchMock = mockCloudApiFetch({
+    onAction: (action) => {
+      if (action === 'ExecutePGSql') return undefined;
+      if (action === 'ListPGUserMigrations') return Response.json({ Response: { Migrations: [] } });
+      if (action === 'PreviewPGUserMigrations') return Response.json({ Response: { Executable: true } });
+      if (action === 'PushPGUserMigrations') return Response.json({ Response: { TaskId: 'task-1' } });
+      if (action === 'DescribeTaskResult') return Response.json({ Response: { Status: 'succeed' } });
+      return undefined;
+    },
+  });
 
   try {
     const cfg = makeConfig(dir, { provider: providerName });
     const report = await runMigrate(cfg, { modules: ['schema'] });
+    assert.equal(report.preflight?.targetProbe?.status, 'verified', 'mapped RLS pass-through requires a verified target probe');
     assert.equal(report.status, 'success', JSON.stringify(report.failures));
     assert.equal(report.modules.schema?.status, 'success');
-    assert.ok(actions.includes('PushPGUserMigrations'), 'mapped RLS plan must proceed past pre-write gate');
+    assert.ok(fetchMock.actions.includes('PushPGUserMigrations'), 'mapped RLS plan must proceed past pre-write gate');
   } finally {
-    globalThis.fetch = originalFetch;
+    fetchMock.restore();
     unregisterSourceProvider(providerName);
     rmSync(dir, { recursive: true, force: true });
   }
@@ -604,12 +684,13 @@ test('Pre-write blocking (c & d): reserved schema collision and unverifiable AK/
     loadPlan: async () => reservedPlan,
   });
 
-  const fetchCalls: string[] = [];
-  const originalFetch = globalThis.fetch;
-  globalThis.fetch = (async () => {
-    fetchCalls.push('called');
-    throw new Error('unexpected cloud API write when target is unverifiable');
-  }) as typeof fetch;
+  const fetchMock = mockCloudApiFetch({
+    failProbe: true,
+    onAction: (action) => {
+      if (action === 'ExecutePGSql') return undefined;
+      throw new Error(`unexpected cloud API write when target is unverifiable: ${action}`);
+    },
+  });
 
   try {
     const akskCfg = makeConfig(dir, {
@@ -620,11 +701,15 @@ test('Pre-write blocking (c & d): reserved schema collision and unverifiable AK/
     assert.equal(report.status, 'failed');
     assert.equal(report.preflight?.targetProbe?.status, 'unverifiable');
     assert.ok(report.gaps.some((g) => g.category === 'target-unverifiable' && g.name === 'auth' && g.blocking));
-    assert.equal(fetchCalls.length, 0, 'unverifiable AK/SK target must execute ZERO writes');
+    assert.equal(
+      fetchMock.actions.some((a) => a !== 'ExecutePGSql'),
+      false,
+      'unverifiable AK/SK target must execute ZERO writes',
+    );
 
-    // Explicit preflight.requireTargetProbe=true on AK/SK-only blocks even for public-only schemas.
+    // Default fail-closed: unverifiable target blocks even public-only schemas.
     const publicOnlyBlockers = evaluatePreWriteBlocks({
-      cfg: makeConfig(dir, { preflight: { requireTargetProbe: true } }),
+      cfg: makeConfig(dir),
       modules: ['schema'],
       capabilities,
       plan: { ...reservedPlan, schemas: ['public'] },
@@ -634,8 +719,367 @@ test('Pre-write blocking (c & d): reserved schema collision and unverifiable AK/
     assert.equal(publicOnlyBlockers.length, 1);
     assert.equal(publicOnlyBlockers[0].category, 'target-unverifiable');
     assert.equal(publicOnlyBlockers[0].name, 'targetProbe');
+
+    // Explicit opt-in bypass is required to skip the probe gate.
+    const bypassed = evaluatePreWriteBlocks({
+      cfg: makeConfig(dir, { preflight: { requireTargetProbe: false } }),
+      modules: ['schema'],
+      capabilities,
+      plan: { ...reservedPlan, schemas: ['public'] },
+      profile: genericProfile,
+      targetProbe: { status: 'unverifiable', channel: 'none', targetAuthKind: 'unknown', reason: 'AK/SK only' },
+    });
+    assert.equal(bypassed.length, 0);
   } finally {
-    globalThis.fetch = originalFetch;
+    fetchMock.restore();
+    unregisterSourceProvider(providerName);
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('unknown auth.uid() type is a blocking gap and does not rewrite to UUID', async () => {
+  const client = makeMockPgClient({
+    schemas: ['public'],
+    tables: [{ oid: 101, nspname: 'public', relname: 'todos' }],
+    columns: [
+      {
+        attrelid: 101,
+        attname: 'owner_id',
+        type: 'uuid',
+        attnotnull: true,
+        attidentity: '',
+        attgenerated: '',
+        default_expr: null,
+      },
+    ],
+    policies: [
+      {
+        schemaname: 'public',
+        tablename: 'todos',
+        policyname: 'owner_only',
+        permissive: 'PERMISSIVE',
+        roles: ['authenticated'],
+        cmd: 'SELECT',
+        qual: 'owner_id = auth.uid()',
+        with_check: null,
+      },
+    ],
+  });
+  const unknownProbe: TargetProbeContext = {
+    status: 'verified',
+    channel: 'direct',
+    targetAuthKind: 'unknown',
+  };
+  const plan = await introspectSchema(client, {
+    profile: DEFAULT_INTROSPECT_PROFILE,
+    targetProbe: unknownProbe,
+  });
+  assert.equal(plan.rewrites.length, 0, 'unknown auth.uid() type must not emit UUID rewrites');
+  assert.ok(plan.gaps.some((g) => g.category === 'auth-uid-unknown' && g.blocking === true));
+  const policy = plan.objects.find((o) => o.kind === 'policy');
+  assert.ok(policy);
+  assert.equal(policy!.sql.includes('auth.uid()::uuid'), false);
+});
+
+test('schema,storage + API-key-only + blocking role-policy gap writes ZERO storage objects', async () => {
+  const { createServer } = await import('node:http');
+  const dir = mkdtempSync(join(tmpdir(), 'cb-mig-schema-storage-block-'));
+  const storageWrites: string[] = [];
+  const sourceServer = createServer((req, res) => {
+    if (req.method === 'GET' && req.url === '/storage/v1/bucket') {
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end(JSON.stringify([{ id: 'assets', name: 'assets', public: false, created_at: '2026-01-01T00:00:00Z' }]));
+      return;
+    }
+    res.writeHead(404);
+    res.end('not found');
+  });
+  const targetServer = createServer((req, res) => {
+    storageWrites.push(`${req.method} ${req.url}`);
+    res.writeHead(500);
+    res.end('storage must not be written when pre-write gate blocks');
+  });
+  await new Promise<void>((r) => sourceServer.listen(0, '127.0.0.1', r));
+  await new Promise<void>((r) => targetServer.listen(0, '127.0.0.1', r));
+  const sourcePort = (sourceServer.address() as { port: number }).port;
+  const targetPort = (targetServer.address() as { port: number }).port;
+
+  const blockingPlan: SchemaPlan = {
+    schemas: ['public'],
+    objects: [],
+    gaps: [
+      {
+        category: 'role-policy',
+        name: 'public.secrets.tenant_restrict_guard',
+        reason: 'RESTRICTIVE RLS policy uses unmapped custom role',
+        blocking: true,
+      },
+    ],
+    tables: [],
+    sequences: [],
+    inventory: { schemas: ['public'], extensions: [], objects: [], tables: [], gaps: [] },
+    rewrites: [],
+  };
+  const providerName = 'prewrite-schema-storage-block-provider';
+  registerSourceProvider({
+    name: providerName,
+    resolveSource: () => ({
+      provider: providerName,
+      apiUrl: `http://127.0.0.1:${sourcePort}`,
+      serviceRoleKey: 'source-key',
+      databaseUrl: 'postgres://mock',
+    }),
+    deriveCapabilities: () => ({
+      schema: { executable: false, reason: 'API-key-only cannot run schema' },
+      data: { executable: false, reason: 'disabled' },
+      auth: { executable: false, reason: 'disabled' },
+      storage: { executable: true, channel: 'storage-api' },
+      realtime: { executable: false, reason: 'disabled' },
+      cron: { executable: false, reason: 'disabled' },
+      functions: { executable: false, reason: 'disabled' },
+    }),
+    getIntrospectProfile: () => DEFAULT_INTROSPECT_PROFILE,
+    loadPlan: async () => blockingPlan,
+  });
+
+  try {
+    const cfg = makeConfig(dir, {
+      provider: providerName,
+      source: {
+        apiUrl: `http://127.0.0.1:${sourcePort}`,
+        serviceRoleKey: 'source-key',
+        databaseUrl: 'postgres://mock',
+      },
+      target: {
+        apiKey: 'target-api-key',
+        gatewayUrl: `http://127.0.0.1:${targetPort}`,
+        secretId: undefined,
+        secretKey: undefined,
+        databaseUrl: undefined,
+      },
+      preflight: { requireTargetProbe: false },
+    });
+    cfg.modules.storage.enabled = true;
+    cfg.modules.storage.gatewayUrl = `http://127.0.0.1:${targetPort}`;
+    const report = await runMigrate(cfg, { modules: ['schema', 'storage'] });
+    assert.equal(report.status, 'failed');
+    assert.ok(report.failures.some((f) => f.kind === 'prewrite' && f.key.includes('role-policy')));
+    assert.equal(report.modules.storage, undefined, 'storage must not execute after a pre-write blocker');
+    assert.equal(storageWrites.length, 0, 'schema,storage blocker must produce ZERO Storage writes');
+  } finally {
+    unregisterSourceProvider(providerName);
+    await new Promise<void>((r) => sourceServer.close(() => r()));
+    await new Promise<void>((r) => targetServer.close(() => r()));
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('schema-excluded data-included table with RESTRICTIVE custom-role policy blocks pre-write', async () => {
+  const client = makeMockPgClient({
+    schemas: ['public'],
+    tables: [{ oid: 202, nspname: 'public', relname: 'secrets' }],
+    columns: [
+      {
+        attrelid: 202,
+        attname: 'id',
+        type: 'bigint',
+        attnotnull: true,
+        attidentity: '',
+        attgenerated: '',
+        default_expr: null,
+      },
+    ],
+    policies: [
+      {
+        schemaname: 'public',
+        tablename: 'secrets',
+        policyname: 'tenant_restrict_guard',
+        permissive: 'RESTRICTIVE',
+        roles: ['tenant_guard'],
+        cmd: 'ALL',
+        qual: 'id > 0',
+        with_check: 'id > 0',
+      },
+    ],
+  });
+  const plan = await introspectSchema(client, {
+    profile: DEFAULT_INTROSPECT_PROFILE,
+    excludeTables: ['public.secrets'],
+  });
+  assert.equal(plan.objects.some((o) => o.kind === 'table' && o.name === 'secrets'), false);
+  assert.equal(plan.objects.some((o) => o.kind === 'policy'), false);
+  const gap = plan.gaps.find((g) => g.category === 'role-policy' && g.name === 'public.secrets.tenant_restrict_guard');
+  assert.ok(gap, 'data-selected schema-excluded table must still inspect RESTRICTIVE policies');
+  assert.equal(gap!.blocking, true);
+
+  const dir = mkdtempSync(join(tmpdir(), 'cb-mig-data-policy-block-'));
+  const providerName = 'prewrite-data-policy-provider';
+  registerSourceProvider({
+    name: providerName,
+    resolveSource: () => ({ provider: providerName, databaseUrl: 'postgres://mock' }),
+    deriveCapabilities: () => ({
+      schema: { executable: true, channel: 'migration-api' },
+      data: { executable: true, channel: 'sql-api' },
+      auth: { executable: false, reason: 'disabled' },
+      storage: { executable: false, reason: 'disabled' },
+      realtime: { executable: false, reason: 'disabled' },
+      cron: { executable: false, reason: 'disabled' },
+      functions: { executable: false, reason: 'disabled' },
+    }),
+    getIntrospectProfile: () => DEFAULT_INTROSPECT_PROFILE,
+    loadPlan: async () => plan,
+  });
+  const fetchMock = mockCloudApiFetch({
+    onAction: (action) => {
+      if (action === 'ExecutePGSql') return undefined;
+      throw new Error(`unexpected write after data-table policy blocker: ${action}`);
+    },
+  });
+  try {
+    const cfg = makeConfig(dir, { provider: providerName });
+    cfg.modules.data.enabled = true;
+    cfg.modules.schema.excludeTables = ['public.secrets'];
+    const report = await runMigrate(cfg, { modules: ['schema', 'data'] });
+    assert.equal(report.status, 'failed');
+    assert.ok(report.gaps.some((g) => g.category === 'role-policy' && g.blocking));
+    assert.equal(fetchMock.actions.some((a) => a !== 'ExecutePGSql'), false);
+  } finally {
+    fetchMock.restore();
+    unregisterSourceProvider(providerName);
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('quoted mixed-case and whitespace PostgreSQL role names do not match standard roles', () => {
+  const mixed = resolvePolicyRoles(['Authenticated'], 'PERMISSIVE', DEFAULT_INTROSPECT_PROFILE);
+  assert.equal(mixed.ok, false);
+  if (!mixed.ok) assert.deepEqual(mixed.unmappedRoles, ['Authenticated']);
+
+  const spacedPublic = resolvePolicyRoles([' public '], 'RESTRICTIVE', DEFAULT_INTROSPECT_PROFILE);
+  assert.equal(spacedPublic.ok, false);
+  if (!spacedPublic.ok) assert.deepEqual(spacedPublic.unmappedRoles, [' public ']);
+
+  const quotedPublic = resolvePolicyRoles(['PUBLIC'], 'PERMISSIVE', DEFAULT_INTROSPECT_PROFILE);
+  assert.equal(quotedPublic.ok, false);
+  if (!quotedPublic.ok) assert.deepEqual(quotedPublic.unmappedRoles, ['PUBLIC']);
+
+  const canonical = resolvePolicyRoles(['authenticated', 'public'], 'PERMISSIVE', DEFAULT_INTROSPECT_PROFILE);
+  assert.equal(canonical.ok, true);
+  if (canonical.ok) assert.deepEqual(canonical.roles, ['authenticated', 'public']);
+
+  assert.equal(resolveGrantRole('Authenticated', DEFAULT_INTROSPECT_PROFILE), null);
+  assert.equal(resolveGrantRole('authenticated', DEFAULT_INTROSPECT_PROFILE), 'authenticated');
+});
+
+test('unmapped custom-role GRANTs are reported as introspection gaps', async () => {
+  const client = makeMockPgClient({
+    schemas: ['public'],
+    tables: [{ oid: 303, nspname: 'public', relname: 'docs' }],
+    columns: [
+      {
+        attrelid: 303,
+        attname: 'id',
+        type: 'bigint',
+        attnotnull: true,
+        attidentity: '',
+        attgenerated: '',
+        default_expr: null,
+      },
+    ],
+    tableGrants: [
+      { nspname: 'public', relname: 'docs', relkind: 'r', role: 'app_reader', privilege: 'SELECT' },
+      { nspname: 'public', relname: 'docs', relkind: 'r', role: 'authenticated', privilege: 'SELECT' },
+    ],
+    schemaGrants: [{ nspname: 'public', role: 'app_reader', privilege: 'USAGE' }],
+  });
+  const plan = await introspectSchema(client, { profile: DEFAULT_INTROSPECT_PROFILE });
+  assert.ok(plan.gaps.some((g) => g.category === 'role-grant' && g.name === 'public.docs.app_reader'));
+  assert.ok(plan.gaps.some((g) => g.category === 'role-grant' && g.name === 'public.SCHEMA public.app_reader'));
+  assert.equal(plan.objects.some((o) => o.kind === 'grant' && o.sql.includes('app_reader')), false);
+  assert.ok(plan.objects.some((o) => o.kind === 'grant' && o.sql.includes('"authenticated"')));
+});
+
+test('orchestrator blocks occupied reserved schema and allows a clean reserved schema after verified probe', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'cb-mig-reserved-e2e-'));
+  const reservedPlan: SchemaPlan = {
+    schemas: ['auth', 'public'],
+    objects: [
+      {
+        key: 'table:auth.app_tokens',
+        kind: 'table',
+        schema: 'auth',
+        name: 'app_tokens',
+        sql: 'CREATE TABLE "auth"."app_tokens" (id bigint);',
+        phase: 'pre',
+      },
+    ],
+    gaps: [],
+    tables: [],
+    sequences: [],
+    inventory: { schemas: ['auth', 'public'], extensions: [], objects: [], tables: [], gaps: [] },
+    rewrites: [],
+  };
+  const genericProfile: IntrospectProfile = {
+    ...DEFAULT_INTROSPECT_PROFILE,
+    ignoredSchemas: VENDOR_INTERNAL_SCHEMAS,
+    reservedTargetSchemas: CLOUDBASE_RESERVED_SCHEMAS,
+  };
+  const providerName = 'prewrite-reserved-e2e-provider';
+  registerSourceProvider({
+    name: providerName,
+    resolveSource: () => ({ provider: providerName, databaseUrl: 'postgres://mock' }),
+    deriveCapabilities: () => ({
+      schema: { executable: true, channel: 'migration-api' },
+      data: { executable: false, reason: 'disabled' },
+      auth: { executable: false, reason: 'disabled' },
+      storage: { executable: false, reason: 'disabled' },
+      realtime: { executable: false, reason: 'disabled' },
+      cron: { executable: false, reason: 'disabled' },
+      functions: { executable: false, reason: 'disabled' },
+    }),
+    getIntrospectProfile: () => genericProfile,
+    loadPlan: async () => reservedPlan,
+  });
+
+  const occupiedMock = mockCloudApiFetch({
+    occupiedReservedSchemas: ['auth'],
+    onAction: (action) => {
+      if (action === 'ExecutePGSql') return undefined;
+      throw new Error(`occupied reserved schema must not write: ${action}`);
+    },
+  });
+  try {
+    const cfg = makeConfig(dir, { provider: providerName });
+    const occupied = await runMigrate(cfg, { modules: ['schema'] });
+    assert.equal(occupied.status, 'failed');
+    assert.equal(occupied.preflight?.targetProbe?.status, 'verified');
+    assert.ok(occupied.gaps.some((g) => g.category === 'schema-collision' && g.name === 'auth' && g.blocking));
+    assert.equal(occupied.modules.schema, undefined);
+    assert.equal(occupiedMock.actions.some((a) => a !== 'ExecutePGSql'), false);
+  } finally {
+    occupiedMock.restore();
+  }
+
+  const cleanMock = mockCloudApiFetch({
+    occupiedReservedSchemas: [],
+    onAction: (action) => {
+      if (action === 'ExecutePGSql') return undefined;
+      if (action === 'ListPGUserMigrations') return Response.json({ Response: { Migrations: [] } });
+      if (action === 'PreviewPGUserMigrations') return Response.json({ Response: { Executable: true } });
+      if (action === 'PushPGUserMigrations') return Response.json({ Response: { TaskId: 'task-clean' } });
+      if (action === 'DescribeTaskResult') return Response.json({ Response: { Status: 'succeed' } });
+      return undefined;
+    },
+  });
+  try {
+    const cfg = makeConfig(dir, { provider: providerName });
+    const clean = await runMigrate(cfg, { modules: ['schema'] });
+    assert.equal(clean.preflight?.targetProbe?.status, 'verified');
+    assert.equal(clean.status, 'success', JSON.stringify(clean.failures));
+    assert.equal(clean.modules.schema?.status, 'success');
+    assert.ok(cleanMock.actions.includes('PushPGUserMigrations'));
+  } finally {
+    cleanMock.restore();
     unregisterSourceProvider(providerName);
     rmSync(dir, { recursive: true, force: true });
   }

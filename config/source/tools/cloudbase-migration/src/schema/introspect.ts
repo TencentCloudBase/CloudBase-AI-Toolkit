@@ -3,11 +3,13 @@ import { quoteIdent, quoteLiteral, qualified } from '../pg.ts';
 import type { IntrospectProfile } from '../providers/types.ts';
 import type { GapReportItem, Inventory, MigrationObject, ObjectKind, TargetProbeContext } from '../types.ts';
 import {
-  CLOUDBASE_STANDARD_ROLES,
   DEFAULT_INTROSPECT_PROFILE,
   evaluateReservedSchemaGaps,
   isSystemSchema,
+  isAuthUidRewriteUnresolved,
+  isCanonicalPublicRole,
   isTableSelected,
+  PLATFORM_GRANT_ROLES,
   resolveGrantRole,
   resolvePolicyRoles,
   rewriteAuthUidCasts,
@@ -21,6 +23,9 @@ export interface IntrospectOptions {
   excludeSchemas?: string[];
   includeTables?: string[];
   excludeTables?: string[];
+  /** Data-module table filters; policies on data-selected tables are inspected even when schema DDL excludes them. */
+  dataIncludeTables?: string[];
+  dataExcludeTables?: string[];
   profile?: IntrospectProfile;
   targetProbe?: TargetProbeContext;
 }
@@ -125,7 +130,12 @@ export async function introspectSchema(client: PgClient, options: IntrospectOpti
   const profile = options.profile ?? DEFAULT_INTROSPECT_PROFILE;
   const targetProbe = options.targetProbe;
   const rewriteUid = shouldRewriteAuthUid(profile, targetProbe);
+  const authUidUnresolved = isAuthUidRewriteUnresolved(profile, targetProbe);
   const skipAuthFk = shouldSkipAuthUsersUuidFk(profile, targetProbe);
+  let sawAuthUidExpression = false;
+  const noteAuthUid = (expression: string | null | undefined): void => {
+    if (expression && /auth\.uid\(\)/.test(expression)) sawAuthUidExpression = true;
+  };
   const objects: MigrationObject[] = [];
   const gaps: GapReportItem[] = [];
   const rewrites: Array<{ key: string; snippet: string }> = [];
@@ -595,6 +605,7 @@ export async function introspectSchema(client: PgClient, options: IntrospectOpti
       continue;
     }
     let def = row.def;
+    if (row.contype === 'c') noteAuthUid(def);
     if (rewriteUid && row.contype === 'c') {
       const info = tables.find((t) => t.schema === row.nspname && t.name === row.relname);
       if (info) {
@@ -659,6 +670,7 @@ export async function introspectSchema(client: PgClient, options: IntrospectOpti
   for (const row of fnRows.rows) {
     const name = `${row.proname}(${row.identity_args})`;
     let sql = row.def.trim();
+    noteAuthUid(sql);
     if (rewriteUid) {
       const fnRewrite = rewriteAuthUidCasts(sql);
       if (fnRewrite.rewrites.length > 0) {
@@ -781,7 +793,15 @@ export async function introspectSchema(client: PgClient, options: IntrospectOpti
     [schemaParam],
   );
   for (const row of policyRows.rows) {
-    if (!isTableSelected(row.schemaname, row.tablename, options.includeTables, options.excludeTables)) continue;
+    const schemaSelected = isTableSelected(row.schemaname, row.tablename, options.includeTables, options.excludeTables);
+    const dataSelected = isTableSelected(
+      row.schemaname,
+      row.tablename,
+      options.dataIncludeTables,
+      options.dataExcludeTables,
+    );
+    // Inspect RLS on any table selected for schema DDL or data migration.
+    if (!schemaSelected && !dataSelected) continue;
     const roleResolution = resolvePolicyRoles(row.roles, row.permissive, profile, targetProbe);
     if (!roleResolution.ok) {
       gaps.push({
@@ -795,10 +815,13 @@ export async function introspectSchema(client: PgClient, options: IntrospectOpti
       });
       continue;
     }
+    if (!schemaSelected) continue;
     const info = tables.find((t) => t.schema === row.schemaname && t.name === row.tablename);
     let qual = row.qual;
     let withCheck = row.with_check;
     const key = `policy:${row.schemaname}.${row.tablename}.${row.policyname}`;
+    noteAuthUid(qual);
+    noteAuthUid(withCheck);
     if (rewriteUid && info) {
       if (qual) {
         const r = rewriteAuthUidCasts(qual, info.columnTypes);
@@ -830,17 +853,7 @@ export async function introspectSchema(client: PgClient, options: IntrospectOpti
     });
   }
 
-  // Grants: query standard target roles plus explicitly mapped source roles.
-  const grantRoleSet = new Set<string>(
-    [...(profile.allowedTargetRoles ?? CLOUDBASE_STANDARD_ROLES)].filter((r) => r !== 'public'),
-  );
-  if (profile.roleStrategy === 'map' && profile.roleMap) {
-    for (const sourceRole of Object.keys(profile.roleMap)) {
-      grantRoleSet.add(sourceRole);
-    }
-  }
-  const grantRoleParam = [...grantRoleSet];
-
+  // Grants: inspect every grantee so unmapped custom roles can be reported instead of dropped.
   const tableGrantRows = await client.query<{
     nspname: string;
     relname: string;
@@ -853,20 +866,31 @@ export async function introspectSchema(client: PgClient, options: IntrospectOpti
      CROSS JOIN LATERAL aclexplode(c.relacl) a
      JOIN pg_roles r ON r.oid = a.grantee
      WHERE n.nspname = ANY($1::text[]) AND c.relkind IN ('r','p','v','m','S') AND c.relacl IS NOT NULL
-       AND r.rolname = ANY($2::text[])
        AND NOT EXISTS (SELECT 1 FROM pg_depend d WHERE d.classid = 'pg_class'::regclass AND d.objid = c.oid AND d.deptype = 'e')
      ORDER BY n.nspname, c.relname, r.rolname, a.privilege_type`,
-    [schemaParam, grantRoleParam],
+    [schemaParam],
   );
   const grantGroups = new Map<
     string,
     { schema: string; relname: string; relkind: string; role: string; privileges: Set<string> }
   >();
+  const reportUnmappedGrant = (schema: string, objectName: string, role: string): void => {
+    if (isCanonicalPublicRole(role) || PLATFORM_GRANT_ROLES.has(role)) return;
+    gaps.push({
+      category: 'role-grant',
+      name: `${schema}.${objectName}.${role}`,
+      reason: `GRANT 授予未映射的自定义角色 "${role}"，已跳过该授权并记入缺口；请在 source.roleStrategy=map 与 source.roleMap 中显式映射`,
+      detail: `unmappedGrantRole=${role}`,
+    });
+  };
   for (const row of tableGrantRows.rows) {
     const isTableKind = row.relkind !== 'S';
     if (isTableKind && !isTableSelected(row.nspname, row.relname, options.includeTables, options.excludeTables)) continue;
     const targetRole = resolveGrantRole(row.role, profile, targetProbe);
-    if (!targetRole) continue;
+    if (!targetRole) {
+      reportUnmappedGrant(row.nspname, row.relname, row.role);
+      continue;
+    }
     const gkey = `${row.nspname}|${row.relname}|${targetRole}`;
     const g = grantGroups.get(gkey) ?? {
       schema: row.nspname,
@@ -893,14 +917,17 @@ export async function introspectSchema(client: PgClient, options: IntrospectOpti
   const schemaGrantRows = await client.query<{ nspname: string; role: string; privilege: string }>(
     `SELECT n.nspname, r.rolname AS role, a.privilege_type AS privilege
      FROM pg_namespace n CROSS JOIN LATERAL aclexplode(n.nspacl) a JOIN pg_roles r ON r.oid = a.grantee
-     WHERE n.nspname = ANY($1::text[]) AND n.nspacl IS NOT NULL AND r.rolname = ANY($2::text[])
+     WHERE n.nspname = ANY($1::text[]) AND n.nspacl IS NOT NULL
      ORDER BY n.nspname, r.rolname, a.privilege_type`,
-    [schemaParam, grantRoleParam],
+    [schemaParam],
   );
   const schemaGrants = new Map<string, { schema: string; role: string; privileges: Set<string> }>();
   for (const row of schemaGrantRows.rows) {
     const targetRole = resolveGrantRole(row.role, profile, targetProbe);
-    if (!targetRole) continue;
+    if (!targetRole) {
+      reportUnmappedGrant(row.nspname, `SCHEMA ${row.nspname}`, row.role);
+      continue;
+    }
     const gkey = `${row.nspname}|${targetRole}`;
     const g = schemaGrants.get(gkey) ?? { schema: row.nspname, role: targetRole, privileges: new Set<string>() };
     g.privileges.add(row.privilege);
@@ -914,6 +941,17 @@ export async function introspectSchema(client: PgClient, options: IntrospectOpti
       name: `SCHEMA ${g.schema}.${g.role}`,
       sql: `GRANT ${[...g.privileges].sort().join(', ')} ON SCHEMA ${quoteIdent(g.schema)} TO ${quoteIdent(g.role)};`,
       phase: 'post',
+    });
+  }
+
+  if (authUidUnresolved && sawAuthUidExpression) {
+    gaps.push({
+      category: 'auth-uid-unknown',
+      name: 'auth.uid',
+      reason:
+        '目标端 auth.uid() 返回类型无法核实为 pg-auth（text）或 supabase-auth（uuid），禁止猜测并强制改写为 UUID，已阻断写入',
+      detail: targetProbe?.authUidReturnType ?? targetProbe?.reason ?? 'target auth.uid() type unknown',
+      blocking: true,
     });
   }
 

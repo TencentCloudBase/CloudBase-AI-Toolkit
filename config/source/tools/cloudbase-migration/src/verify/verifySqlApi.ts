@@ -120,15 +120,16 @@ export async function verifyViaSqlApi(
       detail: failed.length === 0 ? `${tables.length} 张表行数与哈希一致` : `${failed.length} 张表不一致：${failed.slice(0, 5).join('; ')}`,
     });
 
+    const fullDatabase = cfg.modules.data.transport === 'dts';
     const seqVerification = await verifySequenceAlignment(runnerFromSqlApi(api), {
-      schemas: plan.schemas,
-      includeSchemas: cfg.modules.schema.includeSchemas,
-      excludeSchemas: cfg.modules.schema.excludeSchemas,
+      schemas: fullDatabase ? [] : plan.schemas,
+      includeSchemas: fullDatabase ? undefined : cfg.modules.schema.includeSchemas,
+      excludeSchemas: fullDatabase ? undefined : cfg.modules.schema.excludeSchemas,
       schemaIncludeTables: cfg.modules.schema.includeTables,
       schemaExcludeTables: cfg.modules.schema.excludeTables,
       dataIncludeTables: cfg.modules.data.includeTables,
       dataExcludeTables: cfg.modules.data.excludeTables,
-      fullDatabase: cfg.modules.data.transport === 'dts',
+      fullDatabase,
       profile,
     });
     items.push(seqVerification.item);

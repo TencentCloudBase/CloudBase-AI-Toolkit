@@ -239,11 +239,16 @@ export async function runMigrate(cfg: ResolvedConfig, options: MigrateOptions = 
     const targetRaw = target instanceof DirectTarget ? target.raw : null;
     let targetProbe: TargetProbeContext | undefined;
     if (needsDb) {
+      const hasAkSk = preflight.authMethod === 'aksk' || Boolean(cfg.target.secretId && cfg.target.secretKey);
+      const sqlApi = !targetRaw && hasAkSk ? new SqlApiClient(cfg) : null;
       targetProbe = await probeTarget({
         targetRaw,
+        sqlApi,
+        allowSqlApiProbe: Boolean(sqlApi),
+        channel: targetRaw ? 'direct' : sqlApi ? 'sql-api' : undefined,
         reservedSchemas: profile?.reservedTargetSchemas,
         authMethod: preflight.authMethod,
-        hasAkSk: Boolean(cfg.target.secretId && cfg.target.secretKey),
+        hasAkSk,
       });
       report.preflight.targetProbe = targetProbe;
     }

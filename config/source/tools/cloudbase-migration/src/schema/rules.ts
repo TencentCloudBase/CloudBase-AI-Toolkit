@@ -149,8 +149,24 @@ export interface RewriteResult {
 }
 
 /**
+ * True when rewriteAuthUid is 'auto' and the target auth.uid() type cannot be
+ * classified as pg-auth or supabase-auth. Callers must fail closed instead of
+ * guessing UUID.
+ */
+export function isAuthUidRewriteUnresolved(
+  profile: IntrospectProfile,
+  targetProbe?: TargetProbeContext,
+): boolean {
+  if (profile.rewriteAuthUid !== 'auto') return false;
+  if (!targetProbe || targetProbe.status !== 'verified') return true;
+  return targetProbe.targetAuthKind === 'unknown';
+}
+
+/**
  * Resolve whether auth.uid() expressions should be rewritten to auth.uid()::uuid
  * based on the provider profile and optional target probe context.
+ * Auto mode rewrites only when the verified target is pg-auth; unknown types
+ * never silently force UUID.
  */
 export function shouldRewriteAuthUid(
   profile: IntrospectProfile,
@@ -159,7 +175,7 @@ export function shouldRewriteAuthUid(
   if (typeof profile.rewriteAuthUid === 'boolean') {
     return profile.rewriteAuthUid;
   }
-  return targetProbe?.targetAuthKind !== 'supabase-auth';
+  return targetProbe?.status === 'verified' && targetProbe.targetAuthKind === 'pg-auth';
 }
 
 /**
@@ -183,12 +199,21 @@ export type PolicyRoleResolution =
   | { ok: true; roles: string[]; mappedRoles: Array<{ from: string; to: string }> }
   | { ok: false; unmappedRoles: string[]; isRestrictive: boolean };
 
+/**
+ * PostgreSQL stores unquoted identifiers folded to lowercase. Quoted roles keep
+ * exact spelling, so "Authenticated" and " public " are distinct from authenticated
+ * and public. Never trim or case-fold role names when matching standard roles.
+ */
+export function isCanonicalPublicRole(role: string): boolean {
+  return role === 'public';
+}
+
 function isAllowedTargetRole(
   role: string,
   allowed: ReadonlySet<string>,
   verifiedTargetRoles: ReadonlySet<string> | null,
 ): boolean {
-  if (role.toLowerCase() === 'public') return true;
+  if (isCanonicalPublicRole(role)) return true;
   if (allowed.has(role)) return true;
   if (verifiedTargetRoles && verifiedTargetRoles.has(role)) return true;
   return false;
@@ -219,9 +244,9 @@ export function resolvePolicyRoles(
   const unmappedRoles: string[] = [];
 
   for (const rawRole of inputRoles) {
-    const role = rawRole.trim();
+    const role = rawRole;
     if (!role) continue;
-    if (role.toLowerCase() === 'public') {
+    if (isCanonicalPublicRole(role)) {
       if (!seen.has('public')) {
         seen.add('public');
         resolved.push('public');
@@ -240,9 +265,9 @@ export function resolvePolicyRoles(
       profile.roleMap &&
       Object.prototype.hasOwnProperty.call(profile.roleMap, role)
     ) {
-      const targetRole = profile.roleMap[role]?.trim();
+      const targetRole = profile.roleMap[role];
       if (targetRole && isAllowedTargetRole(targetRole, allowed, verifiedTargetRoles)) {
-        const normalized = targetRole.toLowerCase() === 'public' ? 'public' : targetRole;
+        const normalized = isCanonicalPublicRole(targetRole) ? 'public' : targetRole;
         mappedRoles.push({ from: role, to: normalized });
         if (!seen.has(normalized)) {
           seen.add(normalized);
@@ -274,7 +299,7 @@ export function resolveGrantRole(
     targetProbe?.status === 'verified' && targetProbe.existingRoles
       ? new Set(targetProbe.existingRoles)
       : null;
-  if (role !== 'public' && allowed.has(role)) {
+  if (!isCanonicalPublicRole(role) && allowed.has(role)) {
     return role;
   }
   if (
@@ -282,13 +307,27 @@ export function resolveGrantRole(
     profile.roleMap &&
     Object.prototype.hasOwnProperty.call(profile.roleMap, role)
   ) {
-    const mapped = profile.roleMap[role]?.trim();
-    if (mapped && mapped.toLowerCase() !== 'public' && isAllowedTargetRole(mapped, allowed, verifiedTargetRoles)) {
+    const mapped = profile.roleMap[role];
+    if (mapped && !isCanonicalPublicRole(mapped) && isAllowedTargetRole(mapped, allowed, verifiedTargetRoles)) {
       return mapped;
     }
   }
   return null;
 }
+
+/** Platform/system grantees that are never migrated as application GRANTs. */
+export const PLATFORM_GRANT_ROLES = new Set([
+  'postgres',
+  'supabase_admin',
+  'supabase_auth_admin',
+  'supabase_storage_admin',
+  'supabase_replication_admin',
+  'supabase_realtime_admin',
+  'authenticator',
+  'pgbouncer',
+  'dashboard_user',
+  'supabase_read_only_user',
+]);
 
 export function evaluateReservedSchemaGaps(
   selectedSchemas: string[],

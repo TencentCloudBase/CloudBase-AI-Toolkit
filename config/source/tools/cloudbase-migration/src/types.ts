@@ -165,7 +165,10 @@ export interface ResolvedConfig {
   };
   preflight: {
     checkSourceApi: boolean;
-    /** When true, require a verified target probe before allowing DB writes. */
+    /**
+     * When true (the default), require a verified target probe before allowing DB writes.
+     * Set false only as an explicit opt-in bypass of the fail-closed probe gate.
+     */
     requireTargetProbe?: boolean;
   };
   modules: {
