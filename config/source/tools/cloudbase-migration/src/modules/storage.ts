@@ -12,18 +12,57 @@ import { withRetry } from '../retry.ts';
 export const DEFAULT_TUS_THRESHOLD_BYTES = 200 * 1000 * 1000;
 export const DEFAULT_TUS_CHUNK_BYTES = 6 * 1024 * 1024;
 export const MAX_TUS_PARTS = 10_000;
+export const MAX_TUS_OBJECT_BYTES = 100 * 1024 * 1024 * 1024;
+export const MAX_FOLDER_DEPTH = 128;
 const ONE_MIB = 1024 * 1024;
 const MAX_ERROR_BODY_BYTES = 4096;
+const MAX_ERROR_BODY_DEADLINE_MS = 10_000;
 const LIST_PAGE_LIMIT = 1000;
 const TUS_VERSION = '1.0.0';
 
-/** Scale effective TUS chunk size so known-length uploads stay within the 10,000-part COS/TUS limit. */
-export function computeEffectiveTusChunkBytes(configuredChunkBytes: number, totalLength: number | null): number {
+/**
+ * Scale effective TUS chunk size so known-length, deferred-length (up to 100 GiB),
+ * and resumed uploads stay within the 10,000-part COS/TUS limit.
+ */
+export function computeEffectiveTusChunkBytes(
+  configuredChunkBytes: number,
+  totalLength: number | null,
+  options: { offset?: number; partsSent?: number; deferredLength?: boolean } = {},
+): number {
   const base = Math.max(1, configuredChunkBytes);
-  if (totalLength === null || totalLength <= 0) return base;
-  const minForPartLimit = Math.ceil(totalLength / MAX_TUS_PARTS);
+  const currentOffset = Math.max(0, options.offset ?? 0);
+  const partsSent = Math.max(0, options.partsSent ?? 0);
+  const remainingParts = MAX_TUS_PARTS - partsSent;
+
+  if (totalLength === null) {
+    if (remainingParts <= 0) {
+      throw new Error(`TUS 已发送分片数达到 ${MAX_TUS_PARTS} 上限，无法继续未知长度上传`);
+    }
+    const maxRemainingBytes = Math.max(1, MAX_TUS_OBJECT_BYTES - currentOffset);
+    const minForDeferred = Math.ceil(maxRemainingBytes / remainingParts);
+    const aligned = Math.ceil(minForDeferred / ONE_MIB) * ONE_MIB;
+    return Math.max(base, aligned);
+  }
+
+  const remainingBytes = Math.max(0, totalLength - currentOffset);
+  if (remainingBytes === 0) return base;
+  if (remainingParts <= 0) {
+    throw new Error(
+      `TUS 已发送分片数达到 ${MAX_TUS_PARTS} 上限，仍有 ${remainingBytes} 字节未上传，请重置会话或调大 tusChunkBytes`,
+    );
+  }
+  const minForPartLimit = Math.ceil(remainingBytes / remainingParts);
   if (minForPartLimit <= base) return base;
-  return Math.ceil(minForPartLimit / ONE_MIB) * ONE_MIB;
+  return minForPartLimit >= ONE_MIB ? Math.ceil(minForPartLimit / ONE_MIB) * ONE_MIB : minForPartLimit;
+}
+
+function assertFolderDepth(bucketId: string, folderPrefix: string): void {
+  const depth = folderPrefix ? folderPrefix.split('/').filter(Boolean).length : 0;
+  if (depth > MAX_FOLDER_DEPTH) {
+    throw new Error(
+      `列出 Bucket ${bucketId} 目录深度超过上限 ${MAX_FOLDER_DEPTH}（${folderPrefix.slice(0, 120)}），疑似服务端忽略 prefix 导致无限递归`,
+    );
+  }
 }
 
 /** Configurable timeouts (ms) for storage HTTP calls; overridable in tests. */
@@ -57,6 +96,7 @@ interface TusSessionState {
   offset: number;
   size: number | null;
   deferredLength: boolean;
+  partsSent: number;
   contentType: string;
   preExisting?: boolean;
   preExistingEtag?: string;
@@ -389,20 +429,24 @@ async function readChunkWithIdleTimeout(
   }
 }
 
-/** Incrementally read at most MAX_ERROR_BODY_BYTES from an error response without buffering arbitrary payloads. */
+/** Incrementally read at most MAX_ERROR_BODY_BYTES within a bounded wall-clock deadline. */
 async function readErrorSnippet(res: Response, secrets: string[]): Promise<string> {
   try {
     if (!res.body) return '';
     const reader = res.body.getReader();
     const parts: Buffer[] = [];
     let total = 0;
+    const budgetMs = Math.min(MAX_ERROR_BODY_DEADLINE_MS, Math.max(1, Math.floor(storageTimeouts.metadataMs * 0.6)));
+    const deadline = Date.now() + budgetMs;
     try {
       while (total < MAX_ERROR_BODY_BYTES) {
-        const { done, value } = await readChunkWithIdleTimeout(reader, storageTimeouts.metadataMs, '读取错误响应');
+        const remainingMs = deadline - Date.now();
+        if (remainingMs <= 0) break;
+        const { done, value } = await readChunkWithIdleTimeout(reader, remainingMs, '读取错误响应');
         if (done) break;
         if (!value || value.byteLength === 0) continue;
-        const remaining = MAX_ERROR_BODY_BYTES - total;
-        const slice = value.byteLength > remaining ? value.subarray(0, remaining) : value;
+        const remainingBytes = MAX_ERROR_BODY_BYTES - total;
+        const slice = value.byteLength > remainingBytes ? value.subarray(0, remainingBytes) : value;
         parts.push(Buffer.from(slice.buffer, slice.byteOffset, slice.byteLength));
         total += slice.byteLength;
       }
@@ -639,6 +683,7 @@ async function* iterateSourceBucketObjectPages(
       for (let i = 0; i < page.length; i += 1) {
         const parsed = parseObjectEntry(page[i], bucketId, prefix, i);
         if (parsed.kind === 'folder') {
+          assertFolderDepth(bucketId, parsed.folderPrefix);
           if (seenFoldersInPrefix.has(parsed.folderPrefix)) {
             throw new Error(
               `源端列出 Bucket ${bucketId} 分页返回重复目录（prefix=${prefix || '/'}，offset=${offset}，目录 ${parsed.folderPrefix}），已中止分页`,
@@ -774,9 +819,12 @@ async function listTargetBucketObjects(
           throw new Error(`列出目标 Bucket ${bucketId} 的 folders 包含缺少名称的条目（索引 ${i}）`);
         }
         const folderPrefix = joinObjectPath(prefix, rawFolderName).replace(/\/+$/, '');
-        if (folderPrefix && !visitedPrefixes.has(folderPrefix)) {
-          visitedPrefixes.add(folderPrefix);
-          prefixQueue.push(folderPrefix);
+        if (folderPrefix) {
+          assertFolderDepth(bucketId, folderPrefix);
+          if (!visitedPrefixes.has(folderPrefix)) {
+            visitedPrefixes.add(folderPrefix);
+            prefixQueue.push(folderPrefix);
+          }
         }
       }
 
@@ -923,11 +971,47 @@ async function verifyTargetObjectCommitted(
   return Boolean(probed.etag && probed.etag !== preState.preExistingEtag);
 }
 
+async function fetchTargetBucketCreatedAt(
+  cfg: ResolvedConfig,
+  bucketId: string,
+  secrets: string[],
+): Promise<string | undefined> {
+  const base = resolveStorageGatewayBase(cfg);
+  try {
+    const raw = await runWithTimeout(storageTimeouts.metadataMs, `读取目标 Bucket ${bucketId} 信息`, async (signal) => {
+      const res = await fetch(`${base}/v1/storages/bucket/${encodeURIComponent(bucketId)}`, {
+        method: 'GET',
+        headers: targetHeaders(cfg),
+        signal,
+      });
+      if (!res.ok) {
+        await res.body?.cancel().catch(() => undefined);
+        return undefined;
+      }
+      return res.json();
+    });
+    if (raw && typeof raw === 'object' && !Array.isArray(raw)) {
+      const obj = (raw as Record<string, any>).data ?? raw;
+      const createdAt = obj?.created_at ?? obj?.createdAt;
+      if (typeof createdAt === 'string' && createdAt.trim()) return createdAt.trim();
+    }
+  } catch {
+    // Fall back to bucket list lookup below if single-bucket GET is unsupported.
+  }
+  try {
+    const all = await listTargetBuckets(cfg);
+    return all.find((b) => b.id === bucketId)?.createdAt;
+  } catch (err) {
+    void redactSecrets(err instanceof Error ? err.message : String(err), secrets);
+    return undefined;
+  }
+}
+
 async function createTargetBucket(
   cfg: ResolvedConfig,
   bucket: StorageBucketInfo,
   secrets: string[],
-): Promise<boolean> {
+): Promise<{ created: boolean; createdAt?: string }> {
   const base = resolveStorageGatewayBase(cfg);
   const body: Record<string, unknown> = {
     id: bucket.id,
@@ -939,29 +1023,39 @@ async function createTargetBucket(
 
   return withRetry(
     async () => {
-      const res = await fetchWithTimeout(
-        `${base}/v1/storages/bucket/`,
-        {
+      return runWithTimeout(storageTimeouts.metadataMs, `创建目标 Bucket ${bucket.id}`, async (signal) => {
+        const res = await fetch(`${base}/v1/storages/bucket/`, {
           method: 'POST',
           headers: targetHeaders(cfg, { 'Content-Type': 'application/json' }),
           body: JSON.stringify(body),
-        },
-        storageTimeouts.metadataMs,
-        `创建目标 Bucket ${bucket.id}`,
-      );
-      if (res.ok) {
-        await res.body?.cancel().catch(() => undefined);
-        return true;
-      }
-      const snippet = await readErrorSnippet(res, secrets);
-      if (isDuplicateResponse(res.status, snippet)) {
-        return false;
-      }
-      throw new HttpStatusError(
-        res.status,
-        `创建目标 Bucket ${bucket.id} 失败（HTTP ${res.status}${snippet ? `: ${snippet}` : ''}）`,
-        isRetryableStatus(res.status),
-      );
+          signal,
+        });
+        if (res.ok) {
+          let createdAt: string | undefined;
+          try {
+            const parsed = await res.json();
+            if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+              const obj = (parsed as Record<string, any>).data ?? parsed;
+              const rawCreatedAt = obj?.created_at ?? obj?.createdAt;
+              if (typeof rawCreatedAt === 'string' && rawCreatedAt.trim()) {
+                createdAt = rawCreatedAt.trim();
+              }
+            }
+          } catch {
+            // Empty or non-JSON 201 body is allowed; caller falls back to GET/list lookup.
+          }
+          return { created: true, createdAt };
+        }
+        const snippet = await readErrorSnippet(res, secrets);
+        if (isDuplicateResponse(res.status, snippet)) {
+          return { created: false };
+        }
+        throw new HttpStatusError(
+          res.status,
+          `创建目标 Bucket ${bucket.id} 失败（HTTP ${res.status}${snippet ? `: ${snippet}` : ''}）`,
+          isRetryableStatus(res.status),
+        );
+      });
     },
     {
       retries: 2,
@@ -1025,6 +1119,7 @@ function readTusSession(state: StateStore, bucketId: string, objectName: string)
       offset,
       size,
       deferredLength: typeof parsed.deferredLength === 'boolean' ? parsed.deferredLength : size === null,
+      partsSent: parseByteSize(parsed.partsSent) ?? 0,
       contentType: typeof parsed.contentType === 'string' && parsed.contentType ? parsed.contentType : 'application/octet-stream',
       preExisting: typeof parsed.preExisting === 'boolean' ? parsed.preExisting : undefined,
       preExistingEtag: typeof parsed.preExistingEtag === 'string' && parsed.preExistingEtag ? parsed.preExistingEtag : undefined,
@@ -1041,6 +1136,7 @@ function saveTusSession(state: StateStore, bucketId: string, objectName: string,
     offset: session.offset,
     size: session.size,
     deferredLength: session.deferredLength,
+    partsSent: session.partsSent,
     contentType: session.contentType,
     ...(session.preExisting !== undefined ? { preExisting: session.preExisting } : {}),
     ...(session.preExistingEtag ? { preExistingEtag: session.preExistingEtag } : {}),
@@ -1535,8 +1631,8 @@ async function copyObjectViaTus(
   options.onTusUsed?.();
   let uploadUrl: string | undefined;
   let currentOffset = 0;
+  let partsSent = 0;
   let totalLength: number | null = options.initialLength !== undefined ? options.initialLength : obj.size;
-  let chunkBytes = computeEffectiveTusChunkBytes(cfg.modules.storage.tusChunkBytes, totalLength);
   let contentType = options.initialContentType ?? obj.contentType ?? 'application/octet-stream';
   let rawCacheControl = options.initialCacheControl ?? obj.cacheControl;
   let deferredLength = totalLength === null;
@@ -1607,6 +1703,7 @@ async function copyObjectViaTus(
 
           uploadUrl = saved.uploadUrl;
           currentOffset = probed.offset;
+          partsSent = saved.partsSent;
           contentType = saved.contentType;
           preExisting = saved.preExisting;
           preExistingEtag = saved.preExistingEtag;
@@ -1696,6 +1793,7 @@ async function copyObjectViaTus(
                 offset: currentOffset,
                 size: totalLength,
                 deferredLength,
+                partsSent,
                 contentType,
                 preExisting,
                 preExistingEtag,
@@ -1740,6 +1838,7 @@ async function copyObjectViaTus(
                 offset: currentOffset,
                 size: totalLength,
                 deferredLength,
+                partsSent,
                 contentType,
                 preExisting,
                 preExistingEtag,
@@ -1774,6 +1873,7 @@ async function copyObjectViaTus(
             offset: currentOffset,
             size: totalLength,
             deferredLength,
+            partsSent,
             contentType,
             preExisting,
             preExistingEtag,
@@ -1785,8 +1885,12 @@ async function copyObjectViaTus(
       }
     }
 
-    // Recompute effective chunk size after totalLength settles so uploads up to 100 GiB stay <= 10,000 parts.
-    chunkBytes = computeEffectiveTusChunkBytes(cfg.modules.storage.tusChunkBytes, totalLength);
+    // Compute effective chunk size once totalLength and partsSent settle so uploads stay <= 10,000 parts.
+    const chunkBytes = computeEffectiveTusChunkBytes(cfg.modules.storage.tusChunkBytes, totalLength, {
+      offset: currentOffset,
+      partsSent,
+      deferredLength,
+    });
 
     if (!uploadUrl) {
       const preProbe = await probeTargetObject(cfg, obj, secrets);
@@ -1802,6 +1906,7 @@ async function copyObjectViaTus(
         offset: 0,
         size: totalLength,
         deferredLength,
+        partsSent: 0,
         contentType,
         preExisting,
         preExistingEtag,
@@ -1851,6 +1956,7 @@ async function copyObjectViaTus(
         secrets,
       );
       currentOffset = patched.nextOffset;
+      partsSent += 1;
       if (patched.lengthDeclared) {
         deferredLength = false;
       }
@@ -1860,6 +1966,7 @@ async function copyObjectViaTus(
         offset: currentOffset,
         size: totalLength,
         deferredLength,
+        partsSent,
         contentType,
         preExisting,
         preExistingEtag,
@@ -1915,6 +2022,11 @@ async function copyObjectViaTus(
           );
         }
         if (finalChunk.byteLength > 0 || bytesSentThisRun === 0 || deferredLength) {
+          if (finalChunk.byteLength > 0 && partsSent >= MAX_TUS_PARTS) {
+            throw new Error(
+              `TUS 已发送分片数达到 ${MAX_TUS_PARTS} 上限，仍有 ${finalChunk.byteLength} 字节未上传，请重置会话或调大 tusChunkBytes`,
+            );
+          }
           const patched = await patchTusChunk(
             cfg,
             uploadUrl,
@@ -1924,6 +2036,7 @@ async function copyObjectViaTus(
             secrets,
           );
           currentOffset = patched.nextOffset;
+          if (finalChunk.byteLength > 0) partsSent += 1;
           if (patched.lengthDeclared) {
             deferredLength = false;
           }
@@ -2160,7 +2273,6 @@ export async function runStorageModule(
   const targetBucketsById = new Map(targetBuckets.map((b) => [b.id, b]));
   let bucketsCreated = 0;
   const readyBuckets: StorageBucketInfo[] = [];
-  const targetObjectIndexByBucket = new Map<string, Map<string, number | null>>();
   const bucketCreatedAtKey = (bucketId: string): string => `storage:bucket-created-at:${bucketId}`;
 
   for (const bucket of sourceBuckets) {
@@ -2169,18 +2281,28 @@ export async function runStorageModule(
       const existingTargetBucket = targetBucketsById.get(bucket.id);
       if (!existingTargetBucket) {
         state.beginObject(bucketKey, 'storage-bucket', 'storage', bucket.id);
-        const created = await createTargetBucket(cfg, bucket, secrets);
+        const { created, createdAt: postCreatedAt } = await createTargetBucket(cfg, bucket, secrets);
+        const actualCreatedAt = postCreatedAt ?? (await fetchTargetBucketCreatedAt(cfg, bucket.id, secrets));
         if (created) {
           bucketsCreated += 1;
           // Target bucket was newly created (or recreated); drop stale object/TUS checkpoints.
           state.clearStorageBucketState(bucket.id);
-          state.deleteMeta(bucketCreatedAtKey(bucket.id));
-        } else if (!options.force && state.hasDoneStorageObjects(bucket.id)) {
-          // Create retry saw duplicate (lost initial response); reconcile against actual target objects.
-          const tgtObjects = await listTargetBucketObjects(cfg, bucket.id);
-          targetObjectIndexByBucket.set(bucket.id, new Map(tgtObjects.map((o) => [o.name, o.size])));
+          if (actualCreatedAt) {
+            state.setMeta(bucketCreatedAtKey(bucket.id), actualCreatedAt);
+          } else {
+            state.deleteMeta(bucketCreatedAtKey(bucket.id));
+          }
+        } else {
+          // Duplicate-create recovery: invalidate stale checkpoints if createdAt is unknown or changed.
+          const savedCreatedAt = state.getMeta(bucketCreatedAtKey(bucket.id));
+          if (!savedCreatedAt || !actualCreatedAt || actualCreatedAt !== savedCreatedAt) {
+            state.clearStorageBucketState(bucket.id);
+          }
+          if (actualCreatedAt) {
+            state.setMeta(bucketCreatedAtKey(bucket.id), actualCreatedAt);
+          }
         }
-        targetBucketsById.set(bucket.id, bucket);
+        targetBucketsById.set(bucket.id, { ...bucket, createdAt: actualCreatedAt });
         state.markObject(bucketKey, 'storage-bucket', 'storage', bucket.id, 'done');
       } else {
         const savedCreatedAt = state.getMeta(bucketCreatedAtKey(bucket.id));
@@ -2193,11 +2315,6 @@ export async function runStorageModule(
         }
         if (!state.isDone(bucketKey)) {
           state.markObject(bucketKey, 'storage-bucket', 'storage', bucket.id, 'done');
-        }
-        // Before trusting any cached `done` checkpoints for an existing bucket, verify actual target object presence.
-        if (!options.force && state.hasDoneStorageObjects(bucket.id)) {
-          const tgtObjects = await listTargetBucketObjects(cfg, bucket.id);
-          targetObjectIndexByBucket.set(bucket.id, new Map(tgtObjects.map((o) => [o.name, o.size])));
         }
       }
       readyBuckets.push(bucket);
@@ -2216,113 +2333,128 @@ export async function runStorageModule(
   let tusAttempted = 0;
   const unsupportedCacheControls: string[] = [];
   let stop = options.failFast === true && failures.length > 0;
+  const concurrency = Math.max(1, options.concurrency ?? cfg.modules.storage.concurrency);
 
-  // Bounded page-by-page streaming producer: avoids materializing 100k+ objects,
-  // eliminates spread push(...objects) stack overflow, and uses O(1) index pointers.
-  let bucketIdx = 0;
-  let currentIter: AsyncGenerator<StorageObjectInfo[]> | null = null;
-  let currentPage: StorageObjectInfo[] = [];
-  let currentPageIdx = 0;
-  let refillInFlight: Promise<void> | null = null;
+  // Process one bucket at a time with a bounded page-by-page streaming producer so each bucket's
+  // target existence index is scoped to that bucket and released immediately once it finishes.
+  for (const bucket of readyBuckets) {
+    if (stop) break;
+    const bucketKey = `storage:bucket:${bucket.id}`;
+    let targetObjectIndex: Map<string, number | null> | undefined;
 
-  const refillPage = async (): Promise<void> => {
-    while (!stop && currentPageIdx >= currentPage.length) {
-      if (!currentIter) {
-        if (bucketIdx >= readyBuckets.length) return;
-        const bucket = readyBuckets[bucketIdx++];
-        currentIter = iterateSourceBucketObjectPages(cfg, bucket.id);
-      }
+    if (!options.force && state.hasDoneStorageObjects(bucket.id)) {
       try {
-        const next = await currentIter.next();
-        if (next.done) {
-          currentIter = null;
-          continue;
-        }
-        currentPage = next.value;
-        currentPageIdx = 0;
+        const tgtObjects = await listTargetBucketObjects(cfg, bucket.id);
+        targetObjectIndex = new Map(tgtObjects.map((o) => [o.name, o.size]));
       } catch (err) {
-        const failedBucket = readyBuckets[Math.max(0, bucketIdx - 1)];
-        const bucketKey = `storage:bucket:${failedBucket.id}`;
         const message = redactSecrets(err instanceof Error ? err.message : String(err), secrets);
-        state.markObject(bucketKey, 'storage-bucket', 'storage', failedBucket.id, 'failed', message);
+        state.markObject(bucketKey, 'storage-bucket', 'storage', bucket.id, 'failed', message);
         failures.push({ key: bucketKey, error: message });
-        currentIter = null;
         if (options.failFast) {
           stop = true;
+          break;
+        }
+        continue;
+      }
+    }
+
+    const iter = iterateSourceBucketObjectPages(cfg, bucket.id);
+    let currentPage: StorageObjectInfo[] = [];
+    let currentPageIdx = 0;
+    let bucketExhausted = false;
+    let refillInFlight: Promise<void> | null = null;
+
+    const refillPage = async (): Promise<void> => {
+      while (!stop && !bucketExhausted && currentPageIdx >= currentPage.length) {
+        try {
+          const next = await iter.next();
+          if (next.done) {
+            bucketExhausted = true;
+            return;
+          }
+          currentPage = next.value;
+          currentPageIdx = 0;
+        } catch (err) {
+          const message = redactSecrets(err instanceof Error ? err.message : String(err), secrets);
+          state.markObject(bucketKey, 'storage-bucket', 'storage', bucket.id, 'failed', message);
+          failures.push({ key: bucketKey, error: message });
+          bucketExhausted = true;
+          if (options.failFast) {
+            stop = true;
+          }
           return;
         }
       }
-    }
-  };
+    };
 
-  const pullNextObject = async (): Promise<StorageObjectInfo | undefined> => {
-    for (;;) {
-      if (stop) return undefined;
-      if (currentPageIdx < currentPage.length) {
-        return currentPage[currentPageIdx++];
-      }
-      if (!refillInFlight) {
-        refillInFlight = refillPage().finally(() => {
-          refillInFlight = null;
-        });
-      }
-      await refillInFlight;
-      if (currentPageIdx >= currentPage.length) return undefined;
-    }
-  };
-
-  const concurrency = Math.max(1, options.concurrency ?? cfg.modules.storage.concurrency);
-  const workerCount = readyBuckets.length > 0 ? concurrency : 0;
-
-  const workers = Array.from({ length: workerCount }, async () => {
-    while (!stop) {
-      const obj = await pullNextObject();
-      if (!obj) break;
-      const objectKey = `storage:object:${obj.bucketId}/${obj.name}`;
-      if (!options.force && state.isDone(objectKey)) {
-        const targetIndex = targetObjectIndexByBucket.get(obj.bucketId);
-        const verifiedPresent =
-          !targetIndex ||
-          (targetIndex.has(obj.name) &&
-            (obj.size === null ||
-              targetIndex.get(obj.name) === null ||
-              targetIndex.get(obj.name) === obj.size));
-        if (verifiedPresent) {
-          objectsSkipped += 1;
-          continue;
+    const pullNextObject = async (): Promise<StorageObjectInfo | undefined> => {
+      for (;;) {
+        if (stop) return undefined;
+        if (currentPageIdx < currentPage.length) {
+          return currentPage[currentPageIdx++];
         }
-        // Cached `done` object is missing or size-mismatched on target (e.g. external bucket recreation); re-copy.
-        clearTusSession(state, obj.bucketId, obj.name);
+        if (bucketExhausted) return undefined;
+        if (!refillInFlight) {
+          refillInFlight = refillPage().finally(() => {
+            refillInFlight = null;
+          });
+        }
+        await refillInFlight;
+        if (currentPageIdx >= currentPage.length && bucketExhausted) return undefined;
       }
-      state.beginObject(objectKey, 'storage-object', obj.bucketId, obj.name);
-      try {
-        const result = await copySingleObject(cfg, obj, state, secrets, {
-          force: options.force,
-          onTusUsed: () => {
-            tusAttempted += 1;
-          },
-          onUnsupportedCacheControl: (objectPath, directive) => {
-            if (unsupportedCacheControls.length < 10) {
-              unsupportedCacheControls.push(`${objectPath} (${directive})`);
-            }
-          },
-        });
-        state.markObject(objectKey, 'storage-object', obj.bucketId, obj.name, 'done');
-        objectsCopied += 1;
-        bytesCopied += result.bytes;
-        if (result.usedTus) tusUploads += 1;
-      } catch (err) {
-        const message = redactSecrets(err instanceof Error ? err.message : String(err), secrets);
-        state.markObject(objectKey, 'storage-object', obj.bucketId, obj.name, 'failed', message);
-        failures.push({ key: objectKey, error: message });
-        if (options.failFast) {
-          stop = true;
+    };
+
+    const workers = Array.from({ length: concurrency }, async () => {
+      while (!stop) {
+        const obj = await pullNextObject();
+        if (!obj) break;
+        const objectKey = `storage:object:${obj.bucketId}/${obj.name}`;
+        if (!options.force && state.isDone(objectKey)) {
+          const verifiedPresent =
+            !targetObjectIndex ||
+            (targetObjectIndex.has(obj.name) &&
+              (obj.size === null ||
+                targetObjectIndex.get(obj.name) === null ||
+                targetObjectIndex.get(obj.name) === obj.size));
+          if (verifiedPresent) {
+            objectsSkipped += 1;
+            continue;
+          }
+          // Cached `done` object is missing or size-mismatched on target; re-copy.
+          clearTusSession(state, obj.bucketId, obj.name);
+        }
+        state.beginObject(objectKey, 'storage-object', obj.bucketId, obj.name);
+        try {
+          const result = await copySingleObject(cfg, obj, state, secrets, {
+            force: options.force,
+            onTusUsed: () => {
+              tusAttempted += 1;
+            },
+            onUnsupportedCacheControl: (objectPath, directive) => {
+              if (unsupportedCacheControls.length < 10) {
+                unsupportedCacheControls.push(`${objectPath} (${directive})`);
+              }
+            },
+          });
+          state.markObject(objectKey, 'storage-object', obj.bucketId, obj.name, 'done');
+          objectsCopied += 1;
+          bytesCopied += result.bytes;
+          if (result.usedTus) tusUploads += 1;
+        } catch (err) {
+          const message = redactSecrets(err instanceof Error ? err.message : String(err), secrets);
+          state.markObject(objectKey, 'storage-object', obj.bucketId, obj.name, 'failed', message);
+          failures.push({ key: objectKey, error: message });
+          if (options.failFast) {
+            stop = true;
+          }
         }
       }
-    }
-  });
+    });
 
-  await Promise.all(workers);
+    await Promise.all(workers);
+    // Explicitly release the bucket's target index before advancing to the next bucket.
+    targetObjectIndex = undefined;
+  }
 
   // Storage policies and permissions are intentionally skill-guided, never auto-rewritten by the tool.
   gaps.push({

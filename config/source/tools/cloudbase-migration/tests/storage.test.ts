@@ -10,6 +10,8 @@ import { StateStore } from '../src/state.ts';
 import {
   DEFAULT_TUS_CHUNK_BYTES,
   DEFAULT_TUS_THRESHOLD_BYTES,
+  MAX_FOLDER_DEPTH,
+  MAX_TUS_OBJECT_BYTES,
   MAX_TUS_PARTS,
   computeEffectiveTusChunkBytes,
   encodeTusMetadata,
@@ -314,11 +316,26 @@ async function startMockStorageEnv(opts: {
         public: Boolean(body.public),
         file_size_limit: body.file_size_limit ?? null,
         allowed_mime_types: body.allowed_mime_types ?? null,
+        created_at: new Date().toISOString(),
       };
       targetBuckets.set(id, created);
       if (!targetObjects.has(id)) targetObjects.set(id, new Map());
       res.writeHead(201, { 'Content-Type': 'application/json' });
       res.end(JSON.stringify(created));
+      return;
+    }
+
+    const getBucketMatch = /^\/v1\/storages\/bucket\/([^/]+)$/.exec(url.pathname);
+    if (req.method === 'GET' && getBucketMatch) {
+      const id = decodeURIComponent(getBucketMatch[1]);
+      const found = targetBuckets.get(id);
+      if (!found) {
+        res.writeHead(404, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ error: 'STORAGE_BUCKET_NOT_FOUND' }));
+        return;
+      }
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify(found));
       return;
     }
 
@@ -1252,7 +1269,7 @@ test('TUS resume honors Upload-Length on HEAD, preserves deferredLength on offse
       ['1-already-done.bin', { content: completedPayload, contentType: 'application/octet-stream', omitListSize: true, omitContentLength: true }],
       ['2-offset-zero-defer.bin', { content: offsetZeroPayload, contentType: 'application/octet-stream', omitListSize: true }],
       ['3-shrunk.bin', { content: shrunkPayload, contentType: 'application/octet-stream' }],
-      ['4-force-retry.bin', { content: retryForcePayload, contentType: 'application/octet-stream', omitListSize: true, omitContentLength: true }],
+      ['4-force-retry.bin', { content: retryForcePayload, contentType: 'application/octet-stream', omitListSize: true }],
       ['5-zero-defer.bin', { content: zeroPayload, contentType: 'application/octet-stream', omitListSize: true, omitContentLength: true }],
     ]),
   );
@@ -1393,7 +1410,7 @@ test('TUS resume honors Upload-Length on HEAD, preserves deferredLength on offse
   env.sourceObjects.set(
     'tus',
     new Map<string, MockObject>([
-      ['4-force-retry.bin', { content: retryForcePayload, contentType: 'application/octet-stream', omitListSize: true, omitContentLength: true }],
+      ['4-force-retry.bin', { content: retryForcePayload, contentType: 'application/octet-stream', omitListSize: true }],
     ]),
   );
   let failOffset64Count = 0;
@@ -2923,4 +2940,141 @@ test('Audit Medium 6, 7, 8: TUS 10,000-part chunk scaling, body-read timeout & b
     return false;
   };
   await assert.rejects(() => listSourceBucketObjects(cfg, 'b'), /重复目录/);
+});
+
+test('Audit Final H3/M6/M7/M8: bucket createdAt persistence + duplicate recovery, deferred/resumed TUS 10k-part budget, error wall-clock deadline, and MAX_FOLDER_DEPTH guard', async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'cb-storage-final-audit-'));
+  const env = await startMockStorageEnv({ sourceKey: 'src-secret', targetKey: 'tgt-secret' });
+  const savedTimeouts = { ...storageTimeouts };
+  t.after(async () => {
+    Object.assign(storageTimeouts, savedTimeouts);
+    await env.close();
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  // 1. H3: Initial creation persists createdAt (even if POST returns empty 201 body via GET fallback),
+  //    and duplicate-create recovery invalidates stale checkpoints when createdAt differs.
+  env.sourceBuckets.set('fresh', { id: 'fresh', name: 'fresh', public: false });
+  env.sourceObjects.set('fresh', new Map([['a.txt', { content: Buffer.from('v1'), contentType: 'text/plain' }]]));
+
+  let emptyPostOnce = true;
+  env.hooks.onTargetRequest = (req, res) => {
+    const url = new URL(req.url ?? '/', 'http://127.0.0.1');
+    if (emptyPostOnce && req.method === 'POST' && url.pathname === '/v1/storages/bucket/') {
+      emptyPostOnce = false;
+      env.targetBuckets.set('fresh', {
+        id: 'fresh',
+        name: 'fresh',
+        public: false,
+        created_at: '2026-12-26T01:00:00.000Z',
+      });
+      env.targetObjects.set('fresh', new Map());
+      res.writeHead(201);
+      res.end();
+      return true;
+    }
+    return false;
+  };
+
+  const cfg = makeConfig(dir, env, { sourceKey: 'src-secret', targetKey: 'tgt-secret', storage: { concurrency: 1 } });
+  const stH3 = new StateStore(join(dir, 'h3.sqlite'), cfg.id);
+  const r1 = await runStorageModule(cfg, stH3);
+  assert.equal(r1.status, 'success', JSON.stringify(r1.failures, null, 2));
+  assert.equal(stH3.getMeta('storage:bucket-created-at:fresh'), '2026-12-26T01:00:00.000Z');
+
+  // Simulate duplicate-create recovery: target bucket list missed it / lost initial POST then retry gets 409
+  // while the recreated target bucket has a NEW created_at -> stale TUS & done state must be cleared.
+  stH3.setMeta(
+    'storage:tus:fresh/a.txt',
+    JSON.stringify({ uploadUrl: `${env.targetUrl}/v1/storages/upload/resumable/stale`, offset: 1, size: 2, deferredLength: false, partsSent: 1, contentType: 'text/plain', updatedAt: '' }),
+  );
+  let hideBucketInListOnce = true;
+  let dupCreateOnce = true;
+  env.targetBuckets.set('fresh', {
+    id: 'fresh',
+    name: 'fresh',
+    public: false,
+    created_at: '2026-12-26T02:00:00.000Z',
+  });
+  env.targetObjects.set('fresh', new Map());
+  env.hooks.onTargetRequest = (req, res) => {
+    const url = new URL(req.url ?? '/', 'http://127.0.0.1');
+    if (hideBucketInListOnce && req.method === 'GET' && url.pathname === '/v1/storages/bucket/') {
+      hideBucketInListOnce = false;
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify([]));
+      return true;
+    }
+    if (dupCreateOnce && req.method === 'POST' && url.pathname === '/v1/storages/bucket/') {
+      dupCreateOnce = false;
+      res.writeHead(409, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ error: 'Bucket already exists' }));
+      return true;
+    }
+    return false;
+  };
+  const r2 = await runStorageModule(cfg, stH3);
+  assert.equal(r2.status, 'success', JSON.stringify(r2.failures, null, 2));
+  assert.equal(r2.objectsCopied, 1);
+  assert.equal(r2.objectsSkipped, 0);
+  assert.equal(stH3.getMeta('storage:tus:fresh/a.txt'), undefined);
+  assert.equal(stH3.getMeta('storage:bucket-created-at:fresh'), '2026-12-26T02:00:00.000Z');
+  stH3.close();
+  env.hooks.onTargetRequest = undefined;
+
+  // 2. M6: Deferred-length and resumed TUS 10,000-part budget.
+  const sixMiB = 6 * 1024 * 1024;
+  const deferredChunk = computeEffectiveTusChunkBytes(sixMiB, null, { deferredLength: true });
+  assert.equal(deferredChunk, 11 * 1024 * 1024);
+  assert.ok(Math.ceil(MAX_TUS_OBJECT_BYTES / deferredChunk) <= MAX_TUS_PARTS);
+
+  // Resumed upload with 9,998 parts already sent and 200 bytes left must scale chunk to 100 bytes (2 parts left).
+  assert.equal(computeEffectiveTusChunkBytes(64, 300, { offset: 100, partsSent: 9998 }), 100);
+  assert.throws(
+    () => computeEffectiveTusChunkBytes(64, 300, { offset: 100, partsSent: MAX_TUS_PARTS }),
+    /10000 上限|10,000 上限|达到 10000/,
+  );
+
+  // 3. M7: Slow-trickling error body must stop at wall-clock deadline rather than resetting per byte.
+  storageTimeouts.metadataMs = 120;
+  const trickleTimers: ReturnType<typeof setInterval>[] = [];
+  env.hooks.onSourceRequest = (req, res) => {
+    const url = new URL(req.url ?? '/', 'http://127.0.0.1');
+    if (req.method === 'GET' && url.pathname === '/storage/v1/bucket') {
+      res.writeHead(403, { 'Content-Type': 'text/plain' });
+      res.write('x');
+      const iv = setInterval(() => {
+        if (res.writableEnded || res.destroyed) {
+          clearInterval(iv);
+          return;
+        }
+        res.write('x');
+      }, 20);
+      trickleTimers.push(iv);
+      res.on('close', () => clearInterval(iv));
+      return true;
+    }
+    return false;
+  };
+  const t0 = Date.now();
+  await assert.rejects(() => listSourceBuckets(cfg), /HTTP 403/);
+  const elapsedMs = Date.now() - t0;
+  for (const iv of trickleTimers) clearInterval(iv);
+  assert.ok(elapsedMs < 1500, `trickling error body must hit wall-clock deadline quickly (took ${elapsedMs}ms)`);
+  storageTimeouts.metadataMs = savedTimeouts.metadataMs;
+
+  // 4. M8: Broken server ignoring prefix and always returning folder "a" must hit MAX_FOLDER_DEPTH guard.
+  env.hooks.onSourceRequest = (req, res) => {
+    const url = new URL(req.url ?? '/', 'http://127.0.0.1');
+    if (req.method === 'POST' && url.pathname === '/storage/v1/object/list/fresh') {
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify([{ name: 'a', id: null, metadata: null }]));
+      return true;
+    }
+    return false;
+  };
+  await assert.rejects(
+    () => listSourceBucketObjects(cfg, 'fresh'),
+    new RegExp(`目录深度超过上限 ${MAX_FOLDER_DEPTH}`),
+  );
 });
