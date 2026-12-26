@@ -1,11 +1,18 @@
 import type { PgClient } from '../pg.ts';
 import { quoteIdent, quoteLiteral, qualified } from '../pg.ts';
-import type { GapReportItem, Inventory, MigrationObject, ObjectKind } from '../types.ts';
+import type { IntrospectProfile } from '../providers/types.ts';
+import type { GapReportItem, Inventory, MigrationObject, ObjectKind, TargetProbeContext } from '../types.ts';
 import {
+  CLOUDBASE_STANDARD_ROLES,
+  DEFAULT_INTROSPECT_PROFILE,
+  evaluateReservedSchemaGaps,
   isSystemSchema,
   isTableSelected,
-  PLATFORM_SCHEMAS,
+  resolveGrantRole,
+  resolvePolicyRoles,
   rewriteAuthUidCasts,
+  shouldRewriteAuthUid,
+  shouldSkipAuthUsersUuidFk,
   SUPPORTED_EXTENSIONS,
 } from './rules.ts';
 
@@ -14,6 +21,8 @@ export interface IntrospectOptions {
   excludeSchemas?: string[];
   includeTables?: string[];
   excludeTables?: string[];
+  profile?: IntrospectProfile;
+  targetProbe?: TargetProbeContext;
 }
 
 export interface TableInfo {
@@ -97,7 +106,10 @@ function sortObjects(objects: MigrationObject[]): MigrationObject[] {
 }
 
 export function selectSchemas(all: string[], options: IntrospectOptions): string[] {
-  let selected = all.filter((s) => !isSystemSchema(s) && !PLATFORM_SCHEMAS.has(s));
+  const profile = options.profile ?? DEFAULT_INTROSPECT_PROFILE;
+  let selected = all.filter(
+    (s) => !isSystemSchema(s) && !profile.ignoredSchemas.has(s) && !profile.isIgnoredSchema?.(s),
+  );
   if (options.includeSchemas?.length) {
     const allow = new Set(options.includeSchemas);
     selected = selected.filter((s) => allow.has(s));
@@ -110,6 +122,10 @@ export function selectSchemas(all: string[], options: IntrospectOptions): string
 }
 
 export async function introspectSchema(client: PgClient, options: IntrospectOptions = {}): Promise<SchemaPlan> {
+  const profile = options.profile ?? DEFAULT_INTROSPECT_PROFILE;
+  const targetProbe = options.targetProbe;
+  const rewriteUid = shouldRewriteAuthUid(profile, targetProbe);
+  const skipAuthFk = shouldSkipAuthUsersUuidFk(profile, targetProbe);
   const objects: MigrationObject[] = [];
   const gaps: GapReportItem[] = [];
   const rewrites: Array<{ key: string; snippet: string }> = [];
@@ -119,6 +135,9 @@ export async function introspectSchema(client: PgClient, options: IntrospectOpti
   );
   const schemas = selectSchemas(schemaRows.rows.map((r) => r.nspname), options);
   const schemaParam = schemas;
+  if (targetProbe) {
+    gaps.push(...evaluateReservedSchemaGaps(schemas, profile, targetProbe));
+  }
 
   // ---------- schema 对象 ----------
   for (const s of schemas) {
@@ -142,6 +161,9 @@ export async function introspectSchema(client: PgClient, options: IntrospectOpti
   const extensions: Inventory['extensions'] = [];
   for (const ext of extRows.rows) {
     extensions.push({ name: ext.extname, version: ext.extversion, schema: ext.nspname });
+    if (profile.ignoredVendorExtensions?.has(ext.extname)) {
+      continue;
+    }
     if (!SUPPORTED_EXTENSIONS.has(ext.extname)) {
       gaps.push({
         category: 'extension',
@@ -151,7 +173,7 @@ export async function introspectSchema(client: PgClient, options: IntrospectOpti
       });
       continue;
     }
-    // pg_cron 由 cron 模块统一开通（可能需先改参/重启实例），不在 schema 模块里直接 CREATE EXTENSION
+    // pg_cron is provisioned by the cron module (may require parameter update and restart).
     if (ext.extname === 'pg_cron') {
       continue;
     }
@@ -169,19 +191,21 @@ export async function introspectSchema(client: PgClient, options: IntrospectOpti
     });
   }
 
-  // ---------- Realtime publication 与 pg_cron 任务（由 realtime / cron 模块迁移） ----------
-  const pub = await client.query<{ pubname: string }>(
-    "SELECT pubname FROM pg_publication WHERE pubname = 'supabase_realtime'",
-  );
+  // Realtime publication (Supabase-only) and pg_cron jobs (shared across PG providers).
   let realtime: RealtimeSource | undefined;
-  if (pub.rows.length > 0) {
-    const pubTables = await client.query<{ schemaname: string; tablename: string }>(
-      "SELECT schemaname, tablename FROM pg_publication_tables WHERE pubname = 'supabase_realtime' ORDER BY 1, 2",
+  if (profile.inspectSupabaseObjects) {
+    const pub = await client.query<{ pubname: string }>(
+      "SELECT pubname FROM pg_publication WHERE pubname = 'supabase_realtime'",
     );
-    realtime = {
-      publication: 'supabase_realtime',
-      tables: pubTables.rows.map((r) => ({ schema: r.schemaname, name: r.tablename })),
-    };
+    if (pub.rows.length > 0) {
+      const pubTables = await client.query<{ schemaname: string; tablename: string }>(
+        "SELECT schemaname, tablename FROM pg_publication_tables WHERE pubname = 'supabase_realtime' ORDER BY 1, 2",
+      );
+      realtime = {
+        publication: 'supabase_realtime',
+        tables: pubTables.rows.map((r) => ({ schema: r.schemaname, name: r.tablename })),
+      };
+    }
   }
 
   let cronJobs: CronJobInfo[] | undefined;
@@ -201,22 +225,24 @@ export async function introspectSchema(client: PgClient, options: IntrospectOpti
       }));
     }
   }
-  const hooksTable = await client.query<{ exists: boolean }>(
-    "SELECT to_regclass('supabase_functions.hooks') IS NOT NULL AS exists",
-  );
-  if (hooksTable.rows[0]?.exists) {
-    const count = await client.query<{ n: string }>('SELECT count(*)::text AS n FROM supabase_functions.hooks');
-    if (Number(count.rows[0]?.n ?? 0) > 0) {
-      gaps.push({
-        category: 'webhook',
-        name: 'supabase_functions.hooks',
-        reason: 'Database Webhooks 不迁移',
-        detail: `源端有 ${count.rows[0].n} 个 webhook`,
-      });
+  if (profile.inspectSupabaseObjects) {
+    const hooksTable = await client.query<{ exists: boolean }>(
+      "SELECT to_regclass('supabase_functions.hooks') IS NOT NULL AS exists",
+    );
+    if (hooksTable.rows[0]?.exists) {
+      const count = await client.query<{ n: string }>('SELECT count(*)::text AS n FROM supabase_functions.hooks');
+      if (Number(count.rows[0]?.n ?? 0) > 0) {
+        gaps.push({
+          category: 'webhook',
+          name: 'supabase_functions.hooks',
+          reason: 'Database Webhooks 不迁移',
+          detail: `源端有 ${count.rows[0].n} 个 webhook`,
+        });
+      }
     }
-  }
-  if (extensions.some((e) => e.name === 'graphql' || e.name === 'pg_graphql')) {
-    gaps.push({ category: 'graphql', name: 'pg_graphql', reason: 'CloudBase PG 不支持 GraphQL API' });
+    if (extensions.some((e) => e.name === 'graphql' || e.name === 'pg_graphql')) {
+      gaps.push({ category: 'graphql', name: 'pg_graphql', reason: 'CloudBase PG 不支持 GraphQL API' });
+    }
   }
 
   // ---------- 类型 ----------
@@ -551,9 +577,15 @@ export async function introspectSchema(client: PgClient, options: IntrospectOpti
   );
   for (const row of constraintRows.rows) {
     if (!isTableSelected(row.nspname, row.relname, options.includeTables, options.excludeTables)) continue;
-    // CloudBase 的 auth.users.id 是 varchar(64)，Supabase 的 auth.users.id 是 uuid，
-    // uuid 列外键引用 auth.users(id) 在目标端类型无法对齐，跳过并记录，保持解耦。
-    if (row.contype === 'f' && row.ref_schema === 'auth' && row.ref_table === 'users' && row.ref_type && /^uuid\b/i.test(row.ref_type)) {
+    // Skip uuid FKs referencing auth.users(id) when target auth.users.id is non-uuid (e.g. pg-auth varchar(64)).
+    if (
+      skipAuthFk &&
+      row.contype === 'f' &&
+      row.ref_schema === 'auth' &&
+      row.ref_table === 'users' &&
+      row.ref_type &&
+      /^uuid\b/i.test(row.ref_type)
+    ) {
       gaps.push({
         category: 'foreign-key',
         name: `${row.nspname}.${row.relname}.${row.conname}`,
@@ -563,8 +595,7 @@ export async function introspectSchema(client: PgClient, options: IntrospectOpti
       continue;
     }
     let def = row.def;
-    // CHECK 约束里的 auth.uid() 也要做 uuid 列改写
-    if (row.contype === 'c') {
+    if (rewriteUid && row.contype === 'c') {
       const info = tables.find((t) => t.schema === row.nspname && t.name === row.relname);
       if (info) {
         const r = rewriteAuthUidCasts(def, info.columnTypes);
@@ -628,11 +659,13 @@ export async function introspectSchema(client: PgClient, options: IntrospectOpti
   for (const row of fnRows.rows) {
     const name = `${row.proname}(${row.identity_args})`;
     let sql = row.def.trim();
-    const fnRewrite = rewriteAuthUidCasts(sql);
-    if (fnRewrite.rewrites.length > 0) {
-      sql = fnRewrite.sql;
-      for (const snippet of fnRewrite.rewrites) {
-        rewrites.push({ key: `function:${row.nspname}.${name}`, snippet });
+    if (rewriteUid) {
+      const fnRewrite = rewriteAuthUidCasts(sql);
+      if (fnRewrite.rewrites.length > 0) {
+        sql = fnRewrite.sql;
+        for (const snippet of fnRewrite.rewrites) {
+          rewrites.push({ key: `function:${row.nspname}.${name}`, snippet });
+        }
       }
     }
     if (!sql.endsWith(';')) sql += ';';
@@ -749,11 +782,24 @@ export async function introspectSchema(client: PgClient, options: IntrospectOpti
   );
   for (const row of policyRows.rows) {
     if (!isTableSelected(row.schemaname, row.tablename, options.includeTables, options.excludeTables)) continue;
+    const roleResolution = resolvePolicyRoles(row.roles, row.permissive, profile, targetProbe);
+    if (!roleResolution.ok) {
+      gaps.push({
+        category: 'role-policy',
+        name: `${row.schemaname}.${row.tablename}.${row.policyname}`,
+        reason: roleResolution.isRestrictive
+          ? `RESTRICTIVE RLS 策略包含未映射的自定义角色（${roleResolution.unmappedRoles.join(', ')}），跳过该限制型策略可能扩大数据访问范围，已阻断写入；请在 source.roleStrategy=map 与 source.roleMap 中显式映射`
+          : `RLS 策略包含未映射的自定义角色（${roleResolution.unmappedRoles.join(', ')}），禁止静默放宽为 PUBLIC 或跳过放行，已阻断写入；请在 source.roleStrategy=map 与 source.roleMap 中显式映射`,
+        detail: `permissive=${row.permissive}, cmd=${row.cmd}, unmappedRoles=${roleResolution.unmappedRoles.join(',')}`,
+        blocking: true,
+      });
+      continue;
+    }
     const info = tables.find((t) => t.schema === row.schemaname && t.name === row.tablename);
     let qual = row.qual;
     let withCheck = row.with_check;
     const key = `policy:${row.schemaname}.${row.tablename}.${row.policyname}`;
-    if (info) {
+    if (rewriteUid && info) {
       if (qual) {
         const r = rewriteAuthUidCasts(qual, info.columnTypes);
         qual = r.sql;
@@ -765,7 +811,7 @@ export async function introspectSchema(client: PgClient, options: IntrospectOpti
         for (const s of r.rewrites) rewrites.push({ key, snippet: s });
       }
     }
-    const roles = (row.roles ?? ['public']).map((r) => (r === 'public' ? 'PUBLIC' : quoteIdent(r))).join(', ');
+    const roles = roleResolution.roles.map((r) => (r === 'public' ? 'PUBLIC' : quoteIdent(r))).join(', ');
     let sql = `CREATE POLICY ${quoteIdent(row.policyname)} ON ${qualified(row.schemaname, row.tablename)}`;
     if (row.permissive === 'RESTRICTIVE') sql += ' AS RESTRICTIVE';
     sql += ` FOR ${row.cmd} TO ${roles}`;
@@ -784,7 +830,17 @@ export async function introspectSchema(client: PgClient, options: IntrospectOpti
     });
   }
 
-  // ---------- GRANT（角色须为 CloudBase 的三角色） ----------
+  // Grants: query standard target roles plus explicitly mapped source roles.
+  const grantRoleSet = new Set<string>(
+    [...(profile.allowedTargetRoles ?? CLOUDBASE_STANDARD_ROLES)].filter((r) => r !== 'public'),
+  );
+  if (profile.roleStrategy === 'map' && profile.roleMap) {
+    for (const sourceRole of Object.keys(profile.roleMap)) {
+      grantRoleSet.add(sourceRole);
+    }
+  }
+  const grantRoleParam = [...grantRoleSet];
+
   const tableGrantRows = await client.query<{
     nspname: string;
     relname: string;
@@ -797,24 +853,29 @@ export async function introspectSchema(client: PgClient, options: IntrospectOpti
      CROSS JOIN LATERAL aclexplode(c.relacl) a
      JOIN pg_roles r ON r.oid = a.grantee
      WHERE n.nspname = ANY($1::text[]) AND c.relkind IN ('r','p','v','m','S') AND c.relacl IS NOT NULL
-       AND r.rolname IN ('anon','authenticated','service_role')
+       AND r.rolname = ANY($2::text[])
        AND NOT EXISTS (SELECT 1 FROM pg_depend d WHERE d.classid = 'pg_class'::regclass AND d.objid = c.oid AND d.deptype = 'e')
      ORDER BY n.nspname, c.relname, r.rolname, a.privilege_type`,
-    [schemaParam],
+    [schemaParam, grantRoleParam],
   );
-  const grantGroups = new Map<string, { schema: string; relname: string; relkind: string; role: string; privileges: string[] }>();
+  const grantGroups = new Map<
+    string,
+    { schema: string; relname: string; relkind: string; role: string; privileges: Set<string> }
+  >();
   for (const row of tableGrantRows.rows) {
     const isTableKind = row.relkind !== 'S';
     if (isTableKind && !isTableSelected(row.nspname, row.relname, options.includeTables, options.excludeTables)) continue;
-    const gkey = `${row.nspname}|${row.relname}|${row.role}`;
+    const targetRole = resolveGrantRole(row.role, profile, targetProbe);
+    if (!targetRole) continue;
+    const gkey = `${row.nspname}|${row.relname}|${targetRole}`;
     const g = grantGroups.get(gkey) ?? {
       schema: row.nspname,
       relname: row.relname,
       relkind: row.relkind,
-      role: row.role,
-      privileges: [],
+      role: targetRole,
+      privileges: new Set<string>(),
     };
-    g.privileges.push(row.privilege);
+    g.privileges.add(row.privilege);
     grantGroups.set(gkey, g);
   }
   for (const g of grantGroups.values()) {
@@ -824,7 +885,7 @@ export async function introspectSchema(client: PgClient, options: IntrospectOpti
       kind: 'grant',
       schema: g.schema,
       name: `${g.relname}.${g.role}`,
-      sql: `GRANT ${g.privileges.join(', ')} ON ${objectType} ${qualified(g.schema, g.relname)} TO ${quoteIdent(g.role)};`,
+      sql: `GRANT ${[...g.privileges].sort().join(', ')} ON ${objectType} ${qualified(g.schema, g.relname)} TO ${quoteIdent(g.role)};`,
       phase: 'post',
     });
   }
@@ -832,15 +893,17 @@ export async function introspectSchema(client: PgClient, options: IntrospectOpti
   const schemaGrantRows = await client.query<{ nspname: string; role: string; privilege: string }>(
     `SELECT n.nspname, r.rolname AS role, a.privilege_type AS privilege
      FROM pg_namespace n CROSS JOIN LATERAL aclexplode(n.nspacl) a JOIN pg_roles r ON r.oid = a.grantee
-     WHERE n.nspname = ANY($1::text[]) AND n.nspacl IS NOT NULL AND r.rolname IN ('anon','authenticated','service_role')
+     WHERE n.nspname = ANY($1::text[]) AND n.nspacl IS NOT NULL AND r.rolname = ANY($2::text[])
      ORDER BY n.nspname, r.rolname, a.privilege_type`,
-    [schemaParam],
+    [schemaParam, grantRoleParam],
   );
-  const schemaGrants = new Map<string, { schema: string; role: string; privileges: string[] }>();
+  const schemaGrants = new Map<string, { schema: string; role: string; privileges: Set<string> }>();
   for (const row of schemaGrantRows.rows) {
-    const gkey = `${row.nspname}|${row.role}`;
-    const g = schemaGrants.get(gkey) ?? { schema: row.nspname, role: row.role, privileges: [] };
-    g.privileges.push(row.privilege);
+    const targetRole = resolveGrantRole(row.role, profile, targetProbe);
+    if (!targetRole) continue;
+    const gkey = `${row.nspname}|${targetRole}`;
+    const g = schemaGrants.get(gkey) ?? { schema: row.nspname, role: targetRole, privileges: new Set<string>() };
+    g.privileges.add(row.privilege);
     schemaGrants.set(gkey, g);
   }
   for (const g of schemaGrants.values()) {
@@ -849,7 +912,7 @@ export async function introspectSchema(client: PgClient, options: IntrospectOpti
       kind: 'grant',
       schema: g.schema,
       name: `SCHEMA ${g.schema}.${g.role}`,
-      sql: `GRANT ${g.privileges.join(', ')} ON SCHEMA ${quoteIdent(g.schema)} TO ${quoteIdent(g.role)};`,
+      sql: `GRANT ${[...g.privileges].sort().join(', ')} ON SCHEMA ${quoteIdent(g.schema)} TO ${quoteIdent(g.role)};`,
       phase: 'post',
     });
   }

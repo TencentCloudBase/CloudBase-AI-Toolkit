@@ -1,17 +1,54 @@
+import { runnerFromPg, runnerFromSqlApi, type SqlRunner } from './modules/realtime.ts';
+import type { PgClient } from './pg.ts';
+import { quoteLiteral } from './pg.ts';
 import { getSourceProvider } from './providers/registry.ts';
 import type {
+  IntrospectProfile,
   ModuleCapability,
+  SourceProbeOptions,
   SourceProbeResult,
   TargetAuthMethod,
 } from './providers/types.ts';
-import type { ModuleName, ResolvedConfig } from './types.ts';
+import {
+  CLOUDBASE_RESERVED_SCHEMAS,
+  DEFAULT_INTROSPECT_PROFILE,
+  evaluateReservedSchemaGaps,
+} from './schema/rules.ts';
+export { evaluateReservedSchemaGaps } from './schema/rules.ts';
+import type { SchemaPlan } from './schema/introspect.ts';
+import type { SqlApiClient } from './target/sqlApi.ts';
+import type {
+  GapReportItem,
+  ModuleName,
+  ResolvedConfig,
+  TargetAuthKind,
+  TargetProbeContext,
+} from './types.ts';
 
 export type { ModuleCapability, SourceProbeResult, TargetAuthMethod } from './providers/types.ts';
+
+export const BLOCKING_GAP_CATEGORIES: ReadonlySet<string> = new Set([
+  'role-policy',
+  'schema-collision',
+  'target-unverifiable',
+]);
 
 export interface PreflightResult {
   authMethod: TargetAuthMethod;
   sourceApi: SourceProbeResult;
   capabilities: Record<ModuleName, ModuleCapability>;
+  targetProbe?: TargetProbeContext;
+}
+
+export interface ProbeTargetOptions {
+  targetRaw?: PgClient | null;
+  sqlApi?: SqlApiClient | null;
+  runner?: SqlRunner | null;
+  channel?: 'direct' | 'sql-api';
+  reservedSchemas?: ReadonlySet<string>;
+  allowSqlApiProbe?: boolean;
+  authMethod?: TargetAuthMethod;
+  hasAkSk?: boolean;
 }
 
 export function resolveTargetAuthMethod(cfg: ResolvedConfig): TargetAuthMethod {
@@ -29,14 +66,180 @@ export function deriveCapabilities(
   return getSourceProvider(cfg.source.provider).deriveCapabilities(cfg, authMethod, options);
 }
 
-export async function runPreflight(cfg: ResolvedConfig): Promise<PreflightResult> {
+export async function runPreflight(
+  cfg: ResolvedConfig,
+  options?: SourceProbeOptions,
+): Promise<PreflightResult> {
   const provider = getSourceProvider(cfg.source.provider);
   const authMethod = resolveTargetAuthMethod(cfg);
   const sourceApi = provider.probeSource
-    ? await provider.probeSource(cfg)
+    ? await provider.probeSource(cfg, options)
     : { checked: false, ok: true };
   const capabilities = provider.deriveCapabilities(cfg, authMethod);
   return { authMethod, sourceApi, capabilities };
+}
+
+export function classifyTargetAuthKind(uidReturnType: string | undefined): TargetAuthKind {
+  if (!uidReturnType) return 'unknown';
+  const normalized = uidReturnType.trim().toLowerCase();
+  if (/^uuid\b/.test(normalized)) return 'supabase-auth';
+  if (/^(text|character varying|varchar)\b/.test(normalized)) return 'pg-auth';
+  return 'unknown';
+}
+
+/**
+ * Probe target PostgreSQL catalog (read-only) to inspect reserved schema occupancy,
+ * auth.uid() / auth.users.id types, and existing roles before any write occurs.
+ */
+export async function probeTarget(options: ProbeTargetOptions): Promise<TargetProbeContext> {
+  const reserved = [...(options.reservedSchemas ?? CLOUDBASE_RESERVED_SCHEMAS)];
+  let runner: SqlRunner | null = options.runner ?? null;
+  let channel: 'direct' | 'sql-api' | 'none' = options.channel ?? 'none';
+
+  if (!runner && options.targetRaw) {
+    runner = runnerFromPg(options.targetRaw);
+    channel = 'direct';
+  } else if (!runner && options.allowSqlApiProbe && options.sqlApi) {
+    runner = runnerFromSqlApi(options.sqlApi);
+    channel = 'sql-api';
+  }
+
+  if (!runner) {
+    const isAkSk = options.authMethod === 'aksk' || Boolean(options.hasAkSk);
+    const reason = isAkSk
+      ? '目标端当前为仅 AK/SK 认证（无 target.databaseUrl 直连），无法核实目标库状态'
+      : '缺少目标端数据库连接，无法核实目标库状态';
+    return {
+      status: 'unverifiable',
+      channel: 'none',
+      targetAuthKind: 'unknown',
+      reason,
+    };
+  }
+
+  try {
+    let occupiedReservedSchemas: string[] = [];
+    if (reserved.length > 0) {
+      const reservedList = reserved.map(quoteLiteral).join(', ');
+      const occRows = await runner.query<{ nspname: string }>(
+        `SELECT DISTINCT n.nspname
+         FROM pg_class c
+         JOIN pg_namespace n ON n.oid = c.relnamespace
+         WHERE n.nspname IN (${reservedList})
+           AND c.relkind IN ('r','p','v','m','S','f')
+         ORDER BY n.nspname`,
+      );
+      occupiedReservedSchemas = occRows.map((r) => String(r.nspname));
+    }
+
+    const uidRows = await runner.query<{ uid_type: string }>(
+      `SELECT pg_get_function_result(p.oid) AS uid_type
+       FROM pg_proc p
+       JOIN pg_namespace n ON n.oid = p.pronamespace
+       WHERE n.nspname = 'auth' AND p.proname = 'uid' AND p.pronargs = 0
+       LIMIT 1`,
+    );
+    const authUidReturnType = uidRows[0]?.uid_type ? String(uidRows[0].uid_type) : undefined;
+
+    const usersIdRows = await runner.query<{ id_type: string }>(
+      `SELECT format_type(a.atttypid, a.atttypmod) AS id_type
+       FROM pg_attribute a
+       JOIN pg_class c ON c.oid = a.attrelid
+       JOIN pg_namespace n ON n.oid = c.relnamespace
+       WHERE n.nspname = 'auth' AND c.relname = 'users' AND a.attname = 'id'
+         AND a.attnum > 0 AND NOT a.attisdropped
+       LIMIT 1`,
+    );
+    const authUsersIdType = usersIdRows[0]?.id_type ? String(usersIdRows[0].id_type) : undefined;
+
+    const roleRows = await runner.query<{ rolname: string }>(
+      'SELECT rolname FROM pg_roles ORDER BY rolname',
+    );
+    const existingRoles = roleRows.map((r) => String(r.rolname));
+
+    return {
+      status: 'verified',
+      channel,
+      targetAuthKind: classifyTargetAuthKind(authUidReturnType),
+      authUidReturnType,
+      authUsersIdType,
+      occupiedReservedSchemas,
+      existingRoles,
+    };
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err);
+    return {
+      status: 'unverifiable',
+      channel,
+      targetAuthKind: 'unknown',
+      reason: `目标库只读探测失败：${message}`,
+    };
+  }
+}
+
+export function isBlockingGap(gap: GapReportItem): boolean {
+  return gap.blocking === true || BLOCKING_GAP_CATEGORIES.has(gap.category);
+}
+
+export interface PreWriteCheckInput {
+  cfg: ResolvedConfig;
+  modules: ModuleName[];
+  capabilities: Record<ModuleName, ModuleCapability>;
+  plan: SchemaPlan;
+  profile?: IntrospectProfile;
+  targetProbe?: TargetProbeContext;
+}
+
+/**
+ * Evaluate all pre-write blocking conditions before any target mutation executes.
+ * Returns deduplicated blocking gaps; a non-empty list MUST abort migrate with zero writes.
+ */
+export function evaluatePreWriteBlocks(input: PreWriteCheckInput): GapReportItem[] {
+  const { cfg, modules, capabilities, plan, targetProbe } = input;
+  const profile = input.profile ?? DEFAULT_INTROSPECT_PROFILE;
+
+  const writesDb = modules.some(
+    (m) =>
+      (m === 'schema' ||
+        m === 'auth' ||
+        m === 'realtime' ||
+        m === 'cron' ||
+        (m === 'data' && cfg.modules.data.transport !== 'dts')) &&
+      Boolean(capabilities[m]?.executable),
+  );
+
+  const blockers: GapReportItem[] = [];
+  const seen = new Set<string>();
+  const addBlocker = (gap: GapReportItem): void => {
+    const key = `${gap.category}:${gap.name}`;
+    if (seen.has(key)) return;
+    seen.add(key);
+    blockers.push({ ...gap, blocking: true });
+  };
+
+  if (writesDb) {
+    for (const gap of plan.gaps) {
+      if (isBlockingGap(gap)) {
+        addBlocker(gap);
+      }
+    }
+
+    for (const gap of evaluateReservedSchemaGaps(plan.schemas, profile, targetProbe)) {
+      addBlocker(gap);
+    }
+
+    if (cfg.preflight.requireTargetProbe && (!targetProbe || targetProbe.status !== 'verified')) {
+      addBlocker({
+        category: 'target-unverifiable',
+        name: 'targetProbe',
+        reason: `已启用写前目标探测门禁（preflight.requireTargetProbe=true），但目标库状态无法核实（${targetProbe?.reason ?? '未执行目标探测'}），已阻断写入`,
+        detail: targetProbe?.reason,
+        blocking: true,
+      });
+    }
+  }
+
+  return blockers;
 }
 
 export function describeAuthMethod(method: TargetAuthMethod): string {

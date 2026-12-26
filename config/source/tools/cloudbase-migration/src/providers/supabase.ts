@@ -1,8 +1,15 @@
 import { resolve as resolvePath } from 'node:path';
 import { connectSourcePg } from '../pg.ts';
 import { introspectSchema } from '../schema/introspect.ts';
-import type { InputOverrides, ModuleName, ResolvedConfig, SourceConfig } from '../types.ts';
+import {
+  CLOUDBASE_RESERVED_SCHEMAS,
+  CLOUDBASE_STANDARD_ROLES,
+  SUPABASE_PLATFORM_SCHEMAS,
+} from '../schema/rules.ts';
+import type { ModuleName, ResolvedConfig, RoleStrategy, SourceConfig } from '../types.ts';
 import type {
+  IntrospectProfile,
+  LoadPlanOptions,
   ModuleCapability,
   SourceProbeResult,
   SourceProvider,
@@ -26,6 +33,27 @@ function resolveLocalPath(baseDir: string, p: string | undefined): string | unde
 function required(value: string | undefined, label: string, hints: string[]): string {
   if (value !== undefined && value !== '') return value;
   throw new Error(`缺少必填入参 ${label}（可通过 ${hints.join(' / ')} 提供）`);
+}
+
+function parseRoleStrategy(value: unknown): RoleStrategy {
+  if (value === undefined || value === null || value === '') return 'strip';
+  if (value === 'strip' || value === 'map') return value;
+  throw new Error(`source.roleStrategy 只支持 strip 或 map，收到 ${JSON.stringify(value)}`);
+}
+
+function parseRoleMap(value: unknown): Record<string, string> | undefined {
+  if (value === undefined || value === null) return undefined;
+  if (typeof value !== 'object' || Array.isArray(value)) {
+    throw new Error(`source.roleMap 必须是字符串键值映射对象，收到 ${JSON.stringify(value)}`);
+  }
+  const out: Record<string, string> = {};
+  for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
+    if (typeof v !== 'string' || !k.trim() || !v.trim()) {
+      throw new Error(`source.roleMap 的键值都必须是非空字符串，收到 ${JSON.stringify(k)}: ${JSON.stringify(v)}`);
+    }
+    out[k.trim()] = v.trim();
+  }
+  return out;
 }
 
 function resolveSource(ctx: SourceResolveContext): SourceConfig {
@@ -58,6 +86,9 @@ function resolveSource(ctx: SourceResolveContext): SourceConfig {
     (source.functionsDir as string | undefined) ??
     process.env.SUPABASE_FUNCTIONS_DIR;
 
+  const roleStrategy = parseRoleStrategy(source.roleStrategy);
+  const roleMap = parseRoleMap(source.roleMap);
+
   return {
     provider: 'supabase',
     apiUrl: required(apiUrl, 'source.apiUrl', ['--source-api-url', 'SUPABASE_URL', 'source.apiUrl']).replace(/\/+$/, ''),
@@ -68,6 +99,8 @@ function resolveSource(ctx: SourceResolveContext): SourceConfig {
     ]),
     databaseUrl,
     functionsDir: resolveLocalPath(baseDir, functionsDirRaw),
+    roleStrategy,
+    ...(roleMap ? { roleMap } : {}),
   };
 }
 
@@ -181,7 +214,20 @@ function deriveCapabilities(
   return { schema, data, auth, storage, realtime, cron, functions };
 }
 
-async function loadPlan(cfg: ResolvedConfig) {
+function getIntrospectProfile(cfg: ResolvedConfig): IntrospectProfile {
+  return {
+    ignoredSchemas: SUPABASE_PLATFORM_SCHEMAS,
+    reservedTargetSchemas: CLOUDBASE_RESERVED_SCHEMAS,
+    rewriteAuthUid: 'auto',
+    skipAuthUsersUuidFk: 'auto',
+    inspectSupabaseObjects: true,
+    roleStrategy: cfg.source.roleStrategy ?? 'strip',
+    roleMap: cfg.source.roleMap,
+    allowedTargetRoles: CLOUDBASE_STANDARD_ROLES,
+  };
+}
+
+async function loadPlan(cfg: ResolvedConfig, options: LoadPlanOptions = {}) {
   if (!cfg.source.databaseUrl) {
     throw new Error('需要 source.databaseUrl 才能读取源端结构');
   }
@@ -192,6 +238,8 @@ async function loadPlan(cfg: ResolvedConfig) {
       excludeSchemas: cfg.modules.schema.excludeSchemas,
       includeTables: cfg.modules.schema.includeTables,
       excludeTables: cfg.modules.schema.excludeTables,
+      profile: options.profile ?? getIntrospectProfile(cfg),
+      targetProbe: options.targetProbe,
     });
   } finally {
     await source.end();
@@ -204,5 +252,6 @@ export const supabaseProvider: SourceProvider = {
   resolveSource,
   probeSource,
   deriveCapabilities,
+  getIntrospectProfile,
   loadPlan,
 };

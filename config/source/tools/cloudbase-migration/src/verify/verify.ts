@@ -1,14 +1,32 @@
 import type { ModuleName, ResolvedConfig, VerificationItem } from '../types.ts';
 import type { PgClient } from '../pg.ts';
 import { connectSourcePg } from '../pg.ts';
+import { getSourceProvider } from '../providers/registry.ts';
 import { introspectSchema, type SchemaPlan } from '../schema/introspect.ts';
 import { computeTableHash, dataTables } from '../modules/data.ts';
 import { verifyAuthCounts } from '../modules/auth.ts';
-import { sqlBool } from '../modules/realtime.ts';
+import { runnerFromPg, sqlBool } from '../modules/realtime.ts';
 import { verifyDeployedFunctionsOpa } from '../modules/functions/opa.ts';
+import { verifySequenceAlignment } from './sequences.ts';
 
 export interface VerifyOptions {
   modules: ModuleName[];
+}
+
+export async function verifyFunctionsModule(cfg: ResolvedConfig): Promise<VerificationItem[]> {
+  const items: VerificationItem[] = [
+    {
+      module: 'functions',
+      check: '函数产物',
+      passed: true,
+      detail: '函数兼容性报告见迁移报告（冒烟调用未配置，跳过）',
+    },
+  ];
+  const opa = await verifyDeployedFunctionsOpa(cfg);
+  if (opa) {
+    items.push({ module: 'functions', check: 'OPA 策略放行云函数', passed: opa.passed, detail: opa.detail });
+  }
+  return items;
 }
 
 export async function verifyAll(
@@ -19,6 +37,8 @@ export async function verifyAll(
   options: VerifyOptions,
 ): Promise<VerificationItem[]> {
   const items: VerificationItem[] = [];
+  const provider = getSourceProvider(cfg.source.provider);
+  const profile = provider.getIntrospectProfile?.(cfg);
 
   if (options.modules.includes('schema')) {
     const targetPlan = await introspectSchema(targetRaw, {
@@ -26,6 +46,7 @@ export async function verifyAll(
       excludeSchemas: cfg.modules.schema.excludeSchemas,
       includeTables: cfg.modules.schema.includeTables,
       excludeTables: cfg.modules.schema.excludeTables,
+      profile,
     });
     const targetKeys = new Set(targetPlan.objects.map((o) => o.key));
     const expected = new Set(plan.objects.map((o) => o.key));
@@ -80,6 +101,19 @@ export async function verifyAll(
           ? `${tables.length} 张表行数与哈希一致`
           : `${failed} 张表不一致：${failures.join('; ')}${failed > 10 ? ' ...' : ''}`,
     });
+
+    const seqVerification = await verifySequenceAlignment(runnerFromPg(targetRaw), {
+      schemas: plan.schemas,
+      includeSchemas: cfg.modules.schema.includeSchemas,
+      excludeSchemas: cfg.modules.schema.excludeSchemas,
+      schemaIncludeTables: cfg.modules.schema.includeTables,
+      schemaExcludeTables: cfg.modules.schema.excludeTables,
+      dataIncludeTables: cfg.modules.data.includeTables,
+      dataExcludeTables: cfg.modules.data.excludeTables,
+      fullDatabase: cfg.modules.data.transport === 'dts',
+      profile,
+    });
+    items.push(seqVerification.item);
   }
 
   if (options.modules.includes('auth')) {
@@ -160,14 +194,7 @@ export async function verifyAll(
   }
 
   if (options.modules.includes('functions')) {
-    items.push({
-      module: 'functions',
-      check: '函数产物',
-      passed: true,
-      detail: '函数兼容性报告见迁移报告（冒烟调用未配置，跳过）',
-    });
-    const opa = await verifyDeployedFunctionsOpa(cfg);
-    if (opa) items.push({ module: 'functions', check: 'OPA 策略放行云函数', passed: opa.passed, detail: opa.detail });
+    items.push(...(await verifyFunctionsModule(cfg)));
   }
 
   return items;

@@ -6,6 +6,7 @@ import { parseArgs } from 'node:util';
 import { parse } from 'yaml';
 import { loadConfig, enabledModules, type InputOverrides } from './config.ts';
 import {
+  ALL_MODULES,
   readReport,
   renderReportMarkdown,
   runInventory,
@@ -88,7 +89,16 @@ function parseCli(argv: string[]): Parsed {
     process.exit(0);
   }
   const modules = values.modules
-    ? (values.modules.split(',').map((s) => s.trim()).filter(Boolean) as ModuleName[])
+    ? values.modules
+        .split(',')
+        .map((s) => s.trim())
+        .filter(Boolean)
+        .map((s) => {
+          if (!ALL_MODULES.includes(s as ModuleName)) {
+            throw new Error(`不支持的模块名 --modules=${s}（可用：${ALL_MODULES.join(',')}）`);
+          }
+          return s as ModuleName;
+        })
     : undefined;
   return {
     command: positionals[0],
@@ -123,7 +133,13 @@ function loadUnits(args: Parsed): ResolvedConfig[] {
     const baseDir = dirname(resolve(args.manifest));
     return units.map((u) => loadConfig(resolve(baseDir, u.config), args.overrides));
   }
-  if (args.overrides.sourceApiUrl || args.overrides.targetEnvId) {
+  if (
+    args.overrides.sourceApiUrl ||
+    args.overrides.sourceDatabaseUrl ||
+    args.overrides.sourceProvider ||
+    args.overrides.targetEnvId ||
+    process.env.MIGRATION_SOURCE_PROVIDER
+  ) {
     return [loadConfig(undefined, args.overrides)];
   }
   throw new Error('需要 --config <path>、--manifest <path>，或通过参数/环境变量提供源与目标入参');
@@ -148,7 +164,7 @@ async function main(): Promise<number> {
     console.log(`\n== 单元 ${cfg.id} ==`);
     switch (args.command) {
       case 'inventory': {
-        const { plan, functions, storage, preflight } = await runInventory(cfg);
+        const { plan, functions, storage, preflight } = await runInventory(cfg, { modules: args.modules });
         const payload = {
           unit: cfg.id,
           preflight: {
@@ -167,7 +183,9 @@ async function main(): Promise<number> {
         break;
       }
       case 'plan': {
-        const { plan, storage, preflight } = await runInventory(cfg);
+        const { plan, storage, preflight, modules: selectedModules } = await runInventory(cfg, {
+          modules: args.modules,
+        });
         const payload = {
           unit: cfg.id,
           preflight: {
@@ -176,7 +194,7 @@ async function main(): Promise<number> {
             capabilities: preflight.capabilities,
           },
           schemas: plan.schemas,
-          modules: enabledModules(cfg),
+          modules: args.modules ? selectedModules : enabledModules(cfg),
           planes: MODULE_PLANES,
           objectsByKind: countBy(plan.objects, (o) => o.kind),
           objectsByPhase: countBy(plan.objects, (o) => o.phase),

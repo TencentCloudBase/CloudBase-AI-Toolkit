@@ -13,13 +13,22 @@ import { SqlApiClient } from './target/sqlApi.ts';
 import { runAuthModule } from './modules/auth.ts';
 import { runFunctionsModule } from './modules/functions/index.ts';
 import { scanFunctions, toCompatReport } from './modules/functions/scan.ts';
-import { verifyWithConnections } from './verify/verify.ts';
+import { verifyAll, verifyFunctionsModule, verifyWithConnections } from './verify/verify.ts';
 import { verifyViaSqlApi } from './verify/verifySqlApi.ts';
 import { runRealtimeModule } from './modules/realtime.ts';
 import { runCronModule } from './modules/cron.ts';
 import { inventoryStorage, runStorageModule, verifyStorageModule } from './modules/storage.ts';
-import { deriveCapabilities, describeAuthMethod, runPreflight, type PreflightResult } from './preflight.ts';
+import {
+  deriveCapabilities,
+  describeAuthMethod,
+  evaluatePreWriteBlocks,
+  isBlockingGap,
+  probeTarget,
+  runPreflight,
+  type PreflightResult,
+} from './preflight.ts';
 import { getSourceProvider } from './providers/registry.ts';
+import type { LoadPlanOptions } from './providers/types.ts';
 import type {
   FunctionCompatReport,
   GapReportItem,
@@ -27,13 +36,58 @@ import type {
   ModuleName,
   ResolvedConfig,
   StorageInventorySummary,
+  TargetProbeContext,
   VerificationItem,
 } from './types.ts';
+
+export const ALL_MODULES: readonly ModuleName[] = [
+  'schema',
+  'data',
+  'auth',
+  'storage',
+  'realtime',
+  'cron',
+  'functions',
+];
+
+export const DB_MODULES: ReadonlySet<ModuleName> = new Set<ModuleName>([
+  'schema',
+  'data',
+  'auth',
+  'realtime',
+  'cron',
+]);
+
+export interface InventoryOptions {
+  modules?: ModuleName[];
+}
 
 export interface MigrateOptions {
   modules?: ModuleName[];
   failFast?: boolean;
   force?: boolean;
+}
+
+export function resolveSelectedModules(
+  cfg: ResolvedConfig,
+  requestedModules?: readonly ModuleName[],
+): ModuleName[] {
+  const configured = ALL_MODULES.filter((m) => cfg.modules[m].enabled);
+  if (!requestedModules?.length) return configured;
+  return configured.filter((m) => requestedModules.includes(m));
+}
+
+export function modulesNeedDatabase(
+  cfg: ResolvedConfig,
+  modules: readonly ModuleName[],
+  mode: 'inventory' | 'migrate' | 'verify',
+): boolean {
+  if (mode === 'migrate') {
+    return modules.some(
+      (m) => DB_MODULES.has(m) && !(m === 'data' && cfg.modules.data.transport === 'dts'),
+    );
+  }
+  return modules.some((m) => DB_MODULES.has(m));
 }
 
 function emptyPlan(): SchemaPlan {
@@ -48,42 +102,43 @@ function emptyPlan(): SchemaPlan {
   };
 }
 
-export async function loadPlan(cfg: ResolvedConfig): Promise<SchemaPlan> {
+export async function loadPlan(cfg: ResolvedConfig, options?: LoadPlanOptions): Promise<SchemaPlan> {
   const provider = getSourceProvider(cfg.source.provider);
   if (!provider.loadPlan) {
     throw new Error(`源提供商 ${provider.name} 不支持结构自省（loadPlan）`);
   }
-  return provider.loadPlan(cfg);
+  return provider.loadPlan(cfg, options);
 }
 
 export async function runInventory(
   cfg: ResolvedConfig,
+  options: InventoryOptions = {},
 ): Promise<{
   plan: SchemaPlan;
   functions?: FunctionCompatReport[];
   storage?: StorageInventorySummary;
   preflight: PreflightResult;
+  modules: ModuleName[];
 }> {
-  const preflight = await runPreflight(cfg);
-  const plan = cfg.source.databaseUrl ? await loadPlan(cfg) : emptyPlan();
+  const selectedModules = resolveSelectedModules(cfg, options.modules);
+  const preflight = await runPreflight(cfg, { modules: selectedModules });
+  const needsDb = modulesNeedDatabase(cfg, selectedModules, 'inventory');
+  const plan = needsDb && cfg.source.databaseUrl ? await loadPlan(cfg) : emptyPlan();
   let functions: FunctionCompatReport[] | undefined;
   const fnDir = cfg.source.functionsDir;
-  if (cfg.modules.functions.enabled && fnDir && existsSync(fnDir)) {
-    // inventory 只读：只做静态扫描，不构建产物
+  if (selectedModules.includes('functions') && fnDir && existsSync(fnDir)) {
+    // Inventory is read-only: run static scan without building artifacts.
     functions = scanFunctions(fnDir).map(toCompatReport);
   }
   let storage: StorageInventorySummary | undefined;
-  if (cfg.modules.storage.enabled && cfg.source.apiUrl && cfg.source.serviceRoleKey) {
+  if (selectedModules.includes('storage') && cfg.source.apiUrl && cfg.source.serviceRoleKey) {
     storage = await inventoryStorage(cfg);
   }
-  return { plan, functions, storage, preflight };
+  return { plan, functions, storage, preflight, modules: selectedModules };
 }
 
 function moduleList(cfg: ResolvedConfig, options: MigrateOptions): ModuleName[] {
-  const all: ModuleName[] = ['schema', 'data', 'auth', 'storage', 'realtime', 'cron', 'functions'];
-  const configured = all.filter((m) => cfg.modules[m].enabled);
-  if (!options.modules?.length) return configured;
-  return configured.filter((m) => options.modules!.includes(m));
+  return resolveSelectedModules(cfg, options.modules);
 }
 
 function writeReport(cfg: ResolvedConfig, report: MigrationReport): void {
@@ -129,7 +184,9 @@ export async function runMigrate(cfg: ResolvedConfig, options: MigrateOptions = 
 
   let target: Target | null = null;
   try {
-    const preflight = await runPreflight(cfg);
+    const preflight = await runPreflight(cfg, { modules });
+    const provider = getSourceProvider(cfg.source.provider);
+    const profile = provider.getIntrospectProfile?.(cfg);
     let capabilities = preflight.capabilities;
     report.preflight = {
       authMethod: describeAuthMethod(preflight.authMethod),
@@ -144,11 +201,7 @@ export async function runMigrate(cfg: ResolvedConfig, options: MigrateOptions = 
       });
     }
 
-    const needsDb = modules.some(
-      (m) => m !== 'storage' && m !== 'functions' && !(m === 'data' && cfg.modules.data.transport === 'dts'),
-    );
-    const plan = needsDb && cfg.source.databaseUrl ? await loadPlan(cfg) : emptyPlan();
-    gaps.push(...plan.gaps);
+    const needsDb = modulesNeedDatabase(cfg, modules, 'migrate');
 
     if (needsDb && cfg.target.databaseUrl) {
       try {
@@ -184,6 +237,51 @@ export async function runMigrate(cfg: ResolvedConfig, options: MigrateOptions = 
     }
 
     const targetRaw = target instanceof DirectTarget ? target.raw : null;
+    let targetProbe: TargetProbeContext | undefined;
+    if (needsDb) {
+      targetProbe = await probeTarget({
+        targetRaw,
+        reservedSchemas: profile?.reservedTargetSchemas,
+        authMethod: preflight.authMethod,
+        hasAkSk: Boolean(cfg.target.secretId && cfg.target.secretKey),
+      });
+      report.preflight.targetProbe = targetProbe;
+    }
+
+    const plan = needsDb && cfg.source.databaseUrl ? await loadPlan(cfg, { targetProbe, profile }) : emptyPlan();
+    gaps.push(...plan.gaps);
+
+    if (needsDb) {
+      const prewriteBlockers = evaluatePreWriteBlocks({
+        cfg,
+        modules,
+        capabilities,
+        plan,
+        profile,
+        targetProbe,
+      });
+      if (prewriteBlockers.length > 0) {
+        for (const blocker of prewriteBlockers) {
+          if (!gaps.some((g) => g.category === blocker.category && g.name === blocker.name)) {
+            gaps.push(blocker);
+          }
+          report.failures.push({
+            key: `prewrite:${blocker.category}:${blocker.name}`,
+            kind: 'prewrite',
+            schema: '',
+            name: blocker.name,
+            status: 'failed',
+            attempts: 0,
+            error: `[${blocker.category}] ${blocker.reason}`,
+          });
+        }
+        report.status = 'failed';
+        report.finishedAt = new Date().toISOString();
+        writeReport(cfg, report);
+        return report;
+      }
+    }
+
     const runSchema = modules.includes('schema');
     const runData = modules.includes('data');
     const fastLoad = cfg.modules.data.fastLoad;
@@ -439,7 +537,13 @@ export async function runMigrate(cfg: ResolvedConfig, options: MigrateOptions = 
       }
     }
 
-    report.status = report.failures.length > 0 ? 'partial' : 'success';
+    const hasBlockingGap = report.gaps.some((g) => isBlockingGap(g));
+    report.status =
+      report.failures.length > 0 || hasBlockingGap
+        ? Object.keys(report.modules).length === 0
+          ? 'failed'
+          : 'partial'
+        : 'success';
   } catch (err) {
     report.status = 'failed';
     report.failures.push({
@@ -504,7 +608,8 @@ export async function runVerify(
   modules: ModuleName[],
 ): Promise<{ items: VerificationItem[]; passed: boolean }> {
   const hasStorage = modules.includes('storage');
-  const dbModules = modules.filter((m) => m !== 'storage');
+  const hasFunctions = modules.includes('functions');
+  const dbModules = modules.filter((m) => m !== 'storage' && m !== 'functions');
   let plan: SchemaPlan = emptyPlan();
   let target: Target | null = null;
   const items: VerificationItem[] = [];
@@ -544,6 +649,10 @@ export async function runVerify(
           throw new Error('verify 需要目标端 PG 协议直连（target.databaseUrl）');
         }
       }
+    }
+
+    if (hasFunctions) {
+      items.push(...(await verifyFunctionsModule(cfg)));
     }
 
     if (hasStorage) {
@@ -595,6 +704,12 @@ export function renderReportMarkdown(report: MigrationReport): string {
           : '未启用'
       }`,
     );
+    if (report.preflight.targetProbe) {
+      const tp = report.preflight.targetProbe;
+      lines.push(
+        `- 目标库探测：${tp.status}${tp.channel ? `（${tp.channel}）` : ''}${tp.reason ? ` - ${tp.reason}` : ''}`,
+      );
+    }
     lines.push('', '## 模块通道');
     for (const [mod, cap] of Object.entries(report.preflight.capabilities)) {
       lines.push(`- ${mod}：${cap.executable ? `可执行（${cap.channel ?? '-'}）` : `不可执行（${cap.reason ?? '-'}）`}`);
@@ -613,7 +728,8 @@ export function renderReportMarkdown(report: MigrationReport): string {
   if (report.gaps.length) {
     lines.push('', '## 不兼容与未迁移能力');
     for (const g of report.gaps) {
-      lines.push(`- [${g.category}] ${g.name}：${g.reason}${g.detail ? `（${g.detail}）` : ''}`);
+      const prefix = g.blocking ? '[BLOCKING] ' : '';
+      lines.push(`- ${prefix}[${g.category}] ${g.name}：${g.reason}${g.detail ? `（${g.detail}）` : ''}`);
     }
   }
   if (report.functions?.length) {
