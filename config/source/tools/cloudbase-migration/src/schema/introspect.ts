@@ -472,7 +472,6 @@ export async function introspectSchema(client: PgClient, options: IntrospectOpti
   );
   const columnsByTable = new Map<number, typeof columnRows.rows>();
   for (const col of columnRows.rows) {
-    noteAuthUid(col.default_expr);
     const list = columnsByTable.get(col.attrelid) ?? [];
     list.push(col);
     columnsByTable.set(col.attrelid, list);
@@ -512,6 +511,9 @@ export async function introspectSchema(client: PgClient, options: IntrospectOpti
   for (const row of allTableRows) {
     const info = tables.find((t) => t.schema === row.nspname && t.name === row.relname)!;
     if (!isTableSelected(row.nspname, row.relname, options.includeTables, options.excludeTables)) continue;
+    for (const col of columnsByTable.get(row.oid) ?? []) {
+      noteAuthUid(col.default_expr);
+    }
     if (row.relispartition) {
       objects.push({
         key: `table:${row.nspname}.${row.relname}`,

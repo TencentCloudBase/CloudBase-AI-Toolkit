@@ -130,7 +130,12 @@ export async function probeTarget(options: ProbeTargetOptions): Promise<TargetPr
            AND c.relkind IN ('r','p','v','m','S','f')
          ORDER BY n.nspname`,
       );
-      occupiedReservedSchemas = occRows.map((r) => String(r.nspname));
+      occupiedReservedSchemas = occRows.map((r) => {
+        if (typeof r.nspname !== 'string' || r.nspname.length === 0) {
+          throw new Error('目标库保留 schema 探测返回了缺少 nspname 的行');
+        }
+        return r.nspname;
+      });
     }
 
     const uidRows = await runner.query<{ uid_type: string }>(
@@ -156,7 +161,12 @@ export async function probeTarget(options: ProbeTargetOptions): Promise<TargetPr
     const roleRows = await runner.query<{ rolname: string }>(
       'SELECT rolname FROM pg_roles ORDER BY rolname',
     );
-    const existingRoles = roleRows.map((r) => String(r.rolname)).filter((name) => name.length > 0);
+    const existingRoles = roleRows.map((r) => {
+      if (typeof r.rolname !== 'string' || r.rolname.length === 0) {
+        throw new Error('目标库 pg_roles 探测返回了缺少 rolname 的行');
+      }
+      return r.rolname;
+    });
     // A real PostgreSQL instance always has roles; an empty pg_roles result means the probe did not actually read the catalog.
     if (existingRoles.length === 0) {
       return {

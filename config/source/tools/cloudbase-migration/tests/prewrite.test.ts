@@ -1221,3 +1221,173 @@ test('VIEW-only auth.uid() on unknown target type emits blocking auth-uid-unknow
   assert.ok(plan.objects.some((o) => o.kind === 'view' && o.sql.includes('auth.uid()')));
   assert.ok(plan.gaps.some((g) => g.category === 'auth-uid-unknown' && g.blocking === true));
 });
+
+async function runMalformedSqlApiProbeMigrate(
+  label: string,
+  executePgSqlResponse: () => Response,
+): Promise<void> {
+  const dir = mkdtempSync(join(tmpdir(), `cb-mig-${label}-`));
+  const providerName = `prewrite-${label}-provider`;
+  registerSourceProvider({
+    name: providerName,
+    resolveSource: () => ({ provider: providerName, databaseUrl: 'postgres://mock' }),
+    deriveCapabilities: () => ({
+      schema: { executable: true, channel: 'migration-api' },
+      data: { executable: false, reason: 'disabled' },
+      auth: { executable: false, reason: 'disabled' },
+      storage: { executable: false, reason: 'disabled' },
+      realtime: { executable: false, reason: 'disabled' },
+      cron: { executable: false, reason: 'disabled' },
+      functions: { executable: false, reason: 'disabled' },
+    }),
+    getIntrospectProfile: () => DEFAULT_INTROSPECT_PROFILE,
+    loadPlan: async () => ({
+      schemas: ['public'],
+      objects: [
+        {
+          key: 'table:public.t',
+          kind: 'table',
+          schema: 'public',
+          name: 't',
+          sql: 'CREATE TABLE public.t (id int);',
+          phase: 'pre',
+        },
+      ],
+      gaps: [],
+      tables: [],
+      sequences: [],
+      inventory: { schemas: ['public'], extensions: [], objects: [], tables: [], gaps: [] },
+      rewrites: [],
+    }),
+  });
+
+  const actions: string[] = [];
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = (async (_url: string | URL | Request, init?: RequestInit) => {
+    const action = (init?.headers as Record<string, string> | undefined)?.['X-TC-Action'] ?? 'unknown';
+    actions.push(action);
+    if (action === 'ExecutePGSql') return executePgSqlResponse();
+    throw new Error(`unexpected write after malformed SQL API probe: ${action}`);
+  }) as typeof fetch;
+
+  try {
+    const cfg = makeConfig(dir, { provider: providerName });
+    const report = await runMigrate(cfg, { modules: ['schema'] });
+    assert.equal(report.preflight?.targetProbe?.status, 'unverifiable');
+    assert.equal(report.status, 'failed');
+    assert.ok(report.gaps.some((g) => g.category === 'target-unverifiable' && g.blocking));
+    assert.equal(report.modules.schema, undefined);
+    assert.equal(actions.some((a) => a !== 'ExecutePGSql'), false, 'malformed SQL API probe must perform ZERO writes');
+  } finally {
+    globalThis.fetch = originalFetch;
+    unregisterSourceProvider(providerName);
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+test('SQL API positional array rows without Columns fail probe and block writes', async () => {
+  await runMalformedSqlApiProbeMigrate('sqlapi-array-no-columns', () =>
+    Response.json({
+      Response: {
+        RequestId: 'req-array-no-columns',
+        Rows: ['["authenticated"]'],
+      },
+    }),
+  );
+});
+
+test('SQL API empty object probe rows fail closed instead of coercing undefined fields', async () => {
+  await runMalformedSqlApiProbeMigrate('sqlapi-empty-object-row', () =>
+    Response.json({
+      Response: {
+        RequestId: 'req-empty-object',
+        Columns: ['rolname'],
+        Rows: ['{}'],
+      },
+    }),
+  );
+});
+
+test('auth.uid() DEFAULT on a schema-and-data excluded table does not block an unrelated selected table', async () => {
+  const client = makeMockPgClient({
+    schemas: ['public'],
+    tables: [
+      { oid: 501, nspname: 'public', relname: 'todos' },
+      { oid: 502, nspname: 'public', relname: 'secrets' },
+    ],
+    columns: [
+      {
+        attrelid: 501,
+        attname: 'id',
+        type: 'bigint',
+        attnotnull: true,
+        attidentity: '',
+        attgenerated: '',
+        default_expr: null,
+      },
+      {
+        attrelid: 502,
+        attname: 'owner_id',
+        type: 'uuid',
+        attnotnull: false,
+        attidentity: '',
+        attgenerated: '',
+        default_expr: 'auth.uid()',
+      },
+    ],
+  });
+  const plan = await introspectSchema(client, {
+    profile: DEFAULT_INTROSPECT_PROFILE,
+    excludeTables: ['public.secrets'],
+    dataExcludeTables: ['public.secrets'],
+    targetProbe: { status: 'verified', channel: 'direct', targetAuthKind: 'unknown' },
+  });
+  assert.ok(plan.objects.some((o) => o.kind === 'table' && o.name === 'todos'));
+  assert.equal(plan.objects.some((o) => o.kind === 'table' && o.name === 'secrets'), false);
+  assert.equal(
+    plan.gaps.some((g) => g.category === 'auth-uid-unknown'),
+    false,
+    'excluded table DEFAULT auth.uid() must not block unrelated selected tables',
+  );
+
+  const dir = mkdtempSync(join(tmpdir(), 'cb-mig-excluded-default-'));
+  const providerName = 'prewrite-excluded-default-provider';
+  registerSourceProvider({
+    name: providerName,
+    resolveSource: () => ({ provider: providerName, databaseUrl: 'postgres://mock' }),
+    deriveCapabilities: () => ({
+      schema: { executable: true, channel: 'migration-api' },
+      data: { executable: false, reason: 'disabled' },
+      auth: { executable: false, reason: 'disabled' },
+      storage: { executable: false, reason: 'disabled' },
+      realtime: { executable: false, reason: 'disabled' },
+      cron: { executable: false, reason: 'disabled' },
+      functions: { executable: false, reason: 'disabled' },
+    }),
+    getIntrospectProfile: () => DEFAULT_INTROSPECT_PROFILE,
+    loadPlan: async () => plan,
+  });
+  const fetchMock = mockCloudApiFetch({
+    onAction: (action) => {
+      if (action === 'ExecutePGSql') return undefined;
+      if (action === 'ListPGUserMigrations') return Response.json({ Response: { Migrations: [] } });
+      if (action === 'PreviewPGUserMigrations') return Response.json({ Response: { Executable: true } });
+      if (action === 'PushPGUserMigrations') return Response.json({ Response: { TaskId: 'task-excluded-default' } });
+      if (action === 'DescribeTaskResult') return Response.json({ Response: { Status: 'succeed' } });
+      return undefined;
+    },
+  });
+  try {
+    const cfg = makeConfig(dir, { provider: providerName });
+    cfg.modules.schema.excludeTables = ['public.secrets'];
+    cfg.modules.data.excludeTables = ['public.secrets'];
+    const report = await runMigrate(cfg, { modules: ['schema'] });
+    assert.equal(report.status, 'success', JSON.stringify(report.failures));
+    assert.equal(report.modules.schema?.status, 'success');
+    assert.ok(fetchMock.actions.includes('PushPGUserMigrations'));
+  } finally {
+    fetchMock.restore();
+    unregisterSourceProvider(providerName);
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
