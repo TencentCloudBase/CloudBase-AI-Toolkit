@@ -8,12 +8,17 @@ export function dbUrl(name: string): string {
   return u.toString();
 }
 
-export async function tryAdmin(): Promise<pg.Client | null> {
-  const client = new pg.Client({ connectionString: ADMIN_URL });
+export async function tryAdmin(connectionString = ADMIN_URL): Promise<pg.Client | null> {
   try {
+    const client = new pg.Client({ connectionString });
     await client.connect();
     return client;
-  } catch {
+  } catch (error) {
+    if (process.env.REQUIRE_PG_TESTS === '1') {
+      throw new Error('PostgreSQL integration tests failed to connect using PG_TEST_URL', {
+        cause: error,
+      });
+    }
     return null;
   }
 }
