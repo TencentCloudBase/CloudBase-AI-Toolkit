@@ -12,7 +12,7 @@
 
 ## Scope Declaration (Align Explicitly at Stage 0)
 
-- **In-scope**：六步迁移编排、schema/data/auth/realtime/cron/functions 工具自动化、可选 DTS 文档流程、Storage/网络/登录人工分派与 CP1–CP4 验收。
+- **In-scope**：六步迁移编排、schema/data/auth/storage（字节与计数校验）/realtime/cron/functions 工具自动化、可选 DTS 文档流程、Storage RLS 策略与权限/网络/登录人工分派与 CP1–CP4 验收。
 - **Out-of-scope**：非 Supabase 来源的具体实现、DTS API 自动编排、任意 Deno 能力的无损自动转换。不做 pg_dump 编排。
 - **Workflow vs data-volume boundary**: Completing the 6-anchor workflow on a representative subset does **not** equal full-estate sign-off; explicitly declare in Stage 0 whether the active run covers full data/functions/policies or a defined subset.
 
@@ -86,7 +86,7 @@ Use `DescribeEnvInfo` (`Functions[].Backend`, `Auth`) and the probe above to pla
 1. `#prepare` — Provision PG + Auth v4 env; issue Publishable Key & API Key via `tcb/CreateApiKey` (API Key for local/server scripts only); gather source connection details via env vars.
 2. `#users` — 工具 auth 模块保留受支持密码哈希与 ID，重写 aud；或按官方用户导入 API 执行。会话/第三方登录另行处理。
 3. `#database` — 用工具自省 schema 并执行 pre/data/auth/post（确保外键收口在用户导入后），或按 DTS 范围迁移。扩展/角色权限另核验。目标无直连时 schema 使用 migration API，数据 SQL API 仅小量兜底。
-4. `#storage` — Stream bucket objects via SDK or native PG Storage HTTP API / TUS (do NOT split `storage.objects` SQL from object bytes) -> recreate `storage.objects` / `storage.buckets` Policies.
+4. `#storage` — Run `cloudbase-migrate` `--modules storage` (`migrate` / `resume` / `verify`) to list buckets & objects, stream-copy bytes (auto-TUS > 200 MB), and verify counts/sizes via PG Storage HTTP API (do NOT split `storage.objects` SQL from object bytes) -> then inspect and recreate `storage.objects` / `storage.buckets` RLS Policies via skill guidance (the tool never rewrites policies).
 5. `#manual` — Dispatch the 6 manual-handling items using the table below.
 6. `#switch` — Freeze writes/cron (maintenance fail-closed check), replace `createClient` URL & Key (`supabase-compat#replace`), run [`../_shared/acceptance.md`](../_shared/acceptance.md) CP1–CP4 & cleanup.
 
