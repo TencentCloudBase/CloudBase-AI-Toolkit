@@ -37,11 +37,11 @@ node "$SKILL_DIR/scripts/cloudbase-migrate.mjs" report --config migration.yaml -
 唯一发布源：Toolkit 的 `config/source/skills/cloudbase-migration/`。开发源码/测试在 `config/source/tools/cloudbase-migration/`；ADR/GLOSSARY 留在开发文档，不要求运行 skill 时加载。
 
 ```bash
-npm --prefix config/source/tools/cloudbase-migration ci --ignore-scripts
-npm --prefix config/source/tools/cloudbase-migration run build
-npm --prefix config/source/tools/cloudbase-migration run typecheck
-npm --prefix config/source/tools/cloudbase-migration test
-npm --prefix config/source/tools/cloudbase-migration run check:bundle
+pnpm install --frozen-lockfile --ignore-scripts --filter @cloudbase/migration-tool
+pnpm --filter @cloudbase/migration-tool run build
+pnpm --filter @cloudbase/migration-tool run typecheck
+pnpm --filter @cloudbase/migration-tool test
+pnpm --filter @cloudbase/migration-tool run check:bundle
 ```
 
 这些是维护者命令，不是 skill 使用者安装步骤。产物提交到 skill 的 `scripts/`，各渠道直接复制，不打包 node_modules 或开发源码。`check:bundle` 逐字节检查源码与发布物一致；隔离测试只复制单文件，PATH 仅有 Node，验证无 npm、无项目依赖时编译并运行 HTTP/withSupabase。

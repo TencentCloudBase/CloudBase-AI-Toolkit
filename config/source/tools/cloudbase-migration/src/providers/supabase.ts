@@ -121,13 +121,21 @@ function deriveCapabilities(
               reason: `官方 PG migration API 通道当前需要腾讯云 AK/SK（当前认证方式：${authMethod}），或提供 target.databaseUrl 走直连`,
             };
 
-  const data: ModuleCapability = !hasSourceDb
-    ? { executable: false, reason: '数据搬运需要 source.databaseUrl' }
-    : hasTargetDb
-      ? { executable: true, channel: cfg.modules.data.transport }
-      : hasAkSk
-        ? { executable: true, channel: 'sql-api' }
-        : { executable: false, reason: '数据搬运需要 target.databaseUrl，或腾讯云 AK/SK 走 ExecutePGSQL 小数据量兜底' };
+  const data: ModuleCapability =
+    cfg.modules.data.transport === 'dts'
+      ? {
+          executable: false,
+          channel: 'dts',
+          reason:
+            'DTS 为可选文档流程：需按 DTS 文档在腾讯云 DTS 控制台/API 创建全量与增量任务，工具不自动编排；完成后运行 verify，或明确不用 DTS 时改用 transport: copy 回退',
+        }
+      : !hasSourceDb
+        ? { executable: false, reason: '数据搬运需要 source.databaseUrl' }
+        : hasTargetDb
+          ? { executable: true, channel: cfg.modules.data.transport }
+          : hasAkSk
+            ? { executable: true, channel: 'sql-api' }
+            : { executable: false, reason: '数据搬运需要 target.databaseUrl，或腾讯云 AK/SK 走 ExecutePGSQL 小数据量兜底' };
 
   const auth: ModuleCapability = !hasSourceDb
     ? { executable: false, reason: 'Auth 账号迁移需要 source.databaseUrl' }

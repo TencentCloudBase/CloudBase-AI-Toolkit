@@ -14,6 +14,13 @@ export const DEFAULT_TUS_CHUNK_BYTES = 6 * 1024 * 1024;
 const LIST_PAGE_LIMIT = 1000;
 const TUS_VERSION = '1.0.0';
 
+/** Configurable timeouts (ms) for storage HTTP calls; overridable in tests. */
+export const storageTimeouts = {
+  metadataMs: 30_000,
+  transferMs: 120_000,
+  streamIdleMs: 120_000,
+};
+
 export interface StorageRunOptions {
   failFast?: boolean;
   force?: boolean;
@@ -51,6 +58,15 @@ class HttpStatusError extends Error {
     this.name = 'HttpStatusError';
     this.status = status;
     this.retryable = retryable;
+  }
+}
+
+class RequestTimeoutError extends Error {
+  readonly code = 'ETIMEDOUT';
+
+  constructor(message: string) {
+    super(message);
+    this.name = 'RequestTimeoutError';
   }
 }
 
@@ -125,13 +141,23 @@ export function isBucketSelected(
   include?: string[],
   exclude?: string[],
 ): boolean {
-  if (include && include.length > 0) {
-    const allowed = new Set(include);
-    if (!allowed.has(bucket.id) && !allowed.has(bucket.name)) return false;
+  if (include !== undefined) {
+    if (!Array.isArray(include)) {
+      throw new Error(`modules.storage.includeBuckets 必须是字符串数组，收到 ${JSON.stringify(include)}`);
+    }
+    if (include.length > 0) {
+      const allowed = new Set(include);
+      if (!allowed.has(bucket.id) && !allowed.has(bucket.name)) return false;
+    }
   }
-  if (exclude && exclude.length > 0) {
-    const blocked = new Set(exclude);
-    if (blocked.has(bucket.id) || blocked.has(bucket.name)) return false;
+  if (exclude !== undefined) {
+    if (!Array.isArray(exclude)) {
+      throw new Error(`modules.storage.excludeBuckets 必须是字符串数组，收到 ${JSON.stringify(exclude)}`);
+    }
+    if (exclude.length > 0) {
+      const blocked = new Set(exclude);
+      if (blocked.has(bucket.id) || blocked.has(bucket.name)) return false;
+    }
   }
   return true;
 }
@@ -176,12 +202,37 @@ export function joinObjectPath(prefix: string, name: string): string {
   return `${cleanPrefix}/${cleanName}`;
 }
 
-function formatCacheControlHeader(raw?: string): string | undefined {
+export function formatCacheControlHeader(raw?: string): string | undefined {
   if (!raw) return undefined;
   const trimmed = raw.trim();
   if (!trimmed) return undefined;
   if (/^\d+$/.test(trimmed)) return `max-age=${trimmed}`;
   return trimmed;
+}
+
+/**
+ * CloudBase TUS Upload-Metadata expects `cacheControl` as pure numeric seconds.
+ * Extract numeric seconds when representable and flag non-numeric directives.
+ */
+export function formatTusCacheControlSeconds(raw?: string): { seconds?: string; unsupported?: string } {
+  if (!raw) return {};
+  const trimmed = raw.trim();
+  if (!trimmed) return {};
+  if (/^\d+$/.test(trimmed)) return { seconds: trimmed };
+  const exactMaxAge = /^max-age\s*=\s*(\d+)$/i.exec(trimmed);
+  if (exactMaxAge) return { seconds: exactMaxAge[1] };
+  const embeddedMaxAge = /(?:^|,\s*)max-age\s*=\s*(\d+)(?:\s*,|$)/i.exec(trimmed);
+  if (embeddedMaxAge) {
+    return { seconds: embeddedMaxAge[1], unsupported: trimmed };
+  }
+  return { unsupported: trimmed };
+}
+
+function resolveRawCacheControl(metadataValue?: string, headerValue?: string | null): string | undefined {
+  const meta = metadataValue?.trim();
+  if (meta) return meta;
+  const header = headerValue?.trim();
+  return header || undefined;
 }
 
 function resolveContentType(headerType: string | null, metadataType?: string): string {
@@ -239,20 +290,69 @@ function assertStorageGatewayOrigin(cfg: ResolvedConfig, rawUrl: string): string
   return parsed.toString();
 }
 
+/** Include 423 (TUS upload lock per CloudBase OpenAPI) alongside standard transient HTTP statuses. */
 function isRetryableStatus(status: number): boolean {
-  return status === 408 || status === 429 || (status >= 500 && status <= 599);
+  return status === 408 || status === 423 || status === 429 || (status >= 500 && status <= 599);
 }
 
 function isRetryableError(err: unknown): boolean {
   if (err instanceof HttpStatusError) return err.retryable;
+  if (err instanceof RequestTimeoutError) return true;
   const e = err as { code?: string; name?: string; message?: string; cause?: { code?: string } } | undefined;
   if (!e) return false;
-  if (e.name === 'AbortError') return true;
+  if (e.name === 'AbortError' || e.name === 'TimeoutError') return true;
   const code = e.code ?? e.cause?.code;
-  if (code && ['ECONNRESET', 'ECONNREFUSED', 'ETIMEDOUT', 'EPIPE', 'UND_ERR_SOCKET', 'UND_ERR_CONNECT_TIMEOUT'].includes(code)) {
+  if (
+    code &&
+    ['ECONNRESET', 'ECONNREFUSED', 'ETIMEDOUT', 'EPIPE', 'UND_ERR_SOCKET', 'UND_ERR_CONNECT_TIMEOUT'].includes(code)
+  ) {
     return true;
   }
   return Boolean(e.message && /fetch failed|network|timeout|ECONNRESET|socket/i.test(e.message));
+}
+
+async function fetchWithTimeout(
+  url: string,
+  init: RequestInit & { duplex?: 'half' },
+  timeoutMs: number,
+  label: string,
+): Promise<Response> {
+  const controller = new AbortController();
+  let timedOut = false;
+  const timer = setTimeout(() => {
+    timedOut = true;
+    controller.abort();
+  }, timeoutMs);
+  timer.unref?.();
+  try {
+    return await fetch(url, { ...init, signal: controller.signal });
+  } catch (err) {
+    if (timedOut) {
+      throw new RequestTimeoutError(`${label}超时（${timeoutMs}ms）`);
+    }
+    throw err;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function readChunkWithIdleTimeout(
+  reader: ReadableStreamDefaultReader<Uint8Array>,
+  timeoutMs: number,
+  label: string,
+): Promise<ReadableStreamReadResult<Uint8Array>> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeoutPromise = new Promise<never>((_resolve, reject) => {
+    timer = setTimeout(() => {
+      reject(new RequestTimeoutError(`${label}读取流空闲超时（${timeoutMs}ms）`));
+    }, timeoutMs);
+    timer.unref?.();
+  });
+  try {
+    return await Promise.race([reader.read(), timeoutPromise]);
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
 }
 
 async function readErrorSnippet(res: Response, secrets: string[]): Promise<string> {
@@ -265,28 +365,34 @@ async function readErrorSnippet(res: Response, secrets: string[]): Promise<strin
   }
 }
 
-function normalizeBucketItem(raw: Record<string, any>): StorageBucketInfo | null {
-  const id = typeof raw.id === 'string' && raw.id ? raw.id : typeof raw.name === 'string' && raw.name ? raw.name : '';
-  if (!id) return null;
-  const name = typeof raw.name === 'string' && raw.name ? raw.name : id;
-  const fileSizeLimit = parseByteSize(raw.file_size_limit ?? raw.fileSizeLimit);
-  const allowedRaw = raw.allowed_mime_types ?? raw.allowedMimeTypes;
+function normalizeBucketItem(raw: unknown, index: number): StorageBucketInfo {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    throw new Error(`列出 Bucket 返回了非对象条目（索引 ${index}）`);
+  }
+  const obj = raw as Record<string, any>;
+  const id = typeof obj.id === 'string' && obj.id.trim() ? obj.id.trim() : typeof obj.name === 'string' && obj.name.trim() ? obj.name.trim() : '';
+  if (!id) {
+    throw new Error(`列出 Bucket 返回了缺少 id/name 的异常条目（索引 ${index}）`);
+  }
+  const name = typeof obj.name === 'string' && obj.name.trim() ? obj.name.trim() : id;
+  const fileSizeLimit = parseByteSize(obj.file_size_limit ?? obj.fileSizeLimit);
+  const allowedRaw = obj.allowed_mime_types ?? obj.allowedMimeTypes;
   const allowedMimeTypes = Array.isArray(allowedRaw) ? allowedRaw.map(String) : null;
   return {
     id,
     name,
-    public: Boolean(raw.public),
+    public: Boolean(obj.public),
     fileSizeLimit,
     allowedMimeTypes,
   };
 }
 
-function extractArrayPayload(payload: unknown, keys: string[], context: string): Record<string, any>[] {
-  if (Array.isArray(payload)) return payload as Record<string, any>[];
+function extractArrayPayload(payload: unknown, keys: string[], context: string): unknown[] {
+  if (Array.isArray(payload)) return payload;
   if (payload && typeof payload === 'object') {
     for (const k of keys) {
       const value = (payload as Record<string, unknown>)[k];
-      if (Array.isArray(value)) return value as Record<string, any>[];
+      if (Array.isArray(value)) return value;
     }
   }
   throw new Error(`${context}返回了无法识别的 JSON 响应结构（预期数组或包含 ${keys.join('/')} 数组字段）`);
@@ -299,7 +405,7 @@ async function listBucketsFromEndpoint(
 ): Promise<StorageBucketInfo[]> {
   return withRetry(
     async () => {
-      const res = await fetch(url, { method: 'GET', headers });
+      const res = await fetchWithTimeout(url, { method: 'GET', headers }, storageTimeouts.metadataMs, '列出 Bucket ');
       if (!res.ok) {
         const snippet = await readErrorSnippet(res, secrets);
         throw new HttpStatusError(
@@ -310,10 +416,17 @@ async function listBucketsFromEndpoint(
       }
       const raw = await res.json();
       const rows = extractArrayPayload(raw, ['data', 'buckets', 'items'], '列出 Bucket ');
-      return rows
-        .map(normalizeBucketItem)
-        .filter((b): b is StorageBucketInfo => b !== null)
-        .sort((a, b) => a.id.localeCompare(b.id));
+      const seenIds = new Set<string>();
+      const out: StorageBucketInfo[] = [];
+      for (let i = 0; i < rows.length; i += 1) {
+        const bucket = normalizeBucketItem(rows[i], i);
+        if (seenIds.has(bucket.id)) {
+          throw new Error(`列出 Bucket 返回了重复的 Bucket ID：${bucket.id}`);
+        }
+        seenIds.add(bucket.id);
+        out.push(bucket);
+      }
+      return out.sort((a, b) => a.id.localeCompare(b.id));
     },
     {
       retries: 2,
@@ -324,33 +437,120 @@ async function listBucketsFromEndpoint(
   );
 }
 
-async function listObjectsFromEndpoint(
-  listUrl: string,
-  headers: Record<string, string>,
+function parseObjectEntry(
+  rawItem: unknown,
   bucketId: string,
-  secrets: string[],
-): Promise<StorageObjectInfo[]> {
+  prefix: string,
+  index: number,
+  options: { allowKeyFallback?: boolean; assumeFile?: boolean } = {},
+): { kind: 'folder'; folderPrefix: string } | { kind: 'file'; object: StorageObjectInfo } {
+  if (!rawItem || typeof rawItem !== 'object' || Array.isArray(rawItem)) {
+    throw new Error(`列出 Bucket ${bucketId} 返回了非对象条目（prefix=${prefix || '/'}，索引 ${index}）`);
+  }
+  const item = rawItem as Record<string, any>;
+  const nameFromName = typeof item.name === 'string' && item.name.length > 0 ? item.name : '';
+  const nameFromKey =
+    options.allowKeyFallback && typeof item.key === 'string' && item.key.length > 0 ? item.key : '';
+  const itemName = nameFromName || nameFromKey;
+  if (!itemName) {
+    throw new Error(`列出 Bucket ${bucketId} 返回了缺少名称的异常条目（prefix=${prefix || '/'}，索引 ${index}）`);
+  }
+
+  const metadata =
+    item.metadata && typeof item.metadata === 'object' && !Array.isArray(item.metadata)
+      ? (item.metadata as Record<string, unknown>)
+      : null;
+  const fullPath = joinObjectPath(prefix, itemName);
+
+  if (!options.assumeFile) {
+    const hasId = item.id !== null && item.id !== undefined && item.id !== '';
+    const flatSize = parseByteSize(item.size ?? item.contentLength ?? item.content_length);
+    const hasFlatObjectFields =
+      flatSize !== null ||
+      (typeof item.contentType === 'string' && item.contentType.length > 0) ||
+      (typeof item.mimetype === 'string' && item.mimetype.length > 0) ||
+      (typeof item.etag === 'string' && item.etag.length > 0);
+    const isFolder =
+      item.isFolder === true ||
+      (item.isFolder !== false && !hasId && metadata === null && !hasFlatObjectFields);
+    if (isFolder) {
+      const folderPrefix = fullPath.replace(/\/+$/, '');
+      if (!folderPrefix) {
+        throw new Error(`列出 Bucket ${bucketId} 返回了空目录前缀（prefix=${prefix || '/'}，索引 ${index}）`);
+      }
+      return { kind: 'folder', folderPrefix };
+    }
+  }
+
+  const size = parseByteSize(
+    metadata?.size ??
+      metadata?.contentLength ??
+      metadata?.content_length ??
+      item.size ??
+      item.contentLength ??
+      item.content_length,
+  );
+  const contentTypeRaw =
+    metadata?.mimetype ?? metadata?.contentType ?? metadata?.['content-type'] ?? item.contentType ?? item.mimetype;
+  const cacheControlRaw = metadata?.cacheControl ?? metadata?.cache_control ?? item.cacheControl;
+  const etagRaw = metadata?.eTag ?? metadata?.etag ?? item.etag;
+  const updatedAtRaw = item.updated_at ?? item.updatedAt ?? item.last_accessed_at;
+
+  return {
+    kind: 'file',
+    object: {
+      bucketId,
+      name: fullPath,
+      size,
+      contentType: typeof contentTypeRaw === 'string' && contentTypeRaw ? contentTypeRaw : undefined,
+      cacheControl: typeof cacheControlRaw === 'string' && cacheControlRaw ? cacheControlRaw : undefined,
+      etag: typeof etagRaw === 'string' && etagRaw ? etagRaw : undefined,
+      updatedAt: typeof updatedAtRaw === 'string' && updatedAtRaw ? updatedAtRaw : undefined,
+    },
+  };
+}
+
+/**
+ * Stream source object pages from Supabase Storage (`POST /storage/v1/object/list/{bucket}`)
+ * using offset pagination and an indexed folder queue (no spread push or Array.shift).
+ */
+async function* iterateSourceBucketObjectPages(
+  cfg: ResolvedConfig,
+  bucketId: string,
+): AsyncGenerator<StorageObjectInfo[]> {
+  if (!cfg.source.apiUrl || !cfg.source.serviceRoleKey) {
+    throw new Error('读取源端 Storage 对象需要 source.apiUrl 与 source.serviceRoleKey');
+  }
+  const secrets = collectSecrets(cfg);
+  const listUrl = `${cfg.source.apiUrl}/storage/v1/object/list/${encodeURIComponent(bucketId)}`;
+  const headers = sourceHeaders(cfg, { 'Content-Type': 'application/json' });
   const visitedPrefixes = new Set<string>(['']);
   const prefixQueue: string[] = [''];
-  const objectsByName = new Map<string, StorageObjectInfo>();
+  let prefixIdx = 0;
+  const seenObjectNames = new Set<string>();
 
-  while (prefixQueue.length > 0) {
-    const prefix = prefixQueue.shift()!;
+  while (prefixIdx < prefixQueue.length) {
+    const prefix = prefixQueue[prefixIdx++];
     let offset = 0;
 
     for (;;) {
       const page = await withRetry(
         async () => {
-          const res = await fetch(listUrl, {
-            method: 'POST',
-            headers: { ...headers, 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              prefix,
-              limit: LIST_PAGE_LIMIT,
-              offset,
-              sortBy: { column: 'name', order: 'asc' },
-            }),
-          });
+          const res = await fetchWithTimeout(
+            listUrl,
+            {
+              method: 'POST',
+              headers,
+              body: JSON.stringify({
+                prefix,
+                limit: LIST_PAGE_LIMIT,
+                offset,
+                sortBy: { column: 'name', order: 'asc' },
+              }),
+            },
+            storageTimeouts.metadataMs,
+            `列出源 Bucket ${bucketId} 对象`,
+          );
           if (!res.ok) {
             const snippet = await readErrorSnippet(res, secrets);
             throw new HttpStatusError(
@@ -370,59 +570,172 @@ async function listObjectsFromEndpoint(
         },
       );
 
-      for (const item of page) {
-        const itemName = typeof item.name === 'string' ? item.name : '';
-        if (!itemName) continue;
-        const metadata = item.metadata && typeof item.metadata === 'object' ? (item.metadata as Record<string, unknown>) : null;
-        const hasId = item.id !== null && item.id !== undefined && item.id !== '';
-        const flatSize = parseByteSize(item.size ?? item.contentLength ?? item.content_length);
-        const hasFlatObjectFields =
-          flatSize !== null ||
-          (typeof item.contentType === 'string' && item.contentType.length > 0) ||
-          (typeof item.mimetype === 'string' && item.mimetype.length > 0) ||
-          (typeof item.etag === 'string' && item.etag.length > 0);
-        const isFolder =
-          item.isFolder === true ||
-          (item.isFolder !== false && !hasId && metadata === null && !hasFlatObjectFields);
-        const fullPath = joinObjectPath(prefix, itemName);
-
-        if (isFolder) {
-          const folderPrefix = fullPath.replace(/\/+$/, '');
-          if (folderPrefix && !visitedPrefixes.has(folderPrefix)) {
-            visitedPrefixes.add(folderPrefix);
-            prefixQueue.push(folderPrefix);
+      const pageObjects: StorageObjectInfo[] = [];
+      for (let i = 0; i < page.length; i += 1) {
+        const parsed = parseObjectEntry(page[i], bucketId, prefix, i);
+        if (parsed.kind === 'folder') {
+          if (!visitedPrefixes.has(parsed.folderPrefix)) {
+            visitedPrefixes.add(parsed.folderPrefix);
+            prefixQueue.push(parsed.folderPrefix);
           }
           continue;
         }
+        if (seenObjectNames.has(parsed.object.name)) {
+          throw new Error(`源端列出 Bucket ${bucketId} 返回了重复对象键：${parsed.object.name}`);
+        }
+        seenObjectNames.add(parsed.object.name);
+        pageObjects.push(parsed.object);
+      }
 
-        const size = parseByteSize(
-          metadata?.size ??
-            metadata?.contentLength ??
-            metadata?.content_length ??
-            item.size ??
-            item.contentLength ??
-            item.content_length,
-        );
-        const contentTypeRaw =
-          metadata?.mimetype ?? metadata?.contentType ?? metadata?.['content-type'] ?? item.contentType ?? item.mimetype;
-        const cacheControlRaw =
-          metadata?.cacheControl ?? metadata?.cache_control ?? item.cacheControl;
-        const etagRaw = metadata?.eTag ?? metadata?.etag ?? item.etag;
-        const updatedAtRaw = item.updated_at ?? item.updatedAt ?? item.last_accessed_at;
-
-        objectsByName.set(fullPath, {
-          bucketId,
-          name: fullPath,
-          size,
-          contentType: typeof contentTypeRaw === 'string' && contentTypeRaw ? contentTypeRaw : undefined,
-          cacheControl: typeof cacheControlRaw === 'string' && cacheControlRaw ? cacheControlRaw : undefined,
-          etag: typeof etagRaw === 'string' && etagRaw ? etagRaw : undefined,
-          updatedAt: typeof updatedAtRaw === 'string' && updatedAtRaw ? updatedAtRaw : undefined,
-        });
+      if (pageObjects.length > 0) {
+        yield pageObjects;
       }
 
       if (page.length < LIST_PAGE_LIMIT) break;
       offset += page.length;
+    }
+  }
+}
+
+/**
+ * List target objects from CloudBase PG Storage (`POST /v1/storages/object/list/{bucketId}`)
+ * per ListObjectsV2Response OpenAPI contract: `cursor`, `with_delimiter`, `folders`, `objects`, `hasNext`, `nextCursor`.
+ */
+async function listTargetBucketObjects(
+  cfg: ResolvedConfig,
+  bucketId: string,
+): Promise<StorageObjectInfo[]> {
+  const base = resolveStorageGatewayBase(cfg);
+  const secrets = collectSecrets(cfg);
+  const listUrl = `${base}/v1/storages/object/list/${encodeURIComponent(bucketId)}`;
+  const headers = targetHeaders(cfg, { 'Content-Type': 'application/json' });
+
+  const visitedPrefixes = new Set<string>(['']);
+  const prefixQueue: string[] = [''];
+  let prefixIdx = 0;
+  const objectsByName = new Map<string, StorageObjectInfo>();
+
+  while (prefixIdx < prefixQueue.length) {
+    const prefix = prefixQueue[prefixIdx++];
+    let cursor: string | undefined;
+    const seenCursors = new Set<string>();
+
+    for (;;) {
+      const payload = await withRetry(
+        async () => {
+          const reqBody: Record<string, unknown> = {
+            prefix,
+            limit: LIST_PAGE_LIMIT,
+            with_delimiter: false,
+            sortBy: { column: 'name', order: 'asc' },
+          };
+          if (cursor !== undefined) {
+            reqBody.cursor = cursor;
+          }
+          const res = await fetchWithTimeout(
+            listUrl,
+            {
+              method: 'POST',
+              headers,
+              body: JSON.stringify(reqBody),
+            },
+            storageTimeouts.metadataMs,
+            `列出目标 Bucket ${bucketId} 对象`,
+          );
+          if (!res.ok) {
+            const snippet = await readErrorSnippet(res, secrets);
+            throw new HttpStatusError(
+              res.status,
+              `列出目标 Bucket ${bucketId} 对象失败（HTTP ${res.status}${snippet ? `: ${snippet}` : ''}）`,
+              isRetryableStatus(res.status),
+            );
+          }
+          const raw = await res.json();
+          if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+            throw new Error(
+              `列出目标 Bucket ${bucketId} 对象返回了非 ListObjectsV2Response 对象结构`,
+            );
+          }
+          return raw as Record<string, unknown>;
+        },
+        {
+          retries: 2,
+          onRetry: (err) => {
+            if (!isRetryableError(err)) throw err;
+          },
+        },
+      );
+
+      if (payload.objects !== undefined && !Array.isArray(payload.objects)) {
+        throw new Error(`列出目标 Bucket ${bucketId} 对象的 objects 字段不是数组`);
+      }
+      if (payload.folders !== undefined && !Array.isArray(payload.folders)) {
+        throw new Error(`列出目标 Bucket ${bucketId} 对象的 folders 字段不是数组`);
+      }
+      if (payload.objects === undefined && payload.folders === undefined) {
+        throw new Error(`列出目标 Bucket ${bucketId} 对象响应缺少 objects/folders 字段`);
+      }
+      if (payload.hasNext !== undefined && typeof payload.hasNext !== 'boolean') {
+        throw new Error(`列出目标 Bucket ${bucketId} 对象的 hasNext 字段必须是布尔值`);
+      }
+
+      const folders = (payload.folders as unknown[] | undefined) ?? [];
+      for (let i = 0; i < folders.length; i += 1) {
+        const entry = folders[i];
+        if (!entry || typeof entry !== 'object' || Array.isArray(entry)) {
+          throw new Error(`列出目标 Bucket ${bucketId} 的 folders 包含非对象条目（索引 ${i}）`);
+        }
+        const f = entry as Record<string, unknown>;
+        const rawFolderName =
+          typeof f.name === 'string' && f.name.length > 0
+            ? f.name
+            : typeof f.key === 'string' && f.key.length > 0
+              ? f.key
+              : '';
+        if (!rawFolderName) {
+          throw new Error(`列出目标 Bucket ${bucketId} 的 folders 包含缺少名称的条目（索引 ${i}）`);
+        }
+        const folderPrefix = joinObjectPath(prefix, rawFolderName).replace(/\/+$/, '');
+        if (folderPrefix && !visitedPrefixes.has(folderPrefix)) {
+          visitedPrefixes.add(folderPrefix);
+          prefixQueue.push(folderPrefix);
+        }
+      }
+
+      const objects = (payload.objects as unknown[] | undefined) ?? [];
+      for (let i = 0; i < objects.length; i += 1) {
+        const parsed = parseObjectEntry(objects[i], bucketId, prefix, i, {
+          allowKeyFallback: true,
+          assumeFile: true,
+        });
+        if (parsed.kind !== 'file') continue;
+        if (objectsByName.has(parsed.object.name)) {
+          throw new Error(`目标端列出 Bucket ${bucketId} 返回了重复对象键：${parsed.object.name}`);
+        }
+        objectsByName.set(parsed.object.name, parsed.object);
+      }
+
+      const nextCursor =
+        typeof payload.nextCursor === 'string' && payload.nextCursor.length > 0 ? payload.nextCursor : undefined;
+
+      if (payload.hasNext === true) {
+        if (!nextCursor) {
+          throw new Error(`目标端列出 Bucket ${bucketId} 返回 hasNext=true 但缺少有效的 nextCursor`);
+        }
+        if (seenCursors.has(nextCursor)) {
+          throw new Error(`目标端列出 Bucket ${bucketId} 返回了重复的 nextCursor（${nextCursor}），已中止分页`);
+        }
+        seenCursors.add(nextCursor);
+        cursor = nextCursor;
+      } else if (payload.hasNext === undefined && nextCursor) {
+        if (seenCursors.has(nextCursor)) {
+          throw new Error(`目标端列出 Bucket ${bucketId} 返回了重复的 nextCursor（${nextCursor}），已中止分页`);
+        }
+        seenCursors.add(nextCursor);
+        cursor = nextCursor;
+      } else {
+        break;
+      }
     }
   }
 
@@ -448,16 +761,13 @@ export async function listSourceBucketObjects(
   cfg: ResolvedConfig,
   bucketId: string,
 ): Promise<StorageObjectInfo[]> {
-  if (!cfg.source.apiUrl || !cfg.source.serviceRoleKey) {
-    throw new Error('读取源端 Storage 对象需要 source.apiUrl 与 source.serviceRoleKey');
+  const all: StorageObjectInfo[] = [];
+  for await (const page of iterateSourceBucketObjectPages(cfg, bucketId)) {
+    for (let i = 0; i < page.length; i += 1) {
+      all.push(page[i]);
+    }
   }
-  const secrets = collectSecrets(cfg);
-  return listObjectsFromEndpoint(
-    `${cfg.source.apiUrl}/storage/v1/object/list/${encodeURIComponent(bucketId)}`,
-    sourceHeaders(cfg),
-    bucketId,
-    secrets,
-  );
+  return all.sort((a, b) => a.name.localeCompare(b.name));
 }
 
 async function listTargetBuckets(cfg: ResolvedConfig): Promise<StorageBucketInfo[]> {
@@ -466,32 +776,23 @@ async function listTargetBuckets(cfg: ResolvedConfig): Promise<StorageBucketInfo
   return listBucketsFromEndpoint(`${base}/v1/storages/bucket/`, targetHeaders(cfg), secrets);
 }
 
-async function listTargetBucketObjects(
-  cfg: ResolvedConfig,
-  bucketId: string,
-): Promise<StorageObjectInfo[]> {
-  const base = resolveStorageGatewayBase(cfg);
-  const secrets = collectSecrets(cfg);
-  return listObjectsFromEndpoint(
-    `${base}/v1/storages/object/list/${encodeURIComponent(bucketId)}`,
-    targetHeaders(cfg),
-    bucketId,
-    secrets,
-  );
-}
-
 async function headObjectSize(
   url: string,
   headers: Record<string, string>,
   secrets: string[],
-): Promise<number | null> {
+): Promise<{ exists: boolean; size: number | null }> {
   return withRetry(
     async () => {
-      const res = await fetch(url, {
-        method: 'HEAD',
-        headers: { ...headers, 'Accept-Encoding': 'identity' },
-      });
-      if (res.status === 404) return null;
+      const res = await fetchWithTimeout(
+        url,
+        {
+          method: 'HEAD',
+          headers: { ...headers, 'Accept-Encoding': 'identity' },
+        },
+        storageTimeouts.metadataMs,
+        'HEAD 查询对象大小',
+      );
+      if (res.status === 404) return { exists: false, size: null };
       if (!res.ok) {
         const snippet = await readErrorSnippet(res, secrets);
         throw new HttpStatusError(
@@ -500,7 +801,7 @@ async function headObjectSize(
           isRetryableStatus(res.status),
         );
       }
-      return responseUncompressedLength(res);
+      return { exists: true, size: responseUncompressedLength(res) };
     },
     {
       retries: 2,
@@ -509,6 +810,18 @@ async function headObjectSize(
       },
     },
   );
+}
+
+async function verifyTargetObjectCommitted(
+  cfg: ResolvedConfig,
+  obj: StorageObjectInfo,
+  expectedBytes: number,
+  secrets: string[],
+): Promise<boolean> {
+  const base = resolveStorageGatewayBase(cfg);
+  const url = `${base}/v1/storages/object/${encodeURIComponent(obj.bucketId)}/${encodeObjectPath(obj.name)}`;
+  const probed = await headObjectSize(url, targetHeaders(cfg), secrets);
+  return probed.exists && probed.size === expectedBytes;
 }
 
 async function createTargetBucket(
@@ -527,11 +840,16 @@ async function createTargetBucket(
 
   return withRetry(
     async () => {
-      const res = await fetch(`${base}/v1/storages/bucket/`, {
-        method: 'POST',
-        headers: targetHeaders(cfg, { 'Content-Type': 'application/json' }),
-        body: JSON.stringify(body),
-      });
+      const res = await fetchWithTimeout(
+        `${base}/v1/storages/bucket/`,
+        {
+          method: 'POST',
+          headers: targetHeaders(cfg, { 'Content-Type': 'application/json' }),
+          body: JSON.stringify(body),
+        },
+        storageTimeouts.metadataMs,
+        `创建目标 Bucket ${bucket.id}`,
+      );
       if (res.ok) {
         await res.body?.cancel().catch(() => undefined);
         return true;
@@ -563,22 +881,25 @@ export async function inventoryStorage(cfg: ResolvedConfig): Promise<StorageInve
     let totalObjects = 0;
     let totalBytes = 0;
     for (const bucket of buckets) {
-      const objects = await listSourceBucketObjects(cfg, bucket.id);
+      let bucketCount = 0;
       let bucketBytes = 0;
       let unknownSizeCount = 0;
-      for (const obj of objects) {
-        if (obj.size === null) unknownSizeCount += 1;
-        else bucketBytes += obj.size;
+      for await (const page of iterateSourceBucketObjectPages(cfg, bucket.id)) {
+        for (const obj of page) {
+          bucketCount += 1;
+          if (obj.size === null) unknownSizeCount += 1;
+          else bucketBytes += obj.size;
+        }
       }
       summaryBuckets.push({
         id: bucket.id,
         name: bucket.name,
         public: bucket.public,
-        objectCount: objects.length,
+        objectCount: bucketCount,
         totalBytes: bucketBytes,
         unknownSizeCount,
       });
-      totalObjects += objects.length;
+      totalObjects += bucketCount;
       totalBytes += bucketBytes;
     }
     return { ok: true, buckets: summaryBuckets, totalObjects, totalBytes };
@@ -636,16 +957,31 @@ async function openSourceDownload(
   rangeStart?: number,
 ): Promise<Response> {
   const url = `${cfg.source.apiUrl}/storage/v1/object/${encodeURIComponent(obj.bucketId)}/${encodeObjectPath(obj.name)}`;
+  const requestedRange = rangeStart !== undefined && rangeStart > 0;
   const extra: Record<string, string> = {
     'Accept-Encoding': 'identity',
   };
-  if (rangeStart !== undefined && rangeStart > 0) {
+  if (requestedRange) {
     extra.Range = `bytes=${rangeStart}-`;
   }
   return withRetry(
     async () => {
-      const res = await fetch(url, { method: 'GET', headers: sourceHeaders(cfg, extra) });
-      if (res.status === 200 || res.status === 206) return res;
+      const res = await fetchWithTimeout(
+        url,
+        { method: 'GET', headers: sourceHeaders(cfg, extra) },
+        storageTimeouts.transferMs,
+        `下载源对象 ${obj.bucketId}/${obj.name}`,
+      );
+      if (res.status === 200) return res;
+      if (res.status === 206) {
+        if (!requestedRange) {
+          await res.body?.cancel().catch(() => undefined);
+          throw new Error(
+            `源对象 ${obj.bucketId}/${obj.name} 在未发送 Range 请求时返回了 HTTP 206 Partial Content，拒绝写入不完整内容`,
+          );
+        }
+        return res;
+      }
       const snippet = await readErrorSnippet(res, secrets);
       throw new HttpStatusError(
         res.status,
@@ -662,11 +998,30 @@ async function openSourceDownload(
   );
 }
 
+function assertManifestLengthMatch(
+  obj: StorageObjectInfo,
+  headerLength: number | null,
+  expectedLength?: number | null,
+): void {
+  if (headerLength === null) return;
+  if (obj.size !== null && headerLength !== obj.size) {
+    throw new Error(
+      `源对象 ${obj.bucketId}/${obj.name} 响应 Content-Length（${headerLength}B）与清单大小（${obj.size}B）不一致，拒绝截断写入`,
+    );
+  }
+  if (expectedLength !== undefined && expectedLength !== null && headerLength !== expectedLength) {
+    throw new Error(
+      `源对象 ${obj.bucketId}/${obj.name} 重试下载 Content-Length（${headerLength}B）与预期大小（${expectedLength}B）不一致`,
+    );
+  }
+}
+
 async function uploadDirectStream(
   cfg: ResolvedConfig,
   obj: StorageObjectInfo,
   sourceRes: Response,
   contentType: string,
+  cacheControlRaw: string | undefined,
   contentLength: number,
   secrets: string[],
   method: 'POST' | 'PUT',
@@ -680,55 +1035,70 @@ async function uploadDirectStream(
   if (cfg.modules.storage.upsert && method === 'POST') {
     headers['x-upsert'] = 'true';
   }
-  const cacheControl = formatCacheControlHeader(obj.cacheControl);
+  const cacheControl = formatCacheControlHeader(cacheControlRaw);
   if (cacheControl) headers['cache-control'] = cacheControl;
 
   let transferredBytes = 0;
   let body: BodyInit;
   let isStream = false;
-  if (contentLength === 0) {
-    await sourceRes.body?.cancel().catch(() => undefined);
-    body = new Uint8Array(0);
-  } else {
-    if (!sourceRes.body) {
-      throw new Error(`源对象 ${obj.bucketId}/${obj.name} 响应体为空`);
-    }
-    const counter = new TransformStream<Uint8Array, Uint8Array>({
-      transform(chunk, controller) {
-        transferredBytes += chunk.byteLength;
-        controller.enqueue(chunk);
-      },
-    });
-    body = sourceRes.body.pipeThrough(counter);
-    isStream = true;
-  }
+  let streamHandedToFetch = false;
 
-  const init: RequestInit & { duplex?: 'half' } = {
-    method,
-    headers,
-    body,
-    ...(isStream ? { duplex: 'half' } : {}),
-  };
-
-  const targetRes = await fetch(targetUrl, init);
-  if (targetRes.ok) {
-    await targetRes.body?.cancel().catch(() => undefined);
-    if (transferredBytes !== contentLength) {
-      throw new Error(
-        `直传字节数不一致 ${obj.bucketId}/${obj.name}：预期 ${contentLength} 字节，实际传输 ${transferredBytes} 字节`,
-      );
+  try {
+    if (contentLength === 0) {
+      await sourceRes.body?.cancel().catch(() => undefined);
+      body = new Uint8Array(0);
+      streamHandedToFetch = true;
+    } else {
+      if (!sourceRes.body) {
+        throw new Error(`源对象 ${obj.bucketId}/${obj.name} 响应体为空`);
+      }
+      const counter = new TransformStream<Uint8Array, Uint8Array>({
+        transform(chunk, controller) {
+          transferredBytes += chunk.byteLength;
+          controller.enqueue(chunk);
+        },
+      });
+      body = sourceRes.body.pipeThrough(counter);
+      isStream = true;
+      streamHandedToFetch = true;
     }
-    return { status: targetRes.status, bytes: transferredBytes };
+
+    const init: RequestInit & { duplex?: 'half' } = {
+      method,
+      headers,
+      body,
+      ...(isStream ? { duplex: 'half' } : {}),
+    };
+
+    const targetRes = await fetchWithTimeout(
+      targetUrl,
+      init,
+      storageTimeouts.transferMs,
+      `上传目标对象 ${obj.bucketId}/${obj.name}`,
+    );
+    if (targetRes.ok) {
+      await targetRes.body?.cancel().catch(() => undefined);
+      if (transferredBytes !== contentLength) {
+        throw new Error(
+          `直传字节数不一致 ${obj.bucketId}/${obj.name}：预期 ${contentLength} 字节，实际传输 ${transferredBytes} 字节`,
+        );
+      }
+      return { status: targetRes.status, bytes: transferredBytes };
+    }
+    const snippet = await readErrorSnippet(targetRes, secrets);
+    if (isDuplicateResponse(targetRes.status, snippet) && method === 'POST' && cfg.modules.storage.upsert) {
+      return { status: 409, bytes: transferredBytes };
+    }
+    throw new HttpStatusError(
+      targetRes.status,
+      `上传目标对象 ${obj.bucketId}/${obj.name} 失败（HTTP ${targetRes.status}${snippet ? `: ${snippet}` : ''}）`,
+      isRetryableStatus(targetRes.status),
+    );
+  } finally {
+    if (!streamHandedToFetch) {
+      await sourceRes.body?.cancel().catch(() => undefined);
+    }
   }
-  const snippet = await readErrorSnippet(targetRes, secrets);
-  if (isDuplicateResponse(targetRes.status, snippet) && method === 'POST' && cfg.modules.storage.upsert) {
-    return { status: 409, bytes: transferredBytes };
-  }
-  throw new HttpStatusError(
-    targetRes.status,
-    `上传目标对象 ${obj.bucketId}/${obj.name} 失败（HTTP ${targetRes.status}${snippet ? `: ${snippet}` : ''}）`,
-    isRetryableStatus(targetRes.status),
-  );
 }
 
 async function queryTusOffset(
@@ -739,10 +1109,15 @@ async function queryTusOffset(
   const validatedUrl = assertStorageGatewayOrigin(cfg, uploadUrl);
   return withRetry(
     async () => {
-      const res = await fetch(validatedUrl, {
-        method: 'HEAD',
-        headers: targetHeaders(cfg, { 'Tus-Resumable': TUS_VERSION }),
-      });
+      const res = await fetchWithTimeout(
+        validatedUrl,
+        {
+          method: 'HEAD',
+          headers: targetHeaders(cfg, { 'Tus-Resumable': TUS_VERSION }),
+        },
+        storageTimeouts.metadataMs,
+        '查询 TUS 上传进度',
+      );
       if (res.status === 404 || res.status === 410) {
         return { exists: false, offset: 0, uploadLength: null };
       }
@@ -774,6 +1149,7 @@ async function createTusSession(
   cfg: ResolvedConfig,
   obj: StorageObjectInfo,
   contentType: string,
+  cacheControlSeconds: string | undefined,
   totalLength: number | null,
   secrets: string[],
 ): Promise<string> {
@@ -785,7 +1161,7 @@ async function createTusSession(
       bucketName: obj.bucketId,
       objectName: obj.name,
       contentType,
-      cacheControl: formatCacheControlHeader(obj.cacheControl),
+      cacheControl: cacheControlSeconds,
     }),
   });
   if (cfg.modules.storage.upsert) {
@@ -799,7 +1175,12 @@ async function createTusSession(
 
   return withRetry(
     async () => {
-      const res = await fetch(createUrl, { method: 'POST', headers });
+      const res = await fetchWithTimeout(
+        createUrl,
+        { method: 'POST', headers },
+        storageTimeouts.metadataMs,
+        `创建 TUS 会话 ${obj.bucketId}/${obj.name}`,
+      );
       if (!res.ok) {
         const snippet = await readErrorSnippet(res, secrets);
         throw new HttpStatusError(
@@ -825,6 +1206,12 @@ async function createTusSession(
   );
 }
 
+interface TusPatchOutcome {
+  nextOffset: number;
+  lengthDeclared: boolean;
+  completeConfirmed: boolean;
+}
+
 async function patchTusChunk(
   cfg: ResolvedConfig,
   uploadUrl: string,
@@ -836,13 +1223,14 @@ async function patchTusChunk(
     uploadLength: number | null;
   },
   secrets: string[],
-): Promise<{ nextOffset: number; lengthDeclared: boolean }> {
+): Promise<TusPatchOutcome> {
   const validatedUrl = assertStorageGatewayOrigin(cfg, uploadUrl);
   const expectedNextOffset = offset + chunk.byteLength;
   const declaredUploadLength = options.deferredLength
     ? (options.uploadLength ?? (options.isFinal ? expectedNextOffset : null))
     : null;
-  const sendPatch = async (): Promise<{ nextOffset: number; lengthDeclared: boolean }> => {
+
+  const sendPatch = async (): Promise<TusPatchOutcome> => {
     const headers: Record<string, string> = targetHeaders(cfg, {
       'Tus-Resumable': TUS_VERSION,
       'Upload-Offset': String(offset),
@@ -852,14 +1240,17 @@ async function patchTusChunk(
     if (declaredUploadLength !== null) {
       headers['Upload-Length'] = String(declaredUploadLength);
     }
-    if (options.isFinal) {
-      headers['Tus-Complete'] = '1';
-    }
-    const res = await fetch(validatedUrl, {
-      method: 'PATCH',
-      headers,
-      body: chunk as unknown as BodyInit,
-    });
+    // Note: Tus-Complete is a 204 response header per CloudBase OpenAPI, never a request header.
+    const res = await fetchWithTimeout(
+      validatedUrl,
+      {
+        method: 'PATCH',
+        headers,
+        body: chunk as unknown as BodyInit,
+      },
+      storageTimeouts.transferMs,
+      `TUS 分片上传 offset=${offset}`,
+    );
     if (!res.ok) {
       const snippet = await readErrorSnippet(res, secrets);
       throw new HttpStatusError(
@@ -869,13 +1260,24 @@ async function patchTusChunk(
       );
     }
     await res.body?.cancel().catch(() => undefined);
+    if (res.status !== 204) {
+      throw new Error(`TUS PATCH 返回了非预期的成功状态码 HTTP ${res.status}（TUS 1.0 规范要求 HTTP 204）`);
+    }
     const nextOffset = parseByteSize(res.headers.get('upload-offset'));
-    if (nextOffset !== null && nextOffset !== expectedNextOffset) {
+    if (nextOffset === null) {
+      throw new Error('TUS PATCH 204 响应缺少有效的 Upload-Offset 头');
+    }
+    if (nextOffset !== expectedNextOffset) {
       throw new Error(`TUS 服务端返回偏移异常：预期 ${expectedNextOffset}，实际 ${nextOffset}`);
     }
+    const tusCompleteHeader = res.headers.get('tus-complete')?.trim();
+    if (options.isFinal && tusCompleteHeader !== undefined && tusCompleteHeader !== '' && tusCompleteHeader !== '1') {
+      throw new Error(`TUS 最终分片未确认完成（Tus-Complete=${tusCompleteHeader}），已保留续传状态`);
+    }
     return {
-      nextOffset: nextOffset ?? expectedNextOffset,
+      nextOffset,
       lengthDeclared: declaredUploadLength !== null,
+      completeConfirmed: tusCompleteHeader === '1',
     };
   };
 
@@ -890,7 +1292,18 @@ async function patchTusChunk(
       await new Promise((r) => setTimeout(r, 200 * 2 ** (attempt - 1)));
       // Probe server offset before re-sending PATCH to avoid duplicate-offset 409s.
       const probed = await queryTusOffset(cfg, validatedUrl, secrets);
-      if (!probed.exists) throw err;
+      if (!probed.exists) {
+        // On a final chunk, the server may have completed and cleaned up the TUS session;
+        // let the caller verify object commitment via HEAD /v1/storages/object/{bucket}/{name}.
+        if (options.isFinal) {
+          return {
+            nextOffset: expectedNextOffset,
+            lengthDeclared: declaredUploadLength !== null,
+            completeConfirmed: false,
+          };
+        }
+        throw err;
+      }
       if (chunk.byteLength === 0) {
         if (probed.offset !== offset) {
           throw new Error(`TUS 续传偏移发生漂移（本地 ${offset}，远端 ${probed.offset}），请重试 resume 对齐`);
@@ -904,7 +1317,7 @@ async function patchTusChunk(
           probed.offset === expectedNextOffset &&
           probed.uploadLength === declaredUploadLength
         ) {
-          return { nextOffset: expectedNextOffset, lengthDeclared: true };
+          return { nextOffset: expectedNextOffset, lengthDeclared: true, completeConfirmed: false };
         }
         continue;
       }
@@ -919,6 +1332,7 @@ async function patchTusChunk(
         return {
           nextOffset: expectedNextOffset,
           lengthDeclared: declaredUploadLength !== null && probed.uploadLength === declaredUploadLength,
+          completeConfirmed: false,
         };
       }
       if (probed.offset !== offset) {
@@ -930,6 +1344,7 @@ async function patchTusChunk(
 
 class ChunkAccumulator {
   private parts: Uint8Array[] = [];
+  private headIdx = 0;
   private total = 0;
 
   push(chunk: Uint8Array): void {
@@ -942,29 +1357,39 @@ class ChunkAccumulator {
     return this.total;
   }
 
+  private compactIfNeeded(): void {
+    if (this.headIdx > 64 && this.headIdx * 2 >= this.parts.length) {
+      this.parts = this.parts.slice(this.headIdx);
+      this.headIdx = 0;
+    }
+  }
+
   take(byteCount: number): Uint8Array {
     const size = Math.min(byteCount, this.total);
     if (size === 0) return new Uint8Array(0);
-    if (this.parts.length > 0 && this.parts[0].byteLength === size) {
+    if (this.headIdx < this.parts.length && this.parts[this.headIdx].byteLength === size) {
+      const exact = this.parts[this.headIdx++];
       this.total -= size;
-      return this.parts.shift()!;
+      this.compactIfNeeded();
+      return exact;
     }
     const out = new Uint8Array(size);
     let written = 0;
-    while (written < size && this.parts.length > 0) {
-      const head = this.parts[0];
+    while (written < size && this.headIdx < this.parts.length) {
+      const head = this.parts[this.headIdx];
       const need = size - written;
       if (head.byteLength <= need) {
         out.set(head, written);
         written += head.byteLength;
-        this.parts.shift();
+        this.headIdx += 1;
       } else {
         out.set(head.subarray(0, need), written);
-        this.parts[0] = head.subarray(need);
+        this.parts[this.headIdx] = head.subarray(need);
         written += need;
       }
     }
     this.total -= written;
+    this.compactIfNeeded();
     return out;
   }
 
@@ -982,8 +1407,10 @@ async function copyObjectViaTus(
     force?: boolean;
     initialResponse?: Response;
     initialContentType?: string;
+    initialCacheControl?: string;
     initialLength?: number | null;
     onTusUsed?: () => void;
+    onUnsupportedCacheControl?: (objectPath: string, directive: string) => void;
   } = {},
 ): Promise<{ bytes: number; usedTus: true }> {
   options.onTusUsed?.();
@@ -992,290 +1419,315 @@ async function copyObjectViaTus(
   let currentOffset = 0;
   let totalLength: number | null = options.initialLength !== undefined ? options.initialLength : obj.size;
   let contentType = options.initialContentType ?? obj.contentType ?? 'application/octet-stream';
+  let rawCacheControl = options.initialCacheControl ?? obj.cacheControl;
   let deferredLength = totalLength === null;
 
-  if (!options.force) {
-    const saved = readTusSession(state, obj.bucketId, obj.name);
-    if (saved) {
-      let probed: { exists: boolean; offset: number; uploadLength: number | null };
-      try {
-        probed = await queryTusOffset(cfg, saved.uploadUrl, secrets);
-      } catch (err) {
-        if (err instanceof TusOriginError) {
-          await options.initialResponse?.body?.cancel().catch(() => undefined);
-          clearTusSession(state, obj.bucketId, obj.name);
-        }
-        throw err;
-      }
-      if (probed.exists) {
-        if (totalLength !== null && saved.size !== null && saved.size !== totalLength) {
-          await options.initialResponse?.body?.cancel().catch(() => undefined);
-          clearTusSession(state, obj.bucketId, obj.name);
-          throw new Error(
-            `TUS 续传大小不一致 ${obj.bucketId}/${obj.name}：已保存 ${saved.size}B，当前源对象 ${totalLength}B（已清理旧会话）`,
-          );
-        }
-        if (totalLength !== null && probed.uploadLength !== null && probed.uploadLength !== totalLength) {
-          await options.initialResponse?.body?.cancel().catch(() => undefined);
-          clearTusSession(state, obj.bucketId, obj.name);
-          throw new Error(
-            `TUS 续传大小不一致 ${obj.bucketId}/${obj.name}：服务端 Upload-Length ${probed.uploadLength}B，当前源对象 ${totalLength}B（已清理旧会话）`,
-          );
-        }
-        if (saved.size !== null && probed.uploadLength !== null && saved.size !== probed.uploadLength) {
-          await options.initialResponse?.body?.cancel().catch(() => undefined);
-          clearTusSession(state, obj.bucketId, obj.name);
-          throw new Error(
-            `TUS 续传大小不一致 ${obj.bucketId}/${obj.name}：已保存 ${saved.size}B，服务端 Upload-Length ${probed.uploadLength}B（已清理旧会话）`,
-          );
-        }
-        const effectiveSavedLength = totalLength ?? probed.uploadLength ?? saved.size;
-        if (effectiveSavedLength !== null && probed.offset > effectiveSavedLength) {
-          await options.initialResponse?.body?.cancel().catch(() => undefined);
-          clearTusSession(state, obj.bucketId, obj.name);
-          throw new Error(
-            `TUS 续传偏移超出对象长度 ${obj.bucketId}/${obj.name}：服务端偏移 ${probed.offset}B > 对象长度 ${effectiveSavedLength}B（已清理旧会话）`,
-          );
-        }
-
-        uploadUrl = saved.uploadUrl;
-        currentOffset = probed.offset;
-        contentType = saved.contentType;
-        if (totalLength === null && effectiveSavedLength !== null) {
-          totalLength = effectiveSavedLength;
-        }
-        // Preserve deferredLength until the server reports a concrete Upload-Length.
-        deferredLength = probed.uploadLength === null ? saved.deferredLength : false;
-
-        // Only treat the upload as already complete when the upload length is confirmed
-        // (not still deferred) and non-zero bytes reached Upload-Length, or when a
-        // deferred-length 0-byte upload already received Upload-Length: 0 on server.
-        const alreadyCompleted =
-          (!deferredLength && totalLength !== null && totalLength > 0 && currentOffset === totalLength) ||
-          (probed.uploadLength === 0 && currentOffset === 0 && saved.deferredLength);
-        if (alreadyCompleted) {
-          await options.initialResponse?.body?.cancel().catch(() => undefined);
-          clearTusSession(state, obj.bucketId, obj.name);
-          return { bytes: currentOffset, usedTus: true };
-        }
-
-        // All bytes are already on the server, but the deferred upload still needs finalization.
-        if (deferredLength && totalLength !== null && totalLength > 0 && currentOffset === totalLength) {
-          await options.initialResponse?.body?.cancel().catch(() => undefined);
-          await patchTusChunk(
-            cfg,
-            uploadUrl,
-            currentOffset,
-            new Uint8Array(0),
-            { isFinal: true, deferredLength: true, uploadLength: totalLength },
-            secrets,
-          );
-          clearTusSession(state, obj.bucketId, obj.name);
-          return { bytes: currentOffset, usedTus: true };
-        }
-      } else {
-        clearTusSession(state, obj.bucketId, obj.name);
-      }
-    }
-  } else {
-    clearTusSession(state, obj.bucketId, obj.name);
-  }
-
   let sourceRes = options.initialResponse;
-  let skipLeadingBytes = 0;
-  let expectedRangeEndOffset: number | null = null;
+  let reader: ReadableStreamDefaultReader<Uint8Array> | undefined;
 
-  if (currentOffset > 0) {
-    // Discard any offset-0 response and request from the server's committed TUS offset.
-    await sourceRes?.body?.cancel().catch(() => undefined);
-    try {
-      sourceRes = await openSourceDownload(cfg, obj, secrets, currentOffset);
-    } catch (err) {
-      if (err instanceof HttpStatusError && err.status === 416) {
-        clearTusSession(state, obj.bucketId, obj.name);
-        throw new Error(
-          `源对象长度小于 TUS 已提交偏移 ${obj.bucketId}/${obj.name}（HTTP 416，偏移 ${currentOffset}B，已清理旧会话）`,
-        );
-      }
-      throw err;
-    }
-    if (sourceRes.status === 206) {
-      const rangeInfo = parseContentRange(sourceRes.headers.get('content-range'));
-      if (!rangeInfo || rangeInfo.start !== currentOffset) {
-        await sourceRes.body?.cancel().catch(() => undefined);
-        throw new Error(
-          `源端 206 Range 起始偏移不匹配（预期 ${currentOffset}，收到 ${String(rangeInfo?.start ?? null)}）`,
-        );
-      }
-      if (rangeInfo.end !== null) {
-        expectedRangeEndOffset = rangeInfo.end + 1;
-      } else {
-        const rangeBodyLen = responseUncompressedLength(sourceRes);
-        if (rangeBodyLen !== null) {
-          expectedRangeEndOffset = currentOffset + rangeBodyLen;
-        }
-      }
-      if (rangeInfo.total !== null) {
-        if (rangeInfo.total < currentOffset || (totalLength !== null && rangeInfo.total !== totalLength)) {
-          await sourceRes.body?.cancel().catch(() => undefined);
-          clearTusSession(state, obj.bucketId, obj.name);
-          throw new Error(
-            `源端 206 Range 总长度与 TUS 会话不一致 ${obj.bucketId}/${obj.name}（会话 ${String(totalLength)}B，偏移 ${currentOffset}B，源端 ${rangeInfo.total}B）`,
-          );
-        }
-        if (totalLength === null) {
-          totalLength = rangeInfo.total;
-          if (uploadUrl) {
-            saveTusSession(state, obj.bucketId, obj.name, {
-              uploadUrl,
-              offset: currentOffset,
-              size: totalLength,
-              deferredLength,
-              contentType,
-              updatedAt: new Date().toISOString(),
-            });
-          }
-        }
-        if (rangeInfo.end !== null && rangeInfo.end + 1 !== rangeInfo.total) {
-          await sourceRes.body?.cancel().catch(() => undefined);
-          throw new Error(
-            `源端 206 Range 未覆盖至对象末尾 ${obj.bucketId}/${obj.name}（收到 bytes ${rangeInfo.start}-${rangeInfo.end}/${rangeInfo.total}）`,
-          );
-        }
-      } else if (expectedRangeEndOffset !== null && totalLength !== null && expectedRangeEndOffset !== totalLength) {
-        await sourceRes.body?.cancel().catch(() => undefined);
-        throw new Error(
-          `源端 206 Range 未覆盖至对象末尾 ${obj.bucketId}/${obj.name}（预期 ${totalLength}B，收到结束偏移 ${expectedRangeEndOffset}B）`,
-        );
-      }
-    } else {
-      // Source ignored Range header and returned 200 from byte 0; skip already-uploaded bytes.
-      const fullLen = responseUncompressedLength(sourceRes);
-      if (fullLen !== null) {
-        if (fullLen < currentOffset || (totalLength !== null && fullLen !== totalLength)) {
-          await sourceRes.body?.cancel().catch(() => undefined);
-          clearTusSession(state, obj.bucketId, obj.name);
-          throw new Error(
-            `源对象长度与已保存 TUS 会话不一致 ${obj.bucketId}/${obj.name}（会话 ${String(totalLength)}B，偏移 ${currentOffset}B，源端 ${fullLen}B）`,
-          );
-        }
-        if (totalLength === null) {
-          totalLength = fullLen;
-          if (uploadUrl) {
-            saveTusSession(state, obj.bucketId, obj.name, {
-              uploadUrl,
-              offset: currentOffset,
-              size: totalLength,
-              deferredLength,
-              contentType,
-              updatedAt: new Date().toISOString(),
-            });
-          }
-        }
-      }
-      skipLeadingBytes = currentOffset;
-    }
-  } else if (!sourceRes) {
-    sourceRes = await openSourceDownload(cfg, obj, secrets);
-  }
-
-  if (currentOffset === 0) {
-    contentType = resolveContentType(sourceRes.headers.get('content-type'), obj.contentType);
-    const headerLength = responseUncompressedLength(sourceRes);
-    if (headerLength !== null) {
-      if (uploadUrl && totalLength !== null && headerLength !== totalLength) {
-        await sourceRes.body?.cancel().catch(() => undefined);
-        clearTusSession(state, obj.bucketId, obj.name);
-        throw new Error(
-          `源对象长度与已保存 TUS 会话不一致 ${obj.bucketId}/${obj.name}（会话 ${totalLength}B，当前 ${headerLength}B）`,
-        );
-      }
-      totalLength = headerLength;
-      if (uploadUrl) {
-        // Persist newly learned length while keeping deferredLength true until the next PATCH declares it.
-        saveTusSession(state, obj.bucketId, obj.name, {
-          uploadUrl,
-          offset: currentOffset,
-          size: totalLength,
-          deferredLength,
-          contentType,
-          updatedAt: new Date().toISOString(),
-        });
-      } else {
-        deferredLength = false;
-      }
-    }
-  }
-
-  if (!uploadUrl) {
-    uploadUrl = await createTusSession(cfg, obj, contentType, totalLength, secrets);
-    saveTusSession(state, obj.bucketId, obj.name, {
-      uploadUrl,
-      offset: 0,
-      size: totalLength,
-      deferredLength,
-      contentType,
-      updatedAt: new Date().toISOString(),
-    });
-  }
-
-  const reader = sourceRes.body?.getReader();
-  if (!reader) {
-    if ((totalLength === 0 || totalLength === null) && currentOffset === 0) {
-      await patchTusChunk(
-        cfg,
-        uploadUrl,
-        0,
-        new Uint8Array(0),
-        { isFinal: true, deferredLength, uploadLength: totalLength },
-        secrets,
-      );
-      clearTusSession(state, obj.bucketId, obj.name);
-      return { bytes: 0, usedTus: true };
-    }
-    throw new Error(`源对象 ${obj.bucketId}/${obj.name} 响应流不可读`);
-  }
-
-  const buffer = new ChunkAccumulator();
-  let remainingSkip = skipLeadingBytes;
-  let bytesSentThisRun = 0;
-
-  const sendNonFinalChunk = async (piece: Uint8Array): Promise<void> => {
-    const maxExpectedOffset = totalLength ?? expectedRangeEndOffset;
-    if (maxExpectedOffset !== null && currentOffset + piece.byteLength > maxExpectedOffset) {
-      if (totalLength !== null) {
-        clearTusSession(state, obj.bucketId, obj.name);
-      }
+  const ensureConfirmedFinalization = async (
+    confirmedByPatchHeader: boolean,
+    finalBytes: number,
+  ): Promise<void> => {
+    if (confirmedByPatchHeader) return;
+    const committed = await verifyTargetObjectCommitted(cfg, obj, finalBytes, secrets);
+    if (!committed) {
       throw new Error(
-        `TUS 上传流超过预期长度 ${obj.bucketId}/${obj.name}：预期 ${maxExpectedOffset} 字节，收到超过 ${currentOffset + piece.byteLength} 字节`,
+        `TUS 上传未获服务端完成确认（未收到 Tus-Complete: 1 且目标 HEAD 未匹配 ${finalBytes}B），已保留续传状态`,
       );
     }
-    const patched = await patchTusChunk(
-      cfg,
-      uploadUrl!,
-      currentOffset,
-      piece,
-      { isFinal: false, deferredLength, uploadLength: totalLength },
-      secrets,
-    );
-    currentOffset = patched.nextOffset;
-    if (patched.lengthDeclared) {
-      deferredLength = false;
-    }
-    bytesSentThisRun += piece.byteLength;
-    saveTusSession(state, obj.bucketId, obj.name, {
-      uploadUrl: uploadUrl!,
-      offset: currentOffset,
-      size: totalLength,
-      deferredLength,
-      contentType,
-      updatedAt: new Date().toISOString(),
-    });
   };
 
   try {
+    if (!options.force) {
+      const saved = readTusSession(state, obj.bucketId, obj.name);
+      if (saved) {
+        let probed: { exists: boolean; offset: number; uploadLength: number | null };
+        try {
+          probed = await queryTusOffset(cfg, saved.uploadUrl, secrets);
+        } catch (err) {
+          if (err instanceof TusOriginError) {
+            clearTusSession(state, obj.bucketId, obj.name);
+          }
+          throw err;
+        }
+        if (probed.exists) {
+          if (totalLength !== null && saved.size !== null && saved.size !== totalLength) {
+            clearTusSession(state, obj.bucketId, obj.name);
+            throw new Error(
+              `TUS 续传大小不一致 ${obj.bucketId}/${obj.name}：已保存 ${saved.size}B，当前源对象 ${totalLength}B（已清理旧会话）`,
+            );
+          }
+          if (totalLength !== null && probed.uploadLength !== null && probed.uploadLength !== totalLength) {
+            clearTusSession(state, obj.bucketId, obj.name);
+            throw new Error(
+              `TUS 续传大小不一致 ${obj.bucketId}/${obj.name}：服务端 Upload-Length ${probed.uploadLength}B，当前源对象 ${totalLength}B（已清理旧会话）`,
+            );
+          }
+          if (saved.size !== null && probed.uploadLength !== null && saved.size !== probed.uploadLength) {
+            clearTusSession(state, obj.bucketId, obj.name);
+            throw new Error(
+              `TUS 续传大小不一致 ${obj.bucketId}/${obj.name}：已保存 ${saved.size}B，服务端 Upload-Length ${probed.uploadLength}B（已清理旧会话）`,
+            );
+          }
+          const effectiveSavedLength = totalLength ?? probed.uploadLength ?? saved.size;
+          if (effectiveSavedLength !== null && probed.offset > effectiveSavedLength) {
+            clearTusSession(state, obj.bucketId, obj.name);
+            throw new Error(
+              `TUS 续传偏移超出对象长度 ${obj.bucketId}/${obj.name}：服务端偏移 ${probed.offset}B > 对象长度 ${effectiveSavedLength}B（已清理旧会话）`,
+            );
+          }
+
+          uploadUrl = saved.uploadUrl;
+          currentOffset = probed.offset;
+          contentType = saved.contentType;
+          if (totalLength === null && effectiveSavedLength !== null) {
+            totalLength = effectiveSavedLength;
+          }
+          // Preserve deferredLength until the server reports a concrete Upload-Length.
+          deferredLength = probed.uploadLength === null ? saved.deferredLength : false;
+
+          // Only treat the upload as already complete once confirmed on target storage.
+          const alreadyCompleted =
+            (!deferredLength && totalLength !== null && totalLength > 0 && currentOffset === totalLength) ||
+            (probed.uploadLength === 0 && currentOffset === 0 && saved.deferredLength);
+          if (alreadyCompleted) {
+            await ensureConfirmedFinalization(false, currentOffset);
+            clearTusSession(state, obj.bucketId, obj.name);
+            return { bytes: currentOffset, usedTus: true };
+          }
+
+          // All bytes are already on the server, but the deferred upload still needs finalization.
+          if (deferredLength && totalLength !== null && totalLength > 0 && currentOffset === totalLength) {
+            const finalized = await patchTusChunk(
+              cfg,
+              uploadUrl,
+              currentOffset,
+              new Uint8Array(0),
+              { isFinal: true, deferredLength: true, uploadLength: totalLength },
+              secrets,
+            );
+            await ensureConfirmedFinalization(finalized.completeConfirmed, currentOffset);
+            clearTusSession(state, obj.bucketId, obj.name);
+            return { bytes: currentOffset, usedTus: true };
+          }
+        } else {
+          clearTusSession(state, obj.bucketId, obj.name);
+        }
+      }
+    } else {
+      clearTusSession(state, obj.bucketId, obj.name);
+    }
+
+    let skipLeadingBytes = 0;
+    let expectedRangeEndOffset: number | null = null;
+
+    if (currentOffset > 0) {
+      // Discard any offset-0 response and request from the server's committed TUS offset.
+      await sourceRes?.body?.cancel().catch(() => undefined);
+      sourceRes = undefined;
+      try {
+        sourceRes = await openSourceDownload(cfg, obj, secrets, currentOffset);
+      } catch (err) {
+        if (err instanceof HttpStatusError && err.status === 416) {
+          clearTusSession(state, obj.bucketId, obj.name);
+          throw new Error(
+            `源对象长度小于 TUS 已提交偏移 ${obj.bucketId}/${obj.name}（HTTP 416，偏移 ${currentOffset}B，已清理旧会话）`,
+          );
+        }
+        throw err;
+      }
+      if (sourceRes.status === 206) {
+        const rangeInfo = parseContentRange(sourceRes.headers.get('content-range'));
+        if (!rangeInfo || rangeInfo.start !== currentOffset) {
+          throw new Error(
+            `源端 206 Range 起始偏移不匹配（预期 ${currentOffset}，收到 ${String(rangeInfo?.start ?? null)}）`,
+          );
+        }
+        if (rangeInfo.end !== null) {
+          expectedRangeEndOffset = rangeInfo.end + 1;
+        } else {
+          const rangeBodyLen = responseUncompressedLength(sourceRes);
+          if (rangeBodyLen !== null) {
+            expectedRangeEndOffset = currentOffset + rangeBodyLen;
+          }
+        }
+        if (rangeInfo.total !== null) {
+          if (rangeInfo.total < currentOffset || (totalLength !== null && rangeInfo.total !== totalLength)) {
+            clearTusSession(state, obj.bucketId, obj.name);
+            throw new Error(
+              `源端 206 Range 总长度与 TUS 会话不一致 ${obj.bucketId}/${obj.name}（会话 ${String(totalLength)}B，偏移 ${currentOffset}B，源端 ${rangeInfo.total}B）`,
+            );
+          }
+          if (totalLength === null) {
+            totalLength = rangeInfo.total;
+            if (uploadUrl) {
+              saveTusSession(state, obj.bucketId, obj.name, {
+                uploadUrl,
+                offset: currentOffset,
+                size: totalLength,
+                deferredLength,
+                contentType,
+                updatedAt: new Date().toISOString(),
+              });
+            }
+          }
+          if (rangeInfo.end !== null && rangeInfo.end + 1 !== rangeInfo.total) {
+            throw new Error(
+              `源端 206 Range 未覆盖至对象末尾 ${obj.bucketId}/${obj.name}（收到 bytes ${rangeInfo.start}-${rangeInfo.end}/${rangeInfo.total}）`,
+            );
+          }
+        } else {
+          // A 206 response with unknown total (`bytes start-end/*`) cannot prove EOF when totalLength is unknown.
+          if (totalLength === null) {
+            throw new Error(
+              `源端 206 Range 未提供总长度（/*），无法在未知总长续传中证明已到达对象末尾 ${obj.bucketId}/${obj.name}（已保留续传状态）`,
+            );
+          }
+          if (expectedRangeEndOffset === null || expectedRangeEndOffset !== totalLength) {
+            throw new Error(
+              `源端 206 Range 未覆盖至对象末尾 ${obj.bucketId}/${obj.name}（预期 ${totalLength}B，收到结束偏移 ${String(expectedRangeEndOffset)}B）`,
+            );
+          }
+        }
+      } else {
+        // Source ignored Range header and returned 200 from byte 0; skip already-uploaded bytes.
+        const fullLen = responseUncompressedLength(sourceRes);
+        assertManifestLengthMatch(obj, fullLen);
+        if (fullLen !== null) {
+          if (fullLen < currentOffset || (totalLength !== null && fullLen !== totalLength)) {
+            clearTusSession(state, obj.bucketId, obj.name);
+            throw new Error(
+              `源对象长度与已保存 TUS 会话不一致 ${obj.bucketId}/${obj.name}（会话 ${String(totalLength)}B，偏移 ${currentOffset}B，源端 ${fullLen}B）`,
+            );
+          }
+          if (totalLength === null) {
+            totalLength = fullLen;
+            if (uploadUrl) {
+              saveTusSession(state, obj.bucketId, obj.name, {
+                uploadUrl,
+                offset: currentOffset,
+                size: totalLength,
+                deferredLength,
+                contentType,
+                updatedAt: new Date().toISOString(),
+              });
+            }
+          }
+        }
+        skipLeadingBytes = currentOffset;
+      }
+    } else if (!sourceRes) {
+      sourceRes = await openSourceDownload(cfg, obj, secrets);
+    }
+
+    if (currentOffset === 0) {
+      contentType = resolveContentType(sourceRes.headers.get('content-type'), obj.contentType);
+      rawCacheControl = resolveRawCacheControl(rawCacheControl, sourceRes.headers.get('cache-control'));
+      const headerLength = responseUncompressedLength(sourceRes);
+      assertManifestLengthMatch(obj, headerLength);
+      if (headerLength !== null) {
+        if (uploadUrl && totalLength !== null && headerLength !== totalLength) {
+          clearTusSession(state, obj.bucketId, obj.name);
+          throw new Error(
+            `源对象长度与已保存 TUS 会话不一致 ${obj.bucketId}/${obj.name}（会话 ${totalLength}B，当前 ${headerLength}B）`,
+          );
+        }
+        totalLength = headerLength;
+        if (uploadUrl) {
+          // Persist newly learned length while keeping deferredLength true until the next PATCH declares it.
+          saveTusSession(state, obj.bucketId, obj.name, {
+            uploadUrl,
+            offset: currentOffset,
+            size: totalLength,
+            deferredLength,
+            contentType,
+            updatedAt: new Date().toISOString(),
+          });
+        } else {
+          deferredLength = false;
+        }
+      }
+    }
+
+    if (!uploadUrl) {
+      const tusCache = formatTusCacheControlSeconds(rawCacheControl);
+      if (tusCache.unsupported) {
+        options.onUnsupportedCacheControl?.(`${obj.bucketId}/${obj.name}`, tusCache.unsupported);
+      }
+      uploadUrl = await createTusSession(cfg, obj, contentType, tusCache.seconds, totalLength, secrets);
+      saveTusSession(state, obj.bucketId, obj.name, {
+        uploadUrl,
+        offset: 0,
+        size: totalLength,
+        deferredLength,
+        contentType,
+        updatedAt: new Date().toISOString(),
+      });
+    }
+
+    reader = sourceRes.body?.getReader();
+    if (!reader) {
+      if ((totalLength === 0 || totalLength === null) && currentOffset === 0) {
+        const patched = await patchTusChunk(
+          cfg,
+          uploadUrl,
+          0,
+          new Uint8Array(0),
+          { isFinal: true, deferredLength, uploadLength: totalLength },
+          secrets,
+        );
+        await ensureConfirmedFinalization(patched.completeConfirmed, 0);
+        clearTusSession(state, obj.bucketId, obj.name);
+        return { bytes: 0, usedTus: true };
+      }
+      throw new Error(`源对象 ${obj.bucketId}/${obj.name} 响应流不可读`);
+    }
+
+    const buffer = new ChunkAccumulator();
+    let remainingSkip = skipLeadingBytes;
+    let bytesSentThisRun = 0;
+    let finalCompleteConfirmed = false;
+
+    const sendNonFinalChunk = async (piece: Uint8Array): Promise<void> => {
+      const maxExpectedOffset = totalLength ?? expectedRangeEndOffset;
+      if (maxExpectedOffset !== null && currentOffset + piece.byteLength > maxExpectedOffset) {
+        if (totalLength !== null) {
+          clearTusSession(state, obj.bucketId, obj.name);
+        }
+        throw new Error(
+          `TUS 上传流超过预期长度 ${obj.bucketId}/${obj.name}：预期 ${maxExpectedOffset} 字节，收到超过 ${currentOffset + piece.byteLength} 字节`,
+        );
+      }
+      const patched = await patchTusChunk(
+        cfg,
+        uploadUrl!,
+        currentOffset,
+        piece,
+        { isFinal: false, deferredLength, uploadLength: totalLength },
+        secrets,
+      );
+      currentOffset = patched.nextOffset;
+      if (patched.lengthDeclared) {
+        deferredLength = false;
+      }
+      bytesSentThisRun += piece.byteLength;
+      saveTusSession(state, obj.bucketId, obj.name, {
+        uploadUrl: uploadUrl!,
+        offset: currentOffset,
+        size: totalLength,
+        deferredLength,
+        contentType,
+        updatedAt: new Date().toISOString(),
+      });
+    };
+
     for (;;) {
-      const { done, value } = await reader.read();
+      const { done, value } = await readChunkWithIdleTimeout(
+        reader,
+        storageTimeouts.streamIdleMs,
+        `源对象 ${obj.bucketId}/${obj.name}`,
+      );
       if (!done && value && value.byteLength > 0) {
         let slice = value;
         if (remainingSkip > 0) {
@@ -1289,7 +1741,7 @@ async function copyObjectViaTus(
         buffer.push(slice);
       }
 
-      // Hold back at least 1 byte while streaming so the final chunk always carries Tus-Complete: 1.
+      // Hold back at least 1 byte while streaming so the final chunk is definitively identified.
       while (buffer.length > chunkBytes) {
         await sendNonFinalChunk(buffer.take(chunkBytes));
       }
@@ -1330,23 +1782,29 @@ async function copyObjectViaTus(
           if (patched.lengthDeclared) {
             deferredLength = false;
           }
+          finalCompleteConfirmed = patched.completeConfirmed;
           bytesSentThisRun += finalChunk.byteLength;
         }
         break;
       }
     }
+
+    if (totalLength !== null && currentOffset !== totalLength) {
+      throw new Error(
+        `TUS 上传最终字节数不一致 ${obj.bucketId}/${obj.name}：预期 ${totalLength} 字节，实际 ${currentOffset} 字节`,
+      );
+    }
+
+    await ensureConfirmedFinalization(finalCompleteConfirmed, currentOffset);
+    clearTusSession(state, obj.bucketId, obj.name);
+    return { bytes: currentOffset, usedTus: true };
   } finally {
-    await reader.cancel().catch(() => undefined);
+    if (reader) {
+      await reader.cancel().catch(() => undefined);
+    } else if (sourceRes?.body) {
+      await sourceRes.body.cancel().catch(() => undefined);
+    }
   }
-
-  if (totalLength !== null && currentOffset !== totalLength) {
-    throw new Error(
-      `TUS 上传最终字节数不一致 ${obj.bucketId}/${obj.name}：预期 ${totalLength} 字节，实际 ${currentOffset} 字节`,
-    );
-  }
-
-  clearTusSession(state, obj.bucketId, obj.name);
-  return { bytes: currentOffset, usedTus: true };
 }
 
 async function copySingleObject(
@@ -1354,7 +1812,11 @@ async function copySingleObject(
   obj: StorageObjectInfo,
   state: StateStore,
   secrets: string[],
-  options: { force?: boolean; onTusUsed?: () => void },
+  options: {
+    force?: boolean;
+    onTusUsed?: () => void;
+    onUnsupportedCacheControl?: (objectPath: string, directive: string) => void;
+  },
 ): Promise<{ bytes: number; usedTus: boolean }> {
   const threshold = cfg.modules.storage.tusThresholdBytes;
   // Clear any prior TUS session once up front when --force is set so retries
@@ -1365,52 +1827,89 @@ async function copySingleObject(
   const hasSavedTus = !options.force && Boolean(readTusSession(state, obj.bucketId, obj.name));
 
   if (hasSavedTus || (obj.size !== null && obj.size > threshold)) {
-    return copyObjectViaTus(cfg, obj, state, secrets, { force: false, onTusUsed: options.onTusUsed });
+    return copyObjectViaTus(cfg, obj, state, secrets, {
+      force: false,
+      onTusUsed: options.onTusUsed,
+      onUnsupportedCacheControl: options.onUnsupportedCacheControl,
+    });
   }
 
   return withRetry(
     async () => {
       if (readTusSession(state, obj.bucketId, obj.name)) {
-        return copyObjectViaTus(cfg, obj, state, secrets, { force: false, onTusUsed: options.onTusUsed });
-      }
-      const sourceRes = await openSourceDownload(cfg, obj, secrets);
-      const contentType = resolveContentType(sourceRes.headers.get('content-type'), obj.contentType);
-      const headerLength = responseUncompressedLength(sourceRes);
-      const effectiveLength = headerLength ?? obj.size;
-
-      if (effectiveLength === null || effectiveLength > threshold) {
         return copyObjectViaTus(cfg, obj, state, secrets, {
           force: false,
-          initialResponse: sourceRes,
-          initialContentType: contentType,
-          initialLength: effectiveLength,
           onTusUsed: options.onTusUsed,
+          onUnsupportedCacheControl: options.onUnsupportedCacheControl,
         });
       }
+      const sourceRes = await openSourceDownload(cfg, obj, secrets);
+      let consumed = false;
+      try {
+        const contentType = resolveContentType(sourceRes.headers.get('content-type'), obj.contentType);
+        const cacheControlRaw = resolveRawCacheControl(obj.cacheControl, sourceRes.headers.get('cache-control'));
+        const headerLength = responseUncompressedLength(sourceRes);
+        assertManifestLengthMatch(obj, headerLength);
+        const effectiveLength = headerLength ?? obj.size;
 
-      const first = await uploadDirectStream(
-        cfg,
-        obj,
-        sourceRes,
-        contentType,
-        effectiveLength,
-        secrets,
-        'POST',
-      );
-      if (first.status === 409 && cfg.modules.storage.upsert) {
-        const retryRes = await openSourceDownload(cfg, obj, secrets);
-        const putResult = await uploadDirectStream(
+        if (effectiveLength === null || effectiveLength > threshold) {
+          consumed = true;
+          return await copyObjectViaTus(cfg, obj, state, secrets, {
+            force: false,
+            initialResponse: sourceRes,
+            initialContentType: contentType,
+            initialCacheControl: cacheControlRaw,
+            initialLength: effectiveLength,
+            onTusUsed: options.onTusUsed,
+            onUnsupportedCacheControl: options.onUnsupportedCacheControl,
+          });
+        }
+
+        consumed = true;
+        const first = await uploadDirectStream(
           cfg,
           obj,
-          retryRes,
+          sourceRes,
           contentType,
+          cacheControlRaw,
           effectiveLength,
           secrets,
-          'PUT',
+          'POST',
         );
-        return { bytes: putResult.bytes, usedTus: false };
+        if (first.status === 409 && cfg.modules.storage.upsert) {
+          const retryRes = await openSourceDownload(cfg, obj, secrets);
+          let retryConsumed = false;
+          try {
+            const retryHeaderLength = responseUncompressedLength(retryRes);
+            assertManifestLengthMatch(obj, retryHeaderLength, effectiveLength);
+            const retryCacheControl = resolveRawCacheControl(
+              cacheControlRaw,
+              retryRes.headers.get('cache-control'),
+            );
+            retryConsumed = true;
+            const putResult = await uploadDirectStream(
+              cfg,
+              obj,
+              retryRes,
+              contentType,
+              retryCacheControl,
+              effectiveLength,
+              secrets,
+              'PUT',
+            );
+            return { bytes: putResult.bytes, usedTus: false };
+          } finally {
+            if (!retryConsumed) {
+              await retryRes.body?.cancel().catch(() => undefined);
+            }
+          }
+        }
+        return { bytes: first.bytes, usedTus: false };
+      } finally {
+        if (!consumed) {
+          await sourceRes.body?.cancel().catch(() => undefined);
+        }
       }
-      return { bytes: first.bytes, usedTus: false };
     },
     {
       retries: 2,
@@ -1487,22 +1986,25 @@ export async function runStorageModule(
 
   const targetBucketIds = new Set(targetBuckets.map((b) => b.id));
   let bucketsCreated = 0;
+  const readyBuckets: StorageBucketInfo[] = [];
 
-  const workQueue: StorageObjectInfo[] = [];
   for (const bucket of sourceBuckets) {
     const bucketKey = `storage:bucket:${bucket.id}`;
     try {
       if (!targetBucketIds.has(bucket.id)) {
         state.beginObject(bucketKey, 'storage-bucket', 'storage', bucket.id);
         const created = await createTargetBucket(cfg, bucket, secrets);
-        if (created) bucketsCreated += 1;
+        if (created) {
+          bucketsCreated += 1;
+          // Target bucket was newly created (or recreated); drop stale object/TUS checkpoints.
+          state.clearStorageBucketState(bucket.id);
+        }
         targetBucketIds.add(bucket.id);
         state.markObject(bucketKey, 'storage-bucket', 'storage', bucket.id, 'done');
       } else if (!state.isDone(bucketKey)) {
         state.markObject(bucketKey, 'storage-bucket', 'storage', bucket.id, 'done');
       }
-      const objects = await listSourceBucketObjects(cfg, bucket.id);
-      workQueue.push(...objects);
+      readyBuckets.push(bucket);
     } catch (err) {
       const message = redactSecrets(err instanceof Error ? err.message : String(err), secrets);
       state.markObject(bucketKey, 'storage-bucket', 'storage', bucket.id, 'failed', message);
@@ -1516,14 +2018,69 @@ export async function runStorageModule(
   let bytesCopied = 0;
   let tusUploads = 0;
   let tusAttempted = 0;
+  const unsupportedCacheControls: string[] = [];
   let stop = options.failFast === true && failures.length > 0;
 
+  // Bounded page-by-page streaming producer: avoids materializing 100k+ objects,
+  // eliminates spread push(...objects) stack overflow, and uses O(1) index pointers.
+  let bucketIdx = 0;
+  let currentIter: AsyncGenerator<StorageObjectInfo[]> | null = null;
+  let currentPage: StorageObjectInfo[] = [];
+  let currentPageIdx = 0;
+  let refillInFlight: Promise<void> | null = null;
+
+  const refillPage = async (): Promise<void> => {
+    while (!stop && currentPageIdx >= currentPage.length) {
+      if (!currentIter) {
+        if (bucketIdx >= readyBuckets.length) return;
+        const bucket = readyBuckets[bucketIdx++];
+        currentIter = iterateSourceBucketObjectPages(cfg, bucket.id);
+      }
+      try {
+        const next = await currentIter.next();
+        if (next.done) {
+          currentIter = null;
+          continue;
+        }
+        currentPage = next.value;
+        currentPageIdx = 0;
+      } catch (err) {
+        const failedBucket = readyBuckets[Math.max(0, bucketIdx - 1)];
+        const bucketKey = `storage:bucket:${failedBucket.id}`;
+        const message = redactSecrets(err instanceof Error ? err.message : String(err), secrets);
+        state.markObject(bucketKey, 'storage-bucket', 'storage', failedBucket.id, 'failed', message);
+        failures.push({ key: bucketKey, error: message });
+        currentIter = null;
+        if (options.failFast) {
+          stop = true;
+          return;
+        }
+      }
+    }
+  };
+
+  const pullNextObject = async (): Promise<StorageObjectInfo | undefined> => {
+    for (;;) {
+      if (stop) return undefined;
+      if (currentPageIdx < currentPage.length) {
+        return currentPage[currentPageIdx++];
+      }
+      if (!refillInFlight) {
+        refillInFlight = refillPage().finally(() => {
+          refillInFlight = null;
+        });
+      }
+      await refillInFlight;
+      if (currentPageIdx >= currentPage.length) return undefined;
+    }
+  };
+
   const concurrency = Math.max(1, options.concurrency ?? cfg.modules.storage.concurrency);
-  const workerCount = Math.min(concurrency, Math.max(1, workQueue.length));
+  const workerCount = readyBuckets.length > 0 ? concurrency : 0;
 
   const workers = Array.from({ length: workerCount }, async () => {
     while (!stop) {
-      const obj = workQueue.shift();
+      const obj = await pullNextObject();
       if (!obj) break;
       const objectKey = `storage:object:${obj.bucketId}/${obj.name}`;
       if (!options.force && state.isDone(objectKey)) {
@@ -1536,6 +2093,11 @@ export async function runStorageModule(
           force: options.force,
           onTusUsed: () => {
             tusAttempted += 1;
+          },
+          onUnsupportedCacheControl: (objectPath, directive) => {
+            if (unsupportedCacheControls.length < 10) {
+              unsupportedCacheControls.push(`${objectPath} (${directive})`);
+            }
           },
         });
         state.markObject(objectKey, 'storage-object', obj.bucketId, obj.name, 'done');
@@ -1573,6 +2135,16 @@ export async function runStorageModule(
     });
   }
 
+  if (unsupportedCacheControls.length > 0) {
+    gaps.push({
+      category: 'storage-cache-control',
+      name: 'tus.cacheControl',
+      reason:
+        'CloudBase TUS Upload-Metadata 仅支持纯数字秒数形式的 cacheControl，以下对象的非纯数字缓存指令未完整透传，请按需在目标端核对',
+      detail: unsupportedCacheControls.join('; '),
+    });
+  }
+
   const failed = failures.length > 0;
   return {
     status: failed ? 'failed' : 'success',
@@ -1602,11 +2174,11 @@ async function resolveObjectSizeForVerify(
   if (obj.size !== null) return obj.size;
   if (side === 'source') {
     const url = `${cfg.source.apiUrl}/storage/v1/object/${encodeURIComponent(obj.bucketId)}/${encodeObjectPath(obj.name)}`;
-    return headObjectSize(url, sourceHeaders(cfg), secrets);
+    return (await headObjectSize(url, sourceHeaders(cfg), secrets)).size;
   }
   const base = resolveStorageGatewayBase(cfg);
   const url = `${base}/v1/storages/object/${encodeURIComponent(obj.bucketId)}/${encodeObjectPath(obj.name)}`;
-  return headObjectSize(url, targetHeaders(cfg), secrets);
+  return (await headObjectSize(url, targetHeaders(cfg), secrets)).size;
 }
 
 export async function verifyStorageModule(cfg: ResolvedConfig): Promise<VerificationItem[]> {
@@ -1719,7 +2291,12 @@ export async function verifyStorageModule(cfg: ResolvedConfig): Promise<Verifica
       if (!srcByName.has(t.name)) {
         extraObjects.push(`${bucket.id}/${t.name}`);
         const tgtSize = await resolveObjectSizeForVerify('target', cfg, t, secrets);
-        if (tgtSize !== null) targetBytesTotal += tgtSize;
+        if (tgtSize !== null) {
+          targetBytesTotal += tgtSize;
+        } else {
+          unknownSizes.push(`target:${bucket.id}/${t.name}`);
+          sizeMismatches.push(`${bucket.id}/${t.name}(源 缺失 目标 unknownB)`);
+        }
       }
     }
   }
@@ -1762,6 +2339,9 @@ export async function verifyStorageModule(cfg: ResolvedConfig): Promise<Verifica
   }
   if (missingObjects.length > 0 && sizeMismatches.length === 0) {
     sizeDetailParts.push(`存在 ${missingObjects.length} 个缺失对象`);
+  }
+  if (unknownSizes.length > 0 && sizeMismatches.length === 0) {
+    sizeDetailParts.push(`存在 ${unknownSizes.length} 个大小未知对象：${unknownSizes.slice(0, 10).join(', ')}`);
   }
   if (sourceBytesTotal !== targetBytesTotal && sizeDetailParts.length === 0) {
     sizeDetailParts.push(`总字节数不一致（源 ${sourceBytesTotal}B，目标 ${targetBytesTotal}B）`);

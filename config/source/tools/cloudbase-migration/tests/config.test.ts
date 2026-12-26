@@ -96,3 +96,25 @@ test('未知 transport 校验，secretId/secretKey 必须成对', () => {
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('Medium 1: storage YAML 配置严格校验布尔值与字符串数组，拒绝引号 "false" 与标量 includeBuckets', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'cb-mig-cfg-m1-'));
+  try {
+    const p = join(dir, 'unit.yaml');
+    const base = `source:\n  apiUrl: https://x.supabase.co\n  serviceRoleKey: k\ntarget:\n  envId: e\n  region: r\n  auth:\n    cli: false\nmodules:\n  storage:\n`;
+
+    writeFileSync(p, `${base}    enabled: "false"\n`);
+    assert.throws(() => loadConfig(p), /modules\.storage\.enabled 必须是布尔值/);
+
+    writeFileSync(p, `${base}    upsert: "false"\n`);
+    assert.throws(() => loadConfig(p), /modules\.storage\.upsert 必须是布尔值/);
+
+    writeFileSync(p, `${base}    includeBuckets: avatars\n`);
+    assert.throws(() => loadConfig(p), /modules\.storage\.includeBuckets 必须是非空字符串数组/);
+
+    writeFileSync(p, `${base}    excludeBuckets:\n      - ""\n`);
+    assert.throws(() => loadConfig(p), /modules\.storage\.excludeBuckets 的每一项都必须是非空字符串/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

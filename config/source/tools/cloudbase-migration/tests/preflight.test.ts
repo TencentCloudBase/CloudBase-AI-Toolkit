@@ -103,6 +103,52 @@ test('同时提供 API Key 与 AK/SK 且无目标库时，storage 走 storage-ap
   assert.equal(caps.data.channel, 'sql-api');
 });
 
+test('High 2: 混合 API Key + AK/SK 且 transport=dts 时不回退 sql-api，零 SQL 写入并记跳过与 gap', async () => {
+  const { mkdtempSync, rmSync } = await import('node:fs');
+  const { tmpdir } = await import('node:os');
+  const { join } = await import('node:path');
+  const { runMigrate } = await import('../src/orchestrator.ts');
+  const { runDataViaSqlApi } = await import('../src/modules/dataSqlApi.ts');
+  const { StateStore } = await import('../src/state.ts');
+  const dir = mkdtempSync(join(tmpdir(), 'cb-dts-guard-'));
+  const originalFetch = globalThis.fetch;
+  const fetchCalls: string[] = [];
+  globalThis.fetch = (async (input: string | URL | Request) => {
+    fetchCalls.push(typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url);
+    throw new Error('unexpected SQL API call during transport: dts');
+  }) as typeof fetch;
+
+  try {
+    const cfg = baseConfig(
+      { databaseUrl: 'postgres://src' },
+      { databaseUrl: undefined, apiKey: 'api-key', secretId: 'id', secretKey: 'key' },
+    );
+    cfg.modules.data.transport = 'dts';
+    cfg.statePath = join(dir, 'state.sqlite');
+    cfg.reportPath = join(dir, 'report.json');
+
+    const caps = deriveCapabilities(cfg, resolveTargetAuthMethod(cfg));
+    assert.equal(caps.data.executable, false);
+    assert.equal(caps.data.channel, 'dts');
+
+    const report = await runMigrate(cfg, { modules: ['data'] });
+    assert.equal(report.status, 'success');
+    assert.equal(report.modules.data?.status, 'skipped');
+    assert.ok(report.gaps.some((g) => g.category === 'data-transport' && g.name === 'dts'));
+    assert.equal(fetchCalls.length, 0, 'transport=dts must execute zero SQL API calls');
+
+    // Defensive check on runDataViaSqlApi directly as well.
+    const state = new StateStore(cfg.statePath, cfg.id);
+    const directRes = await runDataViaSqlApi(cfg, { schemas: [], objects: [], gaps: [], tables: [], sequences: [], inventory: { schemas: [], extensions: [], objects: [], tables: [], gaps: [] }, rewrites: [] }, state, {} as any);
+    state.close();
+    assert.equal(directRes.status, 'skipped');
+    assert.equal(fetchCalls.length, 0);
+  } finally {
+    globalThis.fetch = originalFetch;
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test('缺少目标 API Key 时 storage 不可执行并给出原因', () => {
   const cfg = baseConfig({ databaseUrl: 'postgres://src' }, { databaseUrl: 'postgres://tgt' });
   const caps = deriveCapabilities(cfg, resolveTargetAuthMethod(cfg));

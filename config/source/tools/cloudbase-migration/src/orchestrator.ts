@@ -144,7 +144,9 @@ export async function runMigrate(cfg: ResolvedConfig, options: MigrateOptions = 
       });
     }
 
-    const needsDb = modules.some((m) => m !== 'storage' && m !== 'functions');
+    const needsDb = modules.some(
+      (m) => m !== 'storage' && m !== 'functions' && !(m === 'data' && cfg.modules.data.transport === 'dts'),
+    );
     const plan = needsDb && cfg.source.databaseUrl ? await loadPlan(cfg) : emptyPlan();
     gaps.push(...plan.gaps);
 
@@ -216,9 +218,18 @@ export async function runMigrate(cfg: ResolvedConfig, options: MigrateOptions = 
       }
     }
 
-    if (runData) {
+    if (runData && !shouldStop()) {
       const cap = capabilities.data;
-      if (!cap.executable) {
+      if (cfg.modules.data.transport === 'dts') {
+        const dtsDetail =
+          'DTS 为可选文档流程：需按 DTS 文档在腾讯云 DTS 控制台/API 创建全量与增量任务，工具不自动编排；完成后运行 verify，或明确不用 DTS 时改用 transport: copy 回退';
+        markModuleSkipped(report, 'data', dtsDetail);
+        gaps.push({
+          category: 'data-transport',
+          name: 'dts',
+          reason: 'DTS 为可选文档流程，需人工或平台侧创建任务；明确不用 DTS 时可用内置 copy 通道回退',
+        });
+      } else if (!cap.executable) {
         markModuleSkipped(report, 'data', cap.reason ?? 'data 模块不可执行');
       } else if (cap.channel === 'sql-api') {
         const dataResult = await runDataViaSqlApi(cfg, plan, state, new SqlApiClient(cfg), {

@@ -16,11 +16,11 @@
 
 1. **读源写目标，保持字节与元数据耦合**
    - 源端只读平面 `source-api`：调用 Supabase Storage REST API 列出 Bucket（`GET /storage/v1/bucket`）、递归分页列出对象（`POST /storage/v1/object/list/{bucket}`）并流式下载对象字节（`GET /storage/v1/object/{bucket}/{name}`）。
-   - 目标写平面 `target-storage-api`：调用 CloudBase 原生 PG Storage HTTP API（`<gateway>/v1/storages/*`，携带 `Authorization: Bearer <API Key>`），确保对象字节与 `storage.objects` 记录通过 Storage API 同步写入，绝不直接写 COS 或单独 `pg_dump` `storage.objects`。
+   - 目标写平面 `target-storage-api`：调用 CloudBase 原生 PG Storage HTTP API（`<gateway>/v1/storages/*`，携带 `Authorization: Bearer <API Key>`），确保对象字节与 `storage.objects` 记录通过 Storage API 同步写入，绝不直接写 COS 或单独 `pg_dump` `storage.objects`。校验列举遵循 CloudBase OpenAPI `ListObjectsV2Response`（`cursor`/`hasNext`/`nextCursor`/`folders`）。
 2. **元数据保留与大文件 TUS 通道**
-   - 按原样创建缺失 Bucket（`id`、`name`、`public`、`file_size_limit`、`allowed_mime_types`），对已存在 Bucket 保持幂等。
-   - 已知大小且 `<= tusThresholdBytes`（默认 `200,000,000` 字节，200 MB）的对象走流式直传（`POST /v1/storages/object/{bucket}/{name}` 带 `x-upsert: true`，遇 409 且允许 upsert 时回退 `PUT`），保留 `Content-Type` 与 `Cache-Control`。
-   - 超过阈值或源端未返回已知长度的对象走 TUS 可续传上传（`POST /v1/storages/upload/resumable`，`Tus-Resumable: 1.0.0`，`Upload-Length` 或 `Upload-Defer-Length: 1`，base64 `Upload-Metadata` 携带 `bucketName`/`objectName`/`contentType`/`cacheControl`，按 `tusChunkBytes`（默认 6 MiB）分片 `PATCH` 并在尾片带 `Tus-Complete: 1`）。
+   - 按原样创建缺失 Bucket（`id`、`name`、`public`、`file_size_limit`、`allowed_mime_types`），对已存在 Bucket 保持幂等；若目标 Bucket 为新建/重建则自动清理该桶历史检查点，避免跳过待迁对象。
+   - 已知大小且 `<= tusThresholdBytes`（默认 `200,000,000` 字节，200 MB）的对象走流式直传（`POST /v1/storages/object/{bucket}/{name}` 带 `x-upsert: true`，遇 409 且允许 upsert 时回退 `PUT`），保留 `Content-Type` 与 `Cache-Control`（清单缺失时回退源下载响应头）。
+   - 超过阈值或源端未返回已知长度的对象走 TUS 1.0 可续传上传（`POST /v1/storages/upload/resumable`，`Tus-Resumable: 1.0.0`，`Upload-Length` 或 `Upload-Defer-Length: 1`，base64 `Upload-Metadata` 携带 `bucketName`/`objectName`/`contentType` 与纯数字秒数 `cacheControl`，按 `tusChunkBytes`（默认 6 MiB）分片 `PATCH`）。每片严格校验 `204` 与响应头 `Upload-Offset`，尾片以服务端 `204` 响应头 `Tus-Complete: 1` 或目标对象 `HEAD` 回读确认落盘后才清理会话并标记 `done`。
 3. **两级续跑与密钥脱敏**
    - 对象级续跑：SQLite 状态库 `objects` 表记录 `storage:bucket:<id>` 与 `storage:object:<bucket>/<name>`，`resume` 跳过已 `done` 对象，`--force` 强制重传。
    - TUS 分片级续跑：`meta` 表持久化非敏感会话信息 `{ uploadUrl, offset, size, contentType }`；续跑时先 `HEAD <uploadUrl>` 获取服务端权威 `Upload-Offset`，再向源端发 `Range: bytes=<offset>-`（源端忽略 Range 返回 200 时在流中跳过前 `offset` 字节）续传剩余分片；若 `HEAD` 返回 `404`/`410` 则清理过期会话从头重建。

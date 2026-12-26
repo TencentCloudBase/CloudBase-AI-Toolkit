@@ -142,4 +142,19 @@ export class StateStore {
   deleteMeta(key: string): void {
     this.db.prepare('DELETE FROM meta WHERE unit_id = ? AND key = ?').run(this.unitId, key);
   }
+
+  /** Clear cached object and TUS checkpoints for a bucket after it is newly created on target. */
+  clearStorageBucketState(bucketId: string): void {
+    const objectPrefix = `storage:object:${bucketId}/`;
+    const tusPrefix = `storage:tus:${bucketId}/`;
+    this.db
+      .prepare('DELETE FROM objects WHERE unit_id = ? AND kind = ? AND schema_name = ?')
+      .run(this.unitId, 'storage-object', bucketId);
+    this.db
+      .prepare('DELETE FROM objects WHERE unit_id = ? AND substr(object_key, 1, ?) = ?')
+      .run(this.unitId, objectPrefix.length, objectPrefix);
+    this.db
+      .prepare('DELETE FROM meta WHERE unit_id = ? AND substr(key, 1, ?) = ?')
+      .run(this.unitId, tusPrefix.length, tusPrefix);
+  }
 }

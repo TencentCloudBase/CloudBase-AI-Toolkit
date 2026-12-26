@@ -28,7 +28,7 @@
 
 - 固定目标 EnvId；`CloudApi.tcb` 始终覆盖调用方传入的 `EnvId`。
 - 幂等，可由 state 续跑。
-- 不做破坏性操作：不 DROP、不 TRUNCATE、不删除用户已有资源；覆盖更新仅限工具自己创建的同名函数，并保留已有环境变量与 Secret 引用。
+- 不做破坏性操作：不 DROP、不 TRUNCATE、不删除用户已有资源；幂等覆盖仅限两类已声明场景：（1）工具创建的同名云函数（保留已有环境变量与 Secret 引用），（2）Storage 对象在 `modules.storage.upsert: true`（默认开启，可设 `false` 拒绝覆盖已有对象）下按 key 幂等重传。
 - 每次写入进入状态库与报告；`CreateApiKey` 新建密钥且明文只返回一次，必须在报告中明确提示。
 - OPA `authz.user.rego` 是环境级策略：默认 `prompt` 只生成策略文件；`auto` 才写入，已有内容合并，超限或语义冲突放弃并记 gap。
 - 迁移工具不读取、不修改、不提示存量网关路由。

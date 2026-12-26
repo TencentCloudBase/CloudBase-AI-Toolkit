@@ -79,6 +79,27 @@ function parsePositiveInt(value: unknown, fallback: number, label: string): numb
   return n;
 }
 
+function parseBoolean(value: unknown, fallback: boolean, label: string): boolean {
+  if (value === undefined || value === null) return fallback;
+  if (typeof value === 'boolean') return value;
+  throw new Error(`${label} 必须是布尔值 true 或 false，收到 ${JSON.stringify(value)}`);
+}
+
+function parseStringArray(value: unknown, label: string): string[] | undefined {
+  if (value === undefined || value === null) return undefined;
+  if (!Array.isArray(value)) {
+    throw new Error(`${label} 必须是非空字符串数组，收到 ${JSON.stringify(value)}`);
+  }
+  const out: string[] = [];
+  for (const item of value) {
+    if (typeof item !== 'string' || item.trim().length === 0) {
+      throw new Error(`${label} 的每一项都必须是非空字符串，收到 ${JSON.stringify(item)}`);
+    }
+    out.push(item.trim());
+  }
+  return out;
+}
+
 function required(value: string | undefined, label: string, hints: string[]): string {
   if (value !== undefined && value !== '') return value;
   throw new Error(`缺少必填入参 ${label}（可通过 ${hints.join(' / ')} 提供）`);
@@ -201,9 +222,9 @@ export function loadConfig(configPath?: string, overrides: InputOverrides = {}):
 
   const storageRaw = modules.storage ?? {};
   const storage: StorageModuleConfig = {
-    enabled: storageRaw.enabled ?? true,
-    includeBuckets: storageRaw.includeBuckets,
-    excludeBuckets: storageRaw.excludeBuckets,
+    enabled: parseBoolean(storageRaw.enabled, true, 'modules.storage.enabled'),
+    includeBuckets: parseStringArray(storageRaw.includeBuckets, 'modules.storage.includeBuckets'),
+    excludeBuckets: parseStringArray(storageRaw.excludeBuckets, 'modules.storage.excludeBuckets'),
     concurrency: parsePositiveInt(storageRaw.concurrency, 4, 'modules.storage.concurrency'),
     tusThresholdBytes: parsePositiveInt(
       storageRaw.tusThresholdBytes,
@@ -216,7 +237,7 @@ export function loadConfig(configPath?: string, overrides: InputOverrides = {}):
       'modules.storage.tusChunkBytes',
     ),
     gatewayUrl: nonEmpty(storageRaw.gatewayUrl) ?? targetGatewayUrl,
-    upsert: storageRaw.upsert ?? true,
+    upsert: parseBoolean(storageRaw.upsert, true, 'modules.storage.upsert'),
   };
 
   const realtimeRaw = modules.realtime ?? {};
