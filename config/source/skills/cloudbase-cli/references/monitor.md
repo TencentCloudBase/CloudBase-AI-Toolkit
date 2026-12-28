@@ -8,6 +8,7 @@ resources in an environment. Logs are a different command — see `logs.md`.
 - Checking a function's invocation count / error rate / resource usage over a window
 - Checking CloudRun CPU / memory / instance curves
 - Checking database metrics, hosting traffic, auth and LLM usage
+- Checking PostgreSQL metrics (`tcb monitor pgsql`) or traditional document/MySQL DB metrics
 - Checking gateway call metrics (API dimension or resource dimension)
 - Building a quick "is it healthy?" report before or after a deploy
 
@@ -24,8 +25,9 @@ resources in an environment. Logs are a different command — see `logs.md`.
 | Subcommand | Target |
 |------------|--------|
 | `tcb monitor function [function-name]` | Cloud function metrics |
-| `tcb monitor database [collection-name]` | Document database metrics |
-| `tcb monitor mysql` | MySQL metrics |
+| `tcb monitor database [collection-name]` | Document database metrics (traditional env only) |
+| `tcb monitor mysql` | MySQL metrics (traditional env only) |
+| `tcb monitor pgsql` | PostgreSQL metrics (**PostgreSQL env only**) |
 | `tcb monitor cloudrun <service-name>` | CloudRun service metrics |
 | `tcb monitor hosting` | Static hosting metrics |
 | `tcb monitor auth` | Authentication metrics |
@@ -35,11 +37,20 @@ resources in an environment. Logs are a different command — see `logs.md`.
 | `tcb monitor gateway <dimension>` | Gateway calls — `dimension` = `api` or `resource` |
 | `tcb monitor dbconnector <connector-id>` | Database connector metrics |
 | `tcb monitor env` | Environment-level metrics |
-| `tcb monitor schema [resource]` | Available metric names (all resource types when omitted) |
+| `tcb monitor schema [resource]` | Available metric names (all resource types when omitted; `pgsql` lists PG metrics) |
 
 > ✅ **`tcb monitor` is officially supported — recommend it normally.** It is simply **not listed in
 > `tcb --help`** (that list is hand-maintained), which must not be read as "internal" or "experimental".
 > Use it whenever the user asks for metrics / health / usage curves.
+
+> ⚠️ **Database commands are split by environment type** (guarded since late 3.9.x):
+> - `tcb monitor database` and `tcb monitor mysql` are **rejected on PostgreSQL environments** with a
+>   capability error pointing to `tcb monitor pgsql` (previously they returned empty series / backend errors).
+> - `tcb monitor pgsql` is **strictly PostgreSQL-only** (`RequirePgEnv`, fail-closed); on a traditional
+>   environment it fails and points to `tcb monitor mysql` / `tcb monitor database`.
+> - On a PG environment, `dbconnector` and the rest are unaffected.
+> - `tcb monitor pgsql` on a shared (tenant) instance with a dedicated-only metric returns
+>   `INVALID_METRIC_NAME`; partial metric failures are skipped and summarized.
 
 ---
 
@@ -77,6 +88,12 @@ tcb monitor function my-func --since 6h --period 300 \
 tcb monitor function my-func \
   --since "2026-10-16 00:00:00" --until "2026-10-16 12:00:00" --env-id <envId>
 
+# PostgreSQL metrics (PG env only)
+tcb monitor pgsql --env-id <pgEnvId>
+tcb monitor pgsql --metric-name PostgreSQLCpu --since 1d --env-id <pgEnvId>
+tcb monitor pgsql --metric-name PostgreSQLQps --metric-name PostgreSQLTps --env-id <pgEnvId>
+tcb monitor schema pgsql                       # list valid PostgreSQL metric names
+
 # CloudRun service, single version
 tcb monitor cloudrun my-service --service-version my-service-001 --since 2h --env-id <envId>
 
@@ -106,6 +123,9 @@ tcb monitor function my-func --env-id <envId> --json
 | `monitor cloudrun` complains about the target | Service name missing | CloudRun monitor takes the service name **positionally** |
 | `--period` rejected | Passed `5m` instead of seconds | Use `300` / `3600` / `86400` |
 | `monitor gateway` errors on dimension | Dimension omitted | Pass `api` or `resource` positionally |
+| `monitor database` / `monitor mysql` rejected on a PG env | PG environment cannot be monitored with traditional DB commands | Use `tcb monitor pgsql` |
+| `monitor pgsql` rejected with "PostgreSQL only" | Environment is not PostgreSQL mode | Use `tcb monitor mysql` or `tcb monitor database` |
+| `INVALID_METRIC_NAME` on `monitor pgsql` | Metric is dedicated-only but the instance is shared (tenant) | Use a metric listed for shared instances (`tcb monitor schema pgsql`) |
 
 ---
 
@@ -113,6 +133,7 @@ tcb monitor function my-func --env-id <envId> --json
 
 - [ ] Confirmed the envId with the user?
 - [ ] Chose metrics (`monitor`) vs log lines (`logs search`) correctly?
+- [ ] For databases: matched the environment type (`pgsql` on PG envs; `mysql` / `database` on traditional envs)?
 - [ ] `--period` expressed in seconds?
 - [ ] For CloudRun: passed the service name positionally and optionally a version?
 - [ ] For gateway: passed the dimension positionally and the type/resource flag that goes with it?

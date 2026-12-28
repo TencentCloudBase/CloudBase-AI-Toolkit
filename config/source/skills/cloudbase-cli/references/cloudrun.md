@@ -49,11 +49,21 @@ tcb cloudrun deploy --service-name <serviceName> --install-dependency true --env
 # Deploy with canary mode (new version starts at 0% traffic)
 tcb cloudrun deploy --service-name <serviceName> --traffic --env-id <envId>
 
+# Set runtime env vars (JSON string; replaces all existing env vars when the service exists)
+tcb cloudrun deploy --service-name <serviceName> \
+  --env-params '{"MYSQL_USERNAME":"root","API_BASE":"https://api.example.com"}' \
+  --env-id <envId>
+
 # CI/CD: skip confirmation
 tcb cloudrun deploy --service-name <serviceName> --force --env-id <envId>
 ```
 
 > ⚠️ Without `--traffic` flag, the new version replaces the old one with 100% traffic immediately. Use `--traffic` when you want gradual rollout.
+
+> ⚠️ `--env-params` must be a **flat JSON object whose values are strings** (one level only, no
+> numbers/booleans/nested objects). When the service already exists it **replaces the entire online
+> env-var set** — omitting it keeps the existing vars, passing `{}` clears them. Do not pass
+> credentials on the command line in shared logs; prefer the console/SDK for secrets.
 
 > ⚠️ `--force` skips the confirmation prompt but does NOT preview changes — it just skips the prompt.
 
@@ -319,23 +329,20 @@ tcb secrets get --env-id <envId>
 tcb secrets get --json
 ```
 
-> ⚠️ `tcb cloudrun deploy` has **no** env-var / secret flag. Its full option set is
-> `--service-name`, `--port`, `--source`, `--image-url`, `--create-agent`, `--force`,
-> `--install-dependency`, `--traffic`, `--vpc-config`, `--wait`, `--min-num`, `--max-num`,
-> `--open-access-types` — nothing else.
-
-**Where CloudRun env vars CAN be set** (the capability exists, `tcb cloudrun deploy` just doesn't expose it):
+**Setting CloudRun env vars:**
 
 | Path | How | Status |
 |------|-----|--------|
-| Console | 环境 → 云托管 → 服务配置 → 环境变量 | ✅ recommended |
+| `tcb cloudrun deploy --env-params '{"KEY":"value"}'` | full option set also includes `--service-name`, `--port`, `--source`, `--image-url`, `--create-agent`, `--force`, `--install-dependency`, `--traffic`, `--vpc-config`, `--wait`, `--min-num`, `--max-num`, `--open-access-types` | ✅ CLI path (3.9.x+); **replaces all online env vars** when the service exists |
+| Console | 环境 → 云托管 → 服务配置 → 环境变量 | ✅ recommended for secrets |
 | `tcb run service:deploy --envParams "xx=a&yy=b"` | legacy CLI; a direct `EnvParams` flag | ⚠️ **deprecated** — "此命令将被移除" |
 | `tcb run:deprecated version create\|update --env "xx=a&yy=b"` | hidden legacy namespace; also writes `EnvParams` | ⚠️ **deprecated** — "此命令将被移除" |
 | `tcb api tcbr <Action> --body '{...}'` | raw Tencent Cloud API escape hatch; pass `serverConfig.EnvParams` | ✅ works, but you must supply the Action name + full payload yourself |
 | `@cloudbase/manager-node` → `cloudrun.deploy({ serverConfig: { EnvParams } })` | in-app / CI scripts | ✅ |
 
 > ⚠️ `EnvParams` is a **stringified JSON** value in the SDK/API (`'{"KEY":"value"}'`), while the legacy
-> CLI flags take a `key=value&key2=value2` string. They are not interchangeable.
+> CLI flags take a `key=value&key2=value2` string. They are not interchangeable. `--env-params` takes
+> a JSON object string (`'{"KEY":"value"}'`) with string values only.
 >
 > ⚠️ The two `tcb run*` paths are deprecated legacy 云托管 commands — they also use the *old* deploy
 > flags (`--custom_image` / `--containerPort` instead of `--image-url` / `--port`). Prefer the console
@@ -394,7 +401,7 @@ tcb cloudrun logs build       --service-name <n> [--build-id <id>] --env-id <id>
 tcb cloudrun logs process     --run-id <id> --env-id <id>                   # no --service-name!
 ```
 
-Key flags: `--force` (skip confirmation), `--traffic` (canary mode on deploy), `--port` (container port), `--image-url` (image deploy), `--source` (code directory), `-w` / `--watch` (local dev file watching), `--run-mode normal|agent` (local dev mode), `--target-path` (init/download destination), `--server-type function|container` (list filter), `--install-dependency true` (online install), `--wait` (block until the deployment finishes), `--stable` / `--canary` (traffic ratio, must total 100).
+Key flags: `--force` (skip confirmation), `--traffic` (canary mode on deploy), `--port` (container port), `--image-url` (image deploy), `--source` (code directory), `--env-params '<json>'` (runtime env vars, string values only, replaces full set), `-w` / `--watch` (local dev file watching), `--run-mode normal|agent` (local dev mode), `--target-path` (init/download destination), `--server-type function|container` (list filter), `--install-dependency true` (online install), `--wait` (block until the deployment finishes), `--stable` / `--canary` (traffic ratio, must total 100).
 
 ---
 
@@ -405,7 +412,8 @@ Key flags: `--force` (skip confirmation), `--traffic` (canary mode on deploy), `
 | Local run fails for container service | `tcb cloudrun run` is function-only | Use Docker to test container services locally |
 | New version gets no traffic | Deployed with `--traffic` (canary mode) | Shift traffic explicitly with `tcb cloudrun traffic --canary <n>`, then `tcb cloudrun traffic promote` |
 | Deploy prompt hangs in CI | Missing `--force` flag | Always use `--force` for non-interactive pipelines |
-| Env var / secret not available in container | No `tcb secrets set` command exists; the value was never configured | Set it in the CloudBase console (or `tcbr` API / manager-node), then redeploy the service |
+| Env var / secret not available in container | Not configured, or overwritten by `--env-params` (full replace) | Pass the complete JSON object via `--env-params`, or set it in the console / `tcbr` API / manager-node, then redeploy |
+| `--env-params` rejected | Not a valid JSON object, or a value is not a string | Use a flat JSON object with string values, e.g. `'{"KEY":"value"}'` |
 | Download missing config | Download only includes source code | Runtime config (env vars, secrets) not included |
 
 ---
@@ -418,6 +426,6 @@ Key flags: `--force` (skip confirmation), `--traffic` (canary mode on deploy), `
 - [ ] For container: `--port` matches app's listening port; image built and pushed
 - [ ] For canary: current stable version name noted before deploying
 - [ ] For canary: traffic shifting plan ready (10% -> 50% -> 100%)
-- [ ] Env vars / secrets configured in the console or via `tcbr` API (there is no `tcb secrets set`), never hardcoded in the image
+- [ ] Env vars / secrets configured with `--env-params` (full replace — include all vars), console, or `tcbr` API; never hardcoded in the image
 - [ ] For CI/CD: `--force` flag added to skip confirmation
 - [ ] Post-deploy: service endpoint tested and traffic distribution verified

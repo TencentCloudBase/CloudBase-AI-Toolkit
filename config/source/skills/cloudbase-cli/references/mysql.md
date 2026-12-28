@@ -6,6 +6,12 @@ Execute SQL, manage instances, backups, and slow queries for an environment that
 
 ⚠️ MySQL commands live under **`tcb db ...`** (NOT `tcb db mysql ...`). Don't confuse with `tcb db nosql ...` (NoSQL).
 
+> ⚠️ **Environment guard:** `tcb db backup *`, `tcb db instance *`, `tcb db monitor slow-query` and
+> `tcb db model *` are rejected on **PostgreSQL** environments with a "traditional mode only"
+> capability error. `tcb db monitor slow-query` points to `tcb monitor pgsql`; PG SQL goes through
+> `tcb postgres query` (see `schema.md`). `tcb db execute` itself is dual-mode and has no guard, but
+> prefer `tcb postgres query` on PG environments.
+
 ## When to Use
 
 - Execute SQL queries or mutations against CloudBase MySQL
@@ -272,11 +278,14 @@ tcb db backup drop -e <envId> --backup-id <backupId> --yes
 | `UPDATE`/`DELETE` affects all rows | Missing `WHERE` clause | Always add a `WHERE` condition |
 | No rows returned for mutation | Expected result set from INSERT/UPDATE | Mutations return affected-row info, not rows |
 | Timeout on large queries | Query scans too many rows | Add indexes, use `LIMIT`, or narrow the `WHERE` clause |
+| Rejected with "仅适用于传统模式" / traditional-mode error | Environment is PostgreSQL mode | Use `tcb postgres query` / `tcb monitor pgsql` / `tcb postgres backup` (see `schema.md`) |
+| `db monitor slow-query` rejected on a PG env | MySQL slow-query is traditional-mode only | Use `tcb monitor pgsql` |
 
 ---
 
 ## Self-Check
 
+- [ ] Confirmed the environment is traditional (non-PG) MySQL — PG envs use `tcb postgres query` / `backup`?
 - [ ] Using `tcb db ...` (not `tcb db mysql ...`) for MySQL commands?
 - [ ] Started with `--read-only` for exploratory queries?
 - [ ] Included `WHERE` clause in all `UPDATE` and `DELETE` statements?

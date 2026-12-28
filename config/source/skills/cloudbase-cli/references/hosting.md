@@ -116,7 +116,7 @@ tcb hosting list --env-id <envId> --json
 `tcb hosting list` flags are only `-e/--env-id`, a positional `[cloudPath]` and `--json`.
 
 > ⚠️ **There is no `--limit` / `--offset` on `hosting list`** — passing them fails as unknown options.
-> The command returns the whole listing. (Pagination exists on `fn list` / `app list` with `-l/--limit`
+> The command returns the whole listing. (Pagination exists on `function list` / `app list` with `-l/--limit`
 > and `-o/--offset`, and on `cloudrun list` with `--page-size` / `--page-num` — not here.)
 
 > ⚠️ `meta.total` in list output excludes directories (Size=0 entries) — count may seem inaccurate.

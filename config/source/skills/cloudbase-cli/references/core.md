@@ -23,13 +23,15 @@
 
 | Task | Read |
 |------|------|
-| Create / modify / renew / destroy an environment, API Keys, login policy, safe domains | `env.md` |
+| Create / modify / renew / destroy an environment, API Keys, access control, login policy, safe domains | `env.md` |
 | CORS / custom domains / routes / cache / security protection (`tcb gateway …`) | `access.md` |
 | Authorization policy (`tcb gateway policy`), roles, users | `permission.md` |
+| auth_v4 identity providers / users / email templates, auth config sync | `auth.md` |
 | `tcb config` (CLI settings, `cloudbaserc.json` sync), `tcb init --without-template` / `validate` / `self-update` | `config.md` |
 | Log search | `logs.md` |
 | Metric monitoring | `monitor.md` |
-| Data model / PostgreSQL migrations | `schema.md` |
+| Data model / PostgreSQL management (`tcb postgres`) | `schema.md` |
+| Cloud functions (`tcb function` / `fn`) | `functions.md` |
 | Sandbox / Agent / Integration instances | `sandbox.md` / `agent.md` / `integration.md` |
 
 ## First-session + MCP coexistence
@@ -210,6 +212,17 @@ tcb api sts GetCallerIdentity --api-version 2018-08-13 --json
 
 The identity can change **within one session**: calling a CloudBase product API swaps the credential to the `TCB_QcsRole` service role, which reaches only the CloudBase-owned resources and **cannot touch CAM**. So when a task also needs CAM or CloudAudit, do that part **first**, from a directory holding an account-level login.
 
+### Environment-level credentials (API Key / `tcb login -e`)
+
+- The bound env becomes the default target with precedence:
+  **`--env-id` > `cloudbaserc.json` > credential-bound environment > `tcb env use`**.
+  Non-`--json` runs print one extra line showing where the target came from.
+- Explicitly passing a different `-e/--env-id` than the credential's bound env fails early with
+  **`ENV_ID_MISMATCH`** (exit 3) instead of a raw `AuthFailure.UnauthorizedOperation`.
+- Account-level commands — `env list --all`, `env create`, `env modify`, `env renew`, `env delete`,
+  `env usage`, `env info` — are rejected with **`ACCOUNT_SCOPE_UNAVAILABLE`** (exit 2). `env list`
+  still works but returns only the bound environment (`DescribeEnvInfo`).
+
 ---
 
 ## Workflow 2: Environment Setup
@@ -243,9 +256,11 @@ tcb env use --unset                          # Clear the global default env
 tcb env detail <envId>                       # View environment details
 tcb env rename <newAlias> --env-id <envId> --yes  # Rename alias
 tcb env list                                 # List environments (pagination: --limit / --offset)
+tcb env list --all                           # List ALL account envs (incl. platform/CloudRun)
 ```
 
 > ⚠️ `tcb env list` may return incomplete results under sub-account permissions. Use only when user explicitly asks.
+> Default scope is console-visible `baas` / `weda` envs; use `--all` for the whole account (account-level credential required).
 
 Creating, changing the package, renewing, destroying an environment, plus **API Keys / login policy /
 safe domains**, are all covered in `env.md`. Do not improvise those flags here — the create-only and
@@ -355,7 +370,7 @@ Help shows API doc link?
 
 > ⚠️ **`--help` is unreliable on this CLI version — do not read its failure as "the command does not exist".**
 > Documented behaviour (verified against 3.8.7):
-> - `tcb <cmd> --help` works for most **top-level** commands (`tcb cloudrun --help`, `tcb fn --help`).
+> - `tcb <cmd> --help` works for most **top-level** commands (`tcb cloudrun --help`, `tcb function --help`).
 > - Many **second-level** commands reject it with `error: unknown option '--help'` (e.g. `tcb docs list --help`,
 >   `tcb cloudrun traffic --help`, `tcb db nosql -h`). Some of those accept `-h` instead; others accept neither.
 > - `tcb help <cmd>` (the help subcommand) works one level deep only — `tcb help cloudrun` is fine,
@@ -365,12 +380,14 @@ Help shows API doc link?
 > `tcb docs search "<keyword>"`. **Never** conclude a command is missing because its `--help` errored.
 
 > ⚠️ **`tcb --help` lists only the primary commands generated from the CLI registry**
-> (`src/constants/command-visibility.ts`, since 3.9.5), not an enumeration of what exists. `tcb gateway`
-> is a primary command and appears there; deprecated families (`routes`, `domains`, `cors`, `service`,
-> `policy`, `permission`) are `legacy` and are not listed. Commands absent from `tcb --help` are **not**
-> automatically deprecated — hidden-but-supported commands include `tcb init --without-template`,
-> `tcb new`, `tcb open`, `tcb rollback`, `tcb self-update`, `tcb monitor`, `tcb integration` and
-> `tcb run:deprecated` (use `tcb help --all` to list hidden ones).
+> (`src/constants/command-visibility.ts`, since 3.9.5), not an enumeration of what exists. `tcb gateway`,
+> `tcb postgres` (`pg`), `tcb function` (`fn`), `tcb auth`, `tcb validate`, `tcb docs` and
+> `tcb sync-model-dts` are primary commands and appear there; deprecated families (`routes`,
+> `domains`, `cors`, `service`, `policy`, `permission`, `user`, `run`, `framework`, `pull`) are
+> `legacy` and are not listed. Commands absent from `tcb --help` are **not** automatically
+> deprecated — hidden-but-supported commands include `tcb init --without-template`, `tcb new`,
+> `tcb open`, `tcb rollback`, `tcb self-update`, `tcb monitor`, `tcb integration`, `tcb ai`,
+> `tcb lowcode` and `tcb sandbox` (still available via `tcb help --all`).
 >
 > **Two different things must not be conflated:**
 >
@@ -389,22 +406,33 @@ Absence/presence in `tcb --help` is **not** the criterion — the table below is
 
 | Command | In `tcb --help` | Code marker | Status |
 |---------|:---:|---|---|
-| `tcb monitor` | ✗ | — | ✅ **Officially supported** — recommend it normally |
-| `tcb integration` | ✗ | — | ✅ **Officially supported** — recommend it normally |
-| `tcb init --without-template` / `new` / `open` / `rollback` / `self-update` | ✗ | — | ✅ Normal commands, just not listed |
-| `tcb ai` / `lowcode` / `sync-model-dts` / `validate` | ✓ | — | ✅ Normal |
+| `tcb monitor` | ✗ | — | ✅ **Officially supported** (hidden) — recommend it normally |
+| `tcb integration` | ✗ | — | ✅ **Officially supported** (hidden) — recommend it normally |
+| `tcb init --without-template` / `new` / `open` / `rollback` / `self-update` | ✗ | — | ✅ Normal commands, hidden from first-screen help |
+| `tcb ai` / `lowcode` / `sandbox` | ✗ | — | ✅ Normal, hidden from first-screen help (use `tcb help --all`) |
+| `tcb validate` / `tcb docs` / `tcb sync-model-dts` | ✓ | — | ✅ Normal (primary commands) |
+| `tcb postgres` (`pg`) / `tcb function` (`fn`) / `tcb auth` | ✓ | — | ✅ **Officially supported** — primary; `postgres` is PG-only, `auth` is auth_v4-only |
+| `tcb env access` (`get` / `set`) | ✓ | — | ✅ Supported since 3.9.4 (enterprise/platform packages only) |
 | `tcb gateway` (`domain` / `route` / `cache` / `cors` / `security` / `policy`) | ✓ | — | ✅ **Officially supported** — `domain`/`route`/`cache` since 3.10.0; `cors`/`security`/`policy` since 3.10.1 |
 | `tcb routes` (list/add/edit/delete) | ✗ | `deprecated` since 3.10.0, removeIn 4.0.0 | ⚠️ Deprecated → `tcb gateway route list/add/update/delete` |
 | `tcb domains` (ls/add/edit/rm + `domains cache purge/task`) | ✗ | `deprecated` since 3.10.0, removeIn 4.0.0 | ⚠️ Deprecated → `tcb gateway domain list/add/update/delete` / `tcb gateway cache purge/task` |
 | `tcb cors` (list/add/rm) | ✗ | `deprecated` since 3.10.1, removeIn 4.0.0 | ⚠️ Deprecated → `tcb gateway cors list/add/delete` |
 | `tcb policy` (list/get/set) | ✗ | `deprecated` since 3.10.1, removeIn 4.0.0 | ⚠️ Deprecated → `tcb gateway policy get/set/reset` |
 | `tcb service` (create/delete/list/switch/auth switch/domain list/unbind) | ✗ | `deprecated` since 3.10.0, removeIn 4.0.0 | ⚠️ Deprecated → `tcb gateway route` / `tcb gateway domain` (no env-level switch; toggle per route) |
-| `tcb permission` (get/set) | ✗ | `[已下线]` (retired since 3.5.10) | ⛔ Offline — calling it only prints a migration notice → `tcb gateway policy get/set` |
-| `tcb pull` | ✗ | `已废弃` | ⛔ Offline since 2026-11 — only prints a migration notice, exits `1` → `tcb ai --template <name>` or clone the examples repo |
+| `tcb user` (list/get/create/update/delete) | ✗ | `deprecated` since 3.11.0, removeIn 5.0.0 (legacy) | ⚠️ Deprecated — still works on auth_v2/auth_v3; auth_v4 rejects it → `tcb auth users …` |
+| `tcb env login get/set` | ✓ | `deprecated` since 3.11.0, removeIn 5.0.0 | ⚠️ Deprecated — auth_v4 rejects it → `tcb config pull auth` / `tcb config update auth` |
+| `tcb env login list/create/update` | ✓ | `deprecated` since 3.1.0, removeIn 4.0.0 | ⚠️ Deprecated → `tcb config pull auth` / `tcb config update auth` (auth_v2/v3 still work) |
+| `tcb db pg migration *` / `tcb db pg realtime *` | ✓ | `deprecated` since 4.0.0, removeIn 5.0.0 | ⚠️ Deprecated → `tcb postgres migration *` / `tcb postgres realtime *` |
+| `tcb function publish-version` / `list-function-versions` / `delete-version` | ✓ | `deprecated` since 3.11.0, removeIn 4.0.0 | ⚠️ Deprecated → `tcb function version publish/list/delete` |
+| `tcb function get-route` / `config-route` | ✓ | `deprecated` since 3.11.0, removeIn 4.0.0 | ⚠️ Deprecated → `tcb function traffic get/set` |
+| `tcb function get-provisioned-concurrency` / `set-provisioned-concurrency` / `delete-provisioned-concurrency` | ✓ | `deprecated` since 3.11.0, removeIn 4.0.0 | ⚠️ Deprecated → `tcb function concurrency get/set/delete` |
+| `tcb permission` (get/set) | ✗ | `[已下线]` (retired since 3.5.10; deprecated removeIn 4.0.0) | ⛔ Offline — calling it only prints a migration notice → `tcb gateway policy get/set` |
+| `tcb pull` | ✗ | `已废弃` / retired | ⛔ Offline since 2026-11 — only prints a migration notice, exits `1` → `tcb ai --template <name>` or clone the examples repo |
 | `tcb init` without `--without-template`, and `tcb init --template <name>` | ✗ | `--template` 标 `已废弃` | ⛔ Template branch offline — exits `1` → `tcb ai --template <name>`, or `tcb init --without-template` for an empty project |
 | `tcb new <appName>` with no Git URL | ✗ | — | ⛔ Built-in template branch offline — exits `1` → `tcb new <appName> <git-url>`, or `tcb ai --template <name>` |
-| `tcb framework` / `tcb run` / `tcb run:deprecated` | ✗ | `[已废弃]` | ⚠️ Deprecated, will be removed → `tcb app deploy` / `tcb cloudrun` |
-| `tcb fn config` / `tcb fn log` | ✓ | `已废弃` | ⚠️ Deprecated → `tcb config update fn` / `tcb logs search` |
+| `tcb framework` / `tcb run` / `tcb run:deprecated` | ✗ | `deprecated` since 3.6.2, removeIn 4.0.0 | ⚠️ Deprecated, will be removed → `tcb app deploy` / `tcb cloudrun` |
+| `tcb cloudfunction` / `tcb cloudrunfunction` | ✗ | legacy aliases | ⚠️ Old aliases, removed in 4.0.0 → `tcb function` |
+| `tcb function config` / `tcb function log` (`fn` alias) | ✓ | `deprecated` since 3.0.0 / 3.8.7, removeIn 4.0.0 | ⚠️ Deprecated → `tcb config update fn` / `tcb logs search` |
 
 > ⚠️ The states are distinct — do not merge them:
 > **deprecated** (marked, still works, will be removed in 4.0.0) vs **offline** (retired: the command
@@ -425,22 +453,24 @@ command registry). Anywhere else it fails with `error: unknown option '--dry-run
 
 | Area | Commands that accept `--dry-run` |
 |------|----------------------------------|
-| Deletes | `app delete`, `cloudrun delete`, `env delete`, `fn delete`, `hosting delete`, `agent delete`, `storage rm` |
-| HTTP gateway | `gateway domain add/update/delete`, `gateway route add/update/delete`, `gateway cache set`, `gateway cors add/delete`, `gateway security set` (deprecated equivalents: `domains rm/edit`, `cors rm`, `routes delete`) |
-| DB migrations | `db pg migration fetch`, `db pg migration up`, `db pg migration repair` |
+| Deletes | `agent delete`, `app delete`, `cloudrun delete`, `env delete`, `function delete`, `hosting delete`, `storage rm` |
+| HTTP gateway | `gateway domain add/update/delete`, `gateway route add/update/delete`, `gateway cache set`, `gateway cors add/delete`, `gateway security set` (deprecated equivalents: `domains edit/rm`, `cors rm`, `routes delete`) |
+| PostgreSQL | `postgres migration fetch/up/repair`, `postgres backup restore`, `postgres instance resize`, `postgres pgdoc enable` (deprecated aliases: `db pg migration fetch/up/repair`) |
+| Config | `config update` (auth sync) |
 | Other | `tcb deploy` (declarative all-in-one), `cloudrun run` (validate code loads, do not start) |
 
 ```bash
-tcb fn delete my-function --dry-run       # preview which function is removed
-tcb storage rm "temp/**" --dry-run        # preview the matched files
-tcb env delete --dry-run                  # preview environment destruction
-tcb db pg migration up --dry-run          # preview pending migrations
+tcb function delete my-function --dry-run  # preview which function is removed
+tcb storage rm "temp/**" --dry-run         # preview the matched files
+tcb env delete --dry-run                   # preview environment destruction
+tcb postgres migration up --dry-run        # preview pending migrations
+tcb postgres pgdoc enable -e <envId> --dry-run
 tcb cloudrun delete --service-name my-service --dry-run
 ```
 
-> ⚠️ **Common trap:** `tcb fn deploy --dry-run` and `tcb app deploy --dry-run` are **not** supported —
+> ⚠️ **Common trap:** `tcb function deploy --dry-run` and `tcb app deploy --dry-run` are **not** supported —
 > only the top-level declarative `tcb deploy` has `--dry-run`. There is no deploy preview in the
-> `fn` / `app` / `hosting` paths; verify the target with `tcb fn list` / `tcb app list` plus the
+> `function` (`fn`) / `app` / `hosting` paths; verify the target with `tcb function list` / `tcb app list` plus the
 > confirmed envId instead.
 
 ⚠️ Never skip `--dry-run` for destructive operations (overwrite / delete / rollback).
@@ -592,7 +622,7 @@ CloudBase CLI uses structured exit codes for CI/CD and agent error handling.
 | 1 | General error | Uncategorized exception | Check message, investigate |
 | 2 | Auth failed | Not logged in, token expired | `tcb login` |
 | 3 | Invalid input | Missing/malformed params | Check `--help`, fix params |
-| 4 | Resource not found | Wrong envId, missing function/collection | Verify with `tcb env list` / `tcb fn list` |
+| 4 | Resource not found | Wrong envId, missing function/collection | Verify with `tcb env list` / `tcb function list` |
 | 5 | Cloud API error | Network timeout, SDK error | Retry with backoff |
 | 6 | Local file error | `cloudbaserc.json` missing/corrupt | Check config, `tcb init --without-template` |
 | 7 | Service not enabled | Product not activated for the account (CloudBase, log service, static hosting) | Enable it in the console — retrying or changing params won't help |
@@ -628,11 +658,11 @@ Do not read the second shape as a permission problem — no CAM policy fixes it.
 ### CI/CD Script Pattern
 
 ```bash
-tcb fn deploy || {
+tcb function deploy || {
   code=$?
   case $code in
-    2) echo "Auth failed"; tcb login && tcb fn deploy ;;
-    5) echo "API error, retrying..."; sleep 30 && tcb fn deploy ;;
+    2) echo "Auth failed"; tcb login && tcb function deploy ;;
+    5) echo "API error, retrying..."; sleep 30 && tcb function deploy ;;
     *) echo "Unrecoverable (code $code)"; exit $code ;;
   esac
 }
@@ -675,8 +705,10 @@ tcb fn deploy || {
 ```bash
 -e, --env-id <envId>     # Temporarily override env (does not change `env use` setting)
 -r, --region <region>    # Specify the environment region
+--cwd <path>             # Project directory: config search base, and base for relative paths, `.env` and credentials
+--workdir <path>         # Alias of --cwd
 --mode <mode>            # Which `.env` file set to load
---config-file <path>     # Use a specific cloudbaserc file
+--config-file <path>     # Use a specific cloudbaserc file (resolved from the run cwd, NOT from --cwd)
 --verbose                # Verbose logging (add when debugging)
 --json                   # Machine-readable output (per command)
 --yes                    # Skip confirmation prompts (CI)

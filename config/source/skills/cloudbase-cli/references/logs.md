@@ -30,18 +30,45 @@ tcb logs search --env-id <envId> --json
 | Flag | Meaning | Default |
 |------|---------|---------|
 | `-e, --env-id <envId>` | Target environment | interactive pick if omitted |
-| `-q, --query <queryString>` | CLS query string | `*` |
+| `-m, --module <module>` | Log module (see table below). Omitted → defaults to `function`; when `-q` is also omitted the module's default query is used | `function` |
+| `-q, --query <queryString>` | CLS query string | module default (or `*`) |
 | `-t, --timeRange <timeRange>` | `30m` / `1h` / `6h` / `1d`, or absolute `"2026-10-16 14:00:00,2026-10-16 15:00:00"` | `1h` |
-| `-l, --limit <limit>` | Result count (max 100) | `20` |
+| `-l, --limit <limit>` | Result count (max 100; strict integer validation) | `20` |
 | `--sort <sort>` | `desc` (newest first) / `asc` (oldest first) | `desc` |
 | `--context <context>` | Pagination cursor from the previous result | — |
 | `--service <service>` | `tcb` (functions / database / LLM …) or `tcbr` (CloudRun) | `tcb` |
 
-> ⚠️ **`--service` is a log *service*, not a service name.** For CloudRun use `--service tcbr` and put
-> the service name into the query. `--service my-service` silently queries the wrong backend.
+> ⚠️ **`--service` is a log *service*, not a service name.** For CloudRun use `--service tcbr` (or
+> `--module tcbr`, which is equivalent) and put the service name into the query. `--service my-service`
+> silently queries the wrong backend.
+
+### `--module` values and default queries (3.9.1+)
+
+| Module | Default query when `-q` is omitted |
+|--------|------------------------------------|
+| `function` (default) | SCF: `namespace:"<envId>" AND (src:app OR src:system) AND log:"Report RequestId*"` (call summaries); CBF: `namespace:"<envId>" AND module:cbf AND logType:accesslog AND src:system` |
+| `tcbr` | `(NOT __TAG__.container_name:side*) AND (NOT source:*)` — same as `--service tcbr` |
+| `database` | `module:database` |
+| `rdb` | `module:rdb AND msg:*` |
+| `model` | `module:model` |
+| `workflow` | `module:workflow` |
+| `automation` | `module:automation` |
+| `auth` | `module:auth` |
+| `llm` | `module:llm AND logType:llm-tracelog` |
+| `app` | `module:app` |
+| `gateway` | `logType:accesslog` |
+| `http-gateway` | `(accessSource:http_service_default_domain OR accessSource:http_service_custom_domain)` |
+| `cloudbase-api` | `accessSource:http_openapi` |
+| `mini-app-api` | `accessSource:wx*` |
+
+Invalid `--module` values are rejected with the list of valid values. When `-q` is passed it
+overrides the module default; `--module` still controls how results are rendered.
 
 Pagination: pass the returned `Context` back via `--context` to get the next page (the CLI prints the
 exact next command).
+
+> ⚠️ In `--json` mode, `logs search` returns the raw `LogResults` (or invocation array for pure
+> function calls); mixed pages (`-q '*'`) return raw results so non-function rows are not lost.
 
 ---
 
@@ -74,20 +101,22 @@ tcb logs search --query 'request_id:("abc-123-def-456")' --sort asc
 tcb logs search --timeRange "2026-10-16 14:00:00,2026-10-16 15:00:00"
 ```
 
-> ℹ️ This replaces the deprecated `tcb fn log` (removed since v3.0.0). See `functions.md`.
+> ℹ️ This replaces the deprecated `tcb function log` / `tcb fn log` (deprecated since 3.8.7,
+> removeIn 4.0.0). See `functions.md`.
 
 ---
 
 ## CloudRun queries
 
 ```bash
-tcb logs search --service tcbr --query '"error"' --timeRange 1h
+tcb logs search --module tcbr --query '"error"' --timeRange 1h
 tcb logs search --service tcbr --query '"error" AND "timeout"' --limit 50
 tcb logs search --service tcbr --query '__TAG__.container_name:/my-service-[0-9]+/'
 ```
 
-Full-text matching uses `__CONTENT__` for CloudRun. Fields: `__TAG__.container_name`
-(service + instance, regex supported), `__TAG__.pod_name`.
+`--module tcbr` and `--service tcbr` select the same CloudRun log service. Full-text matching uses
+`__CONTENT__` for CloudRun. Fields: `__TAG__.container_name` (service + instance, regex supported),
+`__TAG__.pod_name`.
 
 ---
 
@@ -117,9 +146,15 @@ tcb logs search --query 'module:app AND eventType:AppProdPub'
 
 # Gateway access logs
 tcb logs search --query 'logType:accesslog'
+
+# Shortcut: let --module supply the default query
+tcb logs search --module auth --timeRange 1h
+tcb logs search --module database --query 'eventType:MongoSlowQuery'
 ```
 
-`module:` values seen in the CLI: `database`, `rdb`, `model`, `workflow`, `auth`, `llm`, `app`.
+`module:` / `accessSource:` values seen in the CLI: `database`, `rdb`, `model`, `workflow`,
+`automation`, `auth`, `llm`, `app`, `cbf` (CBF function access logs), plus gateway access fields
+covered by the `--module` shortcuts (`gateway`, `http-gateway`, `cloudbase-api`, `mini-app-api`).
 
 ---
 
@@ -139,16 +174,19 @@ tcb logs search --query 'logType:accesslog'
 |---------|-------|-----|
 | Empty result but the function clearly ran | Default window is only `1h` | Widen with `--timeRange 1d`, or use an absolute range |
 | Many "failures" that are not failures | Counted `status_code=202` (START/END) | Exclude 202 and add `retry_num=0` |
-| CloudRun logs missing | Queried with the default `--service tcb` | Add `--service tcbr` |
+| CloudRun logs missing | Queried with the default `--service tcb` | Add `--service tcbr` or `--module tcbr` |
 | Only one log line per request | Function logs are split per line | Aggregate with `group by request_id` |
 | Limit seems ignored | Max is 100 and paging needs a cursor | Page with the returned `--context` value |
+| Invalid `--module` error | Typo / unsupported module name | Use one of the 14 values in the table above |
+| `--limit` rejected | Non-integer / out of range | Pass an integer 1-100 |
 
 ---
 
 ## Self-Check
 
 - [ ] Confirmed the envId with the user?
-- [ ] Picked the right `--service` (`tcb` vs `tcbr`)?
+- [ ] Picked the right `--service` (`tcb` vs `tcbr`) or `--module`?
+- [ ] Used `--module` default query instead of hand-writing the same filter?
 - [ ] Widened `--timeRange` before concluding "no logs"?
 - [ ] Excluded `status_code != 202` when counting failures?
 - [ ] Used `group by request_id` when the question is per-invocation, not per-line?

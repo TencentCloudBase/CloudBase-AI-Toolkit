@@ -37,9 +37,14 @@ tcb db nosql backup task          Track restore task status
 
 | Command | What it is |
 |---------|-----------|
-| `tcb db nosql <...>` | **NoSQL** document DB (this file) |
+| `tcb db nosql <...>` | **NoSQL** document DB (this file) — traditional (non-PG) environments only |
 | `tcb db <instance\|backup\|execute\|monitor>` | **MySQL** (see `mysql.md`) — note `db backup` is the MySQL backup |
 | `tcb db model <list\|pull\|push>` | Low-code **data model** definitions (see `schema.md`) |
+| `tcb postgres <migration\|query\|backup\|instance\|realtime\|task\|pgdoc>` | **PostgreSQL** environment (see `schema.md`) — alias `tcb pg` |
+
+> ⚠️ **Environment guard:** `tcb db nosql *` (and `db model`, MySQL `db backup|instance|monitor`) is
+> rejected on **PostgreSQL** environments with a "traditional mode only" capability error. On a PG
+> environment use `tcb postgres query` / `tcb postgres migration` / `tcb postgres backup` instead.
 
 ### Global options
 
@@ -59,11 +64,18 @@ tcb db nosql dump orders --fields "_id,status,createdAt" -e <envId>   # CSV requ
 
 `--fields` is a comma-separated field list and is **required for CSV output**.
 
-**Migrating to pgdoc**: this dump is only the export step. Import into the `pgdoc_data` schema, validate, then enable pgdoc — the CLI does not migrate data for you. Read `../../postgresql-development-cloudbase/references/pgdoc.md`. Enablement goes through the generic cloud API channel:
+**Migrating to pgdoc**: this dump is only the export step. Import into the `pgdoc_data` schema, validate, then enable pgdoc — the CLI does not migrate data for you. Read `../../postgresql-development-cloudbase/references/pgdoc.md`. Enablement goes through the dedicated PostgreSQL command (since 3.11.0):
 
 ```bash
-tcb api tcb EnablePGDocumentExt --api-version 2018-06-08 --body '{"EnvId":"<envId>"}'
+tcb postgres pgdoc enable -e <envId> --dry-run   # local check / preview first
+tcb postgres pgdoc enable -e <envId>             # enable (may adjust preload params + restart)
+tcb postgres pgdoc enable -e <envId> --force     # confirm coexistence switch
 ```
+
+> ⚠️ `tcb postgres pgdoc enable` replaces the old raw API call
+> `tcb api tcb EnablePGDocumentExt`. Enabling can switch a previously document-DB environment onto
+> the PostgreSQL Document plugin (existing document data is cleared and not migrated automatically) —
+> confirm with the user and `--dry-run` first. It is PostgreSQL-env only. See `schema.md`.
 
 ---
 
@@ -264,11 +276,13 @@ Use `--instance-id` and `--database-name` only when targeting a specific connect
 | `--tables` parse failure | Not a non-empty JSON array | Validate: `[{"OldTableName":"x","NewTableName":"y"}]` |
 | `aggregate` returns error | Missing `"cursor":{}` | Add `\"cursor\":{}` to the aggregate command |
 | Restore seems to have no effect | Looking at original collection | Check the `NewTableName` collection instead |
+| Rejected with "仅适用于传统模式" / traditional-mode error | Running on a PostgreSQL environment | Use `tcb postgres query` / `backup` / `migration` (see `schema.md`) |
 
 ---
 
 ## Self-Check
 
+- [ ] Confirmed the environment is traditional (non-PG) NoSQL — PG envs use `tcb postgres`?
 - [ ] Ran `tcb db nosql execute --help` to verify current command syntax?
 - [ ] `--command` is a valid JSON **array** (not a single object)?
 - [ ] Inner `Command` field is a JSON-encoded **string** (with escaped quotes)?

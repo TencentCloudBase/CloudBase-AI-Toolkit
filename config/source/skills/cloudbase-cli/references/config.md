@@ -5,7 +5,7 @@
 | Half | Subcommands | Operates on |
 |------|-------------|-------------|
 | **CLI local settings** | `config get / set / list / delete` | The CLI's own local store (site, language) |
-| **Project config sync** | `config init / pull / diff / update` | `cloudbaserc.json` ↔ the cloud |
+| **Project config sync** | `config init / pull / diff / update` | `cloudbaserc.json` ↔ the cloud (`fn`, `integration`, `auth`) |
 
 Plus the project / tooling bootstrap commands: `init --without-template`, `new`, `open`, `validate`,
 `self-update`, `rollback`, and the **`tcb ai` setup wizard**. (`pull` and the template branch of
@@ -64,7 +64,8 @@ Resolution order for `get`: local store → env var → default.
 
 ## Workflow 2: `cloudbaserc.json` sync (`config init/pull/diff/update`)
 
-Supported modules: **`fn`** (云函数) and **`integration`** (集成)。
+Supported modules: **`fn`** (云函数), **`integration`** (集成) and **`auth`** (鉴权配置, **auth_v4 envs only**).
+`auth` has its own reference — see `auth.md` for the full auth sync workflow and flags.
 
 ### Initialize a template
 
@@ -72,8 +73,10 @@ Supported modules: **`fn`** (云函数) and **`integration`** (集成)。
 tcb config init                              # common all-in-one template + directory skeleton
 tcb config init --no-directory               # config file only, no skeleton
 tcb config init fn myFunc                    # function module config
-tcb config init integration key-xxx
-tcb config init integration key-xxx --type weixinpaydc
+tcb config init integration stripe-test      # positional = integration name (keyId auto-generated)
+tcb config init integration stripe-test --type stripe-pay
+tcb config init integration stripe-test --keyid stripe-test-a1b2  # explicit keyId (immutable)
+tcb config init auth                         # auth_v4 auth section template
 tcb config init -o ./config/cloudbaserc.json # custom output path
 ```
 
@@ -88,18 +91,29 @@ tcb config pull fn --stdout                  # print instead of writing the file
 tcb config pull fn -o cloudbaserc.json
 tcb config pull fn --dir ./functions         # infer config when the function does not exist in the cloud
 tcb config pull fn --code-secret <secret>    # for code-encrypted functions
+
+# auth_v4 config sync
+tcb config pull auth                         # pull auth.config + auth.providers
+tcb config pull auth --stdout                # print JSON instead of writing
+tcb config pull auth --export-templates      # export email templates to templates/<type>.html + @./templates/... refs
 ```
 
 ### Diff local vs cloud
 
 ```bash
-tcb config diff fn                           # only the `fn` module is supported
+tcb config diff fn                           # function diff
 tcb config diff fn myFunc
 tcb config diff fn --all
+tcb config diff auth                         # auth diff (auth_v4 envs)
+tcb config diff auth --exit-code             # exit code 2 when differences exist
 ```
 
-> ⚠️ `config diff` currently supports **only `fn`**. `pull` / `update` / `init` also accept
+> ⚠️ `config diff` supports **`fn` and `auth` only**. `pull` / `update` / `init` also accept
 > `integration`. Do not assume `diff integration` works.
+>
+> ℹ️ `config diff auth` compares `auth.config` and (when declared) `auth.providers`; if
+> `auth.providers` is absent from `cloudbaserc.json` it only compares `auth.config` and reports
+> `providersCompared: false` in JSON.
 
 ### Push the config file to the cloud
 
@@ -108,15 +122,29 @@ tcb config update fn myFunc                  # push one function's config (no co
 tcb config update fn myFunc --timeout 30 --memory 512
 tcb config update fn --all
 tcb config update integration key-xxx
+
+# auth_v4 config sync (see auth.md)
+tcb config update auth --dry-run             # local validation + preview only
+tcb config update auth --yes                 # push auth.config (+ auth.providers)
+tcb config update auth --prune --yes         # also delete extra cloud identity providers
+tcb config update auth --custom-oauth-enabled true --yes
+tcb config update auth --external-email-enabled false --external-phone-enabled true --yes
+tcb config update auth --disable-signup false --mailer-autoconfirm false --yes
 ```
 
 `config update fn` per-field overrides: `--timeout <seconds>`, `--memory <MB>`, `--runtime <runtime>`,
 `--handler <handler>`, `--vpc <vpcId/subnetId>`.
 
-> ⚠️ `tcb fn config update <name>` is deprecated — this is its replacement. See `functions.md`.
+`config update auth` boolean overrides: `--custom-oauth-enabled`, `--disable-signup`,
+`--external-anonymous-users-enabled`, `--external-email-enabled`, `--external-phone-enabled`,
+`--security-manual-linking-enabled`, `--mailer-autoconfirm`; plus `--prune`, `--dry-run`;
+`--prune` requires `auth.providers` to be declared (use `[]` to clear all). Non-interactive runs
+need `--yes`.
+
+> ⚠️ `tcb function config update <name>` (legacy `tcb fn config update`) is deprecated — this is its replacement. See `functions.md`.
 
 > ⚠️ **Verify before pushing.** `config update` overwrites the cloud-side config. Run
-> `tcb config diff fn` first and show the user what will change.
+> `tcb config diff fn` / `config diff auth` first and show the user what will change.
 
 ---
 
@@ -176,10 +204,18 @@ tcb open <link>          # a specific console or doc link
 ```bash
 tcb validate
 tcb validate --json
+tcb validate --mode dev                  # validate a specific mode (applies envOverrides)
+tcb validate --config-file /path/to/cloudbaserc.json
 ```
 
 Checks whether the project meets CloudBase application standards (config shape, structure, required
 fields). Run it before a first deploy of an unfamiliar project.
+
+> ℹ️ `validate` is **local-only**: it needs no login and no envId (`withoutAuth: true`, `localOnly: true`),
+> and has **no command-specific flags** — only the global `--mode`, `--config-file` and `--cwd`.
+> It exits **1** when validation fails (`[FAIL] 项目校验失败`), 0 when it passes.
+> Since 3.11.0 it accepts CBF 4096 MB memory and WS 7200-second timeouts; validation contracts emit
+> warnings and pass through backend error codes/docs instead of failing client-side.
 
 ---
 
@@ -249,10 +285,10 @@ tcb config get <key>                             # isIntl | lang
 tcb config set <key> <value>
 tcb config delete <key>
 
-tcb config init [module] [keyId]                 # write cloudbaserc.json template (+ skeleton)
-tcb config pull <module> [keyId...]              # cloud -> local config file
-tcb config diff <module> [name]                  # local vs cloud (fn only)
-tcb config update <module> [keyId]               # local config file -> cloud
+tcb config init [module] [keyId|name]           # write cloudbaserc.json template (+ skeleton)
+tcb config pull <module> [keyId...]             # cloud -> local config file (fn / integration / auth)
+tcb config diff <module> [name]                 # local vs cloud (fn / auth; --exit-code = 2 on diff)
+tcb config update <module> [keyId]              # local config file -> cloud (fn / integration / auth)
 
 tcb init --without-template                      # initialize the CURRENT directory (no template)
 tcb new <appName> <git-url> [--clone]            # create a NEW app by cloning a repo
@@ -263,7 +299,7 @@ tcb self-update [--target-version <v>] [--channel stable|beta]
 tcb rollback                                     # revert the standalone CLI one version
 ```
 
-**Common flags:** `-o/--output <path>`, `-s/--source <t>`, `-f/--force`, `--stdout`, `--all`, `--json`, `--yes`.
+**Common flags:** `-o/--output <path>`, `-s/--source <t>`, `-f/--force`, `--stdout`, `--all`, `--json`, `--yes`, `--mode`, `--config-file`, `--cwd <path>` / `--workdir <path>` (project directory: config search root and base for relative paths / `.env` / credentials).
 
 ---
 
@@ -273,10 +309,13 @@ tcb rollback                                     # revert the standalone CLI one
 |-------|-------|-----|
 | `invalid token` / env not found | CLI pointed at the wrong site | Check `tcb config get isIntl`; align with the env's site |
 | "未知的配置项" | `config get/set` only accepts `isIntl` / `lang` | Do not pass `cloudbaserc.json` keys here |
-| `config diff integration` not supported | `diff` is `fn`-only | Diff integrations manually via `tcb integration list` |
-| Config pushed but function unchanged | `config update` only pushes config, not code | Use `tcb fn code update` / `tcb fn deploy` for code |
+| `config diff integration` not supported | `diff` is `fn` / `auth` only | Diff integrations manually via `tcb integration list` |
+| `config diff auth` fails with "auth_v4 only" | Env is auth_v2/auth_v3 | Use legacy `tcb env login get` / `set` (deprecated) instead |
+| `config update auth --prune` rejected | `auth.providers` not declared in `cloudbaserc.json` | Declare `auth.providers` (use `[]` to clear all) or drop `--prune` |
+| Config pushed but function unchanged | `config update` only pushes config, not code | Use `tcb function code update` / `tcb function deploy` for code |
 | `tcb pull` / `tcb init` exit `1` with `已下线` | Old template commands retired in 2026-11 | `tcb ai --template <name>` for a built-in template, or clone the examples repo |
 | "not a valid command" for `init --without-template` / `ai` / `new` | These are hidden from `tcb --help` | They are valid — the help list is incomplete |
+| `validate` exits 1 | Project config has validation errors | Read the printed errors/warnings and fix the config |
 | `self-update --version` printed a version and did nothing | `--version` is the global "print version" flag | Use `--target-version <x.y.z>` to pin |
 | `--dir` rejected | `--dir` needs `--scope custom` | Pass `tcb ai --setup --scope custom --dir <path>` |
 
@@ -287,5 +326,7 @@ tcb rollback                                     # revert the standalone CLI one
 - [ ] Did I use the right half of `tcb config` (local settings vs project sync)?
 - [ ] For site changes: is `isIntl` consistent with the target envId's site?
 - [ ] For `config update`: ran `tcb config diff` and showed the user the changes first?
+- [ ] For `config * auth`: confirmed the env is auth_v4 (see `auth.md`) and non-interactive runs pass `--yes`?
+- [ ] For `validate`: remembered it is local-only and exits 1 on failure?
 - [ ] Did I avoid the retired `tcb pull` / `tcb init <template>` / `tcb new <appName>` and point the user to `tcb ai --template <name>` or the examples repo instead?
 - [ ] For `self-update`: got user approval (or pinned a version in CI instead)?
