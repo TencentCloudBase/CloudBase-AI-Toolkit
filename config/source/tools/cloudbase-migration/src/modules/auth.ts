@@ -4,14 +4,16 @@ import type { ResolvedConfig, VerificationItem } from '../types.ts';
 import type { StateStore } from '../state.ts';
 import { connectSourcePg, quoteIdent } from '../pg.ts';
 import type { PgClient } from '../pg.ts';
-import { withRetry } from '../retry.ts';
 import {
   AUTH_TABLES,
   authAudMismatchSql,
   authCopyWhereClause,
   authIdentitiesCountSql,
+  authObjectKey,
   authUsersCountSql,
+  parseExactCount,
   rewriteAudSelectExpr,
+  sanitizeAuthDiagnostic,
   shouldIncludeAnonymous,
   shouldRewriteAud,
   type AuthTableName,
@@ -108,57 +110,80 @@ export async function runAuthModule(
       return { status: 'skipped', detail: '源库没有 auth.users', failures: [] };
     }
     const hasAnonymousColumn = await columnExists(source, 'users', 'is_anonymous');
+    const pending: AuthTableName[] = [];
     for (const table of AUTH_TABLES) {
-      const qualifiedName = `${quoteIdent('auth')}.${quoteIdent(table)}`;
-      const key = `auth:${qualifiedName}`;
+      const key = authObjectKey(table);
       if (!(await tableExists(source, 'auth', table))) continue;
       if (!(await tableExists(targetRaw, 'auth', table))) {
         failures.push({ key, error: `目标库缺少 auth.${table}，无法迁移` });
         if (options.failFast) break;
         continue;
       }
-      if (!options.force && state.isDone(key)) continue;
-      state.beginObject(key, 'table', 'auth', table);
+      pending.push(table);
+    }
+    const needsCopy = pending.filter((table) => options.force || !state.isDone(authObjectKey(table)));
+
+    if (needsCopy.length > 0 && failures.length === 0) {
+      await targetRaw.query('BEGIN');
       try {
-        const srcCols = await tableColumns(source, table);
-        const dstCols = await tableColumns(targetRaw, table, { excludeGenerated: true });
-        const dstSet = new Set(dstCols);
-        const common = srcCols.filter((c) => dstSet.has(c));
-        if (common.length === 0) throw new Error(`auth.${table} 与目标表没有公共列`);
+        for (const table of pending) {
+          const key = authObjectKey(table);
+          if (!options.force && state.isDone(key) && !needsCopy.includes(table)) continue;
+          state.beginObject(key, 'table', 'auth', table);
+          const srcCols = await tableColumns(source, table);
+          const dstCols = await tableColumns(targetRaw, table, { excludeGenerated: true });
+          const dstSet = new Set(dstCols);
+          const common = srcCols.filter((c) => dstSet.has(c));
+          if (common.length === 0) throw new Error(`auth.${table} 与目标表没有公共列`);
+          if (!common.includes('id')) throw new Error(`auth.${table} 缺少 id 列，无法幂等写入`);
 
-        if (
-          table === 'users' &&
-          common.includes('encrypted_password') &&
-          cfg.modules.auth.passwordHash !== 'reset'
-        ) {
-          const anonFilter =
-            !shouldIncludeAnonymous(cfg) && hasAnonymousColumn
-              ? ` AND COALESCE(${quoteIdent('is_anonymous')}, false) = false`
-              : '';
-          const resetRes = await source.query<{ n: string }>(
-            `SELECT count(*)::text AS n FROM auth.users
-             WHERE encrypted_password IS NOT NULL AND encrypted_password <> ''
-               AND NOT (encrypted_password LIKE '$2a$%' OR encrypted_password LIKE '$2b$%')${anonFilter}`,
+          if (
+            table === 'users' &&
+            common.includes('encrypted_password') &&
+            cfg.modules.auth.passwordHash !== 'reset'
+          ) {
+            const where = authCopyWhereClause(table, cfg, hasAnonymousColumn);
+            const resetRes = await source.query<{ n: string }>(
+              `SELECT count(*)::text AS n FROM auth.users
+               WHERE encrypted_password IS NOT NULL AND encrypted_password <> ''
+                 AND NOT (encrypted_password LIKE '$2a$%' OR encrypted_password LIKE '$2b$%')
+                 ${where.replace(/^ WHERE /, ' AND ')}`,
+            );
+            hashResetUsers += Number(resetRes.rows[0]?.n ?? 0);
+          }
+
+          const copySql = buildAuthCopySelectSql(cfg, table, common, hasAnonymousColumn);
+          const tempName = `cb_mig_auth_${table}`;
+          const colList = common.map((c) => quoteIdent(c)).join(', ');
+          const updates = common
+            .filter((c) => c !== 'id')
+            .map((c) => `${quoteIdent(c)} = EXCLUDED.${quoteIdent(c)}`)
+            .join(', ');
+          await targetRaw.query(`DROP TABLE IF EXISTS ${quoteIdent(tempName)}`);
+          await targetRaw.query(
+            `CREATE TEMP TABLE ${quoteIdent(tempName)} AS SELECT ${colList} FROM ${quoteIdent('auth')}.${quoteIdent(table)} WHERE false`,
           );
-          hashResetUsers += Number(resetRes.rows[0]?.n ?? 0);
+          const srcStream = source.query(copyTo(copySql.copyToSql));
+          const dstStream = targetRaw.query(copyFrom(`COPY ${quoteIdent(tempName)} (${colList}) FROM STDIN`));
+          await pipeline(srcStream, dstStream);
+          await targetRaw.query(
+            `INSERT INTO ${quoteIdent('auth')}.${quoteIdent(table)} (${colList})
+             SELECT ${colList} FROM ${quoteIdent(tempName)}
+             ON CONFLICT (${quoteIdent('id')}) DO UPDATE SET ${updates || `${quoteIdent('id')} = EXCLUDED.${quoteIdent('id')}`}`,
+          );
         }
-
-        const copySql = buildAuthCopySelectSql(cfg, table, common, hasAnonymousColumn);
-
-        await withRetry(
-          async () => {
-            const srcStream = source.query(copyTo(copySql.copyToSql));
-            const dstStream = targetRaw.query(copyFrom(copySql.copyFromSql));
-            await pipeline(srcStream, dstStream);
-          },
-          { retries: 2 },
-        );
-        state.markObject(key, 'table', 'auth', table, 'done');
+        await targetRaw.query('COMMIT');
+        for (const table of pending) {
+          state.markObject(authObjectKey(table), 'table', 'auth', table, 'done');
+        }
       } catch (err) {
-        const message = err instanceof Error ? err.message : String(err);
-        state.markObject(key, 'table', 'auth', table, 'failed', message);
-        failures.push({ key, error: message });
-        if (options.failFast) break;
+        await targetRaw.query('ROLLBACK').catch(() => undefined);
+        const message = sanitizeAuthDiagnostic(err instanceof Error ? err.message : String(err));
+        for (const table of needsCopy) {
+          const key = authObjectKey(table);
+          state.markObject(key, 'table', 'auth', table, 'failed', message);
+          failures.push({ key, error: message });
+        }
       }
     }
   } finally {
@@ -241,8 +266,8 @@ export async function verifyAuthModule(cfg: ResolvedConfig, targetRaw: PgClient)
             };
       const s = await source.query<{ n: string }>(countSql.source);
       const t = await targetRaw.query<{ n: string }>(countSql.target);
-      const sc = Number(s.rows[0].n);
-      const tc = Number(t.rows[0].n);
+      const sc = parseExactCount(s.rows, `源端 auth.${table} 行数`);
+      const tc = parseExactCount(t.rows, `目标端 auth.${table} 行数`);
       out.push({
         module: 'auth',
         check: `auth.${table} 行数`,
@@ -251,15 +276,29 @@ export async function verifyAuthModule(cfg: ResolvedConfig, targetRaw: PgClient)
       });
     }
 
-    if (shouldRewriteAud(cfg) && (await tableExists(targetRaw, 'auth', 'users')) && (await columnExists(targetRaw, 'users', 'aud'))) {
-      const mismatch = await targetRaw.query<{ n: string }>(authAudMismatchSql(cfg.target.envId));
-      const n = Number(mismatch.rows[0]?.n ?? 0);
-      out.push({
-        module: 'auth',
-        check: 'auth.users aud',
-        passed: n === 0,
-        detail: n === 0 ? `迁移用户 aud 均为 ${cfg.target.envId}` : `${n} 个用户 aud 不等于目标 envId`,
-      });
+    if (shouldRewriteAud(cfg) && (await tableExists(targetRaw, 'auth', 'users'))) {
+      if (!(await columnExists(targetRaw, 'users', 'aud'))) {
+        out.push({
+          module: 'auth',
+          check: 'auth.users aud',
+          passed: false,
+          detail: '目标 auth.users 缺少 aud 列，无法确认 rewriteAud 结果',
+        });
+      } else {
+        const mismatch = await targetRaw.query<{ n: string }>(
+          authAudMismatchSql(cfg.target.envId, {
+            excludeAnonymous,
+            hasAnonymousColumn: targetHasAnonymous,
+          }),
+        );
+        const n = parseExactCount(mismatch.rows, 'auth.users aud mismatch');
+        out.push({
+          module: 'auth',
+          check: 'auth.users aud',
+          passed: n === 0,
+          detail: n === 0 ? `迁移用户 aud 均为 ${cfg.target.envId}` : `${n} 个用户 aud 不等于目标 envId`,
+        });
+      }
     }
   } finally {
     await source.end();

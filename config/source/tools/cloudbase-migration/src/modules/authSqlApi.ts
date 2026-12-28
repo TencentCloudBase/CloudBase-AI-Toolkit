@@ -5,7 +5,9 @@ import type { SqlApiClient } from '../target/sqlApi.ts';
 import {
   AUTH_TABLES,
   authCopyWhereClause,
+  authObjectKey,
   rewriteAudSelectExpr,
+  sanitizeAuthDiagnostic,
   shouldIncludeAnonymous,
 } from './authShared.ts';
 
@@ -45,10 +47,10 @@ export async function runAuthViaSqlApi(
         `SELECT to_regclass(${lit(`auth.${table}`)}) IS NOT NULL AS exists`,
       );
       if (!exists[0]?.exists) {
-        failures.push({ key: `auth:${table}`, error: `目标库缺少 auth.${table}` });
+        failures.push({ key: authObjectKey(table), error: `目标库缺少 auth.${table}` });
         continue;
       }
-      const key = `auth:auth.${table}`;
+      const key = authObjectKey(table);
       if (!options.force && state.isDone(key)) continue;
       state.beginObject(key, 'table', 'auth', table);
       try {
@@ -63,6 +65,7 @@ export async function runAuthViaSqlApi(
         const dstSet = new Set(dstColsRes.map((r) => r.column_name));
         const common = srcColsRes.rows.map((r) => r.column_name).filter((c) => dstSet.has(c));
         if (common.length === 0) throw new Error(`auth.${table} 与目标表没有公共列`);
+        if (!common.includes('id')) throw new Error(`auth.${table} 缺少 id 列，无法幂等写入`);
 
         const literalExprs = common.map((c) => {
           const audExpr = table === 'users' ? rewriteAudSelectExpr(cfg, c, true) : undefined;
@@ -78,14 +81,31 @@ export async function runAuthViaSqlApi(
           `SELECT ${literalExprs.join(', ')} FROM ${quoteIdent('auth')}.${quoteIdent(table)}${where}`,
         );
         const colList = common.map((c) => quoteIdent(c)).join(', ');
+        const updates = common
+          .filter((c) => c !== 'id')
+          .map((c) => `${quoteIdent(c)} = EXCLUDED.${quoteIdent(c)}`)
+          .join(', ');
+        const conflict = ` ON CONFLICT (${quoteIdent('id')}) DO UPDATE SET ${updates || `${quoteIdent('id')} = EXCLUDED.${quoteIdent('id')}`}`;
         const rows = res.rows.map((r) => common.map((c) => r[c] ?? 'NULL'));
         let batch: string[] = [];
         let length = 0;
+        let batchIndex = 0;
         const flush = async () => {
           if (batch.length === 0) return;
-          await api.exec(`INSERT INTO ${quoteIdent('auth')}.${quoteIdent(table)} (${colList}) VALUES ${batch.join(', ')};`);
+          const chunkKey = `batch-${String(batchIndex).padStart(4, '0')}`;
+          if (!options.force && state.isChunkDone(key, chunkKey)) {
+            batch = [];
+            length = 0;
+            batchIndex += 1;
+            return;
+          }
+          await api.exec(
+            `INSERT INTO ${quoteIdent('auth')}.${quoteIdent(table)} (${colList}) VALUES ${batch.join(', ')}${conflict};`,
+          );
+          state.markChunk(key, chunkKey, 'done');
           batch = [];
           length = 0;
+          batchIndex += 1;
         };
         for (const row of rows) {
           const tuple = `(${row.join(', ')})`;
@@ -96,7 +116,7 @@ export async function runAuthViaSqlApi(
         await flush();
         state.markObject(key, 'table', 'auth', table, 'done');
       } catch (err) {
-        const msg = err instanceof Error ? err.message : String(err);
+        const msg = sanitizeAuthDiagnostic(err instanceof Error ? err.message : String(err));
         state.markObject(key, 'table', 'auth', table, 'failed', msg);
         failures.push({ key, error: msg });
       }

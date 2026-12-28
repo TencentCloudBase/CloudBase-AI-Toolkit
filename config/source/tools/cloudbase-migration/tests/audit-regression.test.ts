@@ -1,0 +1,705 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { loadConfig } from '../src/config.ts';
+import { classifyTargetAuthKind, probeTarget } from '../src/preflight.ts';
+import {
+  containsAuthUidCall,
+  findAuthUidCalls,
+  literalContainsRewrittenAuthUid,
+  rewriteAuthUidCalls,
+} from '../src/schema/authUidSql.ts';
+import {
+  isAuthUidRewriteUnresolved,
+  rewriteAuthUidCasts,
+  shouldRewriteAuthUid,
+  shouldSkipAuthUsersUuidFk,
+  DEFAULT_INTROSPECT_PROFILE,
+} from '../src/schema/rules.ts';
+import { SqlApiClient } from '../src/target/sqlApi.ts';
+import { sanitizeAuthDiagnostic, parseExactCount, authCopyWhereClause, authObjectKey } from '../src/modules/authShared.ts';
+import { introspectSchema } from '../src/schema/introspect.ts';
+import type { PgClient } from '../src/pg.ts';
+import type { ResolvedConfig, TargetProbeContext } from '../src/types.ts';
+import { probeConfiguredTarget, runInventory, runMigrate, runVerify } from '../src/orchestrator.ts';
+import {
+  dbUrl,
+  ensureCloudBaseRoles,
+  recreateDatabase,
+  SOURCE_SCHEMA_SQL,
+  TARGET_SCHEMA_SQL,
+  TARGET_SUPABASE_AUTH_SCHEMA_SQL,
+  tryAdmin,
+} from './pg-helpers.ts';
+import { readFileSync } from 'node:fs';
+
+function sqlApiConfig(): ResolvedConfig {
+  return {
+    id: 'audit',
+    configPath: '/tmp/audit.yaml',
+    source: { provider: 'supabase', databaseUrl: 'postgres://src' },
+    target: {
+      envId: 'env-test',
+      region: 'ap-shanghai',
+      secretId: 'id',
+      secretKey: 'key',
+      cliLoggedIn: false,
+    },
+    preflight: { checkSourceApi: false, requireTargetProbe: true },
+    modules: {
+      schema: { enabled: true },
+      data: { enabled: false, transport: 'copy', concurrency: 1, chunkRows: 100, fastLoad: true, snapshot: true },
+      auth: { enabled: true, passwordHash: 'auto', includeAnonymous: true, rewriteAud: true },
+      storage: { enabled: false, concurrency: 1, tusThresholdBytes: 1, tusChunkBytes: 1, upsert: true },
+      realtime: { enabled: false },
+      cron: { enabled: false },
+      functions: { enabled: false, outDir: '/tmp', type: 'http', entry: 'http-api', opa: 'off', deploy: false },
+    },
+    statePath: '/tmp/audit-state.sqlite',
+    reportPath: '/tmp/audit-report.json',
+  };
+}
+
+test('classifyTargetAuthKind accepts only exact uuid or text', () => {
+  assert.equal(classifyTargetAuthKind('uuid'), 'supabase-auth');
+  assert.equal(classifyTargetAuthKind('text'), 'pg-auth');
+  assert.equal(classifyTargetAuthKind('character varying'), 'unknown');
+  assert.equal(classifyTargetAuthKind('varchar'), 'unknown');
+  assert.equal(classifyTargetAuthKind('uuid[]'), 'unknown');
+  assert.equal(classifyTargetAuthKind('UUID'), 'supabase-auth');
+});
+
+test('probeTarget fail-closes on conflicting uid_type rows and unsupported types stay unknown', async () => {
+  const conflicting = await probeTarget({
+    channel: 'direct',
+    runner: {
+      exec: async () => undefined,
+      query: async (sql: string) => {
+        if (sql.includes('pg_typeof(auth.uid())')) return [{ uid_type: 'uuid' }, { uid_type: 'text' }] as any;
+        if (sql.includes('FROM pg_roles')) return [{ rolname: 'authenticated' }] as any;
+        return [];
+      },
+    },
+  });
+  assert.equal(conflicting.status, 'unverifiable');
+  assert.equal(conflicting.targetAuthKind, 'unknown');
+
+  const varchar = await probeTarget({
+    channel: 'direct',
+    runner: {
+      exec: async () => undefined,
+      query: async (sql: string) => {
+        if (sql.includes('pg_typeof(auth.uid())')) return [{ uid_type: 'character varying' }] as any;
+        if (sql.includes('FROM pg_attribute a')) return [{ id_type: 'uuid' }] as any;
+        if (sql.includes('FROM pg_roles')) return [{ rolname: 'authenticated' }] as any;
+        return [];
+      },
+    },
+  });
+  assert.equal(varchar.status, 'verified');
+  assert.equal(varchar.targetAuthKind, 'unknown');
+});
+
+test('SQL API decoder rejects nested, duplicate, and mismatched Columns', async () => {
+  const originalFetch = globalThis.fetch;
+  const cfg = sqlApiConfig();
+  const client = new SqlApiClient(cfg);
+  try {
+    globalThis.fetch = (async () =>
+      Response.json({
+        Response: { Columns: [['uid_type']], Rows: [JSON.stringify(['uuid'])] },
+      })) as typeof fetch;
+    await assert.rejects(() => client.query('SELECT 1'), /Columns/);
+
+    globalThis.fetch = (async () =>
+      Response.json({
+        Response: { Columns: ['uid_type', 'uid_type'], Rows: [JSON.stringify(['uuid', 'text'])] },
+      })) as typeof fetch;
+    await assert.rejects(() => client.query('SELECT 1'), /重复/);
+
+    globalThis.fetch = (async () =>
+      Response.json({
+        Response: { Columns: ['uid_type'], Rows: [JSON.stringify(['uuid', 'extra'])] },
+      })) as typeof fetch;
+    await assert.rejects(() => client.query('SELECT 1'), /Columns/);
+
+    globalThis.fetch = (async () =>
+      Response.json({
+        Response: { Columns: [['uid_type']], Rows: [JSON.stringify({ uid_type: 'uuid' })] },
+      })) as typeof fetch;
+    await assert.rejects(() => client.query('SELECT 1'), /Columns/);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test('manual authUidCast cannot bypass unknown-type blocking or rewrite a UUID target', () => {
+  const unknown: TargetProbeContext = { status: 'verified', channel: 'direct', targetAuthKind: 'unknown' };
+  const uuid: TargetProbeContext = {
+    status: 'verified',
+    channel: 'direct',
+    targetAuthKind: 'supabase-auth',
+    authUidReturnType: 'uuid',
+    authUsersIdType: 'uuid',
+  };
+  const forced = { ...DEFAULT_INTROSPECT_PROFILE, rewriteAuthUid: true };
+  const none = { ...DEFAULT_INTROSPECT_PROFILE, rewriteAuthUid: false };
+  assert.equal(isAuthUidRewriteUnresolved(forced, unknown), true);
+  assert.equal(isAuthUidRewriteUnresolved(none, unknown), true);
+  assert.equal(shouldRewriteAuthUid(forced, uuid), false);
+  assert.equal(shouldRewriteAuthUid(forced, unknown), false);
+});
+
+test('SQL-aware auth.uid() rewrite ignores literals, comments, and other schemas', () => {
+  assert.equal(containsAuthUidCall(`DEFAULT 'auth.uid()'`), false);
+  assert.equal(containsAuthUidCall('SELECT otherauth.uid()'), false);
+  assert.equal(containsAuthUidCall('SELECT uid()'), true);
+  assert.equal(containsAuthUidCall('SELECT AUTH . UID ( )'), true);
+  assert.equal(rewriteAuthUidCasts(`note text DEFAULT 'auth.uid()'`).sql, `note text DEFAULT 'auth.uid()'`);
+  assert.equal(rewriteAuthUidCasts('SELECT otherauth.uid()').sql, 'SELECT otherauth.uid()');
+  assert.equal(rewriteAuthUidCasts('SELECT auth.uid() -- auth.uid()\n').sql.includes('auth.uid()::uuid'), true);
+  assert.equal(rewriteAuthUidCasts('(auth.uid())::uuid').rewrites.length, 0);
+  assert.equal(rewriteAuthUidCasts('auth.uid() /*c*/ ::uuid').rewrites.length, 0);
+  assert.equal(rewriteAuthUidCalls('SELECT uid()').sql, 'SELECT auth.uid()::uuid');
+  assert.equal(literalContainsRewrittenAuthUid(`DEFAULT 'auth.uid()::uuid'`), true);
+  assert.equal(findAuthUidCalls(`CHECK (note <> 'auth.uid()')`).length, 0);
+  const fn = `CREATE FUNCTION public.whoami() RETURNS uuid LANGUAGE sql AS $$ SELECT AUTH . UID ( ) $$;`;
+  assert.equal(containsAuthUidCall(fn), true);
+  assert.equal(rewriteAuthUidCasts(fn).sql.includes('auth.uid()::uuid'), true);
+  assert.equal(containsAuthUidCall(`CREATE FUNCTION public.note() RETURNS text LANGUAGE sql AS $$ SELECT 'auth.uid()' $$;`), false);
+});
+
+test('FK skip uses verified auth.users.id type rather than AuthKind alone', () => {
+  assert.equal(
+    shouldSkipAuthUsersUuidFk(DEFAULT_INTROSPECT_PROFILE, {
+      status: 'verified',
+      targetAuthKind: 'pg-auth',
+      authUsersIdType: 'uuid',
+    }),
+    false,
+  );
+  assert.equal(
+    shouldSkipAuthUsersUuidFk(DEFAULT_INTROSPECT_PROFILE, {
+      status: 'verified',
+      targetAuthKind: 'supabase-auth',
+    }),
+    true,
+  );
+});
+
+test('auth diagnostics redact bcrypt hashes and INSERT payloads', () => {
+  const marker = '$2a$10$abcdefghijklmnopqrstuuuuuuuuuuuuuuuuuuuuuuuuuuuuu';
+  const sanitized = sanitizeAuthDiagnostic(`duplicate key INSERT INTO auth.users VALUES ('${marker}')`);
+  assert.equal(sanitized.includes(marker), false);
+  assert.match(sanitized, /redacted-auth-detail/);
+});
+
+test('auth COPY excludes built-in supabase.internal admins', () => {
+  const cfg = sqlApiConfig();
+  assert.match(authCopyWhereClause('users', cfg, true), /supabase\.internal/);
+  assert.match(authCopyWhereClause('identities', cfg, true), /supabase\.internal/);
+});
+
+test('parseExactCount rejects empty API mismatch results', () => {
+  assert.throws(() => parseExactCount([], 'aud'), /恰好返回一行/);
+  assert.throws(() => parseExactCount([{}], 'aud'), /缺少 n/);
+  assert.equal(parseExactCount([{ n: '0' }], 'aud'), 0);
+});
+
+test('Local Supabase inventory assertion requires targetProbe', () => {
+  const script = readFileSync(new URL('../scripts/run-local-supabase-probe.mjs', import.meta.url), 'utf8');
+  assert.match(script, /inventory\.preflight\.targetProbe/);
+  assert.match(script, /inventory preflight must include targetProbe/);
+});
+
+test('introspect blocks unresolved uid() calls even when rewrite is forced', async () => {
+  const client = {
+    async query(sql: string) {
+      if (sql.includes('SET search_path')) return { rows: [] };
+      if (sql.includes('FROM pg_namespace ORDER BY nspname')) return { rows: [{ nspname: 'public' }] };
+      if (sql.includes('FROM pg_extension')) return { rows: [] };
+      if (sql.includes("pubname = 'supabase_realtime'")) return { rows: [] };
+      if (sql.includes("to_regclass('cron.job')")) return { rows: [{ exists: false }] };
+      if (sql.includes("to_regclass('supabase_functions.hooks')")) return { rows: [{ exists: false }] };
+      if (sql.includes('FROM pg_class c JOIN pg_namespace n') && sql.includes('AND NOT c.relispartition')) {
+        return {
+          rows: [{ oid: 1, nspname: 'public', relname: 'docs', relkind: 'r', relispartition: false, reltuples: 1 }],
+        };
+      }
+      if (sql.includes('FROM pg_attribute a LEFT JOIN pg_attrdef')) {
+        return {
+          rows: [
+            {
+              attrelid: 1,
+              attname: 'owner_id',
+              type: 'uuid',
+              attnotnull: false,
+              attidentity: '',
+              attgenerated: '',
+              default_expr: 'uid()',
+            },
+          ],
+        };
+      }
+      return { rows: [] };
+    },
+  } as unknown as PgClient;
+  const plan = await introspectSchema(client, {
+    profile: { ...DEFAULT_INTROSPECT_PROFILE, rewriteAuthUid: true },
+    targetProbe: { status: 'verified', channel: 'direct', targetAuthKind: 'unknown', authUidReturnType: 'integer' },
+  });
+  assert.equal(plan.gaps.some((gap) => gap.category === 'auth-uid-unknown' && gap.blocking), true);
+  assert.equal(plan.rewrites.length, 0);
+});
+
+test('composite auth.users FK that includes id is skipped unless target id is uuid', async () => {
+  const client = {
+    async query(sql: string) {
+      if (sql.includes('SET search_path')) return { rows: [] };
+      if (sql.includes('FROM pg_namespace ORDER BY nspname')) return { rows: [{ nspname: 'public' }] };
+      if (sql.includes('FROM pg_extension')) return { rows: [] };
+      if (sql.includes("pubname = 'supabase_realtime'")) return { rows: [] };
+      if (sql.includes("to_regclass('cron.job')")) return { rows: [{ exists: false }] };
+      if (sql.includes("to_regclass('supabase_functions.hooks')")) return { rows: [{ exists: false }] };
+      if (sql.includes('FROM pg_class c JOIN pg_namespace n') && sql.includes('AND NOT c.relispartition')) {
+        return {
+          rows: [{ oid: 1, nspname: 'public', relname: 'docs', relkind: 'r', relispartition: false, reltuples: 1 }],
+        };
+      }
+      if (sql.includes('FROM pg_attribute a LEFT JOIN pg_attrdef')) {
+        return {
+          rows: [
+            {
+              attrelid: 1,
+              attname: 'owner_id',
+              type: 'uuid',
+              attnotnull: false,
+              attidentity: '',
+              attgenerated: '',
+              default_expr: null,
+            },
+          ],
+        };
+      }
+      if (sql.includes('FROM pg_constraint con')) {
+        return {
+          rows: [
+            {
+              oid: 9,
+              connamespace: 1,
+              nspname: 'public',
+              relname: 'docs',
+              conname: 'docs_owner_fkey',
+              contype: 'f',
+              def: 'FOREIGN KEY (email, owner_id) REFERENCES auth.users(email, id)',
+              ref_schema: 'auth',
+              ref_table: 'users',
+              ref_columns: ['email', 'id'],
+            },
+            {
+              oid: 10,
+              connamespace: 1,
+              nspname: 'public',
+              relname: 'docs',
+              conname: 'docs_other_fkey',
+              contype: 'f',
+              def: 'FOREIGN KEY (email) REFERENCES auth.users(email)',
+              ref_schema: 'auth',
+              ref_table: 'users',
+              ref_columns: ['email'],
+            },
+          ],
+        };
+      }
+      return { rows: [] };
+    },
+  } as unknown as PgClient;
+  const plan = await introspectSchema(client, {
+    targetProbe: {
+      status: 'verified',
+      channel: 'direct',
+      targetAuthKind: 'pg-auth',
+      authUidReturnType: 'text',
+      authUsersIdType: 'character varying(64)',
+    },
+  });
+  assert.equal(plan.objects.some((object) => object.name === 'docs.docs_owner_fkey'), false);
+  assert.equal(plan.objects.some((object) => object.name === 'docs.docs_other_fkey'), true);
+});
+
+test('direct connect fallback probes SQL API instead of reopening PostgreSQL', async (t) => {
+  const admin = await tryAdmin();
+  if (!admin) {
+    t.skip('连接不到 PG_TEST_URL，跳过');
+    return;
+  }
+  const targetDb = `cb_audit_tgt_${Date.now().toString(36)}`;
+  const dir = mkdtempSync(join(tmpdir(), 'cb-audit-fallback-'));
+  t.after(async () => {
+    await admin.query(`DROP DATABASE IF EXISTS ${targetDb} WITH (FORCE)`);
+    await admin.end();
+    rmSync(dir, { recursive: true, force: true });
+  });
+  await recreateDatabase(admin, targetDb);
+  process.env.TEST_AUDIT_TARGET_DB_URL = dbUrl(targetDb);
+  const configPath = join(dir, 'unit.yaml');
+  writeFileSync(
+    configPath,
+    `id: fallback
+source:
+  provider: supabase
+  apiUrl: http://127.0.0.1:54321
+  serviceRoleKey: test-service-role-key
+  databaseUrl: postgres://src
+target:
+  envId: env
+  region: ap-shanghai
+  databaseUrlEnv: TEST_AUDIT_TARGET_DB_URL
+  auth:
+    secretId: id
+    secretKey: key
+    cli: false
+preflight:
+  checkSourceApi: false
+modules:
+  schema:
+    enabled: true
+  storage:
+    enabled: false
+  functions:
+    enabled: false
+`,
+  );
+  const cfg = loadConfig(configPath);
+  const actions: string[] = [];
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = (async (_url: string | URL | Request, init?: RequestInit) => {
+    const action = (init?.headers as Record<string, string> | undefined)?.['X-TC-Action'] ?? 'unknown';
+    actions.push(action);
+    if (action === 'ExecutePGSql') {
+      const payload = typeof init?.body === 'string' ? (JSON.parse(init.body) as { Sql?: string }) : {};
+      const sql = payload.Sql ?? '';
+      const rows = sql.includes('pg_typeof(auth.uid())')
+        ? [{ uid_type: 'uuid' }]
+        : sql.includes('FROM pg_attribute a')
+          ? [{ id_type: 'uuid' }]
+          : sql.includes('FROM pg_roles')
+            ? [{ rolname: 'authenticated' }]
+            : [];
+      return Response.json({
+        Response: {
+          Columns: rows[0] ? Object.keys(rows[0]) : [],
+          Rows: rows.map((row) => JSON.stringify(row)),
+        },
+      });
+    }
+    return Response.json({ Response: {} });
+  }) as typeof fetch;
+  try {
+    const probe = await probeConfiguredTarget(cfg, {
+      targetRaw: null,
+      writeChannel: 'sql-api',
+      allowDirectReconnect: false,
+    });
+    assert.equal(probe.channel, 'sql-api');
+    assert.equal(actions.includes('ExecutePGSql'), true);
+    assert.equal(probe.status === 'verified' || probe.status === 'unverifiable', true);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+async function withPgPair(
+  t: { after: (fn: () => Promise<void> | void) => void; skip: (msg: string) => void },
+  targetSql: string,
+  extraSourceSql = '',
+  sourceSearchPath?: string,
+): Promise<{ sourceDb: string; targetDb: string; workDir: string } | null> {
+  const admin = await tryAdmin();
+  if (!admin) {
+    t.skip('连接不到 PG_TEST_URL，跳过');
+    return null;
+  }
+  const suffix = `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
+  const sourceDb = `cb_audit_src_${suffix}`;
+  const targetDb = `cb_audit_tgt_${suffix}`;
+  const workDir = mkdtempSync(join(tmpdir(), 'cb-audit-pg-'));
+  t.after(async () => {
+    try {
+      await admin.query(`DROP DATABASE IF EXISTS ${sourceDb} WITH (FORCE)`);
+      await admin.query(`DROP DATABASE IF EXISTS ${targetDb} WITH (FORCE)`);
+    } finally {
+      await admin.end();
+      rmSync(workDir, { recursive: true, force: true });
+    }
+  });
+  await ensureCloudBaseRoles(admin);
+  await recreateDatabase(admin, sourceDb);
+  await recreateDatabase(admin, targetDb);
+  if (sourceSearchPath) {
+    await admin.query(`ALTER DATABASE ${sourceDb} SET search_path TO ${sourceSearchPath}`);
+  }
+  const pg = (await import('pg')).default;
+  const source = new pg.Client({ connectionString: dbUrl(sourceDb) });
+  await source.connect();
+  try {
+    await source.query(SOURCE_SCHEMA_SQL);
+    if (extraSourceSql) await source.query(extraSourceSql);
+  } finally {
+    await source.end();
+  }
+  const target = new pg.Client({ connectionString: dbUrl(targetDb) });
+  await target.connect();
+  try {
+    await target.query(targetSql);
+  } finally {
+    await target.end();
+  }
+  return { sourceDb, targetDb, workDir };
+}
+
+function writeUnitConfig(workDir: string): string {
+  const configPath = join(workDir, 'unit.yaml');
+  writeFileSync(
+    configPath,
+    `id: audit-pg
+source:
+  apiUrl: http://127.0.0.1:54321
+  serviceRoleKey: test-service-role-key
+  databaseUrlEnv: TEST_AUDIT_SOURCE_DB_URL
+target:
+  envId: env-test
+  region: ap-shanghai
+  databaseUrlEnv: TEST_AUDIT_TARGET_DB_URL
+  auth:
+    cli: false
+preflight:
+  checkSourceApi: false
+modules:
+  schema:
+    enabled: true
+  data:
+    enabled: true
+    transport: copy
+    fastLoad: true
+  auth:
+    enabled: true
+  functions:
+    enabled: false
+state:
+  path: ./state.sqlite
+report:
+  path: ./report.json
+`,
+  );
+  return configPath;
+}
+
+test('live unsupported auth.uid() types fail closed with zero auth writes', async (t) => {
+  for (const ret of ['varchar', 'uuid[]', 'integer'] as const) {
+    const pair = await withPgPair(
+      t,
+      `CREATE SCHEMA auth;
+       CREATE FUNCTION auth.uid() RETURNS ${ret} LANGUAGE sql STABLE AS $$ SELECT NULL::${ret} $$;
+       CREATE TABLE auth.users (id uuid PRIMARY KEY, aud text, email text, encrypted_password text);
+       CREATE TABLE auth.identities (id uuid PRIMARY KEY, user_id uuid, provider text, provider_id text, identity_data jsonb);`,
+    );
+    if (!pair) return;
+    process.env.TEST_AUDIT_SOURCE_DB_URL = dbUrl(pair.sourceDb);
+    process.env.TEST_AUDIT_TARGET_DB_URL = dbUrl(pair.targetDb);
+    const cfg = loadConfig(writeUnitConfig(pair.workDir));
+    const report = await runMigrate(cfg, { modules: ['schema', 'auth'] });
+    assert.notEqual(report.status, 'success', `${ret} target must not succeed`);
+    const pg = (await import('pg')).default;
+    const target = new pg.Client({ connectionString: dbUrl(pair.targetDb) });
+    await target.connect();
+    try {
+      const n = await target.query<{ n: string }>('SELECT count(*)::text AS n FROM auth.users');
+      assert.equal(n.rows[0].n, '0', `${ret} probe must not write auth.users`);
+    } finally {
+      await target.end();
+    }
+  }
+});
+
+test('search_path uid() calls and string literals are handled without corrupting data', async (t) => {
+  const pair = await withPgPair(
+    t,
+    TARGET_SCHEMA_SQL,
+    `CREATE TABLE public.notes (id int PRIMARY KEY, body text DEFAULT 'auth.uid()');
+     CREATE VIEW public.note_view AS SELECT id, body FROM public.notes WHERE body = 'auth.uid()';`,
+    'public, auth',
+  );
+  if (!pair) return;
+  process.env.TEST_AUDIT_SOURCE_DB_URL = dbUrl(pair.sourceDb);
+  process.env.TEST_AUDIT_TARGET_DB_URL = dbUrl(pair.targetDb);
+  const cfg = loadConfig(writeUnitConfig(pair.workDir));
+  const inventory = await runInventory(cfg);
+  const notes = inventory.plan.objects.find((object) => object.key === 'table:public.notes');
+  assert.ok(notes?.sql.includes(`DEFAULT 'auth.uid()'`), 'string literal default must stay uncast');
+  const report = await runMigrate(cfg, { modules: ['schema', 'data', 'auth'] });
+  assert.equal(report.status, 'success', JSON.stringify(report.failures, null, 2));
+});
+
+test('fastLoad false copies auth users before business tables that reference them', async (t) => {
+  const pair = await withPgPair(t, TARGET_SUPABASE_AUTH_SCHEMA_SQL);
+  if (!pair) return;
+  process.env.TEST_AUDIT_SOURCE_DB_URL = dbUrl(pair.sourceDb);
+  process.env.TEST_AUDIT_TARGET_DB_URL = dbUrl(pair.targetDb);
+  const configPath = writeUnitConfig(pair.workDir);
+  const yaml = readFileSync(configPath, 'utf8').replace('fastLoad: true', 'fastLoad: false');
+  writeFileSync(configPath, yaml);
+  const cfg = loadConfig(configPath);
+  const report = await runMigrate(cfg, { modules: ['schema', 'data', 'auth'] });
+  assert.equal(report.status, 'success', JSON.stringify(report.failures, null, 2));
+});
+
+test('auth identities failure rolls back users and sanitizes password hashes', async (t) => {
+  const pair = await withPgPair(t, TARGET_SUPABASE_AUTH_SCHEMA_SQL);
+  if (!pair) return;
+  const pg = (await import('pg')).default;
+  const target = new pg.Client({ connectionString: dbUrl(pair.targetDb) });
+  await target.connect();
+  try {
+    await target.query(`
+      CREATE FUNCTION auth.fail_identities() RETURNS trigger LANGUAGE plpgsql AS $$
+      BEGIN
+        RAISE EXCEPTION 'identity boom %', NEW.identity_data;
+      END $$;
+      CREATE TRIGGER fail_identities BEFORE INSERT ON auth.identities
+      FOR EACH ROW EXECUTE FUNCTION auth.fail_identities();
+    `);
+  } finally {
+    await target.end();
+  }
+  process.env.TEST_AUDIT_SOURCE_DB_URL = dbUrl(pair.sourceDb);
+  process.env.TEST_AUDIT_TARGET_DB_URL = dbUrl(pair.targetDb);
+  const cfg = loadConfig(writeUnitConfig(pair.workDir));
+  const report = await runMigrate(cfg, { modules: ['auth'] });
+  assert.equal(report.status === 'failed' || report.status === 'partial', true);
+  const leaked = JSON.stringify(report);
+  assert.equal(leaked.includes('$2a$10$abcdefghijklmnopqrstuu'), false);
+  const check = new pg.Client({ connectionString: dbUrl(pair.targetDb) });
+  await check.connect();
+  try {
+    const users = await check.query<{ n: string }>(
+      `SELECT count(*)::text AS n FROM auth.users WHERE email NOT LIKE '%supabase.internal'`,
+    );
+    assert.equal(users.rows[0].n, '0', 'failed identities copy must roll back users');
+  } finally {
+    await check.end();
+  }
+  const state = readFileSync(join(pair.workDir, 'state.sqlite'));
+  assert.equal(state.includes(Buffer.from('$2a$10$abcdefghijklmnopqrstuu')), false);
+});
+
+test('direct and SQL API auth checkpoints share the same object keys', () => {
+  assert.equal(authObjectKey('users'), 'auth:auth.users');
+  assert.equal(authObjectKey('identities'), 'auth:auth.identities');
+});
+
+test('forced authUidCast uuid still blocks integer targets with zero writes', async (t) => {
+  const pair = await withPgPair(
+    t,
+    `CREATE SCHEMA auth;
+     CREATE FUNCTION auth.uid() RETURNS integer LANGUAGE sql STABLE AS $$ SELECT NULL::integer $$;
+     CREATE TABLE auth.users (id uuid PRIMARY KEY, aud text, email text, encrypted_password text);
+     CREATE TABLE auth.identities (id uuid PRIMARY KEY, user_id uuid, provider text, provider_id text, identity_data jsonb);`,
+  );
+  if (!pair) return;
+  process.env.TEST_AUDIT_SOURCE_DB_URL = dbUrl(pair.sourceDb);
+  process.env.TEST_AUDIT_TARGET_DB_URL = dbUrl(pair.targetDb);
+  const configPath = writeUnitConfig(pair.workDir);
+  writeFileSync(
+    configPath,
+    readFileSync(configPath, 'utf8').replace(
+      'schema:\n    enabled: true',
+      'schema:\n    enabled: true\n    authUidCast: uuid',
+    ),
+  );
+  const cfg = loadConfig(configPath);
+  const report = await runMigrate(cfg, { modules: ['schema', 'auth'] });
+  assert.notEqual(report.status, 'success');
+  const pg = (await import('pg')).default;
+  const target = new pg.Client({ connectionString: dbUrl(pair.targetDb) });
+  await target.connect();
+  try {
+    const n = await target.query<{ n: string }>('SELECT count(*)::text AS n FROM auth.users');
+    assert.equal(n.rows[0].n, '0');
+  } finally {
+    await target.end();
+  }
+});
+
+test('function body AUTH.UID() on integer target is detected and blocks writes', async (t) => {
+  const pair = await withPgPair(
+    t,
+    `CREATE SCHEMA auth;
+     CREATE FUNCTION auth.uid() RETURNS integer LANGUAGE sql STABLE AS $$ SELECT NULL::integer $$;
+     CREATE TABLE auth.users (id uuid PRIMARY KEY, aud text, email text, encrypted_password text);
+     CREATE TABLE auth.identities (id uuid PRIMARY KEY, user_id uuid, provider text, provider_id text, identity_data jsonb);`,
+    `CREATE FUNCTION public.whoami() RETURNS uuid LANGUAGE sql AS $$ SELECT AUTH . UID ( ) $$;`,
+  );
+  if (!pair) return;
+  process.env.TEST_AUDIT_SOURCE_DB_URL = dbUrl(pair.sourceDb);
+  process.env.TEST_AUDIT_TARGET_DB_URL = dbUrl(pair.targetDb);
+  const cfg = loadConfig(writeUnitConfig(pair.workDir));
+  const report = await runMigrate(cfg, { modules: ['schema', 'auth'] });
+  assert.notEqual(report.status, 'success');
+  const pg = (await import('pg')).default;
+  const target = new pg.Client({ connectionString: dbUrl(pair.targetDb) });
+  await target.connect();
+  try {
+    const n = await target.query<{ n: string }>('SELECT count(*)::text AS n FROM auth.users');
+    assert.equal(n.rows[0].n, '0');
+  } finally {
+    await target.end();
+  }
+});
+
+test('verify fails when target auth.users is missing aud', async (t) => {
+  const pair = await withPgPair(t, `${TARGET_SUPABASE_AUTH_SCHEMA_SQL}\nALTER TABLE auth.users DROP COLUMN aud;`);
+  if (!pair) return;
+  process.env.TEST_AUDIT_SOURCE_DB_URL = dbUrl(pair.sourceDb);
+  process.env.TEST_AUDIT_TARGET_DB_URL = dbUrl(pair.targetDb);
+  const cfg = loadConfig(writeUnitConfig(pair.workDir));
+  const report = await runMigrate(cfg, { modules: ['schema', 'data', 'auth'] });
+  assert.equal(report.status, 'success', JSON.stringify(report.failures, null, 2));
+  const verify = await runVerify(cfg, ['auth']);
+  assert.equal(verify.passed, false);
+  assert.equal(verify.items.some((item) => item.check === 'auth.users aud' && item.passed === false), true);
+});
+
+test('verify fails after the V4 auth.users foreign key is dropped', async (t) => {
+  const pair = await withPgPair(t, TARGET_SUPABASE_AUTH_SCHEMA_SQL);
+  if (!pair) return;
+  process.env.TEST_AUDIT_SOURCE_DB_URL = dbUrl(pair.sourceDb);
+  process.env.TEST_AUDIT_TARGET_DB_URL = dbUrl(pair.targetDb);
+  const cfg = loadConfig(writeUnitConfig(pair.workDir));
+  const report = await runMigrate(cfg, { modules: ['schema', 'data', 'auth'] });
+  assert.equal(report.status, 'success', JSON.stringify(report.failures, null, 2));
+  const pg = (await import('pg')).default;
+  const target = new pg.Client({ connectionString: dbUrl(pair.targetDb) });
+  await target.connect();
+  try {
+    const fk = await target.query<{ conname: string }>(
+      `SELECT con.conname
+         FROM pg_constraint con
+         JOIN pg_class c ON c.oid = con.conrelid
+         JOIN pg_namespace n ON n.oid = c.relnamespace
+        WHERE n.nspname = 'public' AND c.relname = 'todos' AND con.contype = 'f'`,
+    );
+    assert.ok(fk.rows[0]?.conname, 'V4 migrate must install todos FK');
+    await target.query(`ALTER TABLE public.todos DROP CONSTRAINT ${fk.rows[0].conname}`);
+  } finally {
+    await target.end();
+  }
+  const verify = await runVerify(cfg, ['schema']);
+  assert.equal(verify.passed, false);
+  assert.equal(
+    verify.items.some((item) => item.check.includes('diff') && item.passed === false),
+    true,
+  );
+});

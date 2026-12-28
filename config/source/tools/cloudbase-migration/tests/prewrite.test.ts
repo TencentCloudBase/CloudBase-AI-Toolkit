@@ -132,7 +132,8 @@ function makeMockPgClient(handlers: {
     def: string;
     ref_schema: string | null;
     ref_table: string | null;
-    ref_type: string | null;
+    ref_type?: string | null;
+    ref_columns?: string[] | null;
   }>;
   views?: Array<{
     nspname: string;
@@ -146,6 +147,9 @@ function makeMockPgClient(handlers: {
   return {
     async query(sql: string) {
       handlers.onQuery?.(sql);
+      if (sql.includes('SET search_path')) {
+        return { rows: [] };
+      }
       if (sql.includes('FROM pg_namespace ORDER BY nspname')) {
         return { rows: (handlers.schemas ?? ['public']).map((nspname) => ({ nspname })) };
       }
@@ -181,7 +185,12 @@ function makeMockPgClient(handlers: {
         return { rows: handlers.policies ?? [] };
       }
       if (sql.includes('FROM pg_constraint con') && sql.includes("con.contype IN")) {
-        return { rows: handlers.constraints ?? [] };
+        return {
+          rows: (handlers.constraints ?? []).map((row) => ({
+            ...row,
+            ref_columns: row.ref_columns ?? (row.ref_type ? ['id'] : null),
+          })),
+        };
       }
       if (sql.includes('pg_get_viewdef')) {
         return { rows: handlers.views ?? [] };
@@ -358,7 +367,9 @@ test('IntrospectProfile dynamic auto strategy defers to TargetProbeContext witho
 
 test('probeTarget classifies target AuthKind, reserved schemas, and unverifiable AK/SK-only state', async () => {
   assert.equal(classifyTargetAuthKind('text'), 'pg-auth');
-  assert.equal(classifyTargetAuthKind('character varying'), 'pg-auth');
+  assert.equal(classifyTargetAuthKind('character varying'), 'unknown');
+  assert.equal(classifyTargetAuthKind('varchar'), 'unknown');
+  assert.equal(classifyTargetAuthKind('uuid[]'), 'unknown');
   assert.equal(classifyTargetAuthKind('uuid'), 'supabase-auth');
   assert.equal(classifyTargetAuthKind(undefined), 'unknown');
 

@@ -17,6 +17,7 @@ import {
   shouldSkipAuthUsersUuidFk,
   SUPPORTED_EXTENSIONS,
 } from './rules.ts';
+import { containsAuthUidCall } from './authUidSql.ts';
 
 export interface IntrospectOptions {
   includeSchemas?: string[];
@@ -40,6 +41,7 @@ export interface TableInfo {
   columnTypes: Map<string, string>;
   pkColumns: string[];
   rowCountEstimate: number | null;
+  referencedTables: Array<{ schema: string; table: string }>;
 }
 
 export interface SequenceInfo {
@@ -126,6 +128,21 @@ export function selectSchemas(all: string[], options: IntrospectOptions): string
   return selected.sort();
 }
 
+function normalizePgTextArray(value: unknown): string[] {
+  if (Array.isArray(value)) return value.map((item) => String(item));
+  if (typeof value === 'string') {
+    const trimmed = value.trim();
+    if (trimmed.startsWith('{') && trimmed.endsWith('}')) {
+      return trimmed
+        .slice(1, -1)
+        .split(',')
+        .map((item) => item.replace(/^"(.*)"$/, '$1').trim())
+        .filter(Boolean);
+    }
+  }
+  return [];
+}
+
 export async function introspectSchema(client: PgClient, options: IntrospectOptions = {}): Promise<SchemaPlan> {
   const profile = options.profile ?? DEFAULT_INTROSPECT_PROFILE;
   const targetProbe = options.targetProbe;
@@ -134,8 +151,11 @@ export async function introspectSchema(client: PgClient, options: IntrospectOpti
   const skipAuthFk = shouldSkipAuthUsersUuidFk(profile, targetProbe);
   let sawAuthUidExpression = false;
   const noteAuthUid = (expression: string | null | undefined): void => {
-    if (expression && /auth\.uid\(\)/.test(expression)) sawAuthUidExpression = true;
+    if (containsAuthUidCall(expression)) sawAuthUidExpression = true;
   };
+
+  // Force schema-qualified deparse so auth.uid() is not emitted as uid().
+  await client.query(`SET search_path TO pg_catalog`);
   const objects: MigrationObject[] = [];
   const gaps: GapReportItem[] = [];
   const rewrites: Array<{ key: string; snippet: string }> = [];
@@ -504,6 +524,7 @@ export async function introspectSchema(client: PgClient, options: IntrospectOpti
       columnTypes,
       pkColumns: pk?.columns ?? [],
       rowCountEstimate: row.reltuples >= 0 ? Math.round(row.reltuples) : null,
+      referencedTables: [],
     };
     tables.push(info);
   }
@@ -580,16 +601,15 @@ export async function introspectSchema(client: PgClient, options: IntrospectOpti
     def: string;
     ref_schema: string | null;
     ref_table: string | null;
-    ref_type: string | null;
+    ref_columns: string[] | null;
   }>(
     `SELECT con.oid, con.connamespace, n.nspname, c.relname, con.conname, con.contype,
             pg_get_constraintdef(con.oid, true) AS def,
             fn.nspname AS ref_schema, fc.relname AS ref_table,
-            (SELECT format_type(a.atttypid, a.atttypmod)
+            (SELECT array_agg(a.attname::text ORDER BY k.ord)
                FROM pg_attribute a
                JOIN unnest(con.confkey) WITH ORDINALITY AS k(attnum, ord) ON a.attnum = k.attnum
-              WHERE a.attrelid = con.confrelid AND con.contype = 'f'
-              ORDER BY k.ord LIMIT 1) AS ref_type
+              WHERE a.attrelid = con.confrelid AND con.contype = 'f') AS ref_columns
      FROM pg_constraint con
      JOIN pg_class c ON c.oid = con.conrelid
      JOIN pg_namespace n ON n.oid = c.relnamespace
@@ -601,21 +621,27 @@ export async function introspectSchema(client: PgClient, options: IntrospectOpti
   );
   for (const row of constraintRows.rows) {
     if (!isTableSelected(row.nspname, row.relname, options.includeTables, options.excludeTables)) continue;
-    // Skip uuid FKs referencing auth.users(id) when target auth.users.id is non-uuid (e.g. pg-auth varchar(64)).
+    if (row.contype === 'f' && row.ref_schema && row.ref_table) {
+      const info = tables.find((t) => t.schema === row.nspname && t.name === row.relname);
+      if (info && !info.referencedTables.some((ref) => ref.schema === row.ref_schema && ref.table === row.ref_table)) {
+        info.referencedTables.push({ schema: row.ref_schema, table: row.ref_table });
+      }
+    }
+    const refColumns = normalizePgTextArray(row.ref_columns);
+    // Skip FKs that reference auth.users(id) unless the live probe verified auth.users.id as uuid.
     if (
       skipAuthFk &&
       row.contype === 'f' &&
       row.ref_schema === 'auth' &&
       row.ref_table === 'users' &&
-      row.ref_type &&
-      /^uuid\b/i.test(row.ref_type)
+      refColumns.includes('id')
     ) {
       gaps.push({
         category: 'foreign-key',
         name: `${row.nspname}.${row.relname}.${row.conname}`,
         reason:
-          targetProbe?.targetAuthKind === 'pg-auth'
-            ? `外键引用 auth.users(id)：源端为 uuid，已核实目标 AuthKind=pg-auth 且 auth.users.id 为 ${targetProbe.authUsersIdType ?? 'non-uuid'}，类型无法对齐，已跳过该外键`
+          targetProbe?.status === 'verified' && targetProbe.authUsersIdType
+            ? `外键引用 auth.users(id)：目标 auth.users.id 为 ${targetProbe.authUsersIdType}，不是已核实的 uuid，已跳过该外键`
             : '外键引用 auth.users(id)：目标 auth.users.id 类型尚未核实为 uuid，已跳过该外键，避免按 pg-auth 或 supabase-auth 猜测',
         detail: row.def,
       });

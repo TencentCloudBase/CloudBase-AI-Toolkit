@@ -73,7 +73,7 @@ test('direct auth COPY honors includeAnonymous=false for users and identities', 
     true,
   );
   assert.match(identities.selectSql, /"user_id" IN \(SELECT "id" FROM "auth"\."users"/);
-  assert.equal(authCopyWhereClause('users', cfg({ includeAnonymous: true }), true), '');
+  assert.match(authCopyWhereClause('users', cfg({ includeAnonymous: true }), true), /supabase\.internal/);
 });
 
 test('SQL API aud rewrite uses quote_nullable target envId', () => {

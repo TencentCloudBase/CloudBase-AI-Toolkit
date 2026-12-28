@@ -52,7 +52,7 @@ export interface SchemaModuleConfig {
   authUidCast?: AuthUidCastMode;
   /**
    * Controls auth.users(id) foreign keys. 'auto' keeps FKs only when the
-   * verified target is supabase-auth with uuid auth.users.id.
+   * live probe verified auth.users.id as exact uuid.
    */
   authUsersFk?: AuthUsersFkMode;
 }

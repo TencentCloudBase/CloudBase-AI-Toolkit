@@ -111,20 +111,28 @@ export async function loadPlan(cfg: ResolvedConfig, options?: LoadPlanOptions): 
   return provider.loadPlan(cfg, options);
 }
 
-async function probeConfiguredTarget(
+export async function probeConfiguredTarget(
   cfg: ResolvedConfig,
   options: {
     targetRaw?: PgClient | null;
     reservedSchemas?: ReadonlySet<string>;
     authMethod?: PreflightResult['authMethod'];
+    /** When set, probe only this writer channel. Never reopen a different channel. */
+    writeChannel?: 'direct' | 'sql-api' | 'none';
+    allowDirectReconnect?: boolean;
   } = {},
 ): Promise<TargetProbeContext> {
   const authMethod = options.authMethod ?? (await runPreflight(cfg)).authMethod;
   const hasAkSk = authMethod === 'aksk' || Boolean(cfg.target.secretId && cfg.target.secretKey);
   let ownedTarget: Target | null = null;
   let targetRaw = options.targetRaw ?? null;
+  const writeChannel = options.writeChannel;
   try {
-    if (!targetRaw && cfg.target.databaseUrl) {
+    const mayReconnectDirect =
+      options.allowDirectReconnect !== false &&
+      writeChannel !== 'sql-api' &&
+      writeChannel !== 'none';
+    if (!targetRaw && cfg.target.databaseUrl && mayReconnectDirect) {
       try {
         ownedTarget = await createTarget(cfg);
         targetRaw = ownedTarget instanceof DirectTarget ? ownedTarget.raw : null;
@@ -132,12 +140,29 @@ async function probeConfiguredTarget(
         targetRaw = null;
       }
     }
-    const sqlApi = !targetRaw && hasAkSk ? new SqlApiClient(cfg) : null;
+    if (writeChannel === 'direct' && !targetRaw) {
+      return {
+        status: 'unverifiable',
+        channel: 'direct',
+        targetAuthKind: 'unknown',
+        reason: '写通道为直连，但目标 PG 连接不可用，无法在直连通道核实目标库状态',
+      };
+    }
+    const useSqlApi = writeChannel === 'sql-api' || (!writeChannel && !targetRaw && hasAkSk);
+    const sqlApi = useSqlApi && hasAkSk ? new SqlApiClient(cfg) : null;
+    if (writeChannel === 'sql-api' && !sqlApi) {
+      return {
+        status: 'unverifiable',
+        channel: 'sql-api',
+        targetAuthKind: 'unknown',
+        reason: '写通道为 SQL API，但缺少可用于探测的 AK/SK，无法核实目标库状态',
+      };
+    }
     return await probeTarget({
-      targetRaw,
+      targetRaw: writeChannel === 'sql-api' ? null : targetRaw,
       sqlApi,
       allowSqlApiProbe: Boolean(sqlApi),
-      channel: targetRaw ? 'direct' : sqlApi ? 'sql-api' : undefined,
+      channel: writeChannel === 'sql-api' || (!targetRaw && sqlApi) ? 'sql-api' : targetRaw ? 'direct' : undefined,
       reservedSchemas: options.reservedSchemas,
       authMethod,
       hasAkSk,
@@ -145,6 +170,17 @@ async function probeConfiguredTarget(
   } finally {
     if (ownedTarget) await ownedTarget.close().catch(() => undefined);
   }
+}
+
+function selectedWriteChannel(
+  capabilities: PreflightResult['capabilities'],
+  targetRaw: PgClient | null,
+): 'direct' | 'sql-api' | 'none' {
+  const channels = [capabilities.schema?.channel, capabilities.data?.channel, capabilities.auth?.channel];
+  if (channels.includes('sql-api') || channels.includes('migration-api')) return 'sql-api';
+  if (targetRaw) return 'direct';
+  if (channels.includes('direct')) return 'direct';
+  return 'none';
 }
 
 export async function runInventory(
@@ -286,10 +322,13 @@ export async function runMigrate(cfg: ResolvedConfig, options: MigrateOptions = 
     const targetRaw = target instanceof DirectTarget ? target.raw : null;
     let targetProbe: TargetProbeContext | undefined;
     if (needsDb) {
+      const writeChannel = selectedWriteChannel(capabilities, targetRaw);
       targetProbe = await probeConfiguredTarget(cfg, {
         targetRaw,
         reservedSchemas: profile?.reservedTargetSchemas,
         authMethod: preflight.authMethod,
+        writeChannel,
+        allowDirectReconnect: false,
       });
       report.preflight.targetProbe = targetProbe;
     }
@@ -330,36 +369,91 @@ export async function runMigrate(cfg: ResolvedConfig, options: MigrateOptions = 
 
     const runSchema = modules.includes('schema');
     const runData = modules.includes('data');
+    const runAuth = modules.includes('auth');
     const fastLoad = cfg.modules.data.fastLoad;
     let schemaPostPending = false;
+    let schemaPostBeforeData = false;
     let schemaPostChannel: 'direct' | 'migration-api' = 'direct';
     const shouldStop = (): boolean => Boolean(options.failFast && report.failures.length > 0);
+    const deferSchemaPost = (runData && fastLoad) || runAuth;
 
     if (runSchema) {
       const cap = capabilities.schema;
       if (!cap.executable) {
         markModuleSkipped(report, 'schema', cap.reason ?? 'schema 模块不可执行');
       } else if (cap.channel === 'migration-api') {
-        if (runData && fastLoad) {
+        if (deferSchemaPost) {
           const preObjs = plan.objects.filter((o) => o.phase === 'pre');
           const apiPre = await runSchemaViaMigrationApi(cfg, preObjs, state, options);
           recordSchemaResults(report, apiPre.results, 'migration-api');
           if (apiPre.gaps?.length) gaps.push(...apiPre.gaps);
           schemaPostPending = true;
+          schemaPostBeforeData = runAuth && !(runData && fastLoad);
           schemaPostChannel = 'migration-api';
         } else {
           const apiResult = await runSchemaViaMigrationApi(cfg, plan.objects, state, options);
           recordSchemaResults(report, apiResult.results, 'migration-api');
           if (apiResult.gaps?.length) gaps.push(...apiResult.gaps);
         }
-      } else if (runData && fastLoad) {
+      } else if (deferSchemaPost) {
         const pre = await runSchemaModule(plan.objects, state, target!, { phase: 'pre', ...options });
         recordSchemaResults(report, pre.results, 'direct');
         schemaPostPending = true;
+        schemaPostBeforeData = runAuth && !(runData && fastLoad);
       } else {
         const all = await runSchemaModule(plan.objects, state, target!, { phase: 'both', ...options });
         recordSchemaResults(report, all.results, 'direct');
       }
+    }
+
+    if (!shouldStop() && modules.includes('auth')) {
+      const cap = capabilities.auth;
+      if (!cap.executable) {
+        markModuleSkipped(report, 'auth', cap.reason ?? 'auth 模块不可执行');
+      } else if (cap.channel === 'sql-api') {
+        const authResult = await runAuthViaSqlApi(cfg, state, new SqlApiClient(cfg), options);
+        report.modules.auth = { status: authResult.status, detail: authResult.detail };
+        for (const f of authResult.failures) {
+          report.failures.push({
+            key: f.key,
+            kind: 'auth',
+            schema: 'auth',
+            name: '',
+            status: 'failed',
+            attempts: 1,
+            error: f.error,
+          });
+        }
+      } else if (!targetRaw) {
+        markModuleSkipped(report, 'auth', 'auth 模块不可执行');
+      } else {
+        const authResult = await runAuthModule(cfg, state, targetRaw, options);
+        report.modules.auth = { status: authResult.status, detail: authResult.detail };
+        for (const f of authResult.failures) {
+          report.failures.push({
+            key: f.key,
+            kind: 'auth',
+            schema: 'auth',
+            name: '',
+            status: 'failed',
+            attempts: 1,
+            error: f.error,
+          });
+        }
+      }
+    }
+
+    if (!shouldStop() && schemaPostPending && schemaPostBeforeData && runSchema) {
+      if (schemaPostChannel === 'migration-api') {
+        const postObjs = plan.objects.filter((o) => o.phase === 'post');
+        const apiPost = await runSchemaViaMigrationApi(cfg, postObjs, state, options);
+        recordSchemaResults(report, apiPost.results, 'migration-api');
+        if (apiPost.gaps?.length) gaps.push(...apiPost.gaps);
+      } else {
+        const post = await runSchemaModule(plan.objects, state, target!, { phase: 'post', ...options });
+        recordSchemaResults(report, post.results, 'direct');
+      }
+      schemaPostPending = false;
     }
 
     if (runData && !shouldStop()) {
@@ -412,43 +506,6 @@ export async function runMigrate(cfg: ResolvedConfig, options: MigrateOptions = 
           });
         }
         gaps.push(...dataResult.gaps);
-      }
-    }
-
-    if (!shouldStop() && modules.includes('auth')) {
-      const cap = capabilities.auth;
-      if (!cap.executable) {
-        markModuleSkipped(report, 'auth', cap.reason ?? 'auth 模块不可执行');
-      } else if (cap.channel === 'sql-api') {
-        const authResult = await runAuthViaSqlApi(cfg, state, new SqlApiClient(cfg), options);
-        report.modules.auth = { status: authResult.status, detail: authResult.detail };
-        for (const f of authResult.failures) {
-          report.failures.push({
-            key: f.key,
-            kind: 'auth',
-            schema: 'auth',
-            name: '',
-            status: 'failed',
-            attempts: 1,
-            error: f.error,
-          });
-        }
-      } else if (!targetRaw) {
-        markModuleSkipped(report, 'auth', 'auth 模块不可执行');
-      } else {
-        const authResult = await runAuthModule(cfg, state, targetRaw, options);
-        report.modules.auth = { status: authResult.status, detail: authResult.detail };
-        for (const f of authResult.failures) {
-          report.failures.push({
-            key: f.key,
-            kind: 'auth',
-            schema: 'auth',
-            name: '',
-            status: 'failed',
-            attempts: 1,
-            error: f.error,
-          });
-        }
       }
     }
 
@@ -674,10 +731,6 @@ export async function runVerify(
       } else {
         const provider = getSourceProvider(cfg.source.provider);
         const profile = provider.getIntrospectProfile?.(cfg);
-        const targetProbe = await probeConfiguredTarget(cfg, {
-          reservedSchemas: profile?.reservedTargetSchemas,
-        });
-        plan = await loadPlan(cfg, { targetProbe, profile });
         let usedSqlApi = false;
         if (cfg.target.databaseUrl) {
           try {
@@ -691,6 +744,14 @@ export async function runVerify(
         } else {
           throw new Error('verify 需要 target.databaseUrl，或腾讯云 AK/SK 走 ExecutePGSql 校验');
         }
+
+        const targetProbe = await probeConfiguredTarget(cfg, {
+          targetRaw: target instanceof DirectTarget ? target.raw : null,
+          reservedSchemas: profile?.reservedTargetSchemas,
+          writeChannel: usedSqlApi ? 'sql-api' : target instanceof DirectTarget ? 'direct' : 'none',
+          allowDirectReconnect: false,
+        });
+        plan = await loadPlan(cfg, { targetProbe, profile });
 
         if (usedSqlApi) {
           items.push(...(await verifyViaSqlApi(cfg, plan, new SqlApiClient(cfg), dbModules)));

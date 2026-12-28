@@ -83,9 +83,24 @@ export async function runPreflight(
 export function classifyTargetAuthKind(uidReturnType: string | undefined): TargetAuthKind {
   if (!uidReturnType) return 'unknown';
   const normalized = uidReturnType.trim().toLowerCase();
-  if (/^uuid\b/.test(normalized)) return 'supabase-auth';
-  if (/^(text|character varying|varchar)\b/.test(normalized)) return 'pg-auth';
+  if (normalized === 'uuid') return 'supabase-auth';
+  if (normalized === 'text') return 'pg-auth';
   return 'unknown';
+}
+
+function requireSingleScalarRow<T extends Record<string, unknown>>(
+  rows: T[],
+  field: string,
+  label: string,
+): string {
+  if (rows.length !== 1) {
+    throw new Error(`目标库 ${label} 探测必须恰好返回一行，实际 ${rows.length} 行`);
+  }
+  const value = rows[0]?.[field];
+  if (typeof value !== 'string' || value.trim().length === 0) {
+    throw new Error(`目标库 ${label} 探测返回了缺少 ${field} 的行`);
+  }
+  return value.trim();
 }
 
 /** Live target AuthKind probe. Must execute auth.uid(); catalog guesses are not used. */
@@ -150,11 +165,7 @@ export async function probeTarget(options: ProbeTargetOptions): Promise<TargetPr
         reason: '目标库 auth.uid() 实时探测未返回结果，无法核实 AuthKind',
       };
     }
-    const rawUidType = uidRows[0]?.uid_type;
-    if (typeof rawUidType !== 'string' || rawUidType.trim().length === 0) {
-      throw new Error('目标库 auth.uid() 探测返回了缺少 uid_type 的行');
-    }
-    const authUidReturnType = rawUidType.trim();
+    const authUidReturnType = requireSingleScalarRow(uidRows, 'uid_type', 'auth.uid()');
 
     const usersIdRows = await runner.query<{ id_type: string }>(
       `SELECT format_type(a.atttypid, a.atttypmod) AS id_type
@@ -162,16 +173,14 @@ export async function probeTarget(options: ProbeTargetOptions): Promise<TargetPr
        JOIN pg_class c ON c.oid = a.attrelid
        JOIN pg_namespace n ON n.oid = c.relnamespace
        WHERE n.nspname = 'auth' AND c.relname = 'users' AND a.attname = 'id'
-         AND a.attnum > 0 AND NOT a.attisdropped
-       LIMIT 1`,
+         AND a.attnum > 0 AND NOT a.attisdropped`,
     );
     let authUsersIdType: string | undefined;
-    if (usersIdRows.length > 0) {
-      const rawIdType = usersIdRows[0]?.id_type;
-      if (typeof rawIdType !== 'string' || rawIdType.trim().length === 0) {
-        throw new Error('目标库 auth.users.id 探测返回了缺少 id_type 的行');
-      }
-      authUsersIdType = rawIdType.trim();
+    if (usersIdRows.length > 1) {
+      throw new Error(`目标库 auth.users.id 探测必须至多返回一行，实际 ${usersIdRows.length} 行`);
+    }
+    if (usersIdRows.length === 1) {
+      authUsersIdType = requireSingleScalarRow(usersIdRows, 'id_type', 'auth.users.id');
     }
 
     const roleRows = await runner.query<{ rolname: string }>(

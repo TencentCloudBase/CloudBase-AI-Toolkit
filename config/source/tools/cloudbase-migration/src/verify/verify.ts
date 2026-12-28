@@ -5,7 +5,9 @@ import { getSourceProvider } from '../providers/registry.ts';
 import { introspectSchema, type SchemaPlan } from '../schema/introspect.ts';
 import { computeTableHash, dataTables } from '../modules/data.ts';
 import { verifyAuthModule } from '../modules/auth.ts';
-import { classifyTargetAuthKind, probeTarget } from '../preflight.ts';
+import { probeTarget } from '../preflight.ts';
+import { literalContainsRewrittenAuthUid } from '../schema/authUidSql.ts';
+import { rewriteAuthUidCasts } from '../schema/rules.ts';
 import { runnerFromPg, sqlBool } from '../modules/realtime.ts';
 import { verifyDeployedFunctionsOpa } from '../modules/functions/opa.ts';
 import { verifySequenceAlignment } from './sequences.ts';
@@ -42,35 +44,28 @@ export async function verifyAll(
   const profile = provider.getIntrospectProfile?.(cfg);
 
   if (options.modules.includes('schema')) {
-    let uidType: string | undefined;
-    let uidProbeError: string | undefined;
-    try {
-      const uidProbe = await targetRaw.query<{ uid_type: string }>(
-        'SELECT pg_typeof(auth.uid())::text AS uid_type',
-      );
-      uidType = typeof uidProbe.rows[0]?.uid_type === 'string' ? uidProbe.rows[0].uid_type : undefined;
-    } catch (err) {
-      uidProbeError = err instanceof Error ? err.message : String(err);
-    }
-    const authKind = classifyTargetAuthKind(uidType);
-    const authUidCast = cfg.modules.schema.authUidCast ?? 'auto';
-    const uidAligned =
-      !uidProbeError && authKind !== 'unknown' && !(authKind === 'pg-auth' && authUidCast === 'none');
-    items.push({
-      module: 'schema',
-      check: 'auth.uid() 类型对齐',
-      passed: uidAligned,
-      detail: uidProbeError
-        ? `目标端 auth.uid() 实时探测失败：${uidProbeError}`
-        : authKind === 'unknown'
-          ? `目标端 auth.uid() 返回类型无法核实（${uidType ?? 'missing'}）`
-          : `目标 AuthKind=${authKind}，auth.uid()=${uidType}，authUidCast=${authUidCast}`,
-    });
-
     const targetProbe = await probeTarget({
       targetRaw,
       channel: 'direct',
       reservedSchemas: profile?.reservedTargetSchemas,
+    });
+    const authKind = targetProbe.targetAuthKind;
+    const uidType = targetProbe.authUidReturnType;
+    const authUidCast = cfg.modules.schema.authUidCast ?? 'auto';
+    const uidAligned =
+      targetProbe.status === 'verified' &&
+      authKind !== 'unknown' &&
+      !(authKind === 'pg-auth' && authUidCast === 'none');
+    items.push({
+      module: 'schema',
+      check: 'auth.uid() 类型对齐',
+      passed: uidAligned,
+      detail:
+        targetProbe.status !== 'verified'
+          ? `目标端 auth.uid() 实时探测失败：${targetProbe.reason ?? 'unverifiable'}`
+          : authKind === 'unknown'
+            ? `目标端 auth.uid() 返回类型无法核实（${uidType ?? 'missing'}）`
+            : `目标 AuthKind=${authKind}，auth.uid()=${uidType}，authUidCast=${authUidCast}`,
     });
     const targetPlan = await introspectSchema(targetRaw, {
       includeSchemas: cfg.modules.schema.includeSchemas,
@@ -105,6 +100,45 @@ export async function verifyAll(
         detail: `源端 ${srcCount}，目标端 ${tgtCount}`,
       });
     }
+
+    await targetRaw.query(`SET search_path TO pg_catalog`);
+    const targetExprs = await targetRaw.query<{ expr: string }>(
+      `SELECT pg_get_expr(ad.adbin, ad.adrelid) AS expr
+         FROM pg_attrdef ad
+         JOIN pg_class c ON c.oid = ad.adrelid
+         JOIN pg_namespace n ON n.oid = c.relnamespace
+        WHERE n.nspname = ANY($1::text[])
+       UNION ALL
+       SELECT pg_get_constraintdef(con.oid, true)
+         FROM pg_constraint con
+         JOIN pg_class c ON c.oid = con.conrelid
+         JOIN pg_namespace n ON n.oid = c.relnamespace
+        WHERE n.nspname = ANY($1::text[]) AND con.contype = 'c'
+       UNION ALL
+       SELECT pg_get_viewdef(c.oid, true)
+         FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+        WHERE n.nspname = ANY($1::text[]) AND c.relkind IN ('v','m')
+       UNION ALL
+       SELECT COALESCE(qual, '') || ' ' || COALESCE(with_check, '')
+         FROM pg_policies WHERE schemaname = ANY($1::text[])`,
+      [plan.schemas.length ? plan.schemas : ['public']],
+    );
+    const corrupted = targetExprs.rows.filter((row) => literalContainsRewrittenAuthUid(row.expr ?? ''));
+    const uncast =
+      authKind === 'pg-auth' && authUidCast !== 'none'
+        ? targetExprs.rows.filter((row) => rewriteAuthUidCasts(row.expr ?? '').rewrites.length > 0)
+        : [];
+    items.push({
+      module: 'schema',
+      check: 'auth.uid() 表达式校验',
+      passed: corrupted.length === 0 && uncast.length === 0,
+      detail:
+        corrupted.length > 0
+          ? '目标端字符串字面量中的 auth.uid() 被错误改写'
+          : uncast.length > 0
+            ? '目标端仍有未按 text AuthKind 改写的 auth.uid() 调用'
+            : 'auth.uid() 调用与字面量保持一致',
+    });
   }
 
   if (options.modules.includes('data')) {
