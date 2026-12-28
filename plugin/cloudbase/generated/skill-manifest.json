@@ -1,6 +1,6 @@
 {
   "version": 2,
-  "generatedAt": "2026-12-28T03:03:58.752Z",
+  "generatedAt": "2026-12-28T03:07:57.962Z",
   "skills": {
     "ai-model-nodejs": {
       "name": "ai-model-nodejs",
@@ -1288,12 +1288,14 @@
           "cloudbase-migrate",
           "Supabase 迁移",
           "迁移到 CloudBase",
+          "迁到 CloudBase",
           "migration.yaml",
           "对象存储迁移",
           "Supabase Storage 迁移",
           "S3 迁移",
           "Vercel 迁移",
           "迁移 Vercel",
+          "Vercel migration",
           "migrate from Vercel",
           "replace Vercel",
           "Next.js 迁移"
@@ -1324,8 +1326,20 @@
             "migrate"
           ],
           [
+            "Vercel",
+            "migration"
+          ],
+          [
+            "Vercel",
+            "迁到"
+          ],
+          [
             "Next.js",
             "迁移"
+          ],
+          [
+            "Next.js",
+            "迁到"
           ]
         ],
         "anyOf": [

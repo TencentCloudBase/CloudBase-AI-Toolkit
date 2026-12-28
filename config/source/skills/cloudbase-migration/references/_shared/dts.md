@@ -3,7 +3,7 @@
 > 适用接口：数据传输服务 DTS 新版数据迁移接口
 > 请求域名：`dts.tencentcloudapi.com`　接口版本：`2021-12-06`　请求方式：腾讯云云 API（需 AK/SK）
 >
-> 与迁移工具的关系：DTS 是**可选的文档化流程**，工具不封装 DTS API，也不会自动创建/等待任务；`modules.data.transport: dts` 只做标记（skipped + gap）。在 skill 流程中优先向用户推荐 DTS，用户明确不用时才回退到工具内置 `copy` / `sql-api`。按本文创建全量（或全量+增量）DTS 任务后，用工具的 `verify` 校验行数与哈希。结构化 schema、Auth、Realtime、pg_cron、函数仍走工具的其他模块。
+> 与迁移工具的关系：DTS 是**可选的文档化流程**，工具不封装 DTS API，也不会自动创建/等待任务。本文适用于双方均为 PostgreSQL 的迁移（见第 0 节），包括 Neon / Vercel Postgres 等通用 PG。工具内置 `schema` / `copy` / `sql-api` / `verify` **仅适用于** `source.provider: supabase`（见第 7 节）：仅 Supabase 来源可在 `modules.data.transport: dts` 上做 skipped + gap 标记，优先推荐 DTS，用户明确不用时才回退 `copy` / `sql-api`，并在 DTS 完成后用工具 `verify` 校验行数与哈希；结构化 schema、Auth、Realtime、pg_cron、函数也仅在该来源走工具其他模块。Neon / Vercel Postgres 只按本文创建/观察 DTS 任务，并用目标库只读 SQL 或验收文档核对，不得调用上述工具模块。
 
 ## 0. 适用链路与必填信息清单
 

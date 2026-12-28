@@ -5,8 +5,8 @@
     "cloudbase-migration": {
       "priority": 7,
       "promptSignals": {
-        "phrases": ["cloudbase-migration", "cloudbase-migrate", "Supabase 迁移", "迁移到 CloudBase", "migration.yaml", "对象存储迁移", "Supabase Storage 迁移", "S3 迁移", "Vercel 迁移", "迁移 Vercel", "migrate from Vercel", "replace Vercel", "Next.js 迁移"],
-        "allOf": [["Supabase", "迁移"], ["CloudBase", "迁入"], ["对象存储", "迁移"], ["pgstore", "迁移"], ["Vercel", "迁移"], ["Vercel", "migrate"], ["Next.js", "迁移"]],
+        "phrases": ["cloudbase-migration", "cloudbase-migrate", "Supabase 迁移", "迁移到 CloudBase", "迁到 CloudBase", "migration.yaml", "对象存储迁移", "Supabase Storage 迁移", "S3 迁移", "Vercel 迁移", "迁移 Vercel", "Vercel migration", "migrate from Vercel", "replace Vercel", "Next.js 迁移"],
+        "allOf": [["Supabase", "迁移"], ["CloudBase", "迁入"], ["对象存储", "迁移"], ["pgstore", "迁移"], ["Vercel", "迁移"], ["Vercel", "migrate"], ["Vercel", "migration"], ["Vercel", "迁到"], ["Next.js", "迁移"], ["Next.js", "迁到"]],
         "anyOf": ["DTS", "pg_cron", "Edge Functions", "Realtime", "pgstore", "TUS"],
         "noneOf": [],
         "minScore": 6

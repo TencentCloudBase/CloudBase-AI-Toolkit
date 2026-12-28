@@ -374,6 +374,8 @@ describe("cloudbase-migration skill-metadata signals", () => {
     "migrate from Vercel to CloudBase",
     "replace Vercel with CloudBase hosting",
     "把这个 Vercel Next.js 项目迁移到 CloudBase，先做只读预检",
+    "Vercel migration to CloudBase",
+    "把这个 Vercel Next.js 项目迁到 CloudBase",
   ])("matches Vercel migration intent: %s", (prompt) => {
     const result = matchPromptWithReason(normalizePromptText(prompt), compiled);
     expect(result.matched, prompt).toBe(true);
