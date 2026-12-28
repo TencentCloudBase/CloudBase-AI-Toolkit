@@ -442,16 +442,17 @@
   {
     "id": "cloudbase-migration",
     "skill": "cloudbase-migration",
-    "title": "开发工具：迁移指南（Supabase）",
-    "description": "将现有 Supabase 项目迁移到 CloudBase（PostgreSQL + 身份认证 v4），使用免安装依赖的单文件工具，结合 Stage 0、可选 DTS、HTTP/Event 函数迁移与 CP1–CP4 验收（建议用 /cloudbase-migration 显式激活）",
-    "shortDescription": "Supabase 项目迁移编排与验收",
+    "title": "开发工具：迁移指南（Supabase / Vercel 路由）",
+    "description": "将现有 Supabase 项目迁移到 CloudBase（PostgreSQL + 身份认证 v4），使用免安装依赖的单文件工具；Vercel 应用按平面做 Stage 0 薄路由，不新增 provider。结合可选 DTS、HTTP/Event 函数迁移与 CP1–CP4 验收（建议用 /cloudbase-migration 显式激活）",
+    "shortDescription": "Supabase 迁移与 Vercel 平面路由",
     "category": "tools",
     "order": 7,
     "weight": "normal",
     "prompts": [
       "/cloudbase-migration 帮我把现有 Supabase 项目迁移到 CloudBase 环境 <envId>，先做只读盘点与规模评估",
       "/cloudbase-migration 评估并迁移 Supabase Edge Functions、pg_cron 和 Realtime 到 CloudBase 环境 <envId>",
-      "/cloudbase-migration 使用随 skill 分发的单文件工具迁移 Supabase 到 <envId>，先推荐 DTS，再按确认的数据路径执行并验证 RLS"
+      "/cloudbase-migration 使用随 skill 分发的单文件工具迁移 Supabase 到 <envId>，先推荐 DTS，再按确认的数据路径执行并验证 RLS",
+      "/cloudbase-migration 把这个 Vercel Next.js 项目迁到 CloudBase 环境 <envId>，先按平面做只读预检，不要新增 vercel provider"
     ]
   },
   {
