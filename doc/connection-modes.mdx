@@ -294,7 +294,7 @@ https://tcb-api.cloud.tencent.com/mcp/v1?env_id=YOUR_ENV_ID&disable_plugins=rag,
 https://tcb-api.cloud.tencent.com/mcp/v1?env_id=YOUR_ENV_ID&disable_plugins=data-model
 ```
 
-当前可配置的插件名以 `mcp/src/server.ts` 为准，建议优先使用 canonical 名称：`env`, `database`, `database-nosql`, `database-sql`, `data-model`, `pg_database`, `pg_storage`, `mysql_database`, `functions`, `hosting`, `storage`, `setup`, `rag`, `cloudrun`, `deploy`, `gateway`, `app-auth`, `permissions`, `logs`, `apps`, `capi`, `msg-push`（需显式启用）, `feedback`。
+当前可配置的插件名以 `mcp/src/server.ts` 为准，建议优先使用 canonical 名称：`env`, `database-nosql`, `database-sql`, `data-model`, `pg_database`, `pg_storage`, `mysql_database`, `functions`, `hosting`, `storage`, `setup`, `rag`, `cloudrun`, `deploy`, `gateway`, `app-auth`, `permissions`, `logs`, `apps`, `capi`, `msg-push`（需显式启用）, `feedback`。
 
 > ⚠️ **没有 `site` 参数，也没有 `region` 参数。** 站点由你使用的**域名**决定——用国内站地址就是国内站，即使环境位于 `ap-singapore`；写成 `site=domestic` 不会生效。`region` 则随环境走：OAuth 接入时由 token 绑定的环境决定，需要查询其他地域时在工具调用里传 `region` 参数。
 
@@ -398,7 +398,7 @@ CloudBase MCP 针对不同部署场景提供分层安全保护：
 | `INTEGRATION_IDE` | 当前 IDE 标识（如 `Cursor`、`CodeBuddy`）（可选） | 用于日志与能力适配 |
 | `CLOUDBASE_MCP_PLUGINS_ENABLED` | 启用的插件列表，逗号分隔（可选） | 不设则使用默认插件集 |
 | `CLOUDBASE_MCP_PLUGINS_DISABLED` | 禁用的插件列表，逗号分隔（可选） | 与 URL 参数 `disable_plugins` 效果类似；例如 `data-model` 单独关闭数据模型 |
-| `CLOUDBASE_MCP_NARROW_BY_ENV_TYPE` | 设为 `true` 时按环境类型收窄工具面（可选） | 默认关闭；PG 环境额外隐藏 MySQL 与传统存储 4 个工具，传统模式不变，详见[支持的插件](#supported-plugins) |
+| `CLOUDBASE_MCP_NARROW_BY_ENV_TYPE` | 设为 `true` 时按环境类型收窄工具面（可选） | 默认关闭；PG 环境隐藏 4 个传统模式工具（预置 MySQL 实例时保留 MySQL 工具），传统模式不变，详见[支持的插件](#supported-plugins) |
 | `WORKSPACE_FOLDER_PATHS` / `PROJECT_ROOT` | 项目根目录（下载模板、远程文件等）（可选） | 不设则使用当前工作目录；CI 下可用 `GITHUB_WORKSPACE` 等 |
 | `CLOUDBASE_MCP_TELEMETRY_DISABLED` | 设为 `true` 关闭遥测上报（可选） | 默认上报 |
 | `CLOUDBASE_LOG_DIR` | 日志目录（可选） | 默认 `~/.cloudbase-mcp/logs` |
@@ -517,7 +517,6 @@ TCB_AUTH_OAUTH_ENDPOINT=https://auth.your-domain.com/oauth
 | 插件名 | 默认启用 | 说明 |
 |--------|----------|------|
 | `env` | 是 | 环境登录、环境查询、安全域名管理 |
-| `database` | 否 | 兼容组合名：等价于同时启用 `database-nosql` 与 `data-model` |
 | `database-nosql` | 是 | NoSQL 数据库（`database` 拆出的 NoSQL 部分） |
 | `data-model` | 是 | 数据模型（`database` 拆出的数据模型部分） |
 | `pg_database` | 是 | PostgreSQL 数据库 |
@@ -530,6 +529,7 @@ TCB_AUTH_OAUTH_ENDPOINT=https://auth.your-domain.com/oauth
 | `rag` | 是 | 知识库、技能、OpenAPI 与官方文档检索 |
 | `gateway` | 是 | 云函数访问入口与路由管理 |
 | `cloudrun` | 是 | 云托管服务初始化、部署与管理 |
+| `deploy` | 是 | 声明式部署（读取 `cloudbaserc`，构建并部署） |
 | `app-auth` | 是 | 应用侧认证配置 |
 | `permissions` | 是 | 权限、角色与安全规则 |
 | `logs` | 是 | 日志服务状态与日志检索 |
@@ -551,6 +551,8 @@ TCB_AUTH_OAUTH_ENDPOINT=https://auth.your-domain.com/oauth
 | `mysql` / `mysql-database` | `mysql_database` |
 | `sql-database` | `mysql_database` |
 
+旧组合名 `database` 仍然有效：等价于同时启用 `database-nosql` 与 `data-model`（其两部分默认均已启用），可用于启用/禁用列表。
+
 未配置时默认启用上表中"默认启用"为"是"的插件；可通过环境变量或 URL 参数控制插件范围。`enable_plugins` / `disable_plugins` 以及 `CLOUDBASE_MCP_PLUGINS_ENABLED` / `CLOUDBASE_MCP_PLUGINS_DISABLED` 的多值格式均为**逗号分隔**。例如单独关闭数据模型（保留 NoSQL）：`CLOUDBASE_MCP_PLUGINS_DISABLED=data-model` 或 `disable_plugins=data-model`。
 
 ### 按环境类型收窄（可选）
@@ -560,7 +562,7 @@ TCB_AUTH_OAUTH_ENDPOINT=https://auth.your-domain.com/oauth
 - 本地：设置 `CLOUDBASE_MCP_NARROW_BY_ENV_TYPE=true`，或启动参数 `--narrow-by-env-type`
 - 自建/托管：`createCloudBaseMcpServer({ narrowByEnvType: true })`，托管入口对应 `serverOptions.narrowByEnvType`
 
-开启后，PG 环境会隐藏 `mysql_database` 与 `storage` 两个插件，工具清单正好少 `queryMysqlDatabase`、`manageMysqlDatabase`、`queryStorage`、`manageStorage` 四个；传统模式环境与无法判定环境类型时保持完整工具面。该开关在连接/启动时生效，运行中不会动态变更工具列表。
+开启后，PG 环境会隐藏 `storage` 插件；当该环境未预置 MySQL 实例时，同时隐藏 `mysql_database`（以及显式启用时的 `database-sql`）插件。默认工具清单正好少 `queryMysqlDatabase`、`manageMysqlDatabase`、`queryStorage`、`manageStorage` 四个；预置 MySQL 实例的 PG 环境保留 MySQL 工具，传统模式环境与无法判定环境类型时保持完整工具面。该开关在连接/启动时生效，运行中不会动态变更工具列表。
 
 ## 支持的工具
 

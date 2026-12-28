@@ -79,18 +79,6 @@ const DEFAULT_PLUGINS = [
   "feedback",
 ];
 
-function registerDatabase(server: ExtendedMcpServer) {
-  // NoSQL 数据库按站点能力集合注册（国际站默认不支持 NoSQL）
-  const { site } = resolveSiteAndRegion({
-    site: server.cloudBaseOptions?.site,
-    region: server.cloudBaseOptions?.region,
-  });
-  if (SITE_REGION_MAP[site].capabilities.noSql) {
-    registerDatabaseTools(server);
-  }
-  registerDataModelTools(server);
-}
-
 function registerMysqlDatabase(server: ExtendedMcpServer) {
   registerSQLDatabaseTools(server);
 }
@@ -108,7 +96,6 @@ function registerNoSQLDatabase(server: ExtendedMcpServer) {
 // 可用插件映射
 const AVAILABLE_PLUGINS: Record<string, PluginDefinition> = {
   env: { name: "env", register: registerEnvTools },
-  database: { name: "database", register: registerDatabase },
   mysql_database: { name: "mysql_database", register: registerMysqlDatabase },
   pg_database: { name: "pg_database", register: registerPGDatabaseTools },
   pg_storage: { name: "pg_storage", register: registerPGStorageTools },

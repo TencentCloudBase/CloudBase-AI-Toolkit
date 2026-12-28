@@ -1,15 +1,27 @@
 import { getCachedEnvId } from "../cloudbase-manager.js";
-import { queryEnvRuntimeBackends } from "../tools/env.js";
+import { queryEnvRuntimeBackends, type EnvRuntimeBackendSnapshot } from "../tools/env.js";
 import type { CloudBaseOptions } from "../types.js";
 import { isCloudMode } from "./cloud-mode.js";
 import { peekLocalEnvBinding } from "./env-binding.js";
+import { warn } from "./logger.js";
 
 /**
- * Plugins that only exist on classic ("non-PostgreSQL") environments. Disabling
- * them on PG removes exactly four tools: `queryMysqlDatabase`,
- * `manageMysqlDatabase`, `queryStorage`, `manageStorage`.
+ * Plugins that only exist on classic ("non-PostgreSQL") environments. On PG,
+ * disabling them removes at most four tools: `queryMysqlDatabase`,
+ * `manageMysqlDatabase`, `queryStorage`, `manageStorage` (the extra
+ * `database-sql` entry is not default-enabled and registers the same MySQL
+ * tools when explicitly enabled).
  */
-export const ENV_TYPE_NARROWED_PLUGINS = ["mysql_database", "storage"] as const;
+export const ENV_TYPE_NARROWED_PLUGINS = ["mysql_database", "database-sql", "storage"] as const;
+
+const MYSQL_NARROWED_PLUGINS = new Set<string>(["mysql_database", "database-sql"]);
+
+/** Cap the startup/request-time probe so a slow env query cannot stall the handshake. */
+const ENV_TYPE_PROBE_TIMEOUT_MS = 2_000;
+/** Environment type rarely changes; cache per envId so hosted requests do not re-probe. */
+const ENV_TYPE_CACHE_TTL_MS = 5 * 60 * 1000;
+
+const narrowedPluginsCache = new Map<string, { expiresAt: number; plugins: string[] }>();
 
 function resolveEnvIdForNarrowing(cloudBaseOptions?: CloudBaseOptions): string | undefined {
   if (cloudBaseOptions?.envId) {
@@ -21,6 +33,37 @@ function resolveEnvIdForNarrowing(cloudBaseOptions?: CloudBaseOptions): string |
     return undefined;
   }
   return peekLocalEnvBinding({ cachedEnvId: getCachedEnvId() }).envId ?? undefined;
+}
+
+function pickNarrowedPlugins(snapshot: EnvRuntimeBackendSnapshot): string[] {
+  if (snapshot.runtimeMode !== "postgresql") {
+    return [];
+  }
+  // MySQL tools stay when the PG environment also has a MySQL instance
+  // provisioned; classic storage is always hidden on PG.
+  return ENV_TYPE_NARROWED_PLUGINS.filter(
+    (plugin) => !snapshot.runtimeBackends.mysql || !MYSQL_NARROWED_PLUGINS.has(plugin),
+  );
+}
+
+async function probeEnvRuntimeBackends(
+  cloudBaseOptions: CloudBaseOptions | undefined,
+  envId: string,
+): Promise<EnvRuntimeBackendSnapshot | undefined> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      queryEnvRuntimeBackends(cloudBaseOptions, envId),
+      new Promise<undefined>((resolve) => {
+        timer = setTimeout(() => resolve(undefined), ENV_TYPE_PROBE_TIMEOUT_MS);
+        timer.unref?.();
+      }),
+    ]);
+  } finally {
+    if (timer !== undefined) {
+      clearTimeout(timer);
+    }
+  }
 }
 
 /**
@@ -39,13 +82,33 @@ export async function resolveEnvTypeNarrowedPlugins(
   if (!envId) {
     return [];
   }
-  try {
-    // ponytail: probes the environment when the server is created, at most once
-    // per server instance. The hosted path is stateless (one server per
-    // request), so if narrowing is enabled broadly there, cache this per envId.
-    const snapshot = await queryEnvRuntimeBackends(cloudBaseOptions, envId);
-    return snapshot.runtimeMode === "postgresql" ? [...ENV_TYPE_NARROWED_PLUGINS] : [];
-  } catch {
-    return [];
+  const cached = narrowedPluginsCache.get(envId);
+  if (cached && cached.expiresAt > Date.now()) {
+    return [...cached.plugins];
   }
+
+  let plugins: string[] = [];
+  try {
+    const snapshot = await probeEnvRuntimeBackends(cloudBaseOptions, envId);
+    if (!snapshot) {
+      warn(
+        `Environment type probe timed out after ${ENV_TYPE_PROBE_TIMEOUT_MS}ms; keeping the full tool surface`,
+        { envId },
+      );
+    } else {
+      plugins = pickNarrowedPlugins(snapshot);
+    }
+  } catch (error) {
+    warn(
+      "Failed to resolve environment type for tool narrowing; keeping the full tool surface",
+      error instanceof Error ? error : new Error(String(error)),
+    );
+  }
+  // Cache fail-open results too, with the same TTL, so a broken/slow env query
+  // cannot add a probe to every hosted request.
+  narrowedPluginsCache.set(envId, {
+    expiresAt: Date.now() + ENV_TYPE_CACHE_TTL_MS,
+    plugins: [...plugins],
+  });
+  return [...plugins];
 }
