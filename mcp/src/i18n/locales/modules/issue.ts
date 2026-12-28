@@ -4,7 +4,7 @@ export const issue = defineModule(
   {
     queryIssuesTitle: "查询环境 Issue",
     queryIssuesDescription:
-      "只读查询环境里平台检测出的 Issue（按“规则 × 环境”聚合，GroupId = RuleId）。" +
+      "只读查询环境里平台检测出的 Issue（按“规则 × 环境”聚合，GroupId = RuleId）。需在 MCP 配置里显式启用可选 issue 插件（不在默认插件列表中）。" +
       "action=list 返回按规则聚合的 EnvIssueGroups（每组 Resources 最多 20 条预览，ResourceCount 为全量资源数）、筛选后跨页去重的 Summary.ResourceTypes 与扫描摘要 Summary（Summary.LastCheckedAt 为最近一次真实落库扫描完成的时间，从未有可信结果落库时省略）；" +
       "action=group 按 GroupId（RuleId）调用 DescribeEnvIssueGroup 返回该组全量 Resources、Markdown 的 Description/FixGuide、ResourceType/ResourceTypeLabel、Status/IgnoredUntil 与跳转 Actions；" +
       "action=get 兼容按 GroupId、RuleId、规则 Code 或单资源 UUID（EnvIssueId）查询。" +
@@ -26,7 +26,7 @@ export const issue = defineModule(
     queryIssuesOffset: "分页偏移，不可为负",
     queryIssueRulesTitle: "查询 Issue 规则目录",
     queryIssueRulesDescription:
-      "只读查询已注册的 Issue 展示规则目录，回答平台会检查什么；不触发扫描，也不要求环境已经产生 Issue。查询环境中的实际命中组请使用 queryIssues(action=list)。" +
+      "只读查询已注册的 Issue 展示规则目录，回答平台会检查什么；不触发扫描，也不要求环境已经产生 Issue。需在 MCP 配置里显式启用可选 issue 插件。查询环境中的实际命中组请使用 queryIssues(action=list)。" +
       "envId 只用于校验当前用户对该环境的访问权限；不传时使用当前绑定环境。" +
       "每条规则包含 RuleId、Code、Category、Level、Source、Module、Title、Brief、Description 和 FixGuide（Markdown）、Detection、DocLink（中英文文档公网 URL）、Link（控制台相对 hash 路由）与 IsIgnorable。",
     issueIdRequired: "issueId 或 groupId 必填：传 GroupId（RuleId）、规则 Code 或资源级 UUID（EnvIssueId）",
@@ -37,7 +37,7 @@ export const issue = defineModule(
   {
     queryIssuesTitle: "Query environment issues",
     queryIssuesDescription:
-      "Read-only query for platform-detected issues aggregated by (rule, environment) where GroupId = RuleId. " +
+      "Read-only query for platform-detected issues aggregated by (rule, environment) where GroupId = RuleId. Requires explicitly enabling the optional issue plugin in MCP config (not in the default plugin list). " +
       "action=list returns rule-grouped EnvIssueGroups (up to 20 Resources preview items per group; ResourceCount is the full resource count), Summary.ResourceTypes (deduplicated across pages for the active filter), and Summary (Summary.LastCheckedAt is the last committed scan completion time, omitted before any trustworthy scan commits). " +
       "action=group calls DescribeEnvIssueGroup by GroupId (RuleId) and returns all Resources, Markdown Description/FixGuide, ResourceType/ResourceTypeLabel, Status/IgnoredUntil and navigation Actions. " +
       "action=get also accepts a GroupId, RuleId, rule Code, or a single-resource UUID (EnvIssueId). " +
@@ -59,7 +59,7 @@ export const issue = defineModule(
     queryIssuesOffset: "Pagination offset; must not be negative",
     queryIssueRulesTitle: "Query issue rule catalog",
     queryIssueRulesDescription:
-      "Read-only catalog of registered issue rules. Does not trigger scans or require existing issues. Use queryIssues(action=list) for findings in an environment. " +
+      "Read-only catalog of registered issue rules. Does not trigger scans or require existing issues. Requires explicitly enabling the optional issue plugin in MCP config. Use queryIssues(action=list) for findings in an environment. " +
       "envId only authorizes the caller against that environment; when omitted, the currently bound environment is used. " +
       "Each rule includes RuleId, Code, Category, Level, Source, Module, Title, Brief, Markdown Description and FixGuide, Detection, public DocLink, console hash route Link, and IsIgnorable.",
     issueIdRequired:
