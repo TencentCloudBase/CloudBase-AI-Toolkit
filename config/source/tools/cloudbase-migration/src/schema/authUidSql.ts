@@ -25,6 +25,11 @@ function isIdentCont(ch: string): boolean {
   return /[A-Za-z0-9_$\u0080-\uFFFF]/.test(ch);
 }
 
+/** Dollar-quote tags follow identifier rules but cannot contain `$`. */
+function isDollarTagCont(ch: string): boolean {
+  return /[A-Za-z0-9_\u0080-\uFFFF]/.test(ch);
+}
+
 function skipWhitespaceAndComments(sql: string, index: number): number {
   let i = index;
   while (i < sql.length) {
@@ -67,7 +72,7 @@ function readDollarTag(sql: string, index: number): string | null {
   if (sql[i] === '$') return '$$';
   if (!isIdentStart(sql[i] ?? '')) return null;
   i += 1;
-  while (i < sql.length && isIdentCont(sql[i])) i += 1;
+  while (i < sql.length && isDollarTagCont(sql[i])) i += 1;
   if (sql[i] !== '$') return null;
   return sql.slice(index, i + 1);
 }
@@ -493,5 +498,57 @@ export function unexpectedRewrittenAuthUidLiterals(sourceSql: string, targetSql:
   const sourceLiterals = new Set(extractSqlLiterals(sourceSql));
   return extractSqlLiterals(targetSql).some(
     (text) => /auth\.uid\(\)\s*::\s*uuid/i.test(text) && !sourceLiterals.has(text),
+  );
+}
+
+/**
+ * True when a pg-auth target still has uncast auth.uid() calls that the source
+ * needed rewritten. Already-cast source calls may deparse without the cast.
+ */
+export function targetAuthUidRewriteIncomplete(sourceSql: string, targetSql: string): boolean {
+  const sourceCalls = findAuthUidCalls(sourceSql);
+  const targetCalls = findAuthUidCalls(targetSql);
+  if (sourceCalls.length === targetCalls.length) {
+    return sourceCalls.some((call, index) => !call.alreadyCast && !targetCalls[index]?.alreadyCast);
+  }
+  const sourceNeeds = sourceCalls.filter((call) => !call.alreadyCast).length;
+  const sourceAlreadyCast = sourceCalls.filter((call) => call.alreadyCast).length;
+  const targetNeeds = targetCalls.filter((call) => !call.alreadyCast).length;
+  return sourceNeeds > 0 && targetNeeds > sourceAlreadyCast;
+}
+
+export interface ForeignKeyRef {
+  key: string;
+  refSchema: string;
+  refTable: string;
+  columns: string[];
+  refColumns: string[];
+}
+
+export function parseForeignKeyRef(sql: string): Omit<ForeignKeyRef, 'key'> | null {
+  const match =
+    /FOREIGN KEY\s*\(([^)]+)\)\s*REFERENCES\s+(?:(?:"([^"]+)"|([A-Za-z_][\w$]*))\.)?(?:"([^"]+)"|([A-Za-z_][\w$]*))\s*\(([^)]+)\)/i.exec(
+      sql,
+    );
+  if (!match) return null;
+  const split = (value: string) =>
+    value
+      .split(',')
+      .map((part) => part.trim().replace(/^"|"$/g, '').toLowerCase())
+      .filter(Boolean);
+  return {
+    refSchema: (match[2] || match[3] || 'public').toLowerCase(),
+    refTable: (match[4] || match[5] || '').toLowerCase(),
+    columns: split(match[1]),
+    refColumns: split(match[6]),
+  };
+}
+
+export function foreignKeyRefMatches(expected: Omit<ForeignKeyRef, 'key'>, actual: Omit<ForeignKeyRef, 'key'>): boolean {
+  return (
+    expected.refSchema === actual.refSchema &&
+    expected.refTable === actual.refTable &&
+    expected.columns.join(',') === actual.columns.join(',') &&
+    expected.refColumns.join(',') === actual.refColumns.join(',')
   );
 }

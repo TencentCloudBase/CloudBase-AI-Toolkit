@@ -6,8 +6,12 @@ import { introspectSchema, type SchemaPlan } from '../schema/introspect.ts';
 import { computeTableHash, dataTables } from '../modules/data.ts';
 import { verifyAuthModule } from '../modules/auth.ts';
 import { probeTarget } from '../preflight.ts';
-import { unexpectedRewrittenAuthUidLiterals } from '../schema/authUidSql.ts';
-import { rewriteAuthUidCasts } from '../schema/rules.ts';
+import {
+  foreignKeyRefMatches,
+  parseForeignKeyRef,
+  targetAuthUidRewriteIncomplete,
+  unexpectedRewrittenAuthUidLiterals,
+} from '../schema/authUidSql.ts';
 import { runnerFromPg, sqlBool } from '../modules/realtime.ts';
 import { verifyDeployedFunctionsOpa } from '../modules/functions/opa.ts';
 import { verifySequenceAlignment } from './sequences.ts';
@@ -89,19 +93,46 @@ export async function verifyAll(
     });
     const expectedFks = plan.objects
       .filter((object) => object.kind === 'constraint' && /FOREIGN KEY/i.test(object.sql))
-      .map((object) => `${object.schema}.${object.name}`);
+      .map((object) => ({
+        key: `${object.schema}.${object.name}`,
+        sql: object.sql,
+        ref: parseForeignKeyRef(object.sql),
+      }));
     const targetFks = (
-      await targetRaw.query<{ k: string }>(
-        `SELECT n.nspname || '.' || c.relname || '.' || con.conname AS k
+      await targetRaw.query<{
+        k: string;
+        ref_schema: string | null;
+        ref_table: string | null;
+        def: string;
+        refs_auth_users: boolean;
+      }>(
+        `SELECT n.nspname || '.' || c.relname || '.' || con.conname AS k,
+                fn.nspname AS ref_schema,
+                fc.relname AS ref_table,
+                pg_get_constraintdef(con.oid, true) AS def,
+                (con.confrelid = to_regclass('auth.users')) AS refs_auth_users
            FROM pg_constraint con
            JOIN pg_class c ON c.oid = con.conrelid
            JOIN pg_namespace n ON n.oid = c.relnamespace
+           LEFT JOIN pg_class fc ON fc.oid = con.confrelid
+           LEFT JOIN pg_namespace fn ON fn.oid = fc.relnamespace
           WHERE n.nspname = ANY($1::text[]) AND con.contype = 'f'`,
         [plan.schemas.length ? plan.schemas : ['public']],
       )
-    ).rows.map((row) => row.k);
-    const targetFkSet = new Set(targetFks);
-    const missingFks = expectedFks.filter((key) => !targetFkSet.has(key));
+    ).rows;
+    const targetFkByKey = new Map(targetFks.map((row) => [row.k, row]));
+    const missingFks = expectedFks
+      .filter((expected) => {
+        const actual = targetFkByKey.get(expected.key);
+        if (!actual || !expected.ref) return true;
+        const actualRef = parseForeignKeyRef(actual.def);
+        if (!actualRef || !foreignKeyRefMatches(expected.ref, actualRef)) return true;
+        if (expected.ref.refSchema === 'auth' && expected.ref.refTable === 'users' && !actual.refs_auth_users) {
+          return true;
+        }
+        return false;
+      })
+      .map((expected) => expected.key);
     items.push({
       module: 'schema',
       check: '外键清单 diff',
@@ -166,13 +197,9 @@ export async function verifyAll(
     );
     const uncast =
       authKind === 'pg-auth' && authUidCast !== 'none'
-        ? targetExprs.rows.filter((row) => {
-            const sourceExpr = sourceByKey.get(row.k) ?? '';
-            return (
-              rewriteAuthUidCasts(sourceExpr).rewrites.length > 0 &&
-              rewriteAuthUidCasts(row.expr ?? '').rewrites.length > 0
-            );
-          })
+        ? targetExprs.rows.filter((row) =>
+            targetAuthUidRewriteIncomplete(sourceByKey.get(row.k) ?? '', row.expr ?? ''),
+          )
         : [];
     items.push({
       module: 'schema',

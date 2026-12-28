@@ -9,7 +9,9 @@ import {
   containsAuthUidCall,
   findAuthUidCalls,
   literalContainsRewrittenAuthUid,
+  parseForeignKeyRef,
   rewriteAuthUidCalls,
+  targetAuthUidRewriteIncomplete,
 } from '../src/schema/authUidSql.ts';
 import {
   isAuthUidRewriteUnresolved,
@@ -269,6 +271,43 @@ test('quoted auth.uid calls, uid(args), CAST, and nested dollar literals are sca
   assert.equal(containsAuthUidCall(nested), false);
   assert.equal(rewriteAuthUidCasts(nested).sql, nested);
   assert.equal(rewriteAuthUidCasts(`DEFAULT 'auth.uid()::uuid'`).sql, `DEFAULT 'auth.uid()::uuid'`);
+});
+
+test('named dollar-quote tags do not hide or rewrite auth.uid() calls', () => {
+  const hidden = `SELECT CASE WHEN length($label$it's$label$)>0 THEN auth.uid() END`;
+  assert.equal(containsAuthUidCall(hidden), true);
+  const literal = `SELECT $label$ auth.uid() $label$`;
+  assert.equal(containsAuthUidCall(literal), false);
+  assert.equal(rewriteAuthUidCasts(literal).sql, literal);
+  const body = `CREATE FUNCTION public.f() RETURNS uuid LANGUAGE sql AS $fn$ SELECT CASE WHEN length($label$it's$label$)>0 THEN auth.uid() END $fn$;`;
+  assert.equal(containsAuthUidCall(body), true);
+});
+
+test('mixed uuid/text auth.uid() projections do not false-fail rewrite verify', () => {
+  assert.equal(
+    targetAuthUidRewriteIncomplete(
+      'SELECT auth.uid() AS owner, auth.uid()::text AS casted',
+      'SELECT auth.uid()::uuid AS owner, auth.uid() AS casted',
+    ),
+    false,
+  );
+  assert.equal(
+    targetAuthUidRewriteIncomplete(
+      'SELECT auth.uid() AS owner, auth.uid()::text AS casted',
+      'SELECT auth.uid() AS owner, auth.uid() AS casted',
+    ),
+    true,
+  );
+});
+
+test('FK parser distinguishes auth.users references from unrelated tables', () => {
+  const expected = parseForeignKeyRef(
+    'ALTER TABLE public.todos ADD CONSTRAINT todos_owner_id_fkey FOREIGN KEY (owner_id) REFERENCES auth.users(id);',
+  );
+  const unrelated = parseForeignKeyRef('FOREIGN KEY (owner_id) REFERENCES public.unrelated(id)');
+  assert.equal(expected?.refSchema, 'auth');
+  assert.equal(expected?.refTable, 'users');
+  assert.equal(unrelated?.refTable, 'unrelated');
 });
 
 test('Local Supabase inventory assertion requires targetProbe', () => {
@@ -929,6 +968,121 @@ test('verify fails when a dropped FK is replaced by a same-name CHECK', async (t
     await target.query(`ALTER TABLE public.todos DROP CONSTRAINT ${fk.rows[0].conname}`);
     await target.query(
       `ALTER TABLE public.todos ADD CONSTRAINT ${fk.rows[0].conname} CHECK (true)`,
+    );
+  } finally {
+    await target.end();
+  }
+  const verify = await runVerify(cfg, ['schema']);
+  assert.equal(verify.passed, false);
+  assert.equal(
+    verify.items.some((item) => item.check === '外键清单 diff' && item.passed === false),
+    true,
+  );
+});
+
+test('named dollar-quote apostrophes still gate unknown auth.uid() targets', async (t) => {
+  const pair = await withPgPair(
+    t,
+    `CREATE SCHEMA auth;
+     CREATE FUNCTION auth.uid() RETURNS integer LANGUAGE sql STABLE AS $$ SELECT NULL::integer $$;
+     CREATE TABLE auth.users (id uuid PRIMARY KEY, aud text, email text, encrypted_password text);
+     CREATE TABLE auth.identities (id uuid PRIMARY KEY, user_id uuid, provider text, provider_id text, identity_data jsonb);`,
+    `CREATE FUNCTION public.hidden_uid() RETURNS uuid LANGUAGE sql AS $fn$
+       SELECT CASE WHEN length($label$it's$label$)>0 THEN auth.uid() END
+     $fn$;`,
+  );
+  if (!pair) return;
+  process.env.TEST_AUDIT_SOURCE_DB_URL = dbUrl(pair.sourceDb);
+  process.env.TEST_AUDIT_TARGET_DB_URL = dbUrl(pair.targetDb);
+  const cfg = loadConfig(writeUnitConfig(pair.workDir));
+  const report = await runMigrate(cfg, { modules: ['schema', 'auth'] });
+  assert.notEqual(report.status, 'success');
+  const pg = (await import('pg')).default;
+  const target = new pg.Client({ connectionString: dbUrl(pair.targetDb) });
+  await target.connect();
+  try {
+    const n = await target.query<{ n: string }>('SELECT count(*)::text AS n FROM auth.users');
+    assert.equal(n.rows[0].n, '0');
+  } finally {
+    await target.end();
+  }
+});
+
+test('named dollar-quote literals survive pg-auth rewrite', async (t) => {
+  const pair = await withPgPair(
+    t,
+    TARGET_SCHEMA_SQL,
+    `CREATE FUNCTION public.tagged_literal_uid() RETURNS text LANGUAGE sql AS $fn$
+       SELECT $label$ auth.uid() $label$
+     $fn$;`,
+  );
+  if (!pair) return;
+  process.env.TEST_AUDIT_SOURCE_DB_URL = dbUrl(pair.sourceDb);
+  process.env.TEST_AUDIT_TARGET_DB_URL = dbUrl(pair.targetDb);
+  const cfg = loadConfig(writeUnitConfig(pair.workDir));
+  const report = await runMigrate(cfg, { modules: ['schema', 'auth'] });
+  assert.equal(report.status, 'success', JSON.stringify(report.failures, null, 2));
+  const pg = (await import('pg')).default;
+  const source = new pg.Client({ connectionString: dbUrl(pair.sourceDb) });
+  const target = new pg.Client({ connectionString: dbUrl(pair.targetDb) });
+  await source.connect();
+  await target.connect();
+  try {
+    const src = await source.query<{ v: string }>('SELECT public.tagged_literal_uid() AS v');
+    const tgt = await target.query<{ v: string }>('SELECT public.tagged_literal_uid() AS v');
+    assert.equal(src.rows[0]?.v, ' auth.uid() ');
+    assert.equal(tgt.rows[0]?.v, src.rows[0]?.v);
+  } finally {
+    await source.end();
+    await target.end();
+  }
+  const verify = await runVerify(cfg, ['schema']);
+  const expr = verify.items.find((item) => item.check === 'auth.uid() 表达式校验');
+  assert.equal(expr?.passed, true, JSON.stringify(verify.items, null, 2));
+});
+
+test('verify accepts mixed uuid and text auth.uid() projections', async (t) => {
+  const pair = await withPgPair(
+    t,
+    TARGET_SCHEMA_SQL,
+    `CREATE VIEW public.uid_mixed AS SELECT auth.uid() AS owner, auth.uid()::text AS casted;`,
+  );
+  if (!pair) return;
+  process.env.TEST_AUDIT_SOURCE_DB_URL = dbUrl(pair.sourceDb);
+  process.env.TEST_AUDIT_TARGET_DB_URL = dbUrl(pair.targetDb);
+  const cfg = loadConfig(writeUnitConfig(pair.workDir));
+  const report = await runMigrate(cfg, { modules: ['schema', 'auth'] });
+  assert.equal(report.status, 'success', JSON.stringify(report.failures, null, 2));
+  const verify = await runVerify(cfg, ['schema']);
+  const expr = verify.items.find((item) => item.check === 'auth.uid() 表达式校验');
+  assert.equal(expr?.passed, true, JSON.stringify(verify.items, null, 2));
+});
+
+test('verify fails when a same-name FK points at an unrelated table', async (t) => {
+  const pair = await withPgPair(t, TARGET_SUPABASE_AUTH_SCHEMA_SQL);
+  if (!pair) return;
+  process.env.TEST_AUDIT_SOURCE_DB_URL = dbUrl(pair.sourceDb);
+  process.env.TEST_AUDIT_TARGET_DB_URL = dbUrl(pair.targetDb);
+  const cfg = loadConfig(writeUnitConfig(pair.workDir));
+  const report = await runMigrate(cfg, { modules: ['schema', 'data', 'auth'] });
+  assert.equal(report.status, 'success', JSON.stringify(report.failures, null, 2));
+  const pg = (await import('pg')).default;
+  const target = new pg.Client({ connectionString: dbUrl(pair.targetDb) });
+  await target.connect();
+  try {
+    const fk = await target.query<{ conname: string }>(
+      `SELECT con.conname
+         FROM pg_constraint con
+         JOIN pg_class c ON c.oid = con.conrelid
+         JOIN pg_namespace n ON n.oid = c.relnamespace
+        WHERE n.nspname = 'public' AND c.relname = 'todos' AND con.contype = 'f'`,
+    );
+    assert.ok(fk.rows[0]?.conname, 'V4 migrate must install todos FK');
+    await target.query(`ALTER TABLE public.todos DROP CONSTRAINT ${fk.rows[0].conname}`);
+    await target.query(`CREATE TABLE public.unrelated (id uuid PRIMARY KEY)`);
+    await target.query(`INSERT INTO public.unrelated(id) SELECT DISTINCT owner_id FROM public.todos`);
+    await target.query(
+      `ALTER TABLE public.todos ADD CONSTRAINT ${fk.rows[0].conname} FOREIGN KEY (owner_id) REFERENCES public.unrelated(id)`,
     );
   } finally {
     await target.end();
