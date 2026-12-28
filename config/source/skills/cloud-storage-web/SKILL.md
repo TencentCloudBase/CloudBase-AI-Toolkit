@@ -31,6 +31,7 @@ If a referenced sibling skill file is missing from this environment, ask the use
 - Web login and identity -> `../auth-web-cloudbase/SKILL.md`
 - General Web app setup -> `../web-development/SKILL.md`
 - Direct storage management through MCP tools -> `../cloudbase-platform/SKILL.md`
+- Migrating from Aliyun OSS or another object store -> load `../cloudbase-migration/SKILL.md` first
 
 ### Do NOT use for
 

@@ -33,5 +33,6 @@ Before writing migration scripts or code, run a **read-only inventory** across t
 3. **Credential categories**: client publishable vs server admin keys, secret injection channels (env vars vs request headers), rotation constraints.
 4. **Data & storage scope**: schemas/collections, extensions, RLS/security rules, storage buckets & object policies, scheduled jobs/webhooks.
 5. **Network & egress**: public HTTPS vs private/VPC targets, fixed egress IP or mTLS requirements, direct DB TCP clients.
+6. **Aliyun estates**: inventory products (RDS/PolarDB engine, OSS, FC/SAE/ACK, hosted Supabase, RAM vs app Auth, DNS/ICP) and record the chosen plane per product via [`../aliyun/preflight.md`](../aliyun/preflight.md). Fail closed on an unresolved plane.
 
 **Redaction MUST**: During inventory, output key names, prefixes/categories, counts, and target hosts/ports only. MUST NOT output plaintext secrets, private keys, JWT/cookie values, JWK private material, or database passwords.

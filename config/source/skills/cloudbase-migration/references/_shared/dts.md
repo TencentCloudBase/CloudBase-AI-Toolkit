@@ -7,7 +7,7 @@
 
 ## 0. 适用链路与必填信息清单
 
-适用于源库、目标库双方均为 `postgresql` 的迁移任务，支持自建 PostgreSQL、第三方云 PG 与腾讯云 PG 之间互迁。
+适用于源库、目标库双方均为 `postgresql` 的迁移任务，支持自建 PostgreSQL、第三方云 PG 与腾讯云 PG 之间互迁。`Supplier: aliyun` 只用于 **PostgreSQL→PostgreSQL**（含阿里云 RDS PostgreSQL）。阿里云 MySQL / PolarDB MySQL 不走本文，按 [`../aliyun/index.md`](../aliyun/index.md) 的 keep / attach / convert-to-PG 分流。PolarDB PostgreSQL 须先做 live DTS attach 探测，公开支持表未点名 PolarDB PG 时不得假定可接入。
 
 | 类别 | 需要确认的信息 |
 |---|---|

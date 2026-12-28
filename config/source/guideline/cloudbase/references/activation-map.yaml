@@ -192,6 +192,44 @@ scenarios:
   - 未经用户明确确认即对目标环境执行迁移写入，或未做只读盘点就默认重写全部 Edge Functions。
   mustCheckBeforeAction:
   - Explicit user migration request & canonical EnvId, site, Auth v4 + PG env, Cloud API first-class explicit EnvId, read-only preflight before writes
+- id: import-from-aliyun
+  label: Migrate / import from Aliyun to CloudBase
+  priority: 97
+  signals:
+  - 阿里云迁移
+  - 从阿里云迁移
+  - OSS 迁移
+  - RDS PostgreSQL
+  - PolarDB
+  - 函数计算
+  - SAE 迁移
+  - ACK 迁移
+  - Migrate from Aliyun
+  firstRead: cloudbase-migration
+  thenRead:
+  - postgresql-development-cloudbase
+  - cloud-functions
+  - cloudrun-development
+  - auth-tool-cloudbase
+  - cloud-api-operations
+  beforeAction:
+  - 迁移涉及写入目标环境：仅在用户明确提出迁移/导入请求并确认目标 `EnvId` 后执行；默认先做只读盘点，任何写操作前须获用户确认。
+  - 阿里云是云厂商不是 BaaS：先按产品盘点 RDS/PolarDB、MySQL、OSS、FC/SAE/ACK，再按平面路由；禁止 `source.provider: aliyun`。
+  - "`cloudbase-migration` 设置了 `disable-model-invocation: true`：若客户端要求显式调用，提示用户运行 `/cloudbase-migration` 或显式确认后按本地相对路径加载。"
+  - OSS 先锁定 `pgstore` / Legacy COS / Direct COS 之一；禁止把 `rclone` 写入 `pgstore`。
+  doNotUse:
+  - relational-database-mcp-cloudbase
+  - cloud-storage-web
+  - cloudbase-document-database-web-sdk
+  - minimal-web-baas-demo
+  commonMistakes:
+  - 把阿里云整栈当成一个 `aliyun` provider 或误传给 `supabase` provider。
+  - 把 MySQL URL 交给 `cloudbase-migrate`，或把 `_shared/dts.md` 套到 MySQL 源。
+  - 用公开 S3 页的 `rclone.conf` 明文密钥或 `rclone sync` 处理 OSS。
+  - 未探测就把阿里云托管 Supabase 当成官方 Supabase。
+  - 把 FC 的 VPC 数据库访问落到 V2 云函数。
+  mustCheckBeforeAction:
+  - Product inventory, engine probe, OSS target plane, compute backend, no aliyun provider, read-only preflight before writes
 - id: postgresql-development-cloudbase
   priority: 96
   signals:
