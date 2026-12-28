@@ -21,7 +21,7 @@ Supabase and Neon document the same split: MySQL → PostgreSQL uses external **
 A live MySQL **8.0.46** → PostgreSQL **17.12** run showed that Ubuntu 24.04 / PGDG `pgloader` **3.6.10** (`3.6.10~devel`, package `3.6.10-7`) is **not** enough for current MySQL 8:
 
 - Default MySQL 8 auth (`caching_sha2_password`) fails with `QMYND:MYSQL-UNSUPPORTED-AUTHENTICATION`.
-- `ALTER USER ... IDENTIFIED WITH mysql_native_password` is **not** sufficient while the server handshake still advertises `caching_sha2_password`. A server default/plugin restart was required before packaged `pgloader` could even connect. MySQL 8.4+ removes that native-password escape hatch.
+- `ALTER USER ... IDENTIFIED WITH mysql_native_password` is **not** sufficient while the server handshake still advertises `caching_sha2_password`. A server default/plugin restart was required before packaged `pgloader` could even connect. `mysql_native_password` is **disabled by default in MySQL 8.4** and **removed in MySQL 9.0**; it is not removed in 8.4.
 - After native auth, packaged `pgloader` still failed metadata fetch with `76 fell through ECASE expression` (MySQL 8 `information_schema` collation id 76 / `utf8_tolower_ci`).
 
 Required binary:
@@ -66,7 +66,11 @@ URL / password notes from the live run:
     printf '     FROM %s\n' "$MYSQL_URL"
     printf '     INTO %s\n' "$PG_URL"
     # Default to include no drop. Switch to include drop only after the safety gate above.
-    printf '%s\n' ' WITH include no drop, create tables, create indexes, reset sequences;'
+    printf '%s\n' ' WITH include no drop, create tables, create indexes, reset sequences'
+    # Optional: remap the MySQL database schema to public BEFORE the load.
+    # This is a pgloader .load clause, not post-load PostgreSQL SQL.
+    # printf '%s\n' " ALTER SCHEMA '${MYSQL_DB}' RENAME TO 'public'"
+    printf '%s\n' ';'
   } > "$LOAD_FILE"
   pgloader "$LOAD_FILE"
 )
@@ -90,12 +94,14 @@ A matching count is still not CP3/CP4.
 
 `pgloader` loads tables into a PostgreSQL schema named after the **MySQL database** (live example: MySQL `shop_app` → schema `shop_app`), **not** `public`, unless the load file remaps it. After the live load, `public` had 0 tables and `shop_app` held all 5 migrated tables. `pgloader` may also set `search_path` to `public, <mysql-db>`.
 
-Before application cutover, choose one explicit placement and record it:
+Choose placement **before** the load and record it:
 
-- `ALTER SCHEMA <mysql-db> RENAME TO public` only after confirming `public` has no colliding objects, or
-- keep the MySQL-named schema and set `search_path` / qualify names (`<mysql-db>.users`).
+- To land tables in `public`, put this **`pgloader` `.load` clause in the load file before the load**:
+  `ALTER SCHEMA '<mysql-db>' RENAME TO 'public'`
+  This is **not** post-load PostgreSQL SQL. PostgreSQL already has a `public` schema by default, so a post-load `ALTER SCHEMA ... RENAME TO public` fails.
+- Or keep the MySQL-named schema. `search_path` / qualified names (`<mysql-db>.users`) apply only to **direct SQL**. They do **not** make PostgREST / CloudBase REST / `app.rdb()` see non-`public` tables. For REST clients, expose `public` views/RPC or use a server-side fallback as in [`../supabase/realtime-and-schema.md`](../supabase/realtime-and-schema.md).
 
-CloudBase PG / PostgREST / `app.rdb()` workflows that assume `public.users` will miss the migrated data until this remap is done.
+CloudBase PG / PostgREST / `app.rdb()` workflows that assume `public.users` will miss the migrated data until tables are in `public` or exposed through that public-view/RPC/server path.
 
 Operator checklist:
 
@@ -103,7 +109,7 @@ Operator checklist:
 2. Confirm a verified `pgloader` build (source-built `v3.6.10` / `3.6.af8c3c1`, or a proven Docker/newer build). Distro/PGDG `3.6.10` is not enough for MySQL 8.
 3. Pass the target safety gate above.
 4. Run the verified `pgloader` against the `chmod 600` load file only.
-5. Ignore exit code 0 by itself. Verify table existence and row counts in PostgreSQL, then confirm schema placement (`public` vs the MySQL database name).
+5. Ignore exit code 0 by itself. Verify table existence and row counts in PostgreSQL, then confirm schema placement (`public` vs the MySQL database name). If REST clients need `public`, the remap must already have been a pre-load `.load` clause.
 6. Review `pgloader` output for table errors before cutover. A zero-error summary is still not CP3/CP4.
 
 ## Offline escape hatch: `mysqldump` + dialect rewrite
@@ -135,7 +141,7 @@ Freeze writes (or accept a documented lag window) before the final load. After l
 
 ## After the load
 
-- Application queries, RLS, `app.rdb()`, and PG Storage routing go to [`../../../postgresql-development-cloudbase/SKILL.md`](../../../postgresql-development-cloudbase/SKILL.md). Point those queries at the schema that actually holds the migrated tables.
+- Application queries, RLS, `app.rdb()`, and PG Storage routing go to [`../../../postgresql-development-cloudbase/SKILL.md`](../../../postgresql-development-cloudbase/SKILL.md). Direct SQL may use `search_path` or qualified names; PostgREST / `app.rdb()` still need `public` tables or the public-view/RPC/server fallback in [`../supabase/realtime-and-schema.md`](../supabase/realtime-and-schema.md).
 - Do not use `queryMysqlDatabase` / `manageMysqlDatabase` / `tcb db` MySQL commands on the PG target.
 - Record ledger rows: tool `verify` = `out-of-scope` for the MySQL source; table existence, row counts, schema placement, sample queries, app smoke (CP3), and cutover freeze (CP4) = `manual` until evidenced. Exit code 0 from `pgloader` is not evidence.
 - Public overview pages may still describe CloudBase relational targets as MySQL. This skill pack is authoritative: new relational work and PG-mode environments use PostgreSQL.
