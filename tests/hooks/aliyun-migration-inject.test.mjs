@@ -19,6 +19,7 @@ const POSITIVE_PROMPTS = [
   "迁阿里云 RDS PG + OSS",
   "迁函数计算",
   "Migrate from Aliyun",
+  "迁 PolarDB MySQL",
 ];
 
 function runHook(hookPath, prompt, sessionId) {

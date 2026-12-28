@@ -1,6 +1,6 @@
 {
   "version": 2,
-  "generatedAt": "2026-12-28T03:05:45.190Z",
+  "generatedAt": "2026-12-28T03:08:32.412Z",
   "skills": {
     "ai-model-nodejs": {
       "name": "ai-model-nodejs",
@@ -1300,6 +1300,7 @@
           "OSS 迁移",
           "RDS 迁移",
           "PolarDB 迁移",
+          "迁 PolarDB",
           "函数计算迁移",
           "迁函数计算",
           "SAE 迁移",
