@@ -1,6 +1,6 @@
 {
   "version": 2,
-  "generatedAt": "2026-12-28T02:58:50.871Z",
+  "generatedAt": "2026-12-28T03:03:58.752Z",
   "skills": {
     "ai-model-nodejs": {
       "name": "ai-model-nodejs",
@@ -1292,11 +1292,11 @@
           "对象存储迁移",
           "Supabase Storage 迁移",
           "S3 迁移",
-          "Vercel",
           "Vercel 迁移",
-          "Next.js 迁移",
-          "Vercel Blob",
-          "Vercel KV"
+          "迁移 Vercel",
+          "migrate from Vercel",
+          "replace Vercel",
+          "Next.js 迁移"
         ],
         "allOf": [
           [
@@ -1320,6 +1320,10 @@
             "迁移"
           ],
           [
+            "Vercel",
+            "migrate"
+          ],
+          [
             "Next.js",
             "迁移"
           ]
@@ -1330,10 +1334,7 @@
           "Edge Functions",
           "Realtime",
           "pgstore",
-          "TUS",
-          "Vercel Blob",
-          "Vercel KV",
-          "Vercel Postgres"
+          "TUS"
         ],
         "noneOf": [],
         "minScore": 6
@@ -1359,10 +1360,7 @@
           "pgstore",
           "coscli",
           "rclone",
-          "Vercel",
-          "Neon",
-          "Vercel Blob",
-          "Vercel KV"
+          "Neon"
         ],
         "examples": [
           "/cloudbase-migration 把 Supabase 项目迁入 CloudBase，先只读盘点",
