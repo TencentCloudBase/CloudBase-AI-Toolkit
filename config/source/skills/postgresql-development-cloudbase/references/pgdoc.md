@@ -98,7 +98,7 @@ tcb api tcb EnablePGDocumentExt --api-version 2018-06-08 --body '{"EnvId":"env-x
 | **实时推送（`collection.watch()`）** | 在 `database_v2` / `pgdoc` 下调用文档库 `collection.watch()`——不支持 | PG 实时能力走独立模块 `@cloudbase/js-sdk/realtime-js` 的 `app.realtime()`（见 `./realtime.md`，上线前按当前环境规格确认可用性） |
 | **documentdb 级备份与回档** | 使用传统文档库按集合备份回档（含 `tcb db nosql backup *`）——不支持 | 改用 PostgreSQL 实例快照与时间点恢复（PITR）是支持的 |
 | **连接自有 MongoDB / 原生 MongoDB 驱动直连** | 连接自有腾讯云 MongoDB，或尝试通过 MongoDB wire 协议（`mongoose` / `pymongo` / `mongodb://`）直连 `database_v2`——不支持 | 通过 CloudBase 文档型 SDK / `nosql` HTTP API 访问，或将自有 MongoDB 数据导出后再导入 `pgdoc_data` 是支持的 |
-| **文档库独占实例升级** | 传统文档库的共享/独占实例升级路径——不支持 | 改走 PostgreSQL 实例规格调整（见 `../../cloud-api-operations/references/recipes/pg-instance-spec.md`）：微型规格升级到标准规格**不可逆**（不能降回微型规格）；仅标准规格支持计算规格（CPU / 内存）升降配，且存储空间只升不降 |
+| **文档库独占实例升级** | 传统文档库的共享/独占实例升级路径——不支持 | 改走 PostgreSQL 实例规格调整（见 `cloud-api-operations` 技能的 PG 实例变配 recipe）：微型规格升级到标准规格**不可逆**（不能降回微型规格）；仅标准规格支持计算规格（CPU / 内存）升降配，且存储空间只升不降 |
 | **低代码数据模型（Data Model）** | 在 PG 模式使用数据模型（`manageDataModel` / `modifyDataModel` 等，MCP 报 `PG_HAS_NO_DATA_MODEL`）——不支持 | 直接在 PG 创建原生关系表（走 `../SKILL.md`）是支持的 |
 | **跨请求游标** | 想拿上一次请求返回的游标继续翻页——不返回可持续读取的游标，要在单次请求内读完 | 单次请求内的 `limit()` / 分页仍可用，单请求最多 4096 页 |
 | **特殊集合** | `timeseries`、`clustered`、change stream 三类集合 | 普通集合、地理位置集合都支持 |
