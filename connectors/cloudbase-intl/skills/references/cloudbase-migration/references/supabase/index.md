@@ -15,12 +15,14 @@
 - **In-scope**：六步迁移编排、schema/data/auth/storage（字节与计数校验）/realtime/cron/functions 工具自动化、可选 DTS 文档流程、Storage RLS 策略与权限/网络/登录人工分派与 CP1–CP4 验收。
 - **Out-of-scope**：非 Supabase 来源的具体实现、DTS API 自动编排、任意 Deno 能力的无损自动转换。不做 pg_dump 编排。
 - **Workflow vs data-volume boundary**: Completing the 6-anchor workflow on a representative subset does **not** equal full-estate sign-off; explicitly declare in Stage 0 whether the active run covers full data/functions/policies or a defined subset.
+- **Source routing fence (P0 / P1 / P2)**: Only **Supabase (Hosted Cloud / Self-Hosted)** is automated under `source.provider: supabase`. Do **not** pass generic PG sources (`Postgres`, `Neon`, `Vercel Postgres`, `Amazon RDS`, `Heroku`, `Render` -> P1 deferred, use [`../_shared/dts.md`](../_shared/dts.md)) or out-of-scope non-Supabase sources (`Auth0`, `Firebase Auth`, `Firestore Data`, `Firebase Storage`, `MySQL`, `Microsoft SQL Server`, `InstantDB` -> P2/out-of-scope) into the `supabase` provider, and do not copy "Migrate to Supabase" guides as CloudBase steps. See the full routing table in [`../README.md`](../README.md) and object storage routing in [`../_shared/storage-boundary.md`](../_shared/storage-boundary.md).
+- **Public-docs drift caveat**: Public overview pages under <https://docs.cloudbase.net/quick-start/migration/> may still map Supabase relational databases to MySQL or show manual `pg_dump` / `createUser` steps; treat this skill pack and `cloudbase-migrate` as the authoritative **PostgreSQL + Auth v4** execution path.
 
 ## Day-0 Environment Provisioning Checklist
 
 ### Irreversible at Creation (Set Correctly Once)
 
-- **PostgreSQL + Auth v4**: Provision a new PG-enabled Auth v4 env for `/supabase` compatibility, `pgstore`, and UUID `auth.uid()` (legacy non-PG or Auth v3 envs cannot upgrade in place).
+- **PostgreSQL + Auth v4**: Provision a new PG-enabled Auth v4 env for `/supabase` compatibility and `pgstore` (legacy non-PG or Auth v3 envs cannot upgrade in place). Do **not** assume `auth.uid()` always returns `uuid`: return type depends on target `AuthKind` (default `pg-auth` returns `text`, while `supabase-auth` returns `uuid` — always verify via `SELECT pg_typeof(auth.uid());` on the live target).
 - **Site & Region**: Confirm domestic vs international site and choose a region matching target VPC, PG, and container registries (TCR).
 - **PG Instance Form (`SHARED` vs `DEDICATED`) & Storage Type**: Check live capabilities on the target env rather than assuming static tier limits — `DescribeEnvInfo` (`TenantType`), `DescribeDBInstanceNetInfo` (TCP `5432` availability), `DescribeDBInstanceParameters` (`shared_preload_libraries` / `pg_cron`), and `describeRealtime` (some editions such as Platform Edition may enable Realtime directly). Dedicated PG is confirmed to support `pg_cron`, Realtime, private `5432` TCP, and kernel tuning; if upgrading `SHARED -> DEDICATED` later via [`../../../cloud-api-operations/references/recipes/pg-instance-spec.md`](../../../cloud-api-operations/references/recipes/pg-instance-spec.md), note the three reversibility rules: **dedicated cannot revert to shared**, **dedicated storage only grows (cannot shrink)**, while **dedicated CPU/memory can scale both up and down**. Confirm storage type (`PHYSICAL_LOCAL_SSD` vs `CLOUD_HSSD`) at purchase time if `tencentdb_scf` is required.
 - **Function Backend & Quota Plan**: Confirm V2 (`Backend=cbf`) and compare source Edge Function count against per-env limits (50 trial / 200 paid — see [function-migration.md](./function-migration.md)); if exceeding quota, decide upfront between domain-level HTTP router consolidation, support-ticket quota increase, CloudRun, or multi-env split.
@@ -86,7 +88,7 @@ Use `DescribeEnvInfo` (`Functions[].Backend`, `Auth`) and the probe above to pla
 1. `#prepare` — Provision PG + Auth v4 env; issue Publishable Key & API Key via `tcb/CreateApiKey` (API Key for local/server scripts only); gather source connection details via env vars.
 2. `#users` — 工具 auth 模块保留受支持密码哈希与 ID，重写 aud；或按官方用户导入 API 执行。会话/第三方登录另行处理。
 3. `#database` — 用工具自省 schema 并执行 pre/data/auth/post（确保外键收口在用户导入后），或按 DTS 范围迁移。扩展/角色权限另核验。目标无直连时 schema 使用 migration API，数据 SQL API 仅小量兜底。
-4. `#storage` — Run `cloudbase-migrate` `--modules storage` (`migrate` / `resume` / `verify`) to list buckets & objects, stream-copy bytes (auto-TUS > 200 MB), and verify counts/sizes via PG Storage HTTP API (do NOT split `storage.objects` SQL from object bytes) -> then inspect and recreate `storage.objects` / `storage.buckets` RLS Policies via skill guidance (the tool never rewrites policies).
+4. `#storage` — Confirm target plane via [`../_shared/storage-boundary.md`](../_shared/storage-boundary.md) (`pgstore` vs Legacy COS vs Direct Tencent COS; `rclone` banned for `pgstore`). For `pgstore`, run `cloudbase-migrate` `--modules storage` (`migrate` / `resume` / `verify`) to list buckets & objects, stream-copy bytes (auto-TUS > `200,000,000` bytes), and verify counts/sizes via PG Storage HTTP API (do NOT split `storage.objects` SQL from object bytes) -> then inspect and recreate `storage.objects` / `storage.buckets` RLS Policies via skill guidance (the tool never rewrites policies).
 5. `#manual` — Dispatch the 6 manual-handling items using the table below.
 6. `#switch` — Freeze writes/cron (maintenance fail-closed check), replace `createClient` URL & Key (`supabase-compat#replace`), run [`../_shared/acceptance.md`](../_shared/acceptance.md) CP1–CP4 & cleanup.
 
@@ -94,6 +96,7 @@ Use `DescribeEnvInfo` (`Functions[].Backend`, `Auth`) and the probe above to pla
 
 Every path below resolves to a local sibling file in this skill pack:
 
+- **Object storage 3-plane boundary (`pgstore` / Legacy COS / Direct COS), external tool routing & platform limits** -> [`../_shared/storage-boundary.md`](../_shared/storage-boundary.md)
 - **数据库工具、DTS 数据路径、storage (SDK/HTTP API/TUS) & cutover** -> [data-migration.md](./data-migration.md)
 - **PostgreSQL DTS 云 API 全流程、T-0 物理表/动态 `CHECK` 预检、失败定界、`NOT VALID` 与全库 `setval` 序列对齐** -> [`../_shared/dts.md`](../_shared/dts.md)
 - **PG direct TCP, VPC subnet network access (`CreateDBInstanceNetworkAccess`), SSL (`CAUrl` / IP SAN), CAM & egress** -> [network.md](./network.md)

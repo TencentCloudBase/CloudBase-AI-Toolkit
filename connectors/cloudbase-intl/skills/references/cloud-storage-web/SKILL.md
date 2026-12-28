@@ -129,7 +129,7 @@ Source: [webv3/classic/storage.md](https://docs.cloudbase.net/api-reference/webv
 | 公开桶（`storage.buckets.public = true`） | 直链，无需登录态，可直接进 `<img src>` | `app.storage.from('covers').getPublicUrl('a.png')` → `{ data: { publicUrl } }` |
 | 私有桶 | 签名 URL，带过期时间 | `app.storage.from('covers').createSignedUrl('a.png', 3600)` |
 
-- 公开桶直链能否访问取决于 `storage.objects` 的 RLS SELECT 策略是否放行 anon —— 建桶 SQL 与策略模板见 `postgresql-development-cloudbase/references/storage-pg.md` "Public-read bucket template"。
+- 公开桶（`storage.buckets.public = true`）的对象直链读由网关按 `service_role` 绕过 RLS（与 Supabase 一致），无需为直链读额外给 `anon` 建 `storage.objects` 的 `SELECT` 策略；但 `list` 与写操作（`INSERT`/`UPDATE`/`DELETE`）仍严格受 RLS 约束，**切勿为直链读盲目添加全桶 `SELECT` 策略**（否则会暴露匿名 `list()` 遍历）。建桶 SQL 与策略模板见 `postgresql-development-cloudbase/references/storage-pg.md` "Public-read bucket template"。
 - 展示层做 `onerror` 兜底（直链被策略拦下时降级到签名 URL），不要硬依赖单一取址流程。
 - 业务表只存 bucket + key（或 SDK 解析出的最终 URL），不要在浏览器手工拼接 URL。
 
@@ -137,31 +137,35 @@ Source: [webv3/classic/storage.md](https://docs.cloudbase.net/api-reference/webv
 
 In **PG / pgstore** environments, storage access control is enforced through **PostgreSQL Row Level Security (RLS) on `storage.buckets` / `storage.objects`** — exactly like Supabase Storage. These tables are already granted to `anon`, `authenticated`, and `service_role`; RLS is the permission gate. Traditional storage permission labels (`READONLY` / `PRIVATE` / `CUSTOM`) and JSON storage safe rules do not apply. The default RLS policy is deny all, so even if the bucket exists, `app.storage.from('covers').upload()` from a browser will fail with `STORAGE_PERMISSION_DENIED` unless you configure policies.
 
-Use `managePgDatabase(action="execute", confirm=true)` to run the following SQL after creating the bucket:
+Use `managePgDatabase(action="execute", confirm=true)` to configure **bucket-scoped and owner-scoped** policies after creating the bucket (never grant unscoped `USING (true)` / `WITH CHECK (true)` across all buckets, which would expose private buckets to every signed-in user):
 
 ```sql
 ALTER TABLE storage.objects ENABLE ROW LEVEL SECURITY;
 
--- Allow authenticated users to upload files
-CREATE POLICY "authenticated_upload" ON storage.objects
-  FOR INSERT TO authenticated
-  WITH CHECK (true);
-
--- Allow authenticated users to read/download files
-CREATE POLICY "authenticated_read" ON storage.objects
+-- Example: per-user isolation in bucket 'avatars' (path: <uid>/filename.png)
+-- First verify SELECT pg_typeof(auth.uid()); (pg-auth default: text; supabase-auth: uuid -> cast auth.uid()::text)
+CREATE POLICY "avatars_select_own" ON storage.objects
   FOR SELECT TO authenticated
-  USING (true);
+  USING (bucket_id = 'avatars' AND (storage.foldername(name))[1] = auth.uid());
 
--- Optional: allow users to update/delete their own files
-CREATE POLICY "users_manage_own" ON storage.objects
+CREATE POLICY "avatars_insert_own" ON storage.objects
+  FOR INSERT TO authenticated
+  WITH CHECK (bucket_id = 'avatars' AND (storage.foldername(name))[1] = auth.uid());
+
+CREATE POLICY "avatars_update_own" ON storage.objects
   FOR UPDATE TO authenticated
-  USING (auth.uid() = owner_id)
-  WITH CHECK (auth.uid() = owner_id);
+  USING (bucket_id = 'avatars' AND (storage.foldername(name))[1] = auth.uid())
+  WITH CHECK (bucket_id = 'avatars' AND (storage.foldername(name))[1] = auth.uid());
+
+CREATE POLICY "avatars_delete_own" ON storage.objects
+  FOR DELETE TO authenticated
+  USING (bucket_id = 'avatars' AND (storage.foldername(name))[1] = auth.uid());
 ```
 
 Key points:
+- **Separate public downloads from listing and mutations**: For a `public = true` bucket, direct object downloads (`getPublicUrl`) bypass RLS via `service_role` and do **not** need an `anon` `SELECT` policy; keep `SELECT` scoped to the owner (needed for `UPDATE`/`DELETE`/upsert row visibility) and only allow broader `SELECT` when bucket `list()` enumeration is intentionally desired.
 - `storage.objects` RLS is **separate** from CloudBase legacy NoSQL storage security rules (`managePermissions` / `ModifyStorageSafeRule`). In PG mode, always configure storage RLS via PG SQL, not the legacy security rule API.
-- Without these policies, the browser receives `STORAGE_PERMISSION_DENIED` when calling `app.storage.from('covers').upload()` in PG mode.
+- Without matching policies for the target bucket and role, unauthorized mutations in PG mode **may** fail with `STORAGE_PERMISSION_DENIED` **or** silently affect zero objects (especially filtered `UPDATE`/`DELETE`). Verify returned keys and side effects; do not treat a missing error as success.
 - Use `IF NOT EXISTS` in a `DO $$` block when re-applying to avoid "policy already exists" errors on re-run.
 
 ## Overview
@@ -238,7 +242,7 @@ if (error) throw error;
 - If the environment has no storage bucket or the SDK returns `STORAGE_NOT_EXIST` / `STORAGE_BUCKET_NOT_FOUND`, use CloudBase management/MCP storage tools to create or choose a bucket before retrying. Do not treat this as a successful optional upload.
 - After a classic upload succeeds, keep `data.id` (the `cloud://` fileID) as the canonical reference. Do **not** fabricate a public-looking URL by concatenating `envId`, a bucket domain, or the cloud path.
 - In classic (NoSQL) mode, `getPublicUrl()` returns a temporary signed URL, despite its name. The lifetime is fixed at 600 seconds with no custom TTL. Store the `fileID` and request a fresh URL when needed. [Web SDK v3 changelog](https://docs.cloudbase.net/api-reference/webv3/changelog).
-- In PG / pgstore mode, `getPublicUrl()` is a direct URL only for a public bucket whose RLS policy allows anonymous reads; use `createSignedUrl()` for private files.
+- In PG / pgstore mode, `getPublicUrl()` builds a direct URL for a `public = true` bucket whose object reads bypass RLS (matching Supabase), while `list` and writes still enforce RLS — do not add a blanket `anon` `SELECT` policy just for direct reads; use `createSignedUrl()` for private files (note: successful signed downloads set `Expires` only and do not emit `Cache-Control: no-store`).
 - A logged-in browser may call `upload()` directly. RLS still applies. A client that must not carry a user session uses `createSignedUploadUrl` plus `uploadToSignedUrl`, or `uploadResumable({ token })`.
 
 ### PG size limit and resumable upload
@@ -292,7 +296,7 @@ const { data, error } = await app.storage.from().remove([
 if (error) throw error;
 ```
 
-PG: `app.storage.from("covers").remove(["old-avatar.jpg"])`. Always inspect the returned list before assuming every object was deleted.
+PG: `app.storage.from("covers").remove(["old-avatar.jpg"])`. Always inspect the returned list before assuming every object was deleted (Supabase-compatible `remove()` caps at **20** objects per call; native PG HTTP batch delete caps at **100** — split larger batches). PG Storage also does not support Image Transformation (`/render/image`); `TransformOptions` applies to Classic mode only.
 
 ## Download files
 

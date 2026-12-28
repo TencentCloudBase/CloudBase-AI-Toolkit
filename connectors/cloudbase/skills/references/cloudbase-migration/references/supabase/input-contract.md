@@ -82,7 +82,9 @@ report:
 
 ### 路径与环境变量
 
-- 解析优先级：**CLI 参数 > 环境变量 > YAML**。
+- 解析优先级按字段区分，**CLI 参数始终最高**：
+  - 显式 YAML 字面值优先于环境变量回退：`source.apiUrl` / `source.serviceRoleKey` / `target.envId` / `target.region` 一旦写成字面值，会覆盖对应 `*Env` 与默认环境变量（`SUPABASE_URL`、`CLOUDBASE_ENV_ID` / `TCB_ENV_ID`、`CLOUDBASE_REGION` / `TCB_REGION`）。若希望环境变量生效，请注释或省略这些字面值。
+  - `databaseUrlEnv` 优先于同侧的 `databaseUrl`（源端与目标端皆然）：`CLI > databaseUrlEnv > databaseUrl > 默认环境变量`（源端 `SUPABASE_DB_URL`；目标端 `CLOUDBASE_DATABASE_URL` / `TCB_DATABASE_URL`）。
 - `*Env` 字段：若同名环境变量存在则取其值；否则若字面值不是 `^[A-Z][A-Z0-9_]*$`（即不像纯大写环境变量名），按字面值使用（兼容直接填连接串/AKID）。
 - 相对路径按配置文件所在目录解析。
 - `preflight.checkSourceApi` 默认 true；环境变量 `MIGRATION_SKIP_SOURCE_API_CHECK=1` 可跳过源端 API 探测。
