@@ -16,7 +16,7 @@
 
 | # | 确认什么 | 不确认会怎样 |
 | --- | --- | --- |
-| 1 | 数据是否已迁移完 | **启用立即生效**：接管后原文档型数据库的数据无法通过 HTTP API 访问 |
+| 1 | 存量文档数据是否已导出备份 | **启用立即生效**：接管后原文档型数据库的数据无法通过 HTTP API 访问（启用创建 `pgdoc_data` 后再导入） |
 | 2 | 影响范围 | 接管是**环境级**的，该环境下所有走文档型数据库 HTTP API 的请求都会切换 |
 | 3 | 环境是否已有文档型数据库 | 共存时会二次确认并**清空原文档型数据库的数据**（错误码 `FailedOperation.DocumentFlexdbCoexistence`） |
 | 4 | PG 实例状态 | 过渡态（重启中 / 任务执行中）只等待；阻塞态（隔离 / 回收 / 下线）先恢复实例 |
@@ -29,7 +29,7 @@
 - `nosql === true`：与文档型数据库共存，到控制台开通（有二次确认），并先确认原数据可以清空。
 - **不要从 `RuntimeBackends` 推断 pgdoc 是否已启用**：它只列环境里有哪些数据库资源，不表示文档型请求由谁承载。启用后 `nosql` 可能仍为 `true`。
 
-**这个动作由使用者明确发起，不要自动执行。** 启用是环境级接管：该环境下所有走文档型数据库 HTTP API 的请求都会改由 PG 承载；如果环境中已有需要保留的文档型数据，要先导出备份，否则启用后这些数据无法通过 HTTP API 访问。与文档型数据库共存时，控制台会二次确认并清空原文档库数据。迁移与启用的先后顺序以控制台当前指引为准，先确认再操作。
+**这个动作由使用者明确发起，不要自动执行。** 启用是环境级接管：该环境下所有走文档型数据库 HTTP API 的请求都会改由 PG 承载；如果环境中已有需要保留的文档型数据，要先导出备份，否则启用后这些数据无法通过 HTTP API 访问。与文档型数据库共存时，控制台会二次确认并清空原文档库数据。标准顺序是先导出备份，再在目标 PG 环境启用 `pgdoc`（创建 `pgdoc_data` 与导入入口），随后导入数据并校验；操作前请先确认当前环境状态。
 
 ## 三种开启方式
 
@@ -58,15 +58,15 @@ tcb api tcb EnablePGDocumentExt --api-version 2018-06-08 --body '{"EnvId":"env-x
 
 | 报错 | 做法 |
 | --- | --- |
-| `DocumentLibraryUnavailable` | 共享实例：等平台升级后重试，不要改参或重启；独享实例：给 `shared_preload_libraries` 补 `pgdoc`、`pgdoc_core`（保留原有库）后重启 |
-| `DocumentExtensionFilesMissing` / `DocumentDependencyFilesMissing` / `DocumentExtensionUnavailable` | 共享实例：等平台升级；独享实例：升级内核后重试，仍同码就停止重试并联系技术支持 |
+| `DocumentLibraryUnavailable` | 微型规格实例（原共享实例）：等平台升级后重试，不要改参或重启；标准规格实例（原独享实例）：给 `shared_preload_libraries` 补 `pgdoc`、`pgdoc_core`（保留原有库）后重启 |
+| `DocumentExtensionFilesMissing` / `DocumentDependencyFilesMissing` / `DocumentExtensionUnavailable` | 微型规格实例：等平台升级；标准规格实例：升级内核后重试，仍同码就停止重试并联系技术支持 |
 | `DocumentFlexdbCoexistence` | 到控制台开通（有二次确认），别用 API 硬开 |
 | `InstanceStatusConflict` / `InstanceStatusLimitOpError` | 等实例回到 `running` / `limited run`，不要重复提交 |
 | `PGConnectError` / `PGExecuteSqlError` | 查 `pg_extension` 确认是否部分安装，重试 1 次仍失败联系技术支持 |
 | `InvalidAction` | 当前环境未开放该接口，不要重试 |
 | `AuthFailure.DataSourceOperationAuthFailure` | 配数据库 / 数据源权限后重试，平台不会自动补授权 |
 
-**不要手工执行 `DROP EXTENSION`。** `pgdoc`、`pgdoc_catalog`、`pgdoc_data`、`pgdoc_core`、`pgdoc_internal` 五个 schema 由插件维护，手工改动会让 HTTP API 读写异常。独享实例的改参（`ModifyDBInstanceParameters`）、重启（`RestartDBInstance`）、升级内核（`UpgradeDBInstanceKernelVersion`）会立即影响可用性，放在业务低峰期做。
+**不要手工执行 `DROP EXTENSION`。** `pgdoc`、`pgdoc_catalog`、`pgdoc_data`、`pgdoc_core`、`pgdoc_internal` 五个 schema 由插件维护，手工改动会让 HTTP API 读写异常。标准规格实例的改参（`ModifyDBInstanceParameters`）、重启（`RestartDBInstance`）、升级内核（`UpgradeDBInstanceKernelVersion`）会立即影响可用性，放在业务低峰期做。
 
 ---
 
@@ -81,7 +81,7 @@ tcb api tcb EnablePGDocumentExt --api-version 2018-06-08 --body '{"EnvId":"env-x
 | 文档型数据库 HTTP API（`nosql`） | 域名、路径、请求体都不改 | `../../http-api-cloudbase/SKILL.md` | 承载方变成 PG，但 OpenAPI 仍按 `nosql` 查，不要换 `mysqldb` |
 | 服务端 SDK（`wx-server-sdk` / Node SDK v3 `/admin` / Node SDK v4 gateway `/v1`） | 不改 | 对应 SDK 官方文档 | 初始化只要环境 ID，不需要 PG 连接串 |
 | 直接用 SQL 读 PG | 显式写 schema：`select * from pgdoc_data.<collection> order by created_at desc limit 10;` | `../SKILL.md` | 允许直连，权限按 GRANT / RLS 判定，不按集合权限 |
-| CLI 导出 / 开通 | `tcb db nosql dump <collection> -e <envId>` 导出；`tcb api tcb EnablePGDocumentExt` 开通 | `../../cloudbase-cli/references/nosql.md` | 导出是迁移第一步，开通是最后一步，中间还要导入与校验 |
+| CLI 导出 / 开通 | `tcb db nosql dump <collection> -e <envId>` 导出；`tcb api tcb EnablePGDocumentExt` 开通 | `../../cloudbase-cli/references/nosql.md` | 先导出备份，再在目标 PG 环境开通 `pgdoc`（创建 `pgdoc_data` 与导入入口），随后导入数据并校验 |
 | MCP 查环境 / 调云 API | `queryEnv(action="info", envId=...)`；`callCloudApi` | `../../cloud-api-operations/SKILL.md` | 单个公开 Action 用通用通道直调，不需要专用工具 |
 
 **迁移后反而能用了**：16 位与 24 位 `_id`、NaN / Infinity 按标准 EJSON 返回、普通字段 `$oid` 同时匹配原生 ObjectId 与旧嵌入对象（这些在原文档型数据库上受限）。
@@ -90,20 +90,27 @@ tcb api tcb EnablePGDocumentExt --api-version 2018-06-08 --body '{"EnvId":"env-x
 
 按「照着写会不会出错」分组，每条写清什么情况算、什么情况不算，避免把能用的能力一起禁掉。
 
-### A. 写了也不生效：这三类能力直接没有
+### A. 不支持 / 不生效（含仅传统文档库 v1 可用的能力）
 
 | 不支持什么 | 什么情况算 | 什么情况不算（别误禁） |
 | --- | --- | --- |
 | **安全规则（CUSTOM）** | 集合配了自定义安全规则表达式，靠它判读写权限——启用后规则不生效，只能选四种基础权限（读全改本人 / 读写本人 / 只读 / 无权限），按 `_openid` 判归属；或把校验挪到云函数等服务端逻辑里 | 四种基础权限本身是支持的；直接在 PG 里用 GRANT / RLS 管权限也是支持的 |
+| **实时推送（`collection.watch()`）** | 在 `database_v2` / `pgdoc` 下调用文档库 `collection.watch()`——不支持 | PG 实时能力走独立模块 `@cloudbase/js-sdk/realtime-js` 的 `app.realtime()`（见 `./realtime.md`，上线前按当前环境规格确认可用性） |
+| **documentdb 级备份与回档** | 使用传统文档库按集合备份回档（含 `tcb db nosql backup *`）——不支持 | 改用 PostgreSQL 实例快照与时间点恢复（PITR）是支持的 |
+| **连接自有 MongoDB / 原生 MongoDB 驱动直连** | 连接自有腾讯云 MongoDB，或尝试通过 MongoDB wire 协议（`mongoose` / `pymongo` / `mongodb://`）直连 `database_v2`——不支持 | 通过 CloudBase 文档型 SDK / `nosql` HTTP API 访问，或将自有 MongoDB 数据导出后再导入 `pgdoc_data` 是支持的 |
+| **文档库独占实例升级** | 传统文档库的共享/独占实例升级路径——不支持 | 改按 PostgreSQL 实例规格（微型规格 / 标准规格）升降配是支持的 |
+| **低代码数据模型（Data Model）** | 在 PG 模式使用数据模型（`manageDataModel` / `modifyDataModel` 等，MCP 报 `PG_HAS_NO_DATA_MODEL`）——不支持 | 直接在 PG 创建原生关系表（走 `../SKILL.md`）是支持的 |
 | **跨请求游标** | 想拿上一次请求返回的游标继续翻页——不返回可持续读取的游标，要在单次请求内读完 | 单次请求内的 `limit()` / 分页仍可用，单请求最多 4096 页 |
 | **特殊集合** | `timeseries`、`clustered`、change stream 三类集合 | 普通集合、地理位置集合都支持 |
+
+> **控制台限制**：微信开发者工具的云开发控制台暂不支持 PG 模式环境的展示与操作，迁移后管理集合/函数/存储请改用腾讯云侧 CloudBase 控制台（不影响小程序代码运行态调用）。
 
 ### B. 不会替你做：跳过就丢数据
 
 | 不做的事 | 后果 / 该做什么 |
 | --- | --- |
-| **不自动搬迁数据** | 启用 pgdoc 不会把原文档型数据库的数据搬过来。要先按集合导出 JSON / EJSON，再导入 PG，抽样校验后才启用 |
-| **不做结构映射** | 文档结构与 PG 表结构并非一一对应。导入前自己定哪些集合落成表、哪些字段落成列或 `jsonb` |
+| **不自动搬迁数据** | 启用 `pgdoc` 不会把原文档型数据库的数据搬过来，也不会自动迁移索引与权限。应先按集合导出 JSON / EJSON，再在目标 PG 环境启用 `pgdoc`（自动创建 `pgdoc_data` schema 与文档编辑器导入入口），随后导入数据、重建索引与权限并校验；同环境共存时须先导出备份，再到控制台二次确认清空启用后再导入 |
+| **不做结构映射** | 文档结构与 PG 表结构并非一一对应。保留文档型 API 时直接按 JSON / EJSON 导入 `pgdoc_data`；若要重构为 PG 原生关系表（落表/列/`jsonb`），走 `../SKILL.md` |
 | 数据不进 `public` | 全部落在 `pgdoc_data` schema，查 `public` 查不到数据，不是数据丢了 |
 
 ### C. 禁止的操作：做了会破坏插件
@@ -128,7 +135,7 @@ tcb api tcb EnablePGDocumentExt --api-version 2018-06-08 --body '{"EnvId":"env-x
 | 复合索引键 | 32 个 |
 | 单次查询返回 | 默认 50 MiB，经云 API 返回 10 MiB |
 | 单请求游标页数 | 4096 页 |
-| 事务会话时长 | 30 秒 |
+| 事务会话时长 | 10 秒 |
 | 导入单批条数 | 1000 条 |
 
 ### F. 别把「不是 pgdoc 的活」写成「pgdoc 不支持」
@@ -140,13 +147,14 @@ tcb api tcb EnablePGDocumentExt --api-version 2018-06-08 --body '{"EnvId":"env-x
 ## 迁移：pgdoc 不会自动搬数据
 
 ```
-文档型数据库 → 导出 JSON / EJSON → 导入 PG 的 pgdoc_data schema → 抽样校验 → 启用 pgdoc
+文档型数据库（v1）→ 导出 JSON / EJSON → 目标 PG 环境启用 pgdoc → 导入 PG 的 pgdoc_data schema → 重建索引与权限 → 校验切换
 ```
 
-1. 导出：控制台按集合导出，或 CLI `tcb db nosql dump <collection> -e <envId>`，或 SDK / HTTP API 遍历。按集合逐个导出，便于分批校验。EJSON 能保留 `ObjectId`、日期类型。
-2. 定映射：文档结构与 PG 表结构**不是一一对应**，先定哪些集合落成表、哪些字段落成列或 `jsonb`。导入方式按量选 DMC / SQL 脚本 / 业务脚本。单批不超过 1000 条。
-3. 校验：`select count(*) from pgdoc_data.<collection>;` + 抽样 10 条。
-4. 迁移期间暂停写入；保留原文档型数据库数据作回滚依据，业务在 PG 上跑正常后再决定下线。
+1. 导出备份：迁移期间建议暂停写入。控制台按集合导出，或 CLI `tcb db nosql dump <collection> -e <envId>`，或 SDK / HTTP API 遍历导出。按集合逐个导出，便于分批校验；导出格式用 JSON / EJSON（保留 `ObjectId`、`$date` 日期与嵌套结构，不用 CSV）。
+2. 启用 `pgdoc`（**必须在导入之前**）：在目标 PG 环境启用 `pgdoc`，自动创建 `pgdoc_data` 等五个受管 schema 与文档编辑器导入入口；仅返回 `Enabled: true` 才算成功。若源与目标为**同环境共存**，务必先完成第 1 步导出备份，再到控制台二次确认启用（会清空原文档型数据库数据并接管 HTTP API）。
+3. 导入数据：通过 PG 文档编辑器导入 JSON / EJSON（单批不超过 1000 条，超限需拆分）；大集合或需清洗时，须在启用 `pgdoc` 后按量通过文档 API / SDK 或对应方案分批写入，勿手工修改五个受管 schema 的内部对象。文档结构与 PG 表结构**不是一一对应**，若计划重构为 PG 原生关系表（落表 / 列 / `jsonb`）请直接走 `../SKILL.md`。
+4. 重建索引与权限并校验：索引与集合权限不会随数据导入自动迁移，需在目标环境重建（`CUSTOM` 安全规则不生效，改用四种基础权限或云函数校验）。通过文档型 SDK / HTTP API 或 `select count(*) from pgdoc_data.<collection>;` 核对总数并抽样校验边界文档（含 `_id`、`_openid`、日期、地理位置、嵌套字段）。
+5. 切换与保留回滚：切换客户端 `envId` 与关联配置，保留原文档型数据库数据作回滚依据，业务在 PG 上跑正常后再决定下线。
 
 ---
 
@@ -156,7 +164,7 @@ tcb api tcb EnablePGDocumentExt --api-version 2018-06-08 --body '{"EnvId":"env-x
 
 | 页 | 链接 |
 | --- | --- |
-| 插件概述（工作方式 / 五个 schema / 共存 / 启用 / 错误码 / 独享实例） | https://docs.cloudbase.net/database/postgresql/pg-doc |
+| 插件概述（工作方式 / 五个 schema / 共存 / 启用 / 错误码 / 标准规格实例） | https://docs.cloudbase.net/database/postgresql/pg-doc |
 | 使用 pgdoc（接入 / CRUD / 地理位置 / 事务 / 权限 / 索引 / 限制） | https://docs.cloudbase.net/database/postgresql/pg-doc-usage |
 | 数据迁移（导出 / 导入 / 映射 / 校验） | https://docs.cloudbase.net/database/postgresql/pg-doc-migration |
 
