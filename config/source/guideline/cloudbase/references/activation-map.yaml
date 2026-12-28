@@ -201,6 +201,7 @@ scenarios:
   - migrate MySQL
   - migrate MySQL to CloudBase
   - 把 MySQL 迁到 CloudBase
+  - 接入自有 MySQL
   - pgloader
   firstRead: cloudbase-migration
   thenRead:

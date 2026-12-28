@@ -12,7 +12,7 @@ Choose this only when **both** are true:
 Then:
 
 - Maintenance stays on the deprecated MySQL skills and CLI: [`../../../relational-database-mcp-cloudbase/SKILL.md`](../../../relational-database-mcp-cloudbase/SKILL.md), [`../../../relational-database-web-cloudbase/SKILL.md`](../../../relational-database-web-cloudbase/SKILL.md), [`../../../cloudbase-cli/references/mysql.md`](../../../cloudbase-cli/references/mysql.md).
-- If the probe returns `MYSQL_NOT_CREATED` / no instance, **stop**. New MySQL provisioning is closed. Route new relational work to PostgreSQL, or switch this request to `convert-to-pg`.
+- If the probe returns `MYSQL_NOT_CREATED` / no instance, **stop**. MCP cannot create MySQL (`MYSQL_PROVISION_CLOSED` / provisioning retired from the tool surface). That MCP limit is **not** the same as console eligibility. Route new relational work to PostgreSQL, or switch this request to `convert-to-pg`. Do not destroy anything to "make room" for a new instance.
 - Do not load MySQL MCP tools on a PG-mode environment.
 
 ### Homogeneous copy (MySQL → MySQL)
@@ -28,7 +28,15 @@ The migration tool does not create DTS jobs and does not wrap `mysqldump`.
 
 ### Account relocation (still MySQL)
 
-Moving CloudBase-hosted MySQL from the CloudBase account into the user's Tencent account is **account relocation**, not MySQL → PG. Follow <https://docs.cloudbase.net/database/configuration/db/tdsql/migrate-to-user-account.md>: DMC export → destroy → reinstall under the user account → DMC import. The database stays MySQL.
+Moving CloudBase-hosted MySQL from the CloudBase account into the user's Tencent account is **account relocation**, not MySQL → PG. The database stays MySQL. Follow <https://docs.cloudbase.net/database/configuration/db/tdsql/migrate-to-user-account.md> only after this eligibility/safety gate:
+
+1. Confirm the user explicitly requested account relocation, not a MySQL → PostgreSQL conversion.
+2. Confirm the Tencent account **can reinstall** MySQL in the console (create permission). MCP `manageMysqlDatabase` cannot provision; console eligibility must be checked separately.
+3. Complete a DMC/SQL export and **verify the backup is restorable** (file present, non-empty, and readable) **before** any destroy.
+4. Obtain explicit user confirmation that destroy is allowed. Summarize downtime: the guide uninstalls the current database before reinstall.
+5. Only then follow the official sequence: DMC export → destroy → reinstall under the user account → DMC import.
+
+If reinstall access or a restorable backup is missing, **stop**. Do not recommend destroy/reinstall.
 
 ## `attach-owned-mysql`
 

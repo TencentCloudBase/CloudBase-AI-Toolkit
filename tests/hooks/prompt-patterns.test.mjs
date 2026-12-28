@@ -340,6 +340,42 @@ describe("web-development skill-metadata signals", () => {
   });
 });
 
+describe("cloudbase-migration MySQL routing signals", () => {
+  const metadata = JSON.parse(readFileSync(METADATA_PATH, "utf-8"));
+  const migration = metadata.skills["cloudbase-migration"].promptSignals;
+  const postgres = metadata.skills["postgresql-development-cloudbase"].promptSignals;
+
+  function uniqueNormalized(values) {
+    return new Set(values.map((value) => String(value).toLowerCase())).size === values.length;
+  }
+
+  it("does not keep case-only duplicate phrases or allOf groups", () => {
+    expect(uniqueNormalized(migration.phrases)).toBe(true);
+    const groups = migration.allOf.map((group) => group.map((term) => String(term).toLowerCase()).join("\0"));
+    expect(new Set(groups).size).toBe(groups.length);
+  });
+
+  it.each([
+    "MySQL 数据库迁移",
+    "把 MySQL 迁到 CloudBase",
+    "接入自有 MySQL",
+    "mysql 迁移",
+  ])("matches migration intent and outranks PG development: %s", (prompt) => {
+    const normalized = normalizePromptText(prompt);
+    const migrationMatch = matchPromptWithReason(normalized, compilePromptSignals(migration));
+    const postgresMatch = matchPromptWithReason(normalized, compilePromptSignals(postgres));
+    expect(migrationMatch.matched).toBe(true);
+    expect(postgresMatch.matched).toBe(false);
+    expect(migrationMatch.score).toBeGreaterThanOrEqual(migration.minScore ?? 6);
+  });
+
+  it("keeps mysql 替代 on postgresql-development-cloudbase", () => {
+    const normalized = normalizePromptText("mysql 替代");
+    expect(matchPromptWithReason(normalized, compilePromptSignals(postgres)).matched).toBe(true);
+    expect(matchPromptWithReason(normalized, compilePromptSignals(migration)).matched).toBe(false);
+  });
+});
+
 describe("postgresql-best-practices-cloudbase skill-metadata signals", () => {
   const metadata = JSON.parse(readFileSync(METADATA_PATH, "utf-8"));
   const compiled = compilePromptSignals(

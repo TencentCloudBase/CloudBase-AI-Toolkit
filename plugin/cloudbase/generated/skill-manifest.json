@@ -1,6 +1,6 @@
 {
   "version": 2,
-  "generatedAt": "2026-12-28T02:59:30.720Z",
+  "generatedAt": "2026-12-28T03:05:28.428Z",
   "skills": {
     "ai-model-nodejs": {
       "name": "ai-model-nodejs",
@@ -1293,9 +1293,13 @@
           "Supabase Storage 迁移",
           "S3 迁移",
           "mysql 迁移",
-          "MySQL 迁移",
+          "mysql 数据库迁移",
+          "把 mysql 迁到 cloudbase",
+          "mysql 迁到 cloudbase",
+          "接入自有 mysql",
           "migrate MySQL",
           "migrate MySQL to CloudBase",
+          "attach owned mysql",
           "pgloader"
         ],
         "allOf": [
@@ -1316,12 +1320,20 @@
             "迁移"
           ],
           [
-            "MySQL",
+            "mysql",
             "迁移"
           ],
           [
             "mysql",
-            "迁移"
+            "迁到"
+          ],
+          [
+            "mysql",
+            "数据库迁移"
+          ],
+          [
+            "接入",
+            "mysql"
           ]
         ],
         "anyOf": [
@@ -1341,7 +1353,8 @@
           "统一迁移",
           "Supabase 迁移",
           "对象存储迁移",
-          "MySQL 迁移"
+          "MySQL 迁移",
+          "接入自有 MySQL"
         ],
         "intents": [
           "迁移已有应用到 CloudBase",
@@ -2032,6 +2045,12 @@
           "queryPgDatabase",
           "pgdoc",
           "pgdoc_data"
+        ],
+        "noneOf": [
+          "mysql 数据库迁移",
+          "mysql 迁到",
+          "接入自有 mysql",
+          "mysql 迁移"
         ],
         "minScore": 6
       },

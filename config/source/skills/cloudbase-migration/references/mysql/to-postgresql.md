@@ -10,34 +10,60 @@ Supabase and Neon document the same split: MySQL → PostgreSQL uses external **
 - Do **not** apply [`../_shared/dts.md`](../_shared/dts.md). Those templates set `SrcDatabaseType` / `DstDatabaseType` / `DatabaseType` to `postgresql`. DTS data migration **into PostgreSQL** is PostgreSQL → PostgreSQL only ([571/58686](https://cloud.tencent.com/document/product/571/58686)).
 - Do **not** treat DTS sync MySQL → TDSQL PostgreSQL V2 ([571/58366](https://cloud.tencent.com/document/product/571/58366)) as the default CloudBase path. That mode is ticket-gated, DML-only, requires a pre-created schema, and lists TencentDB MySQL → TDSQL PostgreSQL V2. CloudBase PG 17 is not documented as that target.
 - Do **not** wrap `pgloader` or `mysqldump` inside `@cloudbase/migration-tool`. The skill documents the external tools; the operator runs them.
+- Do **not** run a bare `pgloader "$MYSQL_URL" "$PG_URL"` (or any two-URL CLI form). MySQL defaults include `include drop`, which `DROP ... CASCADE`s same-name target tables and dependent objects. Expanding credential URLs into argv also leaks secrets into process lists and shell history.
 
 ## Primary online path: `pgloader`
 
 `pgloader` reads MySQL, creates PostgreSQL tables/indexes, casts types, loads with `COPY`, and resets sequences. Official reference: <https://pgloader.readthedocs.io/en/latest/ref/mysql.html>.
 
+### Target safety gate (required before any load)
+
+Complete **one** of these before writing:
+
+1. **Verified empty isolated target.** Confirm the destination database/schema has **no** user tables that collide with the MySQL source names. Prefer an empty database or a non-production `EnvId`. Record the probe output in the Stage 0 ledger.
+2. **Reviewed `include no drop` load.** If the target is not proven empty, the `.load` file **must** use `WITH include no drop` (and must not use `truncate` unless the user explicitly approved truncation). Run a collision check first: list MySQL table names and target `pg_class` / `information_schema.tables` names; stop on any overlap until the user chooses rename, skip, or an approved drop.
+
+`include drop` is allowed **only** on a verified empty isolated target **and** after the user explicitly approved dropping same-name tables. A failed or partial load is **not** permission to retry with `include drop`. Destructive retries need a fresh explicit approval.
+
+Preserve existing target objects by default, matching [`../_shared/prerequisites.md`](../_shared/prerequisites.md).
+
+### Credentials stay off argv
+
+Pass MySQL and PostgreSQL URLs through the environment. Write them into a private load file; do **not** pass the URLs as `pgloader` arguments.
+
+```bash
+# MYSQL_URL and PG_URL are already in the environment. Do not echo them.
+# printf is a shell builtin, so the URLs stay off external argv.
+umask 077
+LOAD_FILE="$(mktemp "${TMPDIR:-/tmp}/cloudbase-mysql-pgloader.XXXXXX")"
+chmod 600 "$LOAD_FILE"
+{
+  printf '%s\n' 'LOAD DATABASE'
+  printf '     FROM %s\n' "$MYSQL_URL"
+  printf '     INTO %s\n' "$PG_URL"
+  # Default to include no drop. Switch to include drop only after the safety gate above.
+  printf '%s\n' ' WITH include no drop, create tables, create indexes, reset sequences;'
+} > "$LOAD_FILE"
+pgloader "$LOAD_FILE"
+rm -f "$LOAD_FILE"
+```
+
+After the run, confirm the load file is gone. Never commit `.load` files, never print `MYSQL_URL` / `PG_URL`, and never put passwords in git, logs, or process arguments.
+
 Operator checklist:
 
 1. Confirm the target environment is CloudBase PostgreSQL and that a reachable TCP endpoint exists. Use [`../supabase/network.md`](../supabase/network.md) for PG network/SSL facts; do not invent hostnames.
-2. Prefer an empty database or a non-production `EnvId` until post-load checks pass.
-3. Pass source and target URLs through environment variables. Never put passwords in committed `.load` files, argv history, or logs.
+2. Pass the target safety gate above.
+3. Run `pgloader` against the `chmod 600` load file only.
 4. Review `pgloader` output for table errors before cutover. A zero-error summary is still not CP3/CP4.
-
-Illustrative command (credentials stay in the environment):
-
-```bash
-# MYSQL_URL and PG_URL are provided by the operator environment.
-pgloader "$MYSQL_URL" "$PG_URL"
-```
-
-A load file may add casts, but secrets still belong in the environment, not in git.
 
 ## Offline escape hatch: `mysqldump` + dialect rewrite
 
 Use this when the source cannot stay online for `pgloader`, or when the operator must review SQL by hand.
 
-1. Dump schema and data from MySQL (`mysqldump` or DMC SQL export for CloudBase-hosted MySQL).
+1. Dump schema and data from MySQL (`mysqldump` or DMC SQL export for CloudBase-hosted MySQL). Pass dump credentials through a defaults file or environment, not argv.
 2. Rewrite MySQL dialect to PostgreSQL **before** applying it to CloudBase PG. Do not feed raw MySQL dump SQL to `psql`.
-3. Load the rewritten SQL into the target PG, then run the post-load checks below.
+3. Load the rewritten SQL into the target PG only after the same empty-target / collision gate, then run the post-load checks below.
 
 This hatch is operator-driven. The skill does not orchestrate dump binaries.
 
