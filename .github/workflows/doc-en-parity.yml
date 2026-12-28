@@ -10,6 +10,7 @@ on:
   pull_request:
     paths:
       - 'doc/**'
+      - 'mcp/src/server.ts'
       - 'scripts/check-doc-en-parity.mjs'
       - '.github/workflows/doc-en-parity.yml'
   push:
@@ -17,6 +18,7 @@ on:
       - main
     paths:
       - 'doc/**'
+      - 'mcp/src/server.ts'
       - 'scripts/check-doc-en-parity.mjs'
       - '.github/workflows/doc-en-parity.yml'
 

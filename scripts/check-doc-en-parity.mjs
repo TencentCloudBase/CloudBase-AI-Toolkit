@@ -63,6 +63,85 @@ function unlocalizedLines(txt) {
   return out;
 }
 
+function checkPluginDocs() {
+  const serverPath = join(ROOT, "..", "mcp/src/server.ts");
+  const source = readFileSync(serverPath, "utf8");
+  const defaultsBlock = /const DEFAULT_PLUGINS\s*=\s*\[([\s\S]*?)\];/.exec(source);
+  const availableBlock = /const AVAILABLE_PLUGINS[^=]*=\s*\{([\s\S]*?)\n\};/.exec(source);
+  if (!defaultsBlock || !availableBlock) {
+    errors.push("无法从 mcp/src/server.ts 解析 DEFAULT_PLUGINS / AVAILABLE_PLUGINS");
+    return;
+  }
+  const defaults = new Set([...defaultsBlock[1].matchAll(/"([^"]+)"/g)].map((m) => m[1]));
+  const available = new Set(
+    [...availableBlock[1].matchAll(/^\s*(?:"([^"]+)"|([A-Za-z0-9_-]+))\s*:\s*\{/gm)].map(
+      (m) => m[1] || m[2],
+    ),
+  );
+  if (available.size === 0 || defaults.size === 0) {
+    errors.push("mcp/src/server.ts 的插件清单解析结果为空");
+    return;
+  }
+  for (const name of defaults) {
+    if (!available.has(name)) {
+      errors.push(`DEFAULT_PLUGINS 包含未在 AVAILABLE_PLUGINS 登记的插件：${name}`);
+    }
+  }
+
+  const checkSet = (label, names) => {
+    for (const name of available) {
+      if (!names.includes(name)) errors.push(`${label}缺少插件：${name}`);
+    }
+    for (const name of names) {
+      if (!available.has(name)) errors.push(`${label}包含未知插件：${name}`);
+    }
+    if (new Set(names).size !== names.length) errors.push(`${label}存在重复插件名`);
+  };
+
+  for (const file of ["connection-modes.mdx", "en/connection-modes.mdx"]) {
+    const text = readFileSync(join(ROOT, file), "utf8");
+    const canonicalLines = text
+      .split("\n")
+      .filter((line) => /canonical\s*(?:名称|names?)/i.test(line) && line.includes("`"));
+    const canonicalLine = canonicalLines.sort(
+      (a, b) => [...b.matchAll(/`/g)].length - [...a.matchAll(/`/g)].length,
+    )[0];
+    if (!canonicalLine) {
+      errors.push(`${file} 缺少 canonical 插件名列表`);
+    } else {
+      const listPart = canonicalLine.split(/canonical\s*(?:名称|names?)\s*[：:]/i)[1] || canonicalLine;
+      const canonicalNames = [...listPart.matchAll(/`([^`]+)`/g)].map((m) => m[1]);
+      checkSet(`${file} canonical 列表`, canonicalNames);
+    }
+
+    const headingIndex = text.search(/^##\s+(?:支持的插件|Supported Plugins)[^\n]*$/m);
+    if (headingIndex < 0) {
+      errors.push(`${file} 缺少 Supported Plugins 章节`);
+      continue;
+    }
+    const rest = text.slice(headingIndex);
+    const afterFirstLine = rest.slice(rest.indexOf("\n") + 1);
+    const nextHeading = afterFirstLine.search(/^##\s/m);
+    const section = nextHeading === -1
+      ? rest
+      : rest.slice(0, rest.indexOf("\n") + 1 + nextHeading);
+    const rows = [...section.matchAll(/^\|\s*`([^`]+)`\s*\|\s*(是|否|Yes|No)\s*\|/gm)].map((m) => ({
+      name: m[1],
+      enabled: m[2] === "是" || m[2] === "Yes",
+    }));
+    checkSet(`${file} 支持的插件表`, rows.map((row) => row.name));
+    for (const row of rows) {
+      if (!available.has(row.name)) continue;
+      const expected = defaults.has(row.name);
+      if (row.enabled !== expected) {
+        errors.push(
+          `${file} 插件 ${row.name} 默认启用标记与 DEFAULT_PLUGINS 不一致：文档 ${row.enabled ? "是" : "否"} / server.ts ${expected ? "是" : "否"}`,
+        );
+      }
+    }
+  }
+}
+
 const zhFiles = walk(ROOT).filter((f) => !/-zh.md$/.test(f));
 const enFiles = walk(EN);
 const enSet = new Set(enFiles);
@@ -95,6 +174,7 @@ for (const f of zhFiles) {
 }
 
 console.log(`doc 文件数 ${zhFiles.length} / doc/en 文件数 ${enFiles.length}`);
+checkPluginDocs();
 
 if (errors.length) {
   console.error(`\n✗ ${errors.length} 处对位问题：`);

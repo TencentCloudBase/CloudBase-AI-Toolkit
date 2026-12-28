@@ -35,6 +35,21 @@ describe("tool surface narrowing by environment type", () => {
     ]);
   });
 
+  it("keeps MySQL tools on PG when the environment also provisions a MySQL instance", async () => {
+    // The resolver returns only `storage` for runtimeMode=postgresql + runtimeBackends.mysql=true
+    // (covered end-to-end in mcp/src/server.test.ts); lock the surface mapping here.
+    mockResolveEnvTypeNarrowedPlugins.mockResolvedValue(["storage"]);
+
+    const narrowed = await readToolSurface("zh", { narrowByEnvType: true });
+    const narrowedNames = new Set(narrowed.tools.map((tool) => tool.name));
+    const removed = fullSurface.tools
+      .map((tool) => tool.name)
+      .filter((name) => !narrowedNames.has(name))
+      .sort();
+
+    expect(removed).toEqual(["manageStorage", "queryStorage"]);
+  });
+
   it("keeps the full tool surface on classic environments", async () => {
     mockResolveEnvTypeNarrowedPlugins.mockResolvedValue([]);
 
