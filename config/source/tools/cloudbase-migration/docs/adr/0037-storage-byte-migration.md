@@ -6,8 +6,8 @@
 
 同时，CloudBase PG Storage 与 Supabase Storage 的权限模型存在关键边界：
 
-- `storage.buckets.public = true` 在 CloudBase PG Storage 中只是元数据，**不会绕过 RLS**；
-- `auth.uid()` 在 Auth v4 与 Auth v3 环境下返回类型可能不同（`uuid` vs `text`）；
+- `storage.buckets.public = true` 在 CloudBase PG Storage 中对**对象下载**（公开直链 `/v1/storages/object/public/*` 等下载路由）由网关按 `service_role` 绕过 RLS（与 Supabase 一致），但 **`list`、元数据 `info` 与写操作（`INSERT`/`UPDATE`/`DELETE`）仍应按受 RLS 约束处理并在目标环境实测**（本人 `UPDATE`/`DELETE`/upsert 仍需基于所有者的 `SELECT` 可见性）；盲目为公开桶添加全桶 `SELECT` Policy 会意外放开匿名 `list` 遍历风险；
+- `auth.uid()` 返回类型取决于目标环境的 `AuthKind`（默认 `pg-auth` 返回 `text`，`supabase-auth` 返回 `uuid`），需先在目标库实测 `SELECT pg_typeof(auth.uid());`；
 - `storage.objects` 策略依赖业务路径约定与租户隔离规则，静默猜测或改写策略会引入越权风险。
 
 ## Decision
@@ -35,5 +35,6 @@
 - 不保留源端 `storage.objects.id`（对象 UUID）、`owner_id`、原始时间戳以及 `Content-Type`/`Cache-Control` 之外的自定义扩展元数据。
 - 依赖源端对象在迁移窗口内稳定；不支持增量 CDC 监听，切换窗口内的新增/覆盖对象需在写入冻结后配合 `--force` 或业务增量策略补齐。
 - 仅比较对象存在性、对象数量与字节大小，不做全量字节哈希（大对象全量下载校验开销过高）。
-- TUS 中断分片与未完成对象（`Tus-Complete=false`）平台不自动清理，需按技能文档配置 COS 生命周期规则。
+- TUS 中断分片与未完成对象（`Tus-Complete=false`）平台不自动清理，需按技能文档配置 COS 生命周期规则；TUS 为 Public Beta、无 SLA，单对象硬顶 100 GiB 且最多 10,000 分片（工具默认阈值 `<= 200,000,000` 字节走直传，超过或未知长度走 TUS；原生 CLI 在 `>= 200 MB` 切 TUS）。
+- 平台其他运行时边界：兼容端点 `remove()` 批量上限为 20（原生 HTTP 批量删为 100）；签名下载成功响应仅下发 `Expires`、不带 `Cache-Control: no-store`（硬性 `no-store` 需求需由后端代理透出）；OpenAPI `createBucket` 必填 `id`；无图片裁剪（`/render/image`）且无 PG Storage S3 协议端点。目标为独立/传统真实 COS 桶的迁移（`* -> COS`）不进入本工具，统一路由至 COS 迁移服务、`coscli` 或 `rclone copy`。
 - 业务表中硬编码的源端文件 URL 不会由工具改写。
