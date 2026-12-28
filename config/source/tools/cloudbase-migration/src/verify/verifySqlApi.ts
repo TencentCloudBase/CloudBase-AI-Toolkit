@@ -7,6 +7,14 @@ import { computeTableHash, dataTables } from '../modules/data.ts';
 import { runnerFromSqlApi, sqlBool } from '../modules/realtime.ts';
 import { verifyFunctionsModule } from './verify.ts';
 import { verifySequenceAlignment } from './sequences.ts';
+import { classifyTargetAuthKind } from '../preflight.ts';
+import {
+  authAudMismatchSql,
+  authIdentitiesCountSql,
+  authUsersCountSql,
+  shouldIncludeAnonymous,
+  shouldRewriteAud,
+} from '../modules/authShared.ts';
 
 function lit(v: string): string {
   return `'${v.replace(/'/g, "''")}'`;
@@ -29,6 +37,21 @@ export async function verifyViaSqlApi(
   const schemaArr = arr(schemas);
 
   if (modules.includes('schema')) {
+    const uidRows = await api.query<{ uid_type: string }>('SELECT pg_typeof(auth.uid())::text AS uid_type');
+    const uidType = uidRows[0]?.uid_type;
+    const authKind = classifyTargetAuthKind(typeof uidType === 'string' ? uidType : undefined);
+    const authUidCast = cfg.modules.schema.authUidCast ?? 'auto';
+    const uidAligned = authKind !== 'unknown' && !(authKind === 'pg-auth' && authUidCast === 'none');
+    items.push({
+      module: 'schema',
+      check: 'auth.uid() 类型对齐',
+      passed: uidAligned,
+      detail:
+        authKind === 'unknown'
+          ? `目标端 auth.uid() 返回类型无法核实（${uidType ?? 'missing'}）`
+          : `目标 AuthKind=${authKind}，auth.uid()=${uidType}，authUidCast=${authUidCast}`,
+    });
+
     const countQuery = async (sql: string): Promise<number> => {
       const rows = await api.query<{ n: string }>(sql);
       return Number(rows[0]?.n ?? 0);
@@ -138,23 +161,78 @@ export async function verifyViaSqlApi(
   if (modules.includes('auth')) {
     const source = await connectSourcePg(cfg.source.databaseUrl!);
     try {
-      for (const table of ['users', 'identities']) {
+      const sourceHasAnonymous = Boolean(
+        (
+          await source.query<{ exists: boolean }>(
+            `SELECT EXISTS (
+               SELECT 1 FROM information_schema.columns
+               WHERE table_schema='auth' AND table_name='users' AND column_name='is_anonymous'
+             ) AS exists`,
+          )
+        ).rows[0]?.exists,
+      );
+      const targetAnonymousRows = await api.query<{ exists: boolean }>(
+        `SELECT EXISTS (
+           SELECT 1 FROM information_schema.columns
+           WHERE table_schema='auth' AND table_name='users' AND column_name='is_anonymous'
+         ) AS exists`,
+      );
+      const targetHasAnonymous = Boolean(targetAnonymousRows[0]?.exists);
+      const excludeAnonymous = !shouldIncludeAnonymous(cfg);
+      for (const table of ['users', 'identities'] as const) {
         const existsRes = await source.query<{ exists: boolean }>(`SELECT to_regclass(${lit(`auth.${table}`)}) IS NOT NULL AS exists`);
         if (!existsRes.rows[0]?.exists) continue;
-        const srcCount = Number((await source.query<{ n: string }>(`SELECT count(*)::text AS n FROM auth.${table}`)).rows[0].n);
-        // 目标端 auth.users 含平台内置管理员账号，排除 @*.supabase.internal 后比较
-        const targetSql =
+        const srcSql =
           table === 'users'
-            ? `SELECT count(*)::text AS n FROM auth.users WHERE email IS NULL OR email NOT LIKE '%@%.supabase.internal'`
-            : `SELECT count(*)::text AS n FROM auth.identities i WHERE NOT EXISTS (SELECT 1 FROM auth.users u WHERE u.id = i.user_id AND u.email LIKE '%@%.supabase.internal')`;
-        const tgtRows = await api.query<{ n: string }>(targetSql);
+            ? authUsersCountSql({
+                excludeBuiltinAdmin: true,
+                excludeAnonymous,
+                hasAnonymousColumn: sourceHasAnonymous,
+              })
+            : authIdentitiesCountSql({
+                excludeBuiltinAdmin: true,
+                excludeAnonymous,
+                hasAnonymousColumn: sourceHasAnonymous,
+              });
+        const tgtSql =
+          table === 'users'
+            ? authUsersCountSql({
+                excludeBuiltinAdmin: true,
+                excludeAnonymous,
+                hasAnonymousColumn: targetHasAnonymous,
+              })
+            : authIdentitiesCountSql({
+                excludeBuiltinAdmin: true,
+                excludeAnonymous,
+                hasAnonymousColumn: targetHasAnonymous,
+              });
+        const srcCount = Number((await source.query<{ n: string }>(srcSql)).rows[0].n);
+        const tgtRows = await api.query<{ n: string }>(tgtSql);
         const tgtCount = Number(tgtRows[0]?.n ?? 0);
         items.push({
           module: 'auth',
           check: `auth.${table} 行数`,
           passed: srcCount === tgtCount,
-          detail: `源端 ${srcCount}，目标端 ${tgtCount}（已排除平台管理员）`,
+          detail: `源端 ${srcCount}，目标端 ${tgtCount}（已排除平台管理员${excludeAnonymous ? '与匿名用户' : ''}）`,
         });
+      }
+      if (shouldRewriteAud(cfg)) {
+        const audCols = await api.query<{ exists: boolean }>(
+          `SELECT EXISTS (
+             SELECT 1 FROM information_schema.columns
+             WHERE table_schema='auth' AND table_name='users' AND column_name='aud'
+           ) AS exists`,
+        );
+        if (audCols[0]?.exists) {
+          const mismatch = await api.query<{ n: string }>(authAudMismatchSql(cfg.target.envId));
+          const n = Number(mismatch[0]?.n ?? 0);
+          items.push({
+            module: 'auth',
+            check: 'auth.users aud',
+            passed: n === 0,
+            detail: n === 0 ? `迁移用户 aud 均为 ${cfg.target.envId}` : `${n} 个用户 aud 不等于目标 envId`,
+          });
+        }
       }
     } finally {
       await source.end();

@@ -122,6 +122,18 @@ function makeMockPgClient(handlers: {
     privilege: string;
   }>;
   schemaGrants?: Array<{ nspname: string; role: string; privilege: string }>;
+  constraints?: Array<{
+    oid: number;
+    connamespace: number;
+    nspname: string;
+    relname: string;
+    conname: string;
+    contype: string;
+    def: string;
+    ref_schema: string | null;
+    ref_table: string | null;
+    ref_type: string | null;
+  }>;
   views?: Array<{
     nspname: string;
     relname: string;
@@ -168,6 +180,9 @@ function makeMockPgClient(handlers: {
       if (sql.includes('FROM pg_policies')) {
         return { rows: handlers.policies ?? [] };
       }
+      if (sql.includes('FROM pg_constraint con') && sql.includes("con.contype IN")) {
+        return { rows: handlers.constraints ?? [] };
+      }
       if (sql.includes('pg_get_viewdef')) {
         return { rows: handlers.views ?? [] };
       }
@@ -195,7 +210,7 @@ function verifiedTargetProbeRows(sql: string, occupied: string[] = []): Array<Re
   if (sql.includes('FROM pg_class c') && sql.includes('JOIN pg_namespace n')) {
     return occupied.map((nspname) => ({ nspname }));
   }
-  if (sql.includes('pg_get_function_result')) return [{ uid_type: 'text' }];
+  if (sql.includes('pg_typeof(auth.uid())')) return [{ uid_type: 'text' }];
   if (sql.includes('FROM pg_attribute a')) return [{ id_type: 'character varying(64)' }];
   if (sql.includes('FROM pg_roles')) {
     return [{ rolname: 'anon' }, { rolname: 'authenticated' }, { rolname: 'service_role' }];
@@ -353,7 +368,7 @@ test('probeTarget classifies target AuthKind, reserved schemas, and unverifiable
       exec: async () => undefined,
       query: async (sql: string) => {
         if (sql.includes('FROM pg_class c')) return [{ nspname: 'auth' }, { nspname: 'storage' }] as any;
-        if (sql.includes('pg_get_function_result')) return [{ uid_type: 'text' }] as any;
+        if (sql.includes('pg_typeof(auth.uid())')) return [{ uid_type: 'text' }] as any;
         if (sql.includes('FROM pg_attribute a')) return [{ id_type: 'character varying(64)' }] as any;
         if (sql.includes('FROM pg_roles')) return [{ rolname: 'authenticated' }, { rolname: 'app_custom' }] as any;
         return [];
@@ -377,7 +392,7 @@ test('probeTarget classifies target AuthKind, reserved schemas, and unverifiable
       exec: async () => undefined,
       query: async (sql: string) => {
         if (sql.includes('FROM pg_roles')) return [];
-        if (sql.includes('pg_get_function_result')) return [{ uid_type: 'text' }] as any;
+        if (sql.includes('pg_typeof(auth.uid())')) return [{ uid_type: 'text' }] as any;
         if (sql.includes('FROM pg_attribute a')) return [{ id_type: 'character varying(64)' }] as any;
         return [];
       },
@@ -1390,4 +1405,219 @@ test('auth.uid() DEFAULT on a schema-and-data excluded table does not block an u
     unregisterSourceProvider(providerName);
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test('probeTarget uses live pg_typeof(auth.uid()) and fail-closes on missing or malformed uid_type', async () => {
+  const seen: string[] = [];
+  const supabaseAuth = await probeTarget({
+    channel: 'direct',
+    runner: {
+      exec: async () => undefined,
+      query: async (sql: string) => {
+        seen.push(sql);
+        if (sql.includes('FROM pg_class c')) return [] as any;
+        if (sql.includes('pg_typeof(auth.uid())')) return [{ uid_type: 'uuid' }] as any;
+        if (sql.includes('FROM pg_attribute a')) return [{ id_type: 'uuid' }] as any;
+        if (sql.includes('FROM pg_roles')) return [{ rolname: 'authenticated' }] as any;
+        return [];
+      },
+    },
+  });
+  assert.equal(seen.some((sql) => sql.includes('pg_typeof(auth.uid())')), true);
+  assert.equal(seen.some((sql) => sql.includes('pg_get_function_result')), false);
+  assert.equal(supabaseAuth.status, 'verified');
+  assert.equal(supabaseAuth.targetAuthKind, 'supabase-auth');
+  assert.equal(supabaseAuth.authUidReturnType, 'uuid');
+
+  const missingUid = await probeTarget({
+    channel: 'sql-api',
+    runner: {
+      exec: async () => undefined,
+      query: async (sql: string) => {
+        if (sql.includes('FROM pg_roles')) return [{ rolname: 'authenticated' }] as any;
+        if (sql.includes('pg_typeof(auth.uid())')) return [] as any;
+        return [];
+      },
+    },
+  });
+  assert.equal(missingUid.status, 'unverifiable');
+  assert.equal(missingUid.targetAuthKind, 'unknown');
+
+  const malformedUid = await probeTarget({
+    channel: 'direct',
+    runner: {
+      exec: async () => undefined,
+      query: async (sql: string) => {
+        if (sql.includes('FROM pg_roles')) return [{ rolname: 'authenticated' }] as any;
+        if (sql.includes('pg_typeof(auth.uid())')) return [{ uid_type: '' }] as any;
+        return [];
+      },
+    },
+  });
+  assert.equal(malformedUid.status, 'unverifiable');
+  assert.match(malformedUid.reason ?? '', /uid_type/);
+});
+
+test('verified pg-auth rewrites DEFAULT/VIEW/MATVIEW auth.uid() and skips uuid auth.users FK', async () => {
+  const client = makeMockPgClient({
+    schemas: ['public'],
+    tables: [{ oid: 701, nspname: 'public', relname: 'docs' }],
+    columns: [
+      {
+        attrelid: 701,
+        attname: 'owner_id',
+        type: 'uuid',
+        attnotnull: false,
+        attidentity: '',
+        attgenerated: '',
+        default_expr: 'auth.uid()',
+      },
+    ],
+    constraints: [
+      {
+        oid: 1,
+        connamespace: 1,
+        nspname: 'public',
+        relname: 'docs',
+        conname: 'docs_owner_id_fkey',
+        contype: 'f',
+        def: 'FOREIGN KEY (owner_id) REFERENCES auth.users(id)',
+        ref_schema: 'auth',
+        ref_table: 'users',
+        ref_type: 'uuid',
+      },
+    ],
+    views: [
+      {
+        nspname: 'public',
+        relname: 'my_docs',
+        def: 'SELECT owner_id FROM public.docs WHERE owner_id = auth.uid()',
+        reloptions: null,
+        relkind: 'v',
+      },
+      {
+        nspname: 'public',
+        relname: 'docs_snapshot',
+        def: 'SELECT owner_id FROM public.docs WHERE owner_id = auth.uid()',
+        reloptions: null,
+        relkind: 'm',
+      },
+    ],
+  });
+  const plan = await introspectSchema(client, {
+    profile: DEFAULT_INTROSPECT_PROFILE,
+    targetProbe: {
+      status: 'verified',
+      channel: 'direct',
+      targetAuthKind: 'pg-auth',
+      authUidReturnType: 'text',
+      authUsersIdType: 'character varying(64)',
+    },
+  });
+  assert.ok(plan.objects.some((o) => o.kind === 'table' && o.sql.includes('DEFAULT auth.uid()::uuid')));
+  assert.ok(plan.objects.some((o) => o.kind === 'view' && o.sql.includes('auth.uid()::uuid')));
+  assert.ok(plan.objects.some((o) => o.kind === 'matview' && o.sql.includes('auth.uid()::uuid')));
+  assert.equal(plan.objects.some((o) => o.key === 'constraint:public.docs.docs_owner_id_fkey'), false);
+  assert.ok(plan.gaps.some((g) => g.category === 'foreign-key'));
+  assert.equal(plan.gaps.some((g) => g.category === 'auth-uid-unknown'), false);
+});
+
+test('verified supabase-auth preserves auth.uid() expressions and auth.users FK', async () => {
+  const client = makeMockPgClient({
+    schemas: ['public'],
+    tables: [{ oid: 801, nspname: 'public', relname: 'docs' }],
+    columns: [
+      {
+        attrelid: 801,
+        attname: 'owner_id',
+        type: 'uuid',
+        attnotnull: false,
+        attidentity: '',
+        attgenerated: '',
+        default_expr: 'auth.uid()',
+      },
+    ],
+    constraints: [
+      {
+        oid: 2,
+        connamespace: 1,
+        nspname: 'public',
+        relname: 'docs',
+        conname: 'docs_owner_id_fkey',
+        contype: 'f',
+        def: 'FOREIGN KEY (owner_id) REFERENCES auth.users(id)',
+        ref_schema: 'auth',
+        ref_table: 'users',
+        ref_type: 'uuid',
+      },
+    ],
+    policies: [
+      {
+        schemaname: 'public',
+        tablename: 'docs',
+        policyname: 'docs_owner',
+        permissive: 'PERMISSIVE',
+        roles: ['authenticated'],
+        cmd: 'ALL',
+        qual: 'owner_id = auth.uid()',
+        with_check: 'owner_id = auth.uid()',
+      },
+    ],
+    views: [
+      {
+        nspname: 'public',
+        relname: 'my_docs',
+        def: 'SELECT owner_id FROM public.docs WHERE owner_id = auth.uid()',
+        reloptions: null,
+        relkind: 'v',
+      },
+      {
+        nspname: 'public',
+        relname: 'docs_snapshot',
+        def: 'SELECT owner_id FROM public.docs WHERE owner_id = auth.uid()',
+        reloptions: null,
+        relkind: 'm',
+      },
+    ],
+  });
+  const plan = await introspectSchema(client, {
+    profile: DEFAULT_INTROSPECT_PROFILE,
+    targetProbe: {
+      status: 'verified',
+      channel: 'direct',
+      targetAuthKind: 'supabase-auth',
+      authUidReturnType: 'uuid',
+      authUsersIdType: 'uuid',
+    },
+  });
+  assert.equal(plan.rewrites.length, 0);
+  assert.ok(plan.objects.some((o) => o.kind === 'table' && o.sql.includes('DEFAULT auth.uid()') && !o.sql.includes('::uuid')));
+  assert.ok(plan.objects.some((o) => o.kind === 'view' && o.sql.includes('auth.uid()') && !o.sql.includes('::uuid')));
+  assert.ok(plan.objects.some((o) => o.kind === 'matview' && o.sql.includes('auth.uid()') && !o.sql.includes('::uuid')));
+  assert.ok(plan.objects.some((o) => o.key === 'constraint:public.docs.docs_owner_id_fkey'));
+  assert.equal(plan.gaps.some((g) => g.category === 'foreign-key'), false);
+  const policy = plan.objects.find((o) => o.key === 'policy:public.docs.docs_owner');
+  assert.ok(policy);
+  assert.equal(policy!.sql.includes('auth.uid()::uuid'), false);
+});
+
+test('MATVIEW-only auth.uid() on unknown target type emits blocking auth-uid-unknown gap', async () => {
+  const client = makeMockPgClient({
+    schemas: ['public'],
+    views: [
+      {
+        nspname: 'public',
+        relname: 'docs_snapshot',
+        def: 'SELECT id FROM public.docs WHERE owner_id = auth.uid()',
+        reloptions: null,
+        relkind: 'm',
+      },
+    ],
+  });
+  const plan = await introspectSchema(client, {
+    profile: DEFAULT_INTROSPECT_PROFILE,
+    targetProbe: { status: 'verified', channel: 'direct', targetAuthKind: 'unknown' },
+  });
+  assert.ok(plan.objects.some((o) => o.kind === 'matview' && o.sql.includes('auth.uid()') && !o.sql.includes('::uuid')));
+  assert.ok(plan.gaps.some((g) => g.category === 'auth-uid-unknown' && g.blocking === true));
 });

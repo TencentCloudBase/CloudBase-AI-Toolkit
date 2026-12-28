@@ -88,6 +88,9 @@ export function classifyTargetAuthKind(uidReturnType: string | undefined): Targe
   return 'unknown';
 }
 
+/** Live target AuthKind probe. Must execute auth.uid(); catalog guesses are not used. */
+export const TARGET_AUTH_UID_PROBE_SQL = `SELECT pg_typeof(auth.uid())::text AS uid_type`;
+
 /**
  * Probe target PostgreSQL catalog (read-only) to inspect reserved schema occupancy,
  * auth.uid() / auth.users.id types, and existing roles before any write occurs.
@@ -138,14 +141,20 @@ export async function probeTarget(options: ProbeTargetOptions): Promise<TargetPr
       });
     }
 
-    const uidRows = await runner.query<{ uid_type: string }>(
-      `SELECT pg_get_function_result(p.oid) AS uid_type
-       FROM pg_proc p
-       JOIN pg_namespace n ON n.oid = p.pronamespace
-       WHERE n.nspname = 'auth' AND p.proname = 'uid' AND p.pronargs = 0
-       LIMIT 1`,
-    );
-    const authUidReturnType = uidRows[0]?.uid_type ? String(uidRows[0].uid_type) : undefined;
+    const uidRows = await runner.query<{ uid_type: string }>(TARGET_AUTH_UID_PROBE_SQL);
+    if (uidRows.length === 0) {
+      return {
+        status: 'unverifiable',
+        channel,
+        targetAuthKind: 'unknown',
+        reason: '目标库 auth.uid() 实时探测未返回结果，无法核实 AuthKind',
+      };
+    }
+    const rawUidType = uidRows[0]?.uid_type;
+    if (typeof rawUidType !== 'string' || rawUidType.trim().length === 0) {
+      throw new Error('目标库 auth.uid() 探测返回了缺少 uid_type 的行');
+    }
+    const authUidReturnType = rawUidType.trim();
 
     const usersIdRows = await runner.query<{ id_type: string }>(
       `SELECT format_type(a.atttypid, a.atttypmod) AS id_type
@@ -156,7 +165,14 @@ export async function probeTarget(options: ProbeTargetOptions): Promise<TargetPr
          AND a.attnum > 0 AND NOT a.attisdropped
        LIMIT 1`,
     );
-    const authUsersIdType = usersIdRows[0]?.id_type ? String(usersIdRows[0].id_type) : undefined;
+    let authUsersIdType: string | undefined;
+    if (usersIdRows.length > 0) {
+      const rawIdType = usersIdRows[0]?.id_type;
+      if (typeof rawIdType !== 'string' || rawIdType.trim().length === 0) {
+        throw new Error('目标库 auth.users.id 探测返回了缺少 id_type 的行');
+      }
+      authUsersIdType = rawIdType.trim();
+    }
 
     const roleRows = await runner.query<{ rolname: string }>(
       'SELECT rolname FROM pg_roles ORDER BY rolname',

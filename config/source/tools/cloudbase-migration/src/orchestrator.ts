@@ -3,6 +3,7 @@ import { dirname } from 'node:path';
 import { StateStore } from './state.ts';
 import { createTarget, DirectTarget } from './target/index.ts';
 import type { Target } from './target/target.ts';
+import type { PgClient } from './pg.ts';
 import type { SchemaPlan } from './schema/introspect.ts';
 import { runSchemaModule } from './modules/schema.ts';
 import { runSchemaViaMigrationApi } from './modules/schemaMigrationApi.ts';
@@ -110,6 +111,42 @@ export async function loadPlan(cfg: ResolvedConfig, options?: LoadPlanOptions): 
   return provider.loadPlan(cfg, options);
 }
 
+async function probeConfiguredTarget(
+  cfg: ResolvedConfig,
+  options: {
+    targetRaw?: PgClient | null;
+    reservedSchemas?: ReadonlySet<string>;
+    authMethod?: PreflightResult['authMethod'];
+  } = {},
+): Promise<TargetProbeContext> {
+  const authMethod = options.authMethod ?? (await runPreflight(cfg)).authMethod;
+  const hasAkSk = authMethod === 'aksk' || Boolean(cfg.target.secretId && cfg.target.secretKey);
+  let ownedTarget: Target | null = null;
+  let targetRaw = options.targetRaw ?? null;
+  try {
+    if (!targetRaw && cfg.target.databaseUrl) {
+      try {
+        ownedTarget = await createTarget(cfg);
+        targetRaw = ownedTarget instanceof DirectTarget ? ownedTarget.raw : null;
+      } catch {
+        targetRaw = null;
+      }
+    }
+    const sqlApi = !targetRaw && hasAkSk ? new SqlApiClient(cfg) : null;
+    return await probeTarget({
+      targetRaw,
+      sqlApi,
+      allowSqlApiProbe: Boolean(sqlApi),
+      channel: targetRaw ? 'direct' : sqlApi ? 'sql-api' : undefined,
+      reservedSchemas: options.reservedSchemas,
+      authMethod,
+      hasAkSk,
+    });
+  } finally {
+    if (ownedTarget) await ownedTarget.close().catch(() => undefined);
+  }
+}
+
 export async function runInventory(
   cfg: ResolvedConfig,
   options: InventoryOptions = {},
@@ -123,7 +160,17 @@ export async function runInventory(
   const selectedModules = resolveSelectedModules(cfg, options.modules);
   const preflight = await runPreflight(cfg, { modules: selectedModules });
   const needsDb = modulesNeedDatabase(cfg, selectedModules, 'inventory');
-  const plan = needsDb && cfg.source.databaseUrl ? await loadPlan(cfg) : emptyPlan();
+  const provider = getSourceProvider(cfg.source.provider);
+  const profile = provider.getIntrospectProfile?.(cfg);
+  let targetProbe: TargetProbeContext | undefined;
+  if (needsDb) {
+    targetProbe = await probeConfiguredTarget(cfg, {
+      reservedSchemas: profile?.reservedTargetSchemas,
+      authMethod: preflight.authMethod,
+    });
+    preflight.targetProbe = targetProbe;
+  }
+  const plan = needsDb && cfg.source.databaseUrl ? await loadPlan(cfg, { targetProbe, profile }) : emptyPlan();
   let functions: FunctionCompatReport[] | undefined;
   const fnDir = cfg.source.functionsDir;
   if (selectedModules.includes('functions') && fnDir && existsSync(fnDir)) {
@@ -239,16 +286,10 @@ export async function runMigrate(cfg: ResolvedConfig, options: MigrateOptions = 
     const targetRaw = target instanceof DirectTarget ? target.raw : null;
     let targetProbe: TargetProbeContext | undefined;
     if (needsDb) {
-      const hasAkSk = preflight.authMethod === 'aksk' || Boolean(cfg.target.secretId && cfg.target.secretKey);
-      const sqlApi = !targetRaw && hasAkSk ? new SqlApiClient(cfg) : null;
-      targetProbe = await probeTarget({
+      targetProbe = await probeConfiguredTarget(cfg, {
         targetRaw,
-        sqlApi,
-        allowSqlApiProbe: Boolean(sqlApi),
-        channel: targetRaw ? 'direct' : sqlApi ? 'sql-api' : undefined,
         reservedSchemas: profile?.reservedTargetSchemas,
         authMethod: preflight.authMethod,
-        hasAkSk,
       });
       report.preflight.targetProbe = targetProbe;
     }
@@ -631,7 +672,12 @@ export async function runVerify(
           });
         }
       } else {
-        plan = await loadPlan(cfg);
+        const provider = getSourceProvider(cfg.source.provider);
+        const profile = provider.getIntrospectProfile?.(cfg);
+        const targetProbe = await probeConfiguredTarget(cfg, {
+          reservedSchemas: profile?.reservedTargetSchemas,
+        });
+        plan = await loadPlan(cfg, { targetProbe, profile });
         let usedSqlApi = false;
         if (cfg.target.databaseUrl) {
           try {

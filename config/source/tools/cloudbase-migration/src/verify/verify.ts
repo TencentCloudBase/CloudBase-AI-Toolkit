@@ -4,7 +4,8 @@ import { connectSourcePg } from '../pg.ts';
 import { getSourceProvider } from '../providers/registry.ts';
 import { introspectSchema, type SchemaPlan } from '../schema/introspect.ts';
 import { computeTableHash, dataTables } from '../modules/data.ts';
-import { verifyAuthCounts } from '../modules/auth.ts';
+import { verifyAuthModule } from '../modules/auth.ts';
+import { classifyTargetAuthKind, probeTarget } from '../preflight.ts';
 import { runnerFromPg, sqlBool } from '../modules/realtime.ts';
 import { verifyDeployedFunctionsOpa } from '../modules/functions/opa.ts';
 import { verifySequenceAlignment } from './sequences.ts';
@@ -41,12 +42,43 @@ export async function verifyAll(
   const profile = provider.getIntrospectProfile?.(cfg);
 
   if (options.modules.includes('schema')) {
+    let uidType: string | undefined;
+    let uidProbeError: string | undefined;
+    try {
+      const uidProbe = await targetRaw.query<{ uid_type: string }>(
+        'SELECT pg_typeof(auth.uid())::text AS uid_type',
+      );
+      uidType = typeof uidProbe.rows[0]?.uid_type === 'string' ? uidProbe.rows[0].uid_type : undefined;
+    } catch (err) {
+      uidProbeError = err instanceof Error ? err.message : String(err);
+    }
+    const authKind = classifyTargetAuthKind(uidType);
+    const authUidCast = cfg.modules.schema.authUidCast ?? 'auto';
+    const uidAligned =
+      !uidProbeError && authKind !== 'unknown' && !(authKind === 'pg-auth' && authUidCast === 'none');
+    items.push({
+      module: 'schema',
+      check: 'auth.uid() 类型对齐',
+      passed: uidAligned,
+      detail: uidProbeError
+        ? `目标端 auth.uid() 实时探测失败：${uidProbeError}`
+        : authKind === 'unknown'
+          ? `目标端 auth.uid() 返回类型无法核实（${uidType ?? 'missing'}）`
+          : `目标 AuthKind=${authKind}，auth.uid()=${uidType}，authUidCast=${authUidCast}`,
+    });
+
+    const targetProbe = await probeTarget({
+      targetRaw,
+      channel: 'direct',
+      reservedSchemas: profile?.reservedTargetSchemas,
+    });
     const targetPlan = await introspectSchema(targetRaw, {
       includeSchemas: cfg.modules.schema.includeSchemas,
       excludeSchemas: cfg.modules.schema.excludeSchemas,
       includeTables: cfg.modules.schema.includeTables,
       excludeTables: cfg.modules.schema.excludeTables,
       profile,
+      targetProbe,
     });
     const targetKeys = new Set(targetPlan.objects.map((o) => o.key));
     const expected = new Set(plan.objects.map((o) => o.key));
@@ -118,15 +150,7 @@ export async function verifyAll(
   }
 
   if (options.modules.includes('auth')) {
-    const counts = await verifyAuthCounts(cfg, targetRaw);
-    for (const c of counts) {
-      items.push({
-        module: 'auth',
-        check: `auth.${c.table} 行数`,
-        passed: c.passed,
-        detail: `源端 ${c.source}，目标端 ${c.target}`,
-      });
-    }
+    items.push(...(await verifyAuthModule(cfg, targetRaw)));
   }
 
   if (options.modules.includes('realtime')) {

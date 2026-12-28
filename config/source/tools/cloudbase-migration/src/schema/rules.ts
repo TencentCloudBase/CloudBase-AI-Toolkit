@@ -367,13 +367,43 @@ export function evaluateReservedSchemaGaps(
   return out;
 }
 
+function isTextLikeColumnType(type: string | undefined): boolean {
+  if (!type) return false;
+  return /^(text|character varying|varchar|character|citext)\b/i.test(type.trim());
+}
+
+function comparedColumnName(expression: string, uidIndex: number): string | undefined {
+  const before = expression.slice(0, uidIndex);
+  const after = expression.slice(uidIndex + 'auth.uid()'.length);
+  const left = /(?:^|[^\w."])((?:"[^"]+"|[A-Za-z_][\w$]*)(?:\.(?:"[^"]+"|[A-Za-z_][\w$]*))?)\s*=\s*$/.exec(
+    before,
+  );
+  if (left) {
+    const raw = left[1].includes('.') ? left[1].slice(left[1].lastIndexOf('.') + 1) : left[1];
+    return raw.replace(/"/g, '').toLowerCase();
+  }
+  const right = /^\s*=\s*((?:"[^"]+"|[A-Za-z_][\w$]*)(?:\.(?:"[^"]+"|[A-Za-z_][\w$]*))?)/.exec(after);
+  if (right) {
+    const raw = right[1].includes('.') ? right[1].slice(right[1].lastIndexOf('.') + 1) : right[1];
+    return raw.replace(/"/g, '').toLowerCase();
+  }
+  return undefined;
+}
+
 /**
- * CloudBase pg-auth auth.uid() returns text while Supabase returns uuid.
- * Rewriting auth.uid() to auth.uid()::uuid preserves uuid comparison semantics on pg-auth targets.
+ * Rewrite auth.uid() to auth.uid()::uuid for verified pg-auth targets.
+ * Skip expressions that already cast auth.uid(), and skip comparisons against
+ * text-like columns so `text_col = auth.uid()` stays valid on pg-auth.
  */
-export function rewriteAuthUidCasts(expression: string, _columnTypes?: Map<string, string>): RewriteResult {
+export function rewriteAuthUidCasts(expression: string, columnTypes?: Map<string, string>): RewriteResult {
   const rewrites: string[] = [];
-  const sql = expression.replace(/auth\.uid\(\)(?!\s*::)/g, (match) => {
+  const sql = expression.replace(/auth\.uid\(\)(?!\s*::)/g, (match, offset: number) => {
+    if (columnTypes) {
+      const column = comparedColumnName(expression, offset);
+      if (column && isTextLikeColumnType(columnTypes.get(column))) {
+        return match;
+      }
+    }
     rewrites.push(match);
     return 'auth.uid()::uuid';
   });
