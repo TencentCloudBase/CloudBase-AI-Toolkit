@@ -252,10 +252,11 @@ export async function createCloudBaseMcpServer(options?: {
   pluginsDisabled?: string[];
   /**
    * Explicitly ask to narrow the tool surface by environment type. Off by
-   * default: when enabled and the bound environment is PG, `mysql_database`
-   * and `storage` are disabled (exactly four tools fewer); classic
-   * environments keep the full surface. Can also be enabled with
-   * `CLOUDBASE_MCP_NARROW_BY_ENV_TYPE=true`.
+   * default: when enabled and the bound environment is PG, `storage` is
+   * disabled and `mysql_database` is disabled too unless the environment also
+   * provisions a MySQL instance (exactly four tools fewer in the default
+   * case); classic environments keep the full surface. Can also be enabled
+   * with `CLOUDBASE_MCP_NARROW_BY_ENV_TYPE=true`.
    */
   narrowByEnvType?: boolean;
   pluginOptions?: PluginOptions;
