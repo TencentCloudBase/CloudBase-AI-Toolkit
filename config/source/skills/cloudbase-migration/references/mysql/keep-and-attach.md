@@ -32,11 +32,11 @@ Moving CloudBase-hosted MySQL from the CloudBase account into the user's Tencent
 
 1. Confirm the user explicitly requested account relocation, not a MySQL → PostgreSQL conversion.
 2. Confirm the Tencent account **can reinstall** MySQL in the console (create permission). MCP `manageMysqlDatabase` cannot provision; console eligibility must be checked separately.
-3. Complete a DMC/SQL export and **verify the backup is restorable** (file present, non-empty, and readable) **before** any destroy.
+3. Complete a DMC/SQL export **before** any destroy. A dump file that is present, non-empty, and readable does **not** prove restorability. Restore-validate the dump into a scratch MySQL (or another non-production instance) and confirm the expected tables and row counts come back. Only a successful restore check counts as a restorable backup.
 4. Obtain explicit user confirmation that destroy is allowed. Summarize downtime: the guide uninstalls the current database before reinstall.
 5. Only then follow the official sequence: DMC export → destroy → reinstall under the user account → DMC import.
 
-If reinstall access or a restorable backup is missing, **stop**. Do not recommend destroy/reinstall.
+If reinstall access is missing, or restore validation has not succeeded, **stop**. Do not recommend destroy/reinstall.
 
 ## `attach-owned-mysql`
 

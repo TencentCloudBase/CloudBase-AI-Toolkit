@@ -34,21 +34,24 @@ Pass MySQL and PostgreSQL URLs through the environment. Write them into a privat
 ```bash
 # MYSQL_URL and PG_URL are already in the environment. Do not echo them.
 # printf is a shell builtin, so the URLs stay off external argv.
-umask 077
-LOAD_FILE="$(mktemp "${TMPDIR:-/tmp}/cloudbase-mysql-pgloader.XXXXXX")"
-chmod 600 "$LOAD_FILE"
-{
-  printf '%s\n' 'LOAD DATABASE'
-  printf '     FROM %s\n' "$MYSQL_URL"
-  printf '     INTO %s\n' "$PG_URL"
-  # Default to include no drop. Switch to include drop only after the safety gate above.
-  printf '%s\n' ' WITH include no drop, create tables, create indexes, reset sequences;'
-} > "$LOAD_FILE"
-pgloader "$LOAD_FILE"
-rm -f "$LOAD_FILE"
+# The subshell EXIT trap always removes the credential file and keeps pgloader's status.
+(
+  umask 077
+  LOAD_FILE="$(mktemp "${TMPDIR:-/tmp}/cloudbase-mysql-pgloader.XXXXXX")"
+  trap 'rm -f "$LOAD_FILE"' EXIT
+  chmod 600 "$LOAD_FILE"
+  {
+    printf '%s\n' 'LOAD DATABASE'
+    printf '     FROM %s\n' "$MYSQL_URL"
+    printf '     INTO %s\n' "$PG_URL"
+    # Default to include no drop. Switch to include drop only after the safety gate above.
+    printf '%s\n' ' WITH include no drop, create tables, create indexes, reset sequences;'
+  } > "$LOAD_FILE"
+  pgloader "$LOAD_FILE"
+)
 ```
 
-After the run, confirm the load file is gone. Never commit `.load` files, never print `MYSQL_URL` / `PG_URL`, and never put passwords in git, logs, or process arguments.
+Do **not** append a trailing `rm -f "$LOAD_FILE"` after `pgloader`: in default Bash that masks a non-zero `pgloader` status, while `bash -e` can exit before `rm` and leave the credential file behind. After the run, confirm the load file is gone. Never commit `.load` files, never print `MYSQL_URL` / `PG_URL`, and never put passwords in git, logs, or process arguments.
 
 Operator checklist:
 
