@@ -14,14 +14,30 @@ Supabase and Neon document the same split: MySQL → PostgreSQL uses external **
 
 ## Primary online path: `pgloader`
 
-`pgloader` reads MySQL, creates PostgreSQL tables/indexes, casts types, loads with `COPY`, and resets sequences. Official reference: <https://pgloader.readthedocs.io/en/latest/ref/mysql.html>.
+`pgloader` reads MySQL, creates PostgreSQL tables/indexes, casts types, loads with `COPY`, and resets sequences. Official reference: <https://pgloader.readthedocs.io/en/latest/ref/mysql.html>. That page currently shows newer JDBC/`v4` examples; do not assume a distro package matches those docs.
+
+### Packaged `pgloader` vs MySQL 8 (required preflight)
+
+A live MySQL **8.0.46** → PostgreSQL **17.12** run showed that Ubuntu 24.04 / PGDG `pgloader` **3.6.10** (`3.6.10~devel`, package `3.6.10-7`) is **not** enough for current MySQL 8:
+
+- Default MySQL 8 auth (`caching_sha2_password`) fails with `QMYND:MYSQL-UNSUPPORTED-AUTHENTICATION`.
+- `ALTER USER ... IDENTIFIED WITH mysql_native_password` is **not** sufficient while the server handshake still advertises `caching_sha2_password`. A server default/plugin restart was required before packaged `pgloader` could even connect. MySQL 8.4+ removes that native-password escape hatch.
+- After native auth, packaged `pgloader` still failed metadata fetch with `76 fell through ECASE expression` (MySQL 8 `information_schema` collation id 76 / `utf8_tolower_ci`).
+
+Required binary:
+
+1. Prefer a **source-built** `v3.6.10` (`pgloader version "3.6.af8c3c1"` from `git clone --branch v3.6.10 https://github.com/dimitri/pgloader.git` then `make pgloader`), or a verified Docker/newer build that has been proven against the same MySQL 8 source.
+2. Record `pgloader --version` in the Stage 0 ledger. Distro/PGDG `3.6.10` alone is a stop condition for MySQL 8.
+3. If a verified `pgloader` build is unavailable, **stop** the online path and use the `mysqldump` + dialect-rewrite hatch below.
+
+Do **not** treat switching the MySQL user to `mysql_native_password` as a substitute for a verified `pgloader` build.
 
 ### Target safety gate (required before any load)
 
 Complete **one** of these before writing:
 
-1. **Verified empty isolated target.** Confirm the destination database/schema has **no** user tables that collide with the MySQL source names. Prefer an empty database or a non-production `EnvId`. Record the probe output in the Stage 0 ledger.
-2. **Reviewed `include no drop` load.** If the target is not proven empty, the `.load` file **must** use `WITH include no drop` (and must not use `truncate` unless the user explicitly approved truncation). Run a collision check first: list MySQL table names and target `pg_class` / `information_schema.tables` names; stop on any overlap until the user chooses rename, skip, or an approved drop.
+1. **Verified empty isolated target.** Confirm the destination database has **no** user tables that collide with the MySQL source names. Check **both** `public` **and** the schema named after the MySQL database (`pgloader` writes there by default). Prefer an empty database or a non-production `EnvId`. Record the probe output in the Stage 0 ledger.
+2. **Reviewed `include no drop` load.** If the target is not proven empty, the `.load` file **must** use `WITH include no drop` (and must not use `truncate` unless the user explicitly approved truncation). Run a collision check first: list MySQL table names and target tables in `public` plus the MySQL-named schema; stop on any overlap until the user chooses rename, skip, or an approved drop.
 
 `include drop` is allowed **only** on a verified empty isolated target **and** after the user explicitly approved dropping same-name tables. A failed or partial load is **not** permission to retry with `include drop`. Destructive retries need a fresh explicit approval.
 
@@ -30,6 +46,11 @@ Preserve existing target objects by default, matching [`../_shared/prerequisites
 ### Credentials stay off argv
 
 Pass MySQL and PostgreSQL URLs through the environment. Write them into a private load file; do **not** pass the URLs as `pgloader` arguments.
+
+URL / password notes from the live run:
+
+- Special characters in passwords belong in the environment URL. **Do not assume percent-encoding is decoded.** Encoding `!` as `%21` caused PostgreSQL `28P01` password authentication failed, while the unencoded `!` authenticated. Test the exact URL form against both engines before the load.
+- Do **not** run `pgloader --debug` against production credentials. Debug mode printed the full source and target URIs, including passwords.
 
 ```bash
 # MYSQL_URL and PG_URL are already in the environment. Do not echo them.
@@ -53,20 +74,45 @@ Pass MySQL and PostgreSQL URLs through the environment. Write them into a privat
 
 Do **not** append a trailing `rm -f "$LOAD_FILE"` after `pgloader`: in default Bash that masks a non-zero `pgloader` status, while `bash -e` can exit before `rm` and leave the credential file behind. After the run, confirm the load file is gone. Never commit `.load` files, never print `MYSQL_URL` / `PG_URL`, and never put passwords in git, logs, or process arguments.
 
+### Exit code 0 is not success
+
+The live run showed packaged `pgloader` exiting **`0`** after `QMYND:MYSQL-UNSUPPORTED-AUTHENTICATION` and after `76 fell through ECASE`, while the target database stayed **completely empty**. **Never trust exit code 0 alone.**
+
+After every load, query PostgreSQL and record the evidence:
+
+1. Confirm the expected tables **exist**.
+2. Compare **row counts** for every migrated table against MySQL.
+3. Treat a missing table, a zero-row target when MySQL is non-empty, or a count mismatch as a failed load, even if `pgloader` printed a summary and exited 0.
+
+A matching count is still not CP3/CP4.
+
+### Schema placement is not `public`
+
+`pgloader` loads tables into a PostgreSQL schema named after the **MySQL database** (live example: MySQL `shop_app` → schema `shop_app`), **not** `public`, unless the load file remaps it. After the live load, `public` had 0 tables and `shop_app` held all 5 migrated tables. `pgloader` may also set `search_path` to `public, <mysql-db>`.
+
+Before application cutover, choose one explicit placement and record it:
+
+- `ALTER SCHEMA <mysql-db> RENAME TO public` only after confirming `public` has no colliding objects, or
+- keep the MySQL-named schema and set `search_path` / qualify names (`<mysql-db>.users`).
+
+CloudBase PG / PostgREST / `app.rdb()` workflows that assume `public.users` will miss the migrated data until this remap is done.
+
 Operator checklist:
 
 1. Confirm the target environment is CloudBase PostgreSQL and that a reachable TCP endpoint exists. Use [`../supabase/network.md`](../supabase/network.md) for PG network/SSL facts; do not invent hostnames.
-2. Pass the target safety gate above.
-3. Run `pgloader` against the `chmod 600` load file only.
-4. Review `pgloader` output for table errors before cutover. A zero-error summary is still not CP3/CP4.
+2. Confirm a verified `pgloader` build (source-built `v3.6.10` / `3.6.af8c3c1`, or a proven Docker/newer build). Distro/PGDG `3.6.10` is not enough for MySQL 8.
+3. Pass the target safety gate above.
+4. Run the verified `pgloader` against the `chmod 600` load file only.
+5. Ignore exit code 0 by itself. Verify table existence and row counts in PostgreSQL, then confirm schema placement (`public` vs the MySQL database name).
+6. Review `pgloader` output for table errors before cutover. A zero-error summary is still not CP3/CP4.
 
 ## Offline escape hatch: `mysqldump` + dialect rewrite
 
 Use this when the source cannot stay online for `pgloader`, or when the operator must review SQL by hand.
 
-1. Dump schema and data from MySQL (`mysqldump` or DMC SQL export for CloudBase-hosted MySQL). Pass dump credentials through a defaults file or environment, not argv.
+1. Dump schema and data from MySQL (`mysqldump` or DMC SQL export for CloudBase-hosted MySQL). Pass dump credentials through a defaults file or environment, not argv. A non-admin dump user may need `--no-tablespaces` (or `PROCESS`); without it the live run failed with `Access denied ... PROCESS privilege`.
 2. Rewrite MySQL dialect to PostgreSQL **before** applying it to CloudBase PG. Do not feed raw MySQL dump SQL to `psql`.
-3. Load the rewritten SQL into the target PG only after the same empty-target / collision gate, then run the post-load checks below.
+3. Load the rewritten SQL into the target PG only after the same empty-target / collision gate, then run the same table-existence, row-count, and schema-placement checks as the `pgloader` path.
 
 This hatch is operator-driven. The skill does not orchestrate dump binaries.
 
@@ -77,9 +123,10 @@ Inspect and rewrite at least:
 | MySQL | PostgreSQL handling |
 | --- | --- |
 | `utf8` / `utf8mb4` | Target `UTF8`; confirm emoji and supplementary characters survived |
-| `ENUM` / `SET` | `CHECK` constraint, lookup table, or native enum — pick one and document it |
-| `AUTO_INCREMENT` | `GENERATED ... AS IDENTITY` or `serial`; then align sequences |
-| `DATETIME` / `TIMESTAMP` zero dates (`0000-00-00`) | Convert to `NULL` or a documented sentinel; PostgreSQL rejects zero dates |
+| `ENUM` / `SET` | `CHECK` constraint, lookup table, or native enum — pick one and document it. Live `pgloader` created native enums such as `shop_app.users_role` |
+| `AUTO_INCREMENT` | `GENERATED ... AS IDENTITY` or `serial`; then align sequences. Live `pgloader` used `bigint` + `nextval('..._id_seq')`, not identity |
+| `DATETIME` / `TIMESTAMP` | Live `pgloader` mapped both to `timestamp with time zone` (`timestamptz`). Verify timezone semantics with the application: MySQL `DATETIME` has no zone, so a silent `timestamptz` conversion can shift displayed local times. Also convert zero dates (`0000-00-00`) to `NULL` or a documented sentinel; PostgreSQL rejects zero dates |
+| `JSON` | Live `pgloader` kept `json`, not `jsonb`. Confirm query/index expectations |
 | `TINYINT(1)` | `boolean` only when the column is truly boolean |
 | Stored procedures, functions, triggers, events, definers | Rewrite or drop; MySQL routines are not portable as-is |
 | `_openid` + MySQL security rules | Do **not** copy as the PG auth model. Recreate access with PostgreSQL RLS |
@@ -88,7 +135,7 @@ Freeze writes (or accept a documented lag window) before the final load. After l
 
 ## After the load
 
-- Application queries, RLS, `app.rdb()`, and PG Storage routing go to [`../../../postgresql-development-cloudbase/SKILL.md`](../../../postgresql-development-cloudbase/SKILL.md).
+- Application queries, RLS, `app.rdb()`, and PG Storage routing go to [`../../../postgresql-development-cloudbase/SKILL.md`](../../../postgresql-development-cloudbase/SKILL.md). Point those queries at the schema that actually holds the migrated tables.
 - Do not use `queryMysqlDatabase` / `manageMysqlDatabase` / `tcb db` MySQL commands on the PG target.
-- Record ledger rows: tool `verify` = `out-of-scope` for the MySQL source; row counts, sample queries, app smoke (CP3), and cutover freeze (CP4) = `manual` until evidenced.
+- Record ledger rows: tool `verify` = `out-of-scope` for the MySQL source; table existence, row counts, schema placement, sample queries, app smoke (CP3), and cutover freeze (CP4) = `manual` until evidenced. Exit code 0 from `pgloader` is not evidence.
 - Public overview pages may still describe CloudBase relational targets as MySQL. This skill pack is authoritative: new relational work and PG-mode environments use PostgreSQL.
