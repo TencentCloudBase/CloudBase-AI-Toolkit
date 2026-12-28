@@ -31,6 +31,7 @@ import { credential } from "./modules/credential.js";
 import { mcpUi } from "./modules/mcpUi.js";
 import { mcpUiCredits } from "./modules/mcpUiCredits.js";
 import { mcpUiArtifact } from "./modules/mcpUiArtifact.js";
+import { issue } from "./modules/issue.js";
 import { envCapability } from "./modules/envCapability.js";
 
 export const en = {
@@ -66,5 +67,6 @@ export const en = {
   mcpUi: mcpUi.en,
   mcpUiCredits: mcpUiCredits.en,
   mcpUiArtifact: mcpUiArtifact.en,
+  issue: issue.en,
   envCapability: envCapability.en,
 };

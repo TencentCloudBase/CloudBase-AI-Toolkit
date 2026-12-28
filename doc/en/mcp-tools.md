@@ -27,6 +27,11 @@ Source data: [tools.json](https://github.com/TencentCloudBase/CloudBase-AI-ToolK
 - [`deployApply`](#deployapply)
 - [`queryApps`](#queryapps)
 - [`manageApps`](#manageapps)
+### Environment Issues
+
+- [`queryIssues`](#queryissues)
+- [`queryIssueRules`](#queryissuerules)
+
 - [`prepareFeedback`](#preparefeedback)
 
 ### NoSQL Database
@@ -1375,6 +1380,46 @@ When destroying an environment, the common practice is to at least include `EnvI
 <tr><td><code>params</code></td><td>object</td><td></td><td>Parameter object corresponding to the Action; key names match the official API definition — check the docs first when unsure. **Do not put Region here**; use the top-level region for cross-region calls. For CloudBase business APIs prefer searchKnowledgeBase(mode="openapi") rather than this tool. Examples are in the cloud-api-operations skill.</td></tr>
 <tr><td><code>version</code></td><td>string</td><td></td><td>API version (omittable in most cases). Products with **only one official version in the whitelist are auto-filled** and need not pass it; the following multi-version products must pass it explicitly, otherwise an error listing the available options is returned: tke, mongodb, teo, monitor, vod, sms. Example: service="tcbr", version="2022-02-17", action="CreateCloudRunEnv", params=&#123;EnvId:"env-xxx",PackageType:"Standard"&#125;; service="monitor" must explicitly pass "2018-07-24" (the alarm-policy Action family belongs to that version).</td></tr>
 <tr><td><code>region</code></td><td>string</td><td></td><td>Cloud API region (X-TC-Region), e.g. ap-shanghai. Cross-region calls must pass this top-level parameter — do not write it into params. ⚠️ ap-singapore belongs to both the China site and the international site; when no site is specified it is treated as the international site (site=intl): to operate on that region on the China site, call auth(action="start_auth", site="domestic") or set TCB_SITE=domestic first.</td></tr>
+</tbody>
+</table>
+
+---
+
+### `queryIssues`
+Read-only query for platform-detected issues aggregated by (rule, environment) where GroupId = RuleId. action=list returns rule-grouped EnvIssueGroups (up to 20 Resources preview items per group; ResourceCount is the full resource count), Summary.ResourceTypes (deduplicated across pages for the active filter), and Summary (LastCheckedAt is the last time any resource was confirmed hitting, or empty before the first hit). action=group calls DescribeEnvIssueGroup by GroupId (RuleId) and returns all Resources, Markdown Description/FixGuide, ResourceType/ResourceTypeLabel, Status/IgnoredUntil and navigation Actions. action=get also accepts a GroupId, RuleId, rule Code, or a single-resource UUID (EnvIssueId). Group-level ignore applies to all resources of that rule (Status=IGNORED). Resource types are limited to pg_table, pg_view, pg_function, pg_policy, pg_instance, storage_bucket and pg_extension. Summary describes the environment: Healthy is true only when all applicable rules succeeded with Undetectable=0 and no OPEN or IGNORED issue groups remain (ignored groups also count). Summary.ScanStatus is SUCCEEDED/PARTIAL/FAILED; NOT_APPLICABLE means the environment has no PostgreSQL (legacy backlog applies); an empty string means it has PostgreSQL but has never been scanned. Partial=true, or non-empty LastCheckedAt with Checks[].CheckedAt &lt; LastCheckedAt, indicates rules not finished in the latest run (old issues are kept). RunEnvIssueScan and IgnoreEnvIssue are not exposed through MCP so models cannot trigger scans or hide findings.
+
+#### Parameters
+
+<table>
+<thead><tr><th>Parameter</th><th>Type</th><th>Required</th><th>Description</th></tr></thead>
+<tbody>
+<tr><td><code>action</code></td><td>string</td><td>Yes</td><td>list for rule groups and summary; group for full detail of one rule group (recommended); get by GroupId, RuleId, Code or UUID Allowed values: "list", "group", "get"</td></tr>
+<tr><td><code>groupId</code></td><td>string</td><td></td><td>Rule group ID (GroupId = RuleId, e.g. pg.rls_disabled_public) for action=group/get; a rule Code is also accepted</td></tr>
+<tr><td><code>issueId</code></td><td>string</td><td></td><td>For action=get: GroupId (RuleId), rule Code, or a single-resource UUID (EnvIssueId, which calls DescribeEnvIssue)</td></tr>
+<tr><td><code>codes</code></td><td>array of string</td><td></td><td>Filter by external rule code, e.g. PG_RLS_NOT_ENABLED</td></tr>
+<tr><td><code>envId</code></td><td>string</td><td></td><td>Environment for this call only; overrides the bound env</td></tr>
+<tr><td><code>categories</code></td><td>array of string</td><td></td><td>Filter by issue category</td></tr>
+<tr><td><code>levels</code></td><td>array of string</td><td></td><td>Filter by severity level</td></tr>
+<tr><td><code>sources</code></td><td>array of string</td><td></td><td>Filter by detection source</td></tr>
+<tr><td><code>statuses</code></td><td>array of string</td><td></td><td>Filter by status (OPEN or IGNORED); defaults to OPEN only</td></tr>
+<tr><td><code>limit</code></td><td>integer</td><td></td><td>Page size in rule groups; default 20, max 200</td></tr>
+<tr><td><code>offset</code></td><td>integer</td><td></td><td>Pagination offset; must not be negative</td></tr>
+</tbody>
+</table>
+
+---
+### `queryIssueRules`
+Read-only catalog of registered issue rules. Does not trigger scans or require existing issues. Use queryIssues(action=list) for findings in an environment. envId only authorizes the caller against that environment; when omitted, the currently bound environment is used. Each rule includes RuleId, Code, Category, Level, Source, Module, Title, Brief, Markdown Description and FixGuide, Detection, public DocLink, console hash route Link, and IsIgnorable.
+
+#### Parameters
+
+<table>
+<thead><tr><th>Parameter</th><th>Type</th><th>Required</th><th>Description</th></tr></thead>
+<tbody>
+<tr><td><code>envId</code></td><td>string</td><td></td><td>Environment for this call only; overrides the bound env</td></tr>
+<tr><td><code>categories</code></td><td>array of string</td><td></td><td>Filter by issue category</td></tr>
+<tr><td><code>levels</code></td><td>array of string</td><td></td><td>Filter by severity level</td></tr>
+<tr><td><code>sources</code></td><td>array of string</td><td></td><td>Filter by detection source</td></tr>
 </tbody>
 </table>
 

@@ -5619,6 +5619,162 @@
         ],
         "$schema": "http://json-schema.org/draft-07/schema#"
       }
+    },
+    {
+      "name": "queryIssues",
+      "description": "只读查询环境里平台检测出的 Issue（按“规则 × 环境”聚合，GroupId = RuleId）。action=list 返回按规则聚合的 EnvIssueGroups（每组 Resources 最多 20 条预览，ResourceCount 为全量资源数）、筛选后跨页去重的 Summary.ResourceTypes 与扫描摘要 Summary（LastCheckedAt 为最近一次确认仍有资源命中的时间，从未命中过时为空）；action=group 按 GroupId（RuleId）调用 DescribeEnvIssueGroup 返回该组全量 Resources、Markdown 的 Description/FixGuide、ResourceType/ResourceTypeLabel、Status/IgnoredUntil 与跳转 Actions；action=get 兼容按 GroupId、RuleId、规则 Code 或单资源 UUID（EnvIssueId）查询。整组忽略语义：组 Status 为 OPEN 或 IGNORED，整组忽略会影响同规则下全部资源（Status=IGNORED）。资源类型收敛为 pg_table、pg_view、pg_function、pg_policy、pg_instance、storage_bucket、pg_extension 七种。Summary 描述整个环境，Healthy 只有在扫描成功、Undetectable=0 且没有 OPEN 或 IGNORED 事项组时才为 true（忽略组也算）；Summary.ScanStatus 为 SUCCEEDED/PARTIAL/FAILED，为 NOT_APPLICABLE 表示环境无 PostgreSQL（旧版事项中心适用），为空字符串表示有 PG 但从未扫描；Partial=true 或 LastCheckedAt 非空而 Checks[].CheckedAt < LastCheckedAt 表示部分规则本轮未扫完（旧 Issue 被保留）。扫描（RunEnvIssueScan）与整组忽略（IgnoreEnvIssue）不暴露给 MCP，避免模型自动触发扫描或隐藏风险。",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "action": {
+            "type": "string",
+            "enum": [
+              "list",
+              "group",
+              "get"
+            ],
+            "description": "list 查询规则组列表与摘要；group 查询指定规则组的全部资源详情（推荐）；get 按 GroupId/RuleId/Code/UUID 查询详情"
+          },
+          "groupId": {
+            "description": "action=group 或 get 时使用的规则组 ID（GroupId = RuleId，例如 pg.rls_disabled_public）；也可传规则 Code 解析",
+            "type": "string"
+          },
+          "issueId": {
+            "description": "action=get 时兼容使用的标识：GroupId（RuleId）、规则 Code，或单条资源级 UUID（EnvIssueId，走 DescribeEnvIssue）",
+            "type": "string"
+          },
+          "codes": {
+            "description": "按对外规则编码筛选，例：PG_RLS_NOT_ENABLED",
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "envId": {
+            "description": "本次调用指定环境，优先于已绑定的环境，只对本次调用生效",
+            "type": "string"
+          },
+          "categories": {
+            "description": "按问题分类筛选",
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "SECURITY",
+                "PERFORMANCE",
+                "RELIABILITY",
+                "COST"
+              ]
+            }
+          },
+          "levels": {
+            "description": "按严重等级筛选",
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "CRITICAL",
+                "WARNING",
+                "SUGGESTION",
+                "NOTICE"
+              ]
+            }
+          },
+          "sources": {
+            "description": "按检测来源筛选",
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "CONFIG",
+                "METRIC",
+                "LOG",
+                "OPERATION"
+              ]
+            }
+          },
+          "statuses": {
+            "description": "按处理状态筛选（OPEN 或 IGNORED）；不传时只返回 OPEN",
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "OPEN",
+                "IGNORED"
+              ]
+            }
+          },
+          "limit": {
+            "description": "分页条数，按规则组计；默认 20，上限 200",
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 200
+          },
+          "offset": {
+            "description": "分页偏移，不可为负",
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          }
+        },
+        "required": [
+          "action"
+        ],
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      }
+    },
+    {
+      "name": "queryIssueRules",
+      "description": "只读查询已注册的 Issue 展示规则目录，回答平台会检查什么；不触发扫描，也不要求环境已经产生 Issue。查询环境中的实际命中组请使用 queryIssues(action=list)。envId 只用于校验当前用户对该环境的访问权限；不传时使用当前绑定环境。每条规则包含 RuleId、Code、Category、Level、Source、Module、Title、Brief、Description 和 FixGuide（Markdown）、Detection、DocLink（中英文文档公网 URL）、Link（控制台相对 hash 路由）与 IsIgnorable。",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "envId": {
+            "description": "本次调用指定环境，优先于已绑定的环境，只对本次调用生效",
+            "type": "string"
+          },
+          "categories": {
+            "description": "按问题分类筛选",
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "SECURITY",
+                "PERFORMANCE",
+                "RELIABILITY",
+                "COST"
+              ]
+            }
+          },
+          "levels": {
+            "description": "按严重等级筛选",
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "CRITICAL",
+                "WARNING",
+                "SUGGESTION",
+                "NOTICE"
+              ]
+            }
+          },
+          "sources": {
+            "description": "按检测来源筛选",
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "CONFIG",
+                "METRIC",
+                "LOG",
+                "OPERATION"
+              ]
+            }
+          }
+        },
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      }
     }
   ]
 }
