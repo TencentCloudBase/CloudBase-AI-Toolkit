@@ -94,7 +94,7 @@ rules:
 
   - id: relational-database-tool
     title: "Relational Database: Tools & Rules"
-    description: "Manage CloudBase relational database (MySQL) with tools and rules. Supports connecting your own database: https://docs.cloudbase.net/database/configuration/db/hosted-mysql/init"
+    description: "Manage CloudBase relational database (MySQL) with tools and rules. Supports connecting your own database: https://docs.cloudbase.net/database/configuration/db/tdsql/custom-database.md"
     shortDescription: MySQL relational database
     category: database
     order: 3
@@ -104,7 +104,7 @@ rules:
 
   - id: relational-database-web
     title: "Relational Database: Web SDK"
-    description: "Use CloudBase relational database in Web apps. Supports connecting your own database: https://docs.cloudbase.net/database/configuration/db/hosted-mysql/init"
+    description: "Use CloudBase relational database in Web apps. Supports connecting your own database: https://docs.cloudbase.net/database/configuration/db/tdsql/custom-database.md"
     shortDescription: Web SDK relational database
     category: database
     order: 4

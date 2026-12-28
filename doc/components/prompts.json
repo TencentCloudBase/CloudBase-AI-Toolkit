@@ -109,7 +109,7 @@
     "id": "relational-database-mcp-cloudbase",
     "skill": "relational-database-mcp-cloudbase",
     "title": "关系型数据库：工具与规则",
-    "description": "操作 CloudBase 关系型数据库的工具和规则,支持[连接自有数据库](https://docs.cloudbase.net/database/configuration/db/hosted-mysql/init)",
+    "description": "操作 CloudBase 关系型数据库的工具和规则,支持[连接自有数据库](https://docs.cloudbase.net/database/configuration/db/tdsql/custom-database.md)",
     "shortDescription": "MySQL 关系型数据库",
     "category": "database",
     "order": 3,
@@ -123,7 +123,7 @@
     "id": "relational-database-web-cloudbase",
     "skill": "relational-database-web-cloudbase",
     "title": "关系型数据库：Web SDK",
-    "description": "在 Web 应用中使用 CloudBase 关系型数据库,支持[连接自有数据库](https://docs.cloudbase.net/database/configuration/db/hosted-mysql/init)",
+    "description": "在 Web 应用中使用 CloudBase 关系型数据库,支持[连接自有数据库](https://docs.cloudbase.net/database/configuration/db/tdsql/custom-database.md)",
     "shortDescription": "Web SDK 关系型数据库",
     "category": "database",
     "order": 4,
@@ -442,16 +442,17 @@
   {
     "id": "cloudbase-migration",
     "skill": "cloudbase-migration",
-    "title": "开发工具：迁移指南（Supabase）",
-    "description": "将现有 Supabase 项目迁移到 CloudBase（PostgreSQL + 身份认证 v4），使用免安装依赖的单文件工具，结合 Stage 0、可选 DTS、HTTP/Event 函数迁移与 CP1–CP4 验收（建议用 /cloudbase-migration 显式激活）",
-    "shortDescription": "Supabase 项目迁移编排与验收",
+    "title": "开发工具：迁移指南",
+    "description": "将现有 Supabase 项目迁移到 CloudBase（PostgreSQL + 身份认证 v4），或对 MySQL 来源做 keep / attach / convert-to-PG 路由（不进入 cloudbase-migrate）。Supabase 路径使用免安装依赖的单文件工具，结合 Stage 0、可选 DTS、HTTP/Event 函数迁移与 CP1–CP4 验收（建议用 /cloudbase-migration 显式激活）",
+    "shortDescription": "迁移编排、MySQL 路由与验收",
     "category": "tools",
     "order": 7,
     "weight": "normal",
     "prompts": [
       "/cloudbase-migration 帮我把现有 Supabase 项目迁移到 CloudBase 环境 <envId>，先做只读盘点与规模评估",
       "/cloudbase-migration 评估并迁移 Supabase Edge Functions、pg_cron 和 Realtime 到 CloudBase 环境 <envId>",
-      "/cloudbase-migration 使用随 skill 分发的单文件工具迁移 Supabase 到 <envId>，先推荐 DTS，再按确认的数据路径执行并验证 RLS"
+      "/cloudbase-migration 使用随 skill 分发的单文件工具迁移 Supabase 到 <envId>，先推荐 DTS，再按确认的数据路径执行并验证 RLS",
+      "/cloudbase-migration 把现有 MySQL 迁入 CloudBase 环境 <envId>，先判定 keep / attach / convert-to-PG，不要对 MySQL URL 运行 cloudbase-migrate"
     ]
   },
   {

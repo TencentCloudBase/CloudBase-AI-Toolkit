@@ -23,6 +23,7 @@ If a referenced sibling skill file is missing from this environment, ask the use
 
 - A browser or Web app must keep using `@cloudbase/js-sdk` against an environment that **already has** CloudBase MySQL.
 - Do **not** choose this skill for a new relational app. New relational Web work uses `postgresql-development-cloudbase` and `app.rdb()`.
+- If the user asks to **migrate**, attach, or convert MySQL, load `../cloudbase-migration/references/mysql/index.md` first. This skill stays Web-SDK ops for an environment that already has MySQL.
 
 ### Read before writing code if
 

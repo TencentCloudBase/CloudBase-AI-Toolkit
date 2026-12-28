@@ -21,6 +21,7 @@ If a referenced sibling skill file is missing from this environment, ask the use
 
 - The environment **already has** a CloudBase MySQL instance, and the agent must inspect that instance, run SQL, change schema, manage table security rules, or destroy it through MCP.
 - Do **not** choose this skill for a new relational database. New relational work uses `postgresql-development-cloudbase`.
+- If the user asks to **migrate**, attach, or convert MySQL, load `../cloudbase-migration/references/mysql/index.md` first. This skill stays ops-only for an instance that already exists.
 
 ### Read before writing code if
 

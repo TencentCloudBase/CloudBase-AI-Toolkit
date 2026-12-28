@@ -1,6 +1,6 @@
 # 关系型数据库：工具与规则
 
-操作 CloudBase 关系型数据库的工具和规则,支持[连接自有数据库](https://docs.cloudbase.net/database/configuration/db/hosted-mysql/init)
+操作 CloudBase 关系型数据库的工具和规则,支持[连接自有数据库](https://docs.cloudbase.net/database/configuration/db/tdsql/custom-database.md)
 
 ## 如何使用
 
@@ -53,6 +53,7 @@ If a referenced sibling skill file is missing from this environment, ask the use
 
 - The environment **already has** a CloudBase MySQL instance, and the agent must inspect that instance, run SQL, change schema, manage table security rules, or destroy it through MCP.
 - Do **not** choose this skill for a new relational database. New relational work uses `postgresql-development-cloudbase`.
+- If the user asks to **migrate**, attach, or convert MySQL, load `../cloudbase-migration/references/mysql/index.md` first. This skill stays ops-only for an instance that already exists.
 
 ### Read before writing code if
 

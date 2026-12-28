@@ -88,7 +88,7 @@
   {
     "id": "relational-database-mcp-cloudbase",
     "title": "关系型数据库：工具与规则",
-    "description": "操作 CloudBase 关系型数据库的工具和规则,支持[连接自有数据库](https://docs.cloudbase.net/database/configuration/db/hosted-mysql/init)",
+    "description": "操作 CloudBase 关系型数据库的工具和规则,支持[连接自有数据库](https://docs.cloudbase.net/database/configuration/db/tdsql/custom-database.md)",
     "shortDescription": "MySQL 关系型数据库",
     "category": "database",
     "order": 3,
@@ -100,7 +100,7 @@
   {
     "id": "relational-database-web-cloudbase",
     "title": "关系型数据库：Web SDK",
-    "description": "在 Web 应用中使用 CloudBase 关系型数据库,支持[连接自有数据库](https://docs.cloudbase.net/database/configuration/db/hosted-mysql/init)",
+    "description": "在 Web 应用中使用 CloudBase 关系型数据库,支持[连接自有数据库](https://docs.cloudbase.net/database/configuration/db/tdsql/custom-database.md)",
     "shortDescription": "Web SDK 关系型数据库",
     "category": "database",
     "order": 4,
