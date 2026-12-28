@@ -41,6 +41,7 @@ export type CloudBaseServerOptions = {
   lang?: string;
   pluginsEnabled?: string[];
   pluginsDisabled?: string[];
+  narrowByEnvType?: boolean;
 };
 
 export type HostedMcpLogEvent = {
@@ -210,6 +211,7 @@ export async function handleHostedMcpRequest(input: HostedMcpRequestInput): Prom
         lang: input.serverOptions.lang,
         pluginsEnabled: input.serverOptions.pluginsEnabled,
         pluginsDisabled: input.serverOptions.pluginsDisabled,
+        narrowByEnvType: input.serverOptions.narrowByEnvType,
       });
       input.logger?.({
         type: "cloudbase-mcp-server-create",
