@@ -6,7 +6,7 @@
 
 - `schema` 从 pg_catalog 自省生成 DDL，支持过滤 schema/table。目标直连优先，否则 AK/SK 调 `PreviewPGUserMigrations` / `PushPGUserMigrations`，保留远端历史摘要并轮询任务。扩展权限不足进入 gaps。
 - `fastLoad` 分 pre/post：先表/类型/序列，再搬数据，最后补索引/外键/策略/触发器。无需导出 pg_dump 文件。
-- `auth.uid()` 转成 `::uuid` 用于源端 UUID 比较；先查询目标实际类型，不能把 Auth v3/v4 差异当成统一事实。外键跳过项必须人工对齐，不自动删除现有约束。
+- `auth.uid()` 转成 `::uuid` 用于源端 UUID 比较；先在目标库实测 `SELECT pg_typeof(auth.uid());`（默认 `pg-auth` 返回 `text`，`supabase-auth` 返回 `uuid`），不要按 Auth v3/v4 盲猜。外键跳过项必须人工对齐，不自动删除现有约束。
 - `data` 使用源快照、COPY、分块/并发和状态续跑；目标无直连但有 AK/SK 时 SQL API 小数据兜底。不做增量 CDC，不能等同 DTS。
 - DTS 可选但流程先推荐，详见 [DTS](../_shared/dts.md)。选择 DTS 后工具不创建任务；避免工具与 DTS 重复写表，不能把 skipped 当 DTS 已完成。
 - `auth` 搬 `auth.users/auth.identities`，按目标列排除生成列，`aud` 改为目标 EnvId；bcrypt 保留，其它哈希或显式 reset 需重新设密码。会话、JWT signing keys、自定义登录、OAuth 不自动迁移。平台内置管理员不得清理。
@@ -15,12 +15,14 @@
 ## storage
 
 - 从源端 `source-api`（Supabase Storage REST API，只读）列出 Bucket 与递归分页对象，向目标端 `target-storage-api`（CloudBase 原生 PG Storage HTTP API `<gateway>/v1/storages/*`）创建缺失 Bucket 并流式复制对象字节，保持字节与 `storage.objects` 元数据耦合，不依赖数据库连接串。**必填目标 API Key**（`CLOUDBASE_API_KEY` / `--target-api-key` / `target.auth.apiKeyEnv`），缺失时默认全模块迁移记为跳过，显式 `--modules storage` 直接失败退出；网关地址按 `modules.storage.gatewayUrl` → `target.gatewayUrl` / `CLOUDBASE_GATEWAY_URL` → `modules.functions.gatewayUrl` → 国内站 `https://<envId>.api.tcloudbasegateway.com` 解析，**国际站必须显式配置**。
-- 保留 `Content-Type` 与 `Cache-Control`（直传支持完整指令并回退源下载响应头；TUS `Upload-Metadata.cacheControl` 按 OpenAPI 仅传纯数字秒数，非纯数字指令记 gap）；已知长度且 `<= tusThresholdBytes`（默认 200 MB）走流式直传（`POST` + `x-upsert: true`，遇 409 或 400 包装的重复对象错误回退 `PUT`），超过阈值或未知长度流自动切 TUS 1.0 可续传上传（`POST /v1/storages/upload/resumable` + `PATCH` 分片，严格校验 `204` `Upload-Offset` 与服务端 `Tus-Complete: 1` 响应头或目标 `HEAD` 落盘确认）。
+- 保留 `Content-Type` 与 `Cache-Control`（直传支持完整指令并回退源下载响应头；TUS `Upload-Metadata.cacheControl` 按 OpenAPI 仅传纯数字秒数，非纯数字指令记 gap）；已知长度且 `<= tusThresholdBytes`（工具默认 `200,000,000` 字节，等于阈值仍走直传；注意原生 CLI 在 `>= 200 MB` 切 TUS）的对象走流式直传（`POST` + `x-upsert: true`，遇 409 或 400 包装的重复对象错误回退 `PUT`），超过阈值或未知长度流自动切 TUS 1.0 可续传上传（`POST /v1/storages/upload/resumable` + `PATCH` 分片，严格校验 `204` `Upload-Offset` 与服务端 `Tus-Complete: 1` 响应头或目标 `HEAD` 落盘确认；TUS 为 Public Beta、无 SLA）。
 - 续跑覆盖对象级（SQLite `objects` 表跳过已完成项）与 TUS 分片级（`meta` 表记录非敏感 `uploadUrl`/偏移，续跑先 `HEAD` 确认服务端 `Upload-Offset` 再向源端发 `Range` 续传，过期会话自动重建）；错误与状态库对密钥脱敏。
-- `verify --modules storage` 校验 Bucket 清单、对象数量（缺失/多出）与逐对象及总字节大小（列表缺大小时 `HEAD` 兜底，不把 `null` 当 `0`）。
-- **边界（必须由 skill 引导完成）**：工具绝不生成、复制或改写 `storage.buckets` / `storage.objects` RLS 策略（报告输出 `storage-policy` 提醒），也不改写业务表硬编码 URL、不配置 COS 生命周期规则、不保留源端对象 UUID / `owner_id` / 自定义扩展元数据、不做增量 CDC 或全量字节哈希。策略重建与角色权限验收见 [data-migration](data-migration.md)。
+- `verify --modules storage` 校验 Bucket 清单、对象数量（缺失/多出）与逐对象及总字节大小（列表缺大小时 `HEAD` 兜底，不把 `null` 当 `0`）；**桶、数、字节相等不能证明所有权（`owner_id`）、对象内容逐字节一致性或业务表外键一致**。
+- **边界（必须由 skill 引导完成）**：仅覆盖 **Supabase Storage → `pgstore`**，目标为腾讯云原生 COS / Legacy COS 的迁移路由至外部工具（见 [对象存储边界](../_shared/storage-boundary.md)）。工具绝不生成、复制或改写 `storage.buckets` / `storage.objects` RLS 策略（报告输出 `storage-policy` 提醒），也不改写业务表硬编码 URL、不配置 COS 生命周期规则、不保留源端对象 UUID / `owner_id` / 自定义扩展元数据、不做增量 CDC 或全量字节哈希。策略重建与角色权限验收见 [data-migration](data-migration.md) 与 [对象存储边界](../_shared/storage-boundary.md)。
 
 ## realtime
+
+> ⚠️ CloudBase PG Realtime 当前为 **Private Alpha、仅受邀、无 SLA**，不用于生产切流；仅在获准测试环境验证。
 
 先开通 PG Realtime（官方 `ModifyPGRealtimeSettings`，`Suspend=false`），再创建 publication、加入表并授权 connector。工具默认沿用源 publication；**目标实际需要的 publication 不一定与源一致**，Stage 0/CP3 查证后用 `modules.realtime.publication` 覆盖。catalog 校验通过也不能替代真实订阅事件。见 [Realtime 文档](realtime-and-schema.md)。
 
