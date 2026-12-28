@@ -166,10 +166,6 @@ function findFunctionBodyRegions(sql: string): ScanRegion[] {
   return bodies;
 }
 
-function inRegion(regions: ScanRegion[], index: number): boolean {
-  return regions.some((region) => index >= region.start && index < region.end);
-}
-
 function protectedRegions(sql: string): ScanRegion[] {
   const bodies = findFunctionBodyRegions(sql);
   const regions: ScanRegion[] = [];
