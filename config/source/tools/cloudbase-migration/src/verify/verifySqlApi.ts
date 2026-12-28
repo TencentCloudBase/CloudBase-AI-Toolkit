@@ -2,9 +2,11 @@ import type { ModuleName, ResolvedConfig, VerificationItem } from '../types.ts';
 import type { SchemaPlan } from '../schema/introspect.ts';
 import type { SqlApiClient } from '../target/sqlApi.ts';
 import { connectSourcePg } from '../pg.ts';
+import { getSourceProvider } from '../providers/registry.ts';
 import { computeTableHash, dataTables } from '../modules/data.ts';
-import { sqlBool } from '../modules/realtime.ts';
-import { verifyDeployedFunctionsOpa } from '../modules/functions/opa.ts';
+import { runnerFromSqlApi, sqlBool } from '../modules/realtime.ts';
+import { verifyFunctionsModule } from './verify.ts';
+import { verifySequenceAlignment } from './sequences.ts';
 
 function lit(v: string): string {
   return `'${v.replace(/'/g, "''")}'`;
@@ -21,6 +23,8 @@ export async function verifyViaSqlApi(
   modules: ModuleName[],
 ): Promise<VerificationItem[]> {
   const items: VerificationItem[] = [];
+  const provider = getSourceProvider(cfg.source.provider);
+  const profile = provider.getIntrospectProfile?.(cfg);
   const schemas = plan.schemas.length ? plan.schemas : ['public'];
   const schemaArr = arr(schemas);
 
@@ -88,24 +92,26 @@ export async function verifyViaSqlApi(
 
   if (modules.includes('data')) {
     const tables = dataTables(plan, cfg);
-    const source = await connectSourcePg(cfg.source.databaseUrl!);
     const failed: string[] = [];
-    try {
-      for (const table of tables) {
-        const src = await computeTableHash(source, table.schema, table.name);
-        const rows = await api.query<{ count: string; hash: string }>(
-          `SET TIME ZONE 'UTC'; SET datestyle = 'ISO, MDY'; SET intervalstyle = 'postgres';
-           SELECT count(*)::text AS count,
-                  COALESCE(sum(('x' || substr(md5(t::text), 1, 15))::bit(60)::bigint)::text, '0') AS hash
-           FROM ${table.schema}.${table.name} t`,
-        );
-        const tgt = rows[0];
-        if (!tgt || src.count !== tgt.count || src.hash !== tgt.hash) {
-          failed.push(`${table.schema}.${table.name}(源 ${src.count}/${src.hash} 目标 ${tgt?.count}/${tgt?.hash})`);
+    if (tables.length > 0) {
+      const source = await connectSourcePg(cfg.source.databaseUrl!);
+      try {
+        for (const table of tables) {
+          const src = await computeTableHash(source, table.schema, table.name);
+          const rows = await api.query<{ count: string; hash: string }>(
+            `SET TIME ZONE 'UTC'; SET datestyle = 'ISO, MDY'; SET intervalstyle = 'postgres';
+             SELECT count(*)::text AS count,
+                    COALESCE(sum(('x' || substr(md5(t::text), 1, 15))::bit(60)::bigint)::text, '0') AS hash
+             FROM ${table.schema}.${table.name} t`,
+          );
+          const tgt = rows[0];
+          if (!tgt || src.count !== tgt.count || src.hash !== tgt.hash) {
+            failed.push(`${table.schema}.${table.name}(源 ${src.count}/${src.hash} 目标 ${tgt?.count}/${tgt?.hash})`);
+          }
         }
+      } finally {
+        await source.end();
       }
-    } finally {
-      await source.end();
     }
     items.push({
       module: 'data',
@@ -113,6 +119,20 @@ export async function verifyViaSqlApi(
       passed: failed.length === 0,
       detail: failed.length === 0 ? `${tables.length} 张表行数与哈希一致` : `${failed.length} 张表不一致：${failed.slice(0, 5).join('; ')}`,
     });
+
+    const fullDatabase = cfg.modules.data.transport === 'dts';
+    const seqVerification = await verifySequenceAlignment(runnerFromSqlApi(api), {
+      schemas: fullDatabase ? [] : plan.schemas,
+      includeSchemas: fullDatabase ? undefined : cfg.modules.schema.includeSchemas,
+      excludeSchemas: fullDatabase ? undefined : cfg.modules.schema.excludeSchemas,
+      schemaIncludeTables: cfg.modules.schema.includeTables,
+      schemaExcludeTables: cfg.modules.schema.excludeTables,
+      dataIncludeTables: cfg.modules.data.includeTables,
+      dataExcludeTables: cfg.modules.data.excludeTables,
+      fullDatabase,
+      profile,
+    });
+    items.push(seqVerification.item);
   }
 
   if (modules.includes('auth')) {
@@ -142,14 +162,7 @@ export async function verifyViaSqlApi(
   }
 
   if (modules.includes('functions')) {
-    items.push({
-      module: 'functions',
-      check: '函数产物',
-      passed: true,
-      detail: '函数兼容性报告见迁移报告（冒烟调用未配置，跳过）',
-    });
-    const opa = await verifyDeployedFunctionsOpa(cfg);
-    if (opa) items.push({ module: 'functions', check: 'OPA 策略放行云函数', passed: opa.passed, detail: opa.detail });
+    items.push(...(await verifyFunctionsModule(cfg)));
   }
 
   if (modules.includes('realtime')) {

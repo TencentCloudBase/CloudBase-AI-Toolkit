@@ -200,9 +200,12 @@ export function loadConfig(configPath?: string, overrides: InputOverrides = {}):
   const cliLoggedIn =
     targetAuth.cli === false ? false : targetAuth.cli === true ? true : detectCliLogin();
 
+  const defaultDisabled = new Set<ModuleName>(provider.defaultDisabledModules ?? []);
+  const defaultEnabled = (mod: ModuleName): boolean => !defaultDisabled.has(mod);
+
   const schemaRaw = parseModuleSection(modules.schema, 'modules.schema');
   const schema: SchemaModuleConfig = {
-    enabled: schemaRaw.enabled ?? true,
+    enabled: parseBoolean(schemaRaw.enabled, defaultEnabled('schema'), 'modules.schema.enabled'),
     includeSchemas: schemaRaw.includeSchemas,
     excludeSchemas: schemaRaw.excludeSchemas,
     includeTables: schemaRaw.includeTables,
@@ -211,7 +214,7 @@ export function loadConfig(configPath?: string, overrides: InputOverrides = {}):
 
   const dataRaw = parseModuleSection(modules.data, 'modules.data');
   const data: DataModuleConfig = {
-    enabled: dataRaw.enabled ?? true,
+    enabled: parseBoolean(dataRaw.enabled, defaultEnabled('data'), 'modules.data.enabled'),
     transport: dataRaw.transport ?? 'copy',
     concurrency: dataRaw.concurrency ?? 4,
     chunkRows: dataRaw.chunkRows ?? 50000,
@@ -226,14 +229,14 @@ export function loadConfig(configPath?: string, overrides: InputOverrides = {}):
 
   const authRaw = parseModuleSection(modules.auth, 'modules.auth');
   const auth: AuthModuleConfig = {
-    enabled: authRaw.enabled ?? true,
+    enabled: parseBoolean(authRaw.enabled, defaultEnabled('auth'), 'modules.auth.enabled'),
     passwordHash: authRaw.passwordHash ?? 'auto',
     includeAnonymous: authRaw.includeAnonymous ?? true,
   };
 
   const storageRaw = parseModuleSection(modules.storage, 'modules.storage');
   const storage: StorageModuleConfig = {
-    enabled: parseBoolean(storageRaw.enabled, true, 'modules.storage.enabled'),
+    enabled: parseBoolean(storageRaw.enabled, defaultEnabled('storage'), 'modules.storage.enabled'),
     includeBuckets: parseStringArray(storageRaw.includeBuckets, 'modules.storage.includeBuckets'),
     excludeBuckets: parseStringArray(storageRaw.excludeBuckets, 'modules.storage.excludeBuckets'),
     concurrency: parsePositiveInt(storageRaw.concurrency, 4, 'modules.storage.concurrency'),
@@ -253,13 +256,13 @@ export function loadConfig(configPath?: string, overrides: InputOverrides = {}):
 
   const realtimeRaw = parseModuleSection(modules.realtime, 'modules.realtime');
   const realtime: RealtimeModuleConfig = {
-    enabled: realtimeRaw.enabled ?? true,
+    enabled: parseBoolean(realtimeRaw.enabled, defaultEnabled('realtime'), 'modules.realtime.enabled'),
     publication: realtimeRaw.publication,
   };
 
   const cronRaw = parseModuleSection(modules.cron, 'modules.cron');
   const cron: CronModuleConfig = {
-    enabled: cronRaw.enabled ?? true,
+    enabled: parseBoolean(cronRaw.enabled, defaultEnabled('cron'), 'modules.cron.enabled'),
     outputPath: resolvePath(baseDir, cronRaw.outputPath),
   };
 
@@ -276,7 +279,7 @@ export function loadConfig(configPath?: string, overrides: InputOverrides = {}):
     aliases[spec] = resolveModuleSpec(target);
   }
   const functions: FunctionsModuleConfig = {
-    enabled: fnRaw.enabled ?? true,
+    enabled: parseBoolean(fnRaw.enabled, defaultEnabled('functions'), 'modules.functions.enabled'),
     sourceDir: source.functionsDir,
     outDir: resolvePath(baseDir, fnRaw.outDir ?? './out/functions'),
     type: parseFunctionType(fnRaw.type),
@@ -313,6 +316,13 @@ export function loadConfig(configPath?: string, overrides: InputOverrides = {}):
     },
     preflight: {
       checkSourceApi: raw.preflight?.checkSourceApi ?? process.env.MIGRATION_SKIP_SOURCE_API_CHECK !== '1',
+      // Fail closed: DB/schema/data writes require a verified target probe unless
+      // the operator explicitly sets preflight.requireTargetProbe=false.
+      requireTargetProbe: parseBoolean(
+        raw.preflight?.requireTargetProbe,
+        true,
+        'preflight.requireTargetProbe',
+      ),
     },
     modules: { schema, data, auth, storage, realtime, cron, functions },
     statePath,

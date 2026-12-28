@@ -1,6 +1,15 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { isTableSelected, matchesTablePattern, rewriteAuthUidCasts, SUPPORTED_EXTENSIONS } from '../src/schema/rules.ts';
+import {
+  DEFAULT_INTROSPECT_PROFILE,
+  isTableSelected,
+  matchesTablePattern,
+  resolveGrantRole,
+  resolvePolicyRoles,
+  rewriteAuthUidCasts,
+  shouldRewriteAuthUid,
+  SUPPORTED_EXTENSIONS,
+} from '../src/schema/rules.ts';
 
 test('rewriteAuthUidCasts 在策略里把 auth.uid() 统一补上 ::uuid', () => {
   const types = new Map([
@@ -38,4 +47,21 @@ test('扩展支持清单来自 CloudBase 文档', () => {
   assert.equal(SUPPORTED_EXTENSIONS.has('pgcrypto'), true);
   assert.equal(SUPPORTED_EXTENSIONS.has('vector'), true);
   assert.equal(SUPPORTED_EXTENSIONS.has('pg_graphql'), false);
+});
+
+test('quoted mixed-case and whitespace role names stay distinct from canonical standard roles', () => {
+  const mixed = resolvePolicyRoles(['Authenticated'], 'PERMISSIVE', DEFAULT_INTROSPECT_PROFILE);
+  assert.equal(mixed.ok, false);
+  const spaced = resolvePolicyRoles([' public '], 'PERMISSIVE', DEFAULT_INTROSPECT_PROFILE);
+  assert.equal(spaced.ok, false);
+  const canonical = resolvePolicyRoles(['authenticated'], 'PERMISSIVE', DEFAULT_INTROSPECT_PROFILE);
+  assert.equal(canonical.ok, true);
+  assert.equal(resolveGrantRole('Authenticated', DEFAULT_INTROSPECT_PROFILE), null);
+  assert.equal(
+    shouldRewriteAuthUid(DEFAULT_INTROSPECT_PROFILE, {
+      status: 'verified',
+      targetAuthKind: 'unknown',
+    }),
+    false,
+  );
 });

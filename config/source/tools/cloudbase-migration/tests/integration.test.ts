@@ -109,8 +109,18 @@ report:
   const inventory = await runInventory(cfg);
   assert.ok(inventory.plan.tables.some((tb) => tb.schema === 'public' && tb.name === 'todos'));
   assert.ok(inventory.plan.realtime?.tables.some((t) => t.schema === 'public' && t.name === 'todos'));
-  assert.ok(inventory.plan.rewrites.some((r) => r.key.includes('todos_owner_all')));
-  assert.ok(inventory.plan.objects.some((o) => o.key === 'policy:public.todos.todos_owner_all'));
+  assert.equal(
+    inventory.plan.rewrites.some((r) => r.key.includes('todos_owner_all')),
+    false,
+    'offline inventory has no verified pg-auth probe, so auth.uid() must not be rewritten to ::uuid',
+  );
+  assert.ok(
+    inventory.plan.gaps.some((g) => g.category === 'auth-uid-unknown' && g.blocking === true),
+    'offline inventory must flag unknown auth.uid() instead of guessing UUID',
+  );
+  const offlinePolicy = inventory.plan.objects.find((o) => o.key === 'policy:public.todos.todos_owner_all');
+  assert.ok(offlinePolicy);
+  assert.equal(offlinePolicy!.sql.includes('auth.uid()::uuid'), false);
 
   // migrate
   const report = await runMigrate(cfg, { modules: ['schema', 'data', 'auth'] });

@@ -36,6 +36,7 @@ target:
     assert.deepEqual(enabledModules(cfg), ['schema', 'data', 'auth', 'storage', 'realtime', 'cron', 'functions']);
     assert.equal(cfg.modules.data.transport, 'copy');
     assert.equal(cfg.modules.data.fastLoad, true);
+    assert.equal(cfg.preflight.requireTargetProbe, true, 'target probe must fail closed by default');
     assert.equal(cfg.statePath, join(dir, '.migration-state.sqlite'));
   } finally {
     delete process.env.TEST_SRC_DB;
