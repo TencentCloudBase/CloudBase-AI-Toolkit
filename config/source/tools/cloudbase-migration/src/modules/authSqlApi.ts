@@ -78,7 +78,9 @@ export async function runAuthViaSqlApi(
         });
         const where = authCopyWhereClause(table, cfg, hasAnonymousColumn);
         const res = await source.query<Record<string, string | null>>(
-          `SELECT ${literalExprs.join(', ')} FROM ${quoteIdent('auth')}.${quoteIdent(table)}${where}`,
+          `SELECT ${literalExprs.join(', ')}, ${quoteIdent('id')}::text AS __row_id
+             FROM ${quoteIdent('auth')}.${quoteIdent(table)}${where}
+             ORDER BY ${quoteIdent('id')}`,
         );
         const colList = common.map((c) => quoteIdent(c)).join(', ');
         const updates = common
@@ -86,31 +88,29 @@ export async function runAuthViaSqlApi(
           .map((c) => `${quoteIdent(c)} = EXCLUDED.${quoteIdent(c)}`)
           .join(', ');
         const conflict = ` ON CONFLICT (${quoteIdent('id')}) DO UPDATE SET ${updates || `${quoteIdent('id')} = EXCLUDED.${quoteIdent('id')}`}`;
-        const rows = res.rows.map((r) => common.map((c) => r[c] ?? 'NULL'));
+        const pendingRows = res.rows.filter((row) => {
+          const rowId = row.__row_id;
+          if (!rowId) throw new Error(`auth.${table} 缺少 id 列，无法幂等写入`);
+          return options.force || !state.isChunkDone(key, `id:${rowId}`);
+        });
         let batch: string[] = [];
+        let batchIds: string[] = [];
         let length = 0;
-        let batchIndex = 0;
         const flush = async () => {
           if (batch.length === 0) return;
-          const chunkKey = `batch-${String(batchIndex).padStart(4, '0')}`;
-          if (!options.force && state.isChunkDone(key, chunkKey)) {
-            batch = [];
-            length = 0;
-            batchIndex += 1;
-            return;
-          }
           await api.exec(
             `INSERT INTO ${quoteIdent('auth')}.${quoteIdent(table)} (${colList}) VALUES ${batch.join(', ')}${conflict};`,
           );
-          state.markChunk(key, chunkKey, 'done');
+          for (const rowId of batchIds) state.markChunk(key, `id:${rowId}`, 'done');
           batch = [];
+          batchIds = [];
           length = 0;
-          batchIndex += 1;
         };
-        for (const row of rows) {
-          const tuple = `(${row.join(', ')})`;
+        for (const row of pendingRows) {
+          const tuple = `(${common.map((c) => row[c] ?? 'NULL').join(', ')})`;
           if (batch.length > 0 && length + tuple.length > MAX_STATEMENT_LENGTH) await flush();
           batch.push(tuple);
+          batchIds.push(row.__row_id!);
           length += tuple.length + 2;
         }
         await flush();

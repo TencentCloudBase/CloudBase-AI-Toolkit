@@ -6,7 +6,7 @@ import { introspectSchema, type SchemaPlan } from '../schema/introspect.ts';
 import { computeTableHash, dataTables } from '../modules/data.ts';
 import { verifyAuthModule } from '../modules/auth.ts';
 import { probeTarget } from '../preflight.ts';
-import { literalContainsRewrittenAuthUid } from '../schema/authUidSql.ts';
+import { unexpectedRewrittenAuthUidLiterals } from '../schema/authUidSql.ts';
 import { rewriteAuthUidCasts } from '../schema/rules.ts';
 import { runnerFromPg, sqlBool } from '../modules/realtime.ts';
 import { verifyDeployedFunctionsOpa } from '../modules/functions/opa.ts';
@@ -87,6 +87,30 @@ export async function verifyAll(
           ? `源端 ${expected.size} 个对象在目标端全部存在`
           : `目标端缺少 ${missing.length} 个对象：${missing.slice(0, 10).join(', ')}${missing.length > 10 ? ' ...' : ''}`,
     });
+    const expectedFks = plan.objects
+      .filter((object) => object.kind === 'constraint' && /FOREIGN KEY/i.test(object.sql))
+      .map((object) => `${object.schema}.${object.name}`);
+    const targetFks = (
+      await targetRaw.query<{ k: string }>(
+        `SELECT n.nspname || '.' || c.relname || '.' || con.conname AS k
+           FROM pg_constraint con
+           JOIN pg_class c ON c.oid = con.conrelid
+           JOIN pg_namespace n ON n.oid = c.relnamespace
+          WHERE n.nspname = ANY($1::text[]) AND con.contype = 'f'`,
+        [plan.schemas.length ? plan.schemas : ['public']],
+      )
+    ).rows.map((row) => row.k);
+    const targetFkSet = new Set(targetFks);
+    const missingFks = expectedFks.filter((key) => !targetFkSet.has(key));
+    items.push({
+      module: 'schema',
+      check: '外键清单 diff',
+      passed: missingFks.length === 0,
+      detail:
+        missingFks.length === 0
+          ? `${expectedFks.length} 个外键在目标端全部存在`
+          : `目标端缺少外键：${missingFks.slice(0, 10).join(', ')}`,
+    });
     for (const [kind, label] of [
       ['table', '表'],
       ['policy', 'RLS Policy'],
@@ -101,39 +125,61 @@ export async function verifyAll(
       });
     }
 
+    await source.query(`SET search_path TO pg_catalog`);
     await targetRaw.query(`SET search_path TO pg_catalog`);
-    const targetExprs = await targetRaw.query<{ expr: string }>(
-      `SELECT pg_get_expr(ad.adbin, ad.adrelid) AS expr
+    const exprSql = `SELECT 'default:' || n.nspname || '.' || c.relname || '.' || a.attname AS k,
+              pg_get_expr(ad.adbin, ad.adrelid) AS expr
          FROM pg_attrdef ad
          JOIN pg_class c ON c.oid = ad.adrelid
          JOIN pg_namespace n ON n.oid = c.relnamespace
+         JOIN pg_attribute a ON a.attrelid = ad.adrelid AND a.attnum = ad.adnum
         WHERE n.nspname = ANY($1::text[])
        UNION ALL
-       SELECT pg_get_constraintdef(con.oid, true)
+       SELECT 'check:' || n.nspname || '.' || c.relname || '.' || con.conname,
+              pg_get_constraintdef(con.oid, true)
          FROM pg_constraint con
          JOIN pg_class c ON c.oid = con.conrelid
          JOIN pg_namespace n ON n.oid = c.relnamespace
         WHERE n.nspname = ANY($1::text[]) AND con.contype = 'c'
        UNION ALL
-       SELECT pg_get_viewdef(c.oid, true)
+       SELECT 'view:' || n.nspname || '.' || c.relname, pg_get_viewdef(c.oid, true)
          FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
         WHERE n.nspname = ANY($1::text[]) AND c.relkind IN ('v','m')
        UNION ALL
-       SELECT COALESCE(qual, '') || ' ' || COALESCE(with_check, '')
-         FROM pg_policies WHERE schemaname = ANY($1::text[])`,
-      [plan.schemas.length ? plan.schemas : ['public']],
+       SELECT 'policy:' || schemaname || '.' || tablename || '.' || policyname,
+              COALESCE(qual, '') || ' ' || COALESCE(with_check, '')
+         FROM pg_policies WHERE schemaname = ANY($1::text[])
+       UNION ALL
+       SELECT 'domain:' || n.nspname || '.' || t.typname, pg_get_expr(t.typdefaultbin, 0)
+         FROM pg_type t JOIN pg_namespace n ON n.oid = t.typnamespace
+        WHERE t.typtype = 'd' AND n.nspname = ANY($1::text[]) AND t.typdefaultbin IS NOT NULL
+       UNION ALL
+       SELECT 'function:' || n.nspname || '.' || p.proname, pg_get_functiondef(p.oid)
+         FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
+        WHERE n.nspname = ANY($1::text[]) AND p.prokind IN ('f','p')`;
+    const schemas = plan.schemas.length ? plan.schemas : ['public'];
+    const sourceExprs = await source.query<{ k: string; expr: string }>(exprSql, [schemas]);
+    const targetExprs = await targetRaw.query<{ k: string; expr: string }>(exprSql, [schemas]);
+    const sourceByKey = new Map(sourceExprs.rows.map((row) => [row.k, row.expr ?? '']));
+    const corrupted = targetExprs.rows.some((row) =>
+      unexpectedRewrittenAuthUidLiterals(sourceByKey.get(row.k) ?? '', row.expr ?? ''),
     );
-    const corrupted = targetExprs.rows.filter((row) => literalContainsRewrittenAuthUid(row.expr ?? ''));
     const uncast =
       authKind === 'pg-auth' && authUidCast !== 'none'
-        ? targetExprs.rows.filter((row) => rewriteAuthUidCasts(row.expr ?? '').rewrites.length > 0)
+        ? targetExprs.rows.filter((row) => {
+            const sourceExpr = sourceByKey.get(row.k) ?? '';
+            return (
+              rewriteAuthUidCasts(sourceExpr).rewrites.length > 0 &&
+              rewriteAuthUidCasts(row.expr ?? '').rewrites.length > 0
+            );
+          })
         : [];
     items.push({
       module: 'schema',
       check: 'auth.uid() 表达式校验',
-      passed: corrupted.length === 0 && uncast.length === 0,
+      passed: !corrupted && uncast.length === 0,
       detail:
-        corrupted.length > 0
+        corrupted
           ? '目标端字符串字面量中的 auth.uid() 被错误改写'
           : uncast.length > 0
             ? '目标端仍有未按 text AuthKind 改写的 auth.uid() 调用'

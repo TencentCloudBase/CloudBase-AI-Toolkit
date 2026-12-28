@@ -96,7 +96,12 @@ function requireSingleScalarRow<T extends Record<string, unknown>>(
   if (rows.length !== 1) {
     throw new Error(`目标库 ${label} 探测必须恰好返回一行，实际 ${rows.length} 行`);
   }
-  const value = rows[0]?.[field];
+  const row = rows[0] ?? {};
+  const keys = Object.keys(row);
+  if (keys.length !== 1 || keys[0] !== field) {
+    throw new Error(`目标库 ${label} 探测必须恰好返回字段 ${field}，实际列为 ${keys.join(',') || '(none)'}`);
+  }
+  const value = row[field];
   if (typeof value !== 'string' || value.trim().length === 0) {
     throw new Error(`目标库 ${label} 探测返回了缺少 ${field} 的行`);
   }

@@ -1,7 +1,8 @@
 /**
  * SQL-aware auth.uid() call detection and rewrite.
- * String literals, quoted identifiers, and comments are ignored.
- * Dollar-quoted function bodies are scanned as SQL so AUTH.UID() calls are not missed.
+ * String literals, comments, and nested dollar-quoted literals are ignored.
+ * Function-body dollar quotes are scanned as SQL so AUTH.UID() calls are not missed.
+ * Quoted lowercase "auth"."uid"() denotes the same PostgreSQL function as auth.uid().
  */
 
 export interface AuthUidCall {
@@ -60,7 +61,117 @@ function skipWhitespaceAndComments(sql: string, index: number): number {
   return i;
 }
 
+function readDollarTag(sql: string, index: number): string | null {
+  if (sql[index] !== '$') return null;
+  let i = index + 1;
+  if (sql[i] === '$') return '$$';
+  if (!isIdentStart(sql[i] ?? '')) return null;
+  i += 1;
+  while (i < sql.length && isIdentCont(sql[i])) i += 1;
+  if (sql[i] !== '$') return null;
+  return sql.slice(index, i + 1);
+}
+
+function skipStringOrComment(sql: string, index: number): number | null {
+  const ch = sql[index];
+  if (ch === '-' && sql[index + 1] === '-') {
+    let i = index + 2;
+    while (i < sql.length && sql[i] !== '\n') i += 1;
+    return i;
+  }
+  if (ch === '/' && sql[index + 1] === '*') {
+    let i = index + 2;
+    let depth = 1;
+    while (i < sql.length && depth > 0) {
+      if (sql[i] === '/' && sql[i + 1] === '*') {
+        depth += 1;
+        i += 2;
+        continue;
+      }
+      if (sql[i] === '*' && sql[i + 1] === '/') {
+        depth -= 1;
+        i += 2;
+        continue;
+      }
+      i += 1;
+    }
+    return i;
+  }
+  if (ch === "'") {
+    let i = index + 1;
+    while (i < sql.length) {
+      if (sql[i] === "'" && sql[i + 1] === "'") {
+        i += 2;
+        continue;
+      }
+      if (sql[i] === "'") return i + 1;
+      i += 1;
+    }
+    return sql.length;
+  }
+  if ((ch === 'E' || ch === 'e') && sql[index + 1] === "'") {
+    let i = index + 2;
+    while (i < sql.length) {
+      if (sql[i] === '\\') {
+        i += 2;
+        continue;
+      }
+      if (sql[i] === "'" && sql[i + 1] === "'") {
+        i += 2;
+        continue;
+      }
+      if (sql[i] === "'") return i + 1;
+      i += 1;
+    }
+    return sql.length;
+  }
+  if (ch === '"') {
+    let i = index + 1;
+    while (i < sql.length) {
+      if (sql[i] === '"' && sql[i + 1] === '"') {
+        i += 2;
+        continue;
+      }
+      if (sql[i] === '"') return i + 1;
+      i += 1;
+    }
+    return sql.length;
+  }
+  return null;
+}
+
+function findFunctionBodyRegions(sql: string): ScanRegion[] {
+  const bodies: ScanRegion[] = [];
+  let i = 0;
+  while (i < sql.length) {
+    const skipped = skipStringOrComment(sql, i);
+    if (skipped != null) {
+      i = skipped;
+      continue;
+    }
+    const tag = readDollarTag(sql, i);
+    if (tag) {
+      const before = sql.slice(Math.max(0, i - 24), i);
+      const isBody = /\bAS\s*$/i.test(before);
+      const close = sql.indexOf(tag, i + tag.length);
+      const end = close === -1 ? sql.length : close + tag.length;
+      if (isBody) {
+        bodies.push({ start: i + tag.length, end: close === -1 ? sql.length : close });
+      }
+      i = end;
+      continue;
+    }
+    i += 1;
+  }
+  return bodies;
+}
+
+function inRegion(regions: ScanRegion[], index: number): boolean {
+  return regions.some((region) => index >= region.start && index < region.end);
+}
+
 function protectedRegions(sql: string): ScanRegion[] {
+  const bodies = findFunctionBodyRegions(sql);
   const regions: ScanRegion[] = [];
   let i = 0;
   while (i < sql.length) {
@@ -130,21 +241,18 @@ function protectedRegions(sql: string): ScanRegion[] {
       regions.push({ start, end: i });
       continue;
     }
-    if (ch === '"') {
+    const tag = readDollarTag(sql, i);
+    if (tag) {
       const start = i;
-      i += 1;
-      while (i < sql.length) {
-        if (sql[i] === '"' && sql[i + 1] === '"') {
-          i += 2;
-          continue;
-        }
-        if (sql[i] === '"') {
-          i += 1;
-          break;
-        }
-        i += 1;
+      const close = sql.indexOf(tag, i + tag.length);
+      const end = close === -1 ? sql.length : close + tag.length;
+      const body = bodies.find((region) => start >= region.start - tag.length && end <= region.end + tag.length);
+      const isOuterBodyDelimiter =
+        body != null && start === body.start - tag.length && (close === -1 ? sql.length : close) === body.end;
+      if (!isOuterBodyDelimiter) {
+        regions.push({ start, end });
       }
-      regions.push({ start, end: i });
+      i = isOuterBodyDelimiter ? start + tag.length : end;
       continue;
     }
     i += 1;
@@ -190,12 +298,63 @@ function readIdent(sql: string, index: number): { value: string; end: number; qu
   return null;
 }
 
-function callAlreadyCast(sql: string, callEnd: number): boolean {
+function identEquals(ident: { value: string; quoted: boolean }, expected: string): boolean {
+  return ident.quoted ? ident.value === expected : ident.value.toLowerCase() === expected;
+}
+
+function skipWhitespaceAndCommentsBackward(sql: string, index: number): number {
+  let i = index;
+  while (i > 0) {
+    const ch = sql[i - 1];
+    if (ch === ' ' || ch === '\t' || ch === '\n' || ch === '\r' || ch === '\f') {
+      i -= 1;
+      continue;
+    }
+    if (i >= 2 && sql[i - 2] === '*' && sql[i - 1] === '/') {
+      i -= 2;
+      let depth = 1;
+      while (i > 0 && depth > 0) {
+        if (i >= 2 && sql[i - 2] === '*' && sql[i - 1] === '/') {
+          depth += 1;
+          i -= 2;
+          continue;
+        }
+        if (i >= 2 && sql[i - 2] === '/' && sql[i - 1] === '*') {
+          depth -= 1;
+          i -= 2;
+          continue;
+        }
+        i -= 1;
+      }
+      continue;
+    }
+    break;
+  }
+  return i;
+}
+
+function isCastArgument(sql: string, callStart: number): boolean {
+  let i = skipWhitespaceAndCommentsBackward(sql, callStart);
+  if (i === 0 || sql[i - 1] !== '(') return false;
+  i = skipWhitespaceAndCommentsBackward(sql, i - 1);
+  let start = i;
+  while (start > 0 && isIdentCont(sql[start - 1] ?? '')) start -= 1;
+  return sql.slice(start, i).toLowerCase() === 'cast';
+}
+
+function callAlreadyCast(sql: string, callStart: number, callEnd: number): boolean {
   let i = skipWhitespaceAndComments(sql, callEnd);
   while (sql[i] === ')') {
     i = skipWhitespaceAndComments(sql, i + 1);
   }
-  return sql[i] === ':' && sql[i + 1] === ':';
+  if (sql[i] === ':' && sql[i + 1] === ':') return true;
+  const asIdent = readUnquotedIdent(sql, i);
+  return Boolean(asIdent && asIdent.value.toLowerCase() === 'as' && isCastArgument(sql, callStart));
+}
+
+function callHasNoArguments(sql: string, openParen: number): boolean {
+  const after = skipWhitespaceAndComments(sql, openParen + 1);
+  return sql[after] === ')';
 }
 
 export function findAuthUidCalls(sql: string): AuthUidCall[] {
@@ -213,28 +372,25 @@ export function findAuthUidCalls(sql: string): AuthUidCall[] {
       i += 1;
       continue;
     }
-    const first = ident.quoted ? ident.value : ident.value.toLowerCase();
     let cursor = skipWhitespaceAndComments(sql, ident.end);
-    let schema: string | undefined;
-    let func = first;
-    let funcQuoted = ident.quoted;
+    let schema: { value: string; quoted: boolean } | undefined;
+    let func = ident;
     if (sql[cursor] === '.') {
-      schema = first;
+      schema = ident;
       cursor = skipWhitespaceAndComments(sql, cursor + 1);
       const next = readIdent(sql, cursor);
       if (!next) {
         i = ident.end;
         continue;
       }
-      func = next.quoted ? next.value : next.value.toLowerCase();
-      funcQuoted = next.quoted;
+      func = next;
       cursor = skipWhitespaceAndComments(sql, next.end);
     }
-    if (funcQuoted || func !== 'uid' || sql[cursor] !== '(') {
+    if (!identEquals(func, 'uid') || sql[cursor] !== '(' || !callHasNoArguments(sql, cursor)) {
       i = ident.end;
       continue;
     }
-    if (schema !== undefined && schema !== 'auth') {
+    if (schema !== undefined && !identEquals(schema, 'auth')) {
       i = ident.end;
       continue;
     }
@@ -262,7 +418,7 @@ export function findAuthUidCalls(sql: string): AuthUidCall[] {
       start: i,
       end,
       text: sql.slice(i, end),
-      alreadyCast: callAlreadyCast(sql, end),
+      alreadyCast: callAlreadyCast(sql, i, end),
     });
     i = end;
   }
@@ -323,10 +479,23 @@ export function rewriteAuthUidCalls(
   return { sql, rewrites };
 }
 
-export function literalContainsRewrittenAuthUid(sql: string): boolean {
+export function extractSqlLiterals(sql: string): string[] {
   const regions = protectedRegions(sql);
-  return regions.some((region) => {
-    const text = sql.slice(region.start, region.end);
-    return /auth\.uid\(\)\s*::\s*uuid/i.test(text);
-  });
+  return regions
+    .filter((region) => {
+      const start = sql[region.start];
+      return start === "'" || start === '$' || start === 'E' || start === 'e';
+    })
+    .map((region) => sql.slice(region.start, region.end));
+}
+
+export function literalContainsRewrittenAuthUid(sql: string): boolean {
+  return extractSqlLiterals(sql).some((text) => /auth\.uid\(\)\s*::\s*uuid/i.test(text));
+}
+
+export function unexpectedRewrittenAuthUidLiterals(sourceSql: string, targetSql: string): boolean {
+  const sourceLiterals = new Set(extractSqlLiterals(sourceSql));
+  return extractSqlLiterals(targetSql).some(
+    (text) => /auth\.uid\(\)\s*::\s*uuid/i.test(text) && !sourceLiterals.has(text),
+  );
 }

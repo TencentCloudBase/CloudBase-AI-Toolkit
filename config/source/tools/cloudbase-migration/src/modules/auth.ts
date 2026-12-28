@@ -154,21 +154,22 @@ export async function runAuthModule(
 
           const copySql = buildAuthCopySelectSql(cfg, table, common, hasAnonymousColumn);
           const tempName = `cb_mig_auth_${table}`;
+          const tempQualified = `pg_temp.${quoteIdent(tempName)}`;
           const colList = common.map((c) => quoteIdent(c)).join(', ');
           const updates = common
             .filter((c) => c !== 'id')
             .map((c) => `${quoteIdent(c)} = EXCLUDED.${quoteIdent(c)}`)
             .join(', ');
-          await targetRaw.query(`DROP TABLE IF EXISTS ${quoteIdent(tempName)}`);
+          await targetRaw.query(`DROP TABLE IF EXISTS ${tempQualified}`);
           await targetRaw.query(
-            `CREATE TEMP TABLE ${quoteIdent(tempName)} AS SELECT ${colList} FROM ${quoteIdent('auth')}.${quoteIdent(table)} WHERE false`,
+            `CREATE TEMP TABLE ${quoteIdent(tempName)} ON COMMIT DROP AS SELECT ${colList} FROM ${quoteIdent('auth')}.${quoteIdent(table)} WHERE false`,
           );
           const srcStream = source.query(copyTo(copySql.copyToSql));
-          const dstStream = targetRaw.query(copyFrom(`COPY ${quoteIdent(tempName)} (${colList}) FROM STDIN`));
+          const dstStream = targetRaw.query(copyFrom(`COPY ${tempQualified} (${colList}) FROM STDIN`));
           await pipeline(srcStream, dstStream);
           await targetRaw.query(
             `INSERT INTO ${quoteIdent('auth')}.${quoteIdent(table)} (${colList})
-             SELECT ${colList} FROM ${quoteIdent(tempName)}
+             SELECT ${colList} FROM ${tempQualified}
              ON CONFLICT (${quoteIdent('id')}) DO UPDATE SET ${updates || `${quoteIdent('id')} = EXCLUDED.${quoteIdent('id')}`}`,
           );
         }

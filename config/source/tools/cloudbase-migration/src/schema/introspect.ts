@@ -320,9 +320,33 @@ export async function introspectSchema(client: PgClient, options: IntrospectOpti
       [row.oid],
     );
     const parts = [`CREATE DOMAIN ${qualified(row.nspname, row.typname)} AS ${row.base_type}`];
-    if (row.default_expr) parts.push(`DEFAULT ${row.default_expr}`);
+    noteAuthUid(row.default_expr);
+    let defaultExpr = row.default_expr;
+    if (rewriteUid && defaultExpr) {
+      const rewritten = rewriteAuthUidCasts(defaultExpr);
+      if (rewritten.rewrites.length > 0) {
+        defaultExpr = rewritten.sql;
+        for (const snippet of rewritten.rewrites) {
+          rewrites.push({ key: `type:${row.nspname}.${row.typname}`, snippet });
+        }
+      }
+    }
+    if (defaultExpr) parts.push(`DEFAULT ${defaultExpr}`);
     if (row.typnotnull) parts.push('NOT NULL');
-    for (const c of constraints.rows) parts.push(`CONSTRAINT ${quoteIdent(c.conname)} ${c.def}`);
+    for (const c of constraints.rows) {
+      noteAuthUid(c.def);
+      let def = c.def;
+      if (rewriteUid) {
+        const rewritten = rewriteAuthUidCasts(def);
+        if (rewritten.rewrites.length > 0) {
+          def = rewritten.sql;
+          for (const snippet of rewritten.rewrites) {
+            rewrites.push({ key: `type:${row.nspname}.${row.typname}.${c.conname}`, snippet });
+          }
+        }
+      }
+      parts.push(`CONSTRAINT ${quoteIdent(c.conname)} ${def}`);
+    }
     objects.push({
       key: `type:${row.nspname}.${row.typname}`,
       kind: 'type',

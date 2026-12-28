@@ -52,20 +52,24 @@ export function authObjectKey(table: AuthTableName): string {
   return `auth:auth.${table}`;
 }
 
-const AUTH_SECRET_PATTERNS: RegExp[] = [
-  /\$2[aby]\$\d{2}\$[./A-Za-z0-9]{53}/g,
-  /encrypted_password[^,\s)]*/gi,
-  /INSERT INTO[\s\S]{0,4000}/gi,
-  /COPY\s+[\s\S]{0,4000}/gi,
+const SAFE_AUTH_MESSAGES: RegExp[] = [
+  /^目标库缺少 auth\.(users|identities)(，无法迁移)?$/,
+  /^auth\.(users|identities) 与目标表没有公共列$/,
+  /^auth\.(users|identities) 缺少 id 列，无法幂等写入$/,
+  /^目标端没有直连连接$/,
 ];
 
-/** Strip password hashes and raw auth-row SQL from diagnostics persisted to reports and state. */
+/** Persist only allowlisted auth error categories. Never store row text, hashes, or SQL payloads. */
 export function sanitizeAuthDiagnostic(message: string): string {
-  let out = message;
-  for (const pattern of AUTH_SECRET_PATTERNS) {
-    out = out.replace(pattern, '[redacted-auth-detail]');
+  const trimmed = message.trim();
+  if (SAFE_AUTH_MESSAGES.some((pattern) => pattern.test(trimmed))) return trimmed;
+  if (/duplicate key|unique constraint/i.test(trimmed)) return 'auth write failed: unique constraint';
+  if (/foreign key/i.test(trimmed)) return 'auth write failed: foreign key';
+  if (/permission denied/i.test(trimmed)) return 'auth write failed: permission denied';
+  if (/does not exist|缺少/i.test(trimmed) && !/\$2[aby]\$|INSERT\s+INTO|COPY\s+|VALUES\s*\(/i.test(trimmed)) {
+    return 'auth write failed: missing object';
   }
-  return out.slice(0, 500);
+  return 'auth write failed';
 }
 
 export function authUsersCountSql(options: {
@@ -123,14 +127,16 @@ export function parseExactCount(rows: Array<{ n?: unknown } | undefined>, label:
     throw new Error(`${label} 必须恰好返回一行计数，实际 ${rows.length} 行`);
   }
   const raw = rows[0]?.n;
-  if (typeof raw !== 'string' && typeof raw !== 'number') {
-    throw new Error(`${label} 返回了缺少 n 的行`);
+  if (typeof raw === 'number') {
+    if (!Number.isInteger(raw) || raw < 0) {
+      throw new Error(`${label} 返回了无法解析的计数`);
+    }
+    return raw;
   }
-  const n = Number(raw);
-  if (!Number.isFinite(n)) {
-    throw new Error(`${label} 返回了无法解析的计数`);
+  if (typeof raw !== 'string' || !/^\d+$/.test(raw.trim())) {
+    throw new Error(`${label} 返回了缺少或无法解析的计数`);
   }
-  return n;
+  return Number(raw.trim());
 }
 
 export function rewriteAudSelectExpr(cfg: ResolvedConfig, column: string, forSqlApi: boolean): string | undefined {

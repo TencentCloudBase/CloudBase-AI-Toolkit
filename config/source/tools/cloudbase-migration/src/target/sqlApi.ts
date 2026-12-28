@@ -54,8 +54,14 @@ export class SqlApiClient {
         });
         return obj as Row;
       }
-      if (!parsed || typeof parsed !== 'object') {
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
         throw new Error('ExecutePGSql 返回了非对象行，无法确认查询结果');
+      }
+      if (columns) {
+        const keys = Object.keys(parsed as Record<string, unknown>);
+        if (keys.length !== columns.length || columns.some((column) => !keys.includes(column))) {
+          throw new Error('ExecutePGSql 返回的对象行字段与 Columns 不一致，无法确认查询结果');
+        }
       }
       return parsed as Row;
     });
