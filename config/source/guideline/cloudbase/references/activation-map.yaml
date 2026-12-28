@@ -214,7 +214,7 @@ scenarios:
   - cloud-api-operations
   beforeAction:
   - 迁移涉及写入目标环境：仅在用户明确提出迁移/导入请求并确认目标 `EnvId` 后执行；默认先做只读盘点，任何写操作前须获用户确认。
-  - 阿里云是云厂商不是 BaaS：先按产品盘点 RDS/PolarDB、MySQL、OSS、FC/SAE/ACK，再按平面路由；禁止 `source.provider: aliyun`。
+  - "阿里云是云厂商不是 BaaS：先按产品盘点 RDS/PolarDB、MySQL、OSS、FC/SAE/ACK，再按平面路由；禁止 `source.provider: aliyun`。"
   - "`cloudbase-migration` 设置了 `disable-model-invocation: true`：若客户端要求显式调用，提示用户运行 `/cloudbase-migration` 或显式确认后按本地相对路径加载。"
   - OSS 先锁定 `pgstore` / Legacy COS / Direct COS 之一；禁止把 `rclone` 写入 `pgstore`。
   doNotUse:

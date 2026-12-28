@@ -1,6 +1,6 @@
 {
   "version": 2,
-  "generatedAt": "2026-12-28T02:59:42.844Z",
+  "generatedAt": "2026-12-28T03:05:45.190Z",
   "skills": {
     "ai-model-nodejs": {
       "name": "ai-model-nodejs",
@@ -1293,9 +1293,17 @@
           "Supabase Storage 迁移",
           "S3 迁移",
           "阿里云迁移",
+          "迁阿里云",
+          "从阿里云迁移",
+          "migrate from aliyun",
+          "aliyun migration",
           "OSS 迁移",
           "RDS 迁移",
-          "PolarDB"
+          "PolarDB 迁移",
+          "函数计算迁移",
+          "迁函数计算",
+          "SAE 迁移",
+          "ACK 迁移"
         ],
         "allOf": [
           [
@@ -1319,8 +1327,64 @@
             "迁移"
           ],
           [
+            "阿里云",
+            "迁"
+          ],
+          [
+            "aliyun",
+            "migrate"
+          ],
+          [
+            "aliyun",
+            "migration"
+          ],
+          [
             "OSS",
             "迁移"
+          ],
+          [
+            "OSS",
+            "迁"
+          ],
+          [
+            "RDS",
+            "迁移"
+          ],
+          [
+            "RDS",
+            "迁"
+          ],
+          [
+            "PolarDB",
+            "迁移"
+          ],
+          [
+            "PolarDB",
+            "迁"
+          ],
+          [
+            "函数计算",
+            "迁移"
+          ],
+          [
+            "函数计算",
+            "迁"
+          ],
+          [
+            "SAE",
+            "迁移"
+          ],
+          [
+            "SAE",
+            "迁"
+          ],
+          [
+            "ACK",
+            "迁移"
+          ],
+          [
+            "ACK",
+            "迁"
           ]
         ],
         "anyOf": [
@@ -1334,7 +1398,9 @@
           "PolarDB",
           "函数计算",
           "SAE",
-          "ACK"
+          "ACK",
+          "Aliyun",
+          "阿里云"
         ],
         "noneOf": [],
         "minScore": 6
@@ -1344,7 +1410,9 @@
           "统一迁移",
           "Supabase 迁移",
           "对象存储迁移",
-          "阿里云迁移"
+          "阿里云迁移",
+          "迁阿里云",
+          "migrate from aliyun"
         ],
         "intents": [
           "迁移已有应用到 CloudBase",

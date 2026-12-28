@@ -24,7 +24,7 @@ If a referenced sibling skill file is missing from this environment, ask the use
 
 ## 执行约束
 
-- 迁移写入前确认用户意图、canonical `EnvId`、地域及本次范围（全量或明确子集）。先完成 [Stage 0 前置检查](references/_shared/prerequisites.md)，再按来源探测：Supabase 走 [Supabase 探测](references/supabase/index.md)，阿里云走 [aliyun/preflight.md](references/aliyun/preflight.md)，然后才 `plan` → `migrate`。
+- 迁移写入前确认用户意图、canonical `EnvId`、地域及本次范围（全量或明确子集）。先完成 [Stage 0 前置检查](references/_shared/prerequisites.md)，再按来源探测。Supabase 走 [Supabase 探测](references/supabase/index.md) 后才 `plan` → `migrate`。阿里云先走 [aliyun/preflight.md](references/aliyun/preflight.md) 与 [aliyun/index.md](references/aliyun/index.md) 按产品分平面；**只有**托管 Supabase 探测证明与官方契约兼容时，才进入下方 `plan` → `migrate`、DTS 默认建议、Supabase 单元模板或 `--modules storage`。其余阿里云平面在这些步骤之前分流，不得把通用 RDS/OSS/FC URL 送进 `cloudbase-migrate`。
 - 同级 skills 通过本地相对路径加载。写入前遵守 `../cloudbase-platform/references/protocols/change-safety-protocol.md`、`deployment-gate.md`、`sensitive-runtime-data-protection.md`；缺少同级 skill 时请安装完整 CloudBase plugin，不在线拉取其他 skill 替代。
 - 控制面以官方 Cloud API 为一等通道，所有 `tcb` 写入带明确 `EnvId`，函数回读核对 `Namespace`；CLI 等价通道每次带 `-e <envId>`。不得猜测 Action/参数。
 - 密钥仅用环境变量或受控密钥存储传入；不写源文件、配置示例、提交、日志或响应。不复用带 `*` 的脱敏 API Key，不整体打印 headers/event/context/env。
@@ -45,15 +45,22 @@ node "$SKILL_DIR/scripts/cloudbase-migrate.mjs" verify --config migration.yaml
 node "$SKILL_DIR/scripts/cloudbase-migrate.mjs" report --config migration.yaml
 ```
 
-详见 [工具用法](references/_shared/tool.md) 与 [入参契约](references/supabase/input-contract.md)。`inventory/plan` 只读；`resume` 使用 state 续跑；`--modules` 控制范围。工具预检不是完整 Stage 0，也不是业务上线验收。
+详见 [工具用法](references/_shared/tool.md) 与 [入参契约](references/supabase/input-contract.md)。`inventory/plan` 只读；`resume` 使用 state 续跑；`--modules` 控制范围。这些命令只用于已注册的 `supabase` provider。工具预检不是完整 Stage 0，也不是业务上线验收。
 
 ## 执行顺序
 
 1. **Stage 0**：收集 source provider/API/密钥与目标 EnvId/region；只读探测 PG、Auth、函数后端、兼容端点、网络和权限。阿里云来源先按产品盘点并锁定每平面路由，未决平面记 `unknown` 且不迁移。
-2. **数据路径决策**：先推荐 [DTS 文档流程](references/_shared/dts.md)（含 T-0 预检、超大表拆批、失败定界、`NOT VALID` 约束与全库 `setval` 序列对齐），但它可选且不自动执行。只有用户明确不用 DTS 时才回退 COPY / SQL API；配置默认 `copy` 不代表用户已做决策。不做 pg_dump 编排。
-3. **计划与执行**：从 [单元模板](assets/examples/unit.example.yaml) 编写配置；运行 `inventory/plan`，确认可执行模块及通道后迁移。DTS 和工具不要重复写同一批表；支持 [批量清单](assets/examples/manifest.example.yaml)。
-4. **Storage、函数与后置项**：先按 [对象存储边界](references/_shared/storage-boundary.md) 确认目标平面；迁入 `pgstore` 时用工具 `--modules storage` 迁移 Bucket 与对象字节（含大文件 TUS 续传及计数/大小校验），但 **Storage RLS 策略与角色权限必须按主题文档人工核对与创建**（工具不自动改写策略）。扫描每个函数入口、鉴权与专有 API；保留编译 + shim + 按需适配器，默认 HTTP，纯 JSON 场景显式选 Event。按主题完成第三方登录、扩展、cron、Realtime 和网络。
-5. **校验与切换**：`verify/report` 作为 CP1/CP2 的部分证据；真实客户端做 CP3；写入/任务冻结和切换后的回归做 CP4。逐项给出七态台账及残留清单，关键 gap 未解决不切流量。
+2. **按来源分支（必须先于 DTS / `plan` / 单元模板 / storage CLI）**：
+   - **Supabase**，或阿里云托管 Supabase 且 [preflight 探测](references/aliyun/preflight.md) 证明官方兼容契约：进入步骤 3–6。
+   - **阿里云 RDS / PolarDB PostgreSQL**：走 [aliyun/index.md](references/aliyun/index.md) 的通用 PG 路径。大体量或低停机才打开 [DTS](references/_shared/dts.md)（`Supplier: aliyun` 仅 PG→PG；PolarDB PG 须 live attach）。禁止 `source.provider: supabase` / `aliyun`，禁止套用 Supabase 单元模板。
+   - **阿里云 RDS / PolarDB MySQL**：keep / attach / convert-to-PG（`pgloader`）。禁止 `_shared/dts.md` 与 `cloudbase-migrate`。
+   - **OSS**：先按 [对象存储边界](references/_shared/storage-boundary.md) 锁定平面。OSS 字节不进入 `cloudbase-migrate`；`--modules storage` 仅用于已证明兼容的 Supabase Storage。
+   - **FC / SAE / ACK**：按 [aliyun/compute.md](references/aliyun/compute.md) 选择 Functions 或 CloudRun。禁止 `--modules functions`。
+   - **未证明兼容的托管 Supabase**：记 `unknown`，不迁移。
+3. **数据路径决策**（仅步骤 2 进入本分支的来源）：先推荐 [DTS 文档流程](references/_shared/dts.md)（含 T-0 预检、超大表拆批、失败定界、`NOT VALID` 约束与全库 `setval` 序列对齐），但它可选且不自动执行。只有用户明确不用 DTS 时才回退 COPY / SQL API；配置默认 `copy` 不代表用户已做决策。不做 pg_dump 编排。MySQL 源不适用本步。
+4. **计划与执行**（仅 `source.provider: supabase`）：从 [单元模板](assets/examples/unit.example.yaml) 编写配置；运行 `inventory/plan`，确认可执行模块及通道后迁移。DTS 和工具不要重复写同一批表；支持 [批量清单](assets/examples/manifest.example.yaml)。
+5. **Storage、函数与后置项**：先按 [对象存储边界](references/_shared/storage-boundary.md) 确认目标平面；迁入 `pgstore` 且来源为已证明兼容的 Supabase Storage 时，才用工具 `--modules storage` 迁移 Bucket 与对象字节（含大文件 TUS 续传及计数/大小校验），但 **Storage RLS 策略与角色权限必须按主题文档人工核对与创建**（工具不自动改写策略）。扫描每个函数入口、鉴权与专有 API；保留编译 + shim + 按需适配器，默认 HTTP，纯 JSON 场景显式选 Event。按主题完成第三方登录、扩展、cron、Realtime 和网络。阿里云 FC/SAE/ACK 不走本步的 Edge Functions 编译路径。
+6. **校验与切换**：`verify/report` 作为 CP1/CP2 的部分证据；真实客户端做 CP3；写入/任务冻结和切换后的回归做 CP4。逐项给出七态台账及残留清单，关键 gap 未解决不切流量。阿里云非 Supabase 平面的工具 `verify` 记 `out-of-scope`，改用对应平面的验收证据。
 
 ## 按需加载
 
