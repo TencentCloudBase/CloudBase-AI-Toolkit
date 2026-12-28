@@ -98,7 +98,7 @@ tcb api tcb EnablePGDocumentExt --api-version 2018-06-08 --body '{"EnvId":"env-x
 | **实时推送（`collection.watch()`）** | 在 `database_v2` / `pgdoc` 下调用文档库 `collection.watch()`——不支持 | PG 实时能力走独立模块 `@cloudbase/js-sdk/realtime-js` 的 `app.realtime()`（见 `./realtime.md`，上线前按当前环境规格确认可用性） |
 | **documentdb 级备份与回档** | 使用传统文档库按集合备份回档（含 `tcb db nosql backup *`）——不支持 | 改用 PostgreSQL 实例快照与时间点恢复（PITR）是支持的 |
 | **连接自有 MongoDB / 原生 MongoDB 驱动直连** | 连接自有腾讯云 MongoDB，或尝试通过 MongoDB wire 协议（`mongoose` / `pymongo` / `mongodb://`）直连 `database_v2`——不支持 | 通过 CloudBase 文档型 SDK / `nosql` HTTP API 访问，或将自有 MongoDB 数据导出后再导入 `pgdoc_data` 是支持的 |
-| **文档库独占实例升级** | 传统文档库的共享/独占实例升级路径——不支持 | 改按 PostgreSQL 实例规格（微型规格 / 标准规格）升降配是支持的 |
+| **文档库独占实例升级** | 传统文档库的共享/独占实例升级路径——不支持 | 改走 PostgreSQL 实例规格调整（见 `../../cloud-api-operations/references/recipes/pg-instance-spec.md`）：微型规格升级到标准规格**不可逆**（不能降回微型规格）；仅标准规格支持计算规格（CPU / 内存）升降配，且存储空间只升不降 |
 | **低代码数据模型（Data Model）** | 在 PG 模式使用数据模型（`manageDataModel` / `modifyDataModel` 等，MCP 报 `PG_HAS_NO_DATA_MODEL`）——不支持 | 直接在 PG 创建原生关系表（走 `../SKILL.md`）是支持的 |
 | **跨请求游标** | 想拿上一次请求返回的游标继续翻页——不返回可持续读取的游标，要在单次请求内读完 | 单次请求内的 `limit()` / 分页仍可用，单请求最多 4096 页 |
 | **特殊集合** | `timeseries`、`clustered`、change stream 三类集合 | 普通集合、地理位置集合都支持 |
@@ -154,7 +154,7 @@ tcb api tcb EnablePGDocumentExt --api-version 2018-06-08 --body '{"EnvId":"env-x
 2. 启用 `pgdoc`（**必须在导入之前**）：在目标 PG 环境启用 `pgdoc`，自动创建 `pgdoc_data` 等五个受管 schema 与文档编辑器导入入口；仅返回 `Enabled: true` 才算成功。若源与目标为**同环境共存**，务必先完成第 1 步导出备份，再到控制台二次确认启用（会清空原文档型数据库数据并接管 HTTP API）。
 3. 导入数据：通过 PG 文档编辑器导入 JSON / EJSON（单批不超过 1000 条，超限需拆分）；大集合或需清洗时，须在启用 `pgdoc` 后按量通过文档 API / SDK 或对应方案分批写入，勿手工修改五个受管 schema 的内部对象。文档结构与 PG 表结构**不是一一对应**，若计划重构为 PG 原生关系表（落表 / 列 / `jsonb`）请直接走 `../SKILL.md`。
 4. 重建索引与权限并校验：索引与集合权限不会随数据导入自动迁移，需在目标环境重建（`CUSTOM` 安全规则不生效，改用四种基础权限或云函数校验）。通过文档型 SDK / HTTP API 或 `select count(*) from pgdoc_data.<collection>;` 核对总数并抽样校验边界文档（含 `_id`、`_openid`、日期、地理位置、嵌套字段）。
-5. 切换与保留回滚：切换客户端 `envId` 与关联配置，保留原文档型数据库数据作回滚依据，业务在 PG 上跑正常后再决定下线。
+5. 切换与回滚策略：**跨环境迁移**时，切换客户端 `envId` 与关联配置，并保留原 v1 源环境数据作回滚依据，业务在目标 PG 环境跑正常后再决定下线；**同环境开启**（PG 与 FlexDB 共存）时，`envId` 不变，且控制台二次确认启用后原 FlexDB 数据会被清空，不存在可切回的在线源环境，回滚完全依赖第 1 步已验证的导出备份与恢复方案。
 
 ---
 
