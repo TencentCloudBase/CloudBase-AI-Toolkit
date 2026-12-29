@@ -17,8 +17,8 @@ test('rewriteAuthUidCasts 在策略里把 auth.uid() 统一补上 ::uuid', () =>
     ['name', 'text'],
   ]);
   const r = rewriteAuthUidCasts('(owner_id = auth.uid()) AND (name = auth.uid())', types);
-  assert.equal(r.sql, '(owner_id = auth.uid()::uuid) AND (name = auth.uid()::uuid)');
-  assert.equal(r.rewrites.length, 2);
+  assert.equal(r.sql, '(owner_id = auth.uid()::uuid) AND (name = auth.uid())');
+  assert.equal(r.rewrites.length, 1);
 });
 
 test('rewriteAuthUidCasts 支持反向比较和表别名，且不重复加 cast', () => {

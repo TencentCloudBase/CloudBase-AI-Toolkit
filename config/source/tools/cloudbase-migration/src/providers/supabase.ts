@@ -214,12 +214,26 @@ function deriveCapabilities(
   return { schema, data, auth, storage, realtime, cron, functions };
 }
 
+function rewriteAuthUidFromConfig(cfg: ResolvedConfig): IntrospectProfile['rewriteAuthUid'] {
+  const mode = cfg.modules.schema.authUidCast ?? 'auto';
+  if (mode === 'none') return false;
+  if (mode === 'uuid') return true;
+  return 'auto';
+}
+
+function skipAuthUsersUuidFkFromConfig(cfg: ResolvedConfig): IntrospectProfile['skipAuthUsersUuidFk'] {
+  const mode = cfg.modules.schema.authUsersFk ?? 'auto';
+  if (mode === 'keep') return false;
+  if (mode === 'skip') return true;
+  return 'auto';
+}
+
 function getIntrospectProfile(cfg: ResolvedConfig): IntrospectProfile {
   return {
     ignoredSchemas: SUPABASE_PLATFORM_SCHEMAS,
     reservedTargetSchemas: CLOUDBASE_RESERVED_SCHEMAS,
-    rewriteAuthUid: 'auto',
-    skipAuthUsersUuidFk: 'auto',
+    rewriteAuthUid: rewriteAuthUidFromConfig(cfg),
+    skipAuthUsersUuidFk: skipAuthUsersUuidFkFromConfig(cfg),
     inspectSupabaseObjects: true,
     roleStrategy: cfg.source.roleStrategy ?? 'strip',
     roleMap: cfg.source.roleMap,

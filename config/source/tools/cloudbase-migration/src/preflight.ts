@@ -83,10 +83,33 @@ export async function runPreflight(
 export function classifyTargetAuthKind(uidReturnType: string | undefined): TargetAuthKind {
   if (!uidReturnType) return 'unknown';
   const normalized = uidReturnType.trim().toLowerCase();
-  if (/^uuid\b/.test(normalized)) return 'supabase-auth';
-  if (/^(text|character varying|varchar)\b/.test(normalized)) return 'pg-auth';
+  if (normalized === 'uuid') return 'supabase-auth';
+  if (normalized === 'text') return 'pg-auth';
   return 'unknown';
 }
+
+function requireSingleScalarRow<T extends Record<string, unknown>>(
+  rows: T[],
+  field: string,
+  label: string,
+): string {
+  if (rows.length !== 1) {
+    throw new Error(`目标库 ${label} 探测必须恰好返回一行，实际 ${rows.length} 行`);
+  }
+  const row = rows[0] ?? {};
+  const keys = Object.keys(row);
+  if (keys.length !== 1 || keys[0] !== field) {
+    throw new Error(`目标库 ${label} 探测必须恰好返回字段 ${field}，实际列为 ${keys.join(',') || '(none)'}`);
+  }
+  const value = row[field];
+  if (typeof value !== 'string' || value.trim().length === 0) {
+    throw new Error(`目标库 ${label} 探测返回了缺少 ${field} 的行`);
+  }
+  return value.trim();
+}
+
+/** Live target AuthKind probe. Must execute auth.uid(); catalog guesses are not used. */
+export const TARGET_AUTH_UID_PROBE_SQL = `SELECT pg_typeof(auth.uid())::text AS uid_type`;
 
 /**
  * Probe target PostgreSQL catalog (read-only) to inspect reserved schema occupancy,
@@ -138,14 +161,16 @@ export async function probeTarget(options: ProbeTargetOptions): Promise<TargetPr
       });
     }
 
-    const uidRows = await runner.query<{ uid_type: string }>(
-      `SELECT pg_get_function_result(p.oid) AS uid_type
-       FROM pg_proc p
-       JOIN pg_namespace n ON n.oid = p.pronamespace
-       WHERE n.nspname = 'auth' AND p.proname = 'uid' AND p.pronargs = 0
-       LIMIT 1`,
-    );
-    const authUidReturnType = uidRows[0]?.uid_type ? String(uidRows[0].uid_type) : undefined;
+    const uidRows = await runner.query<{ uid_type: string }>(TARGET_AUTH_UID_PROBE_SQL);
+    if (uidRows.length === 0) {
+      return {
+        status: 'unverifiable',
+        channel,
+        targetAuthKind: 'unknown',
+        reason: '目标库 auth.uid() 实时探测未返回结果，无法核实 AuthKind',
+      };
+    }
+    const authUidReturnType = requireSingleScalarRow(uidRows, 'uid_type', 'auth.uid()');
 
     const usersIdRows = await runner.query<{ id_type: string }>(
       `SELECT format_type(a.atttypid, a.atttypmod) AS id_type
@@ -153,10 +178,15 @@ export async function probeTarget(options: ProbeTargetOptions): Promise<TargetPr
        JOIN pg_class c ON c.oid = a.attrelid
        JOIN pg_namespace n ON n.oid = c.relnamespace
        WHERE n.nspname = 'auth' AND c.relname = 'users' AND a.attname = 'id'
-         AND a.attnum > 0 AND NOT a.attisdropped
-       LIMIT 1`,
+         AND a.attnum > 0 AND NOT a.attisdropped`,
     );
-    const authUsersIdType = usersIdRows[0]?.id_type ? String(usersIdRows[0].id_type) : undefined;
+    let authUsersIdType: string | undefined;
+    if (usersIdRows.length > 1) {
+      throw new Error(`目标库 auth.users.id 探测必须至多返回一行，实际 ${usersIdRows.length} 行`);
+    }
+    if (usersIdRows.length === 1) {
+      authUsersIdType = requireSingleScalarRow(usersIdRows, 'id_type', 'auth.users.id');
+    }
 
     const roleRows = await runner.query<{ rolname: string }>(
       'SELECT rolname FROM pg_roles ORDER BY rolname',

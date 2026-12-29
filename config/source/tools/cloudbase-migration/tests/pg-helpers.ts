@@ -52,8 +52,10 @@ CREATE DOMAIN public.email_text AS text CHECK (VALUE ~ '@');
 
 CREATE TABLE auth.users (
   id uuid PRIMARY KEY,
+  aud text,
   email text,
   encrypted_password text,
+  is_anonymous boolean DEFAULT false,
   created_at timestamptz DEFAULT now()
 );
 
@@ -75,6 +77,7 @@ CREATE TABLE public.todos (
   title text NOT NULL,
   status public.todo_status NOT NULL DEFAULT 'open',
   owner_id uuid NOT NULL REFERENCES auth.users(id),
+  created_by uuid DEFAULT auth.uid(),
   created_at timestamptz NOT NULL DEFAULT now(),
   CONSTRAINT todos_title_nonempty CHECK (title <> '')
 );
@@ -84,6 +87,12 @@ CREATE INDEX todos_created_idx ON public.todos (created_at);
 
 CREATE VIEW public.todo_titles AS
   SELECT id, title FROM public.todos;
+
+CREATE VIEW public.my_todos AS
+  SELECT id, title FROM public.todos WHERE owner_id = auth.uid();
+
+CREATE MATERIALIZED VIEW public.todo_owner_snapshot AS
+  SELECT id, owner_id FROM public.todos WHERE owner_id = auth.uid();
 
 CREATE FUNCTION public.add_numbers(a integer, b integer) RETURNS integer
 LANGUAGE sql IMMUTABLE AS $$ SELECT a + b $$;
@@ -118,12 +127,13 @@ CREATE TABLE public.identity_items (
 
 CREATE PUBLICATION supabase_realtime FOR TABLE public.todos;
 
-INSERT INTO auth.users (id, email, encrypted_password) VALUES
-  ('11111111-1111-1111-1111-111111111111', 'a@example.com', '$2a$10$abcdefghijklmnopqrstuuuuuuuuuuuuuuuuuuuuuuuuuuuuu'),
-  ('22222222-2222-2222-2222-222222222222', 'b@example.com', 'plaintext-bad-hash');
+INSERT INTO auth.users (id, aud, email, encrypted_password, is_anonymous) VALUES
+  ('11111111-1111-1111-1111-111111111111', 'authenticated', 'a@example.com', '$2a$10$abcdefghijklmnopqrstuuuuuuuuuuuuuuuuuuuuuuuuuuuuu', false),
+  ('22222222-2222-2222-2222-222222222222', 'authenticated', 'b@example.com', 'plaintext-bad-hash', false),
+  ('33333333-3333-3333-3333-333333333333', 'authenticated', 'anon@example.com', '$2a$10$abcdefghijklmnopqrstuuuuuuuuuuuuuuuuuuuuuuuuuuuuu', true);
 
 INSERT INTO auth.identities (id, user_id, provider, provider_id, identity_data) VALUES
-  ('33333333-3333-3333-3333-333333333333', '11111111-1111-1111-1111-111111111111', 'email', 'a@example.com', '{"email":"a@example.com"}');
+  ('44444444-4444-4444-4444-444444444444', '11111111-1111-1111-1111-111111111111', 'email', 'a@example.com', '{"email":"a@example.com"}');
 
 INSERT INTO public.no_pk_log (msg, n) VALUES ('a', 1), ('b', 2), ('c', 3);
 INSERT INTO public.identity_items (name) VALUES ('one'), ('two');
@@ -149,9 +159,12 @@ LANGUAGE sql STABLE AS $$
 $$;
 CREATE TABLE auth.users (
   id varchar(64) PRIMARY KEY,
+  aud text,
   email text,
   encrypted_password text,
-  created_at timestamptz DEFAULT now()
+  is_anonymous boolean DEFAULT false,
+  created_at timestamptz DEFAULT now(),
+  confirmed_at timestamptz GENERATED ALWAYS AS (created_at) STORED
 );
 CREATE TABLE auth.identities (
   id varchar(64) PRIMARY KEY,
@@ -160,4 +173,37 @@ CREATE TABLE auth.identities (
   provider_id text,
   identity_data jsonb
 );
+INSERT INTO auth.users (id, aud, email, encrypted_password) VALUES
+  ('00000000-0000-0000-0000-000000000000', 'env-test', 'admin@env-test.supabase.internal', NULL);
+`;
+
+/** Simulated CloudBase V4 supabase-auth target: auth.uid() returns uuid and auth.users.id is uuid. */
+export const TARGET_SUPABASE_AUTH_SCHEMA_SQL = `
+CREATE SCHEMA IF NOT EXISTS auth;
+CREATE OR REPLACE FUNCTION auth.uid() RETURNS uuid
+LANGUAGE sql STABLE AS $$
+  SELECT NULLIF(current_setting('request.jwt.claims', true)::json->>'sub', '')::uuid
+$$;
+CREATE OR REPLACE FUNCTION auth.role() RETURNS text
+LANGUAGE sql STABLE AS $$
+  SELECT current_setting('request.jwt.claims', true)::json->>'role'
+$$;
+CREATE TABLE auth.users (
+  id uuid PRIMARY KEY,
+  aud text,
+  email text,
+  encrypted_password text,
+  is_anonymous boolean DEFAULT false,
+  created_at timestamptz DEFAULT now(),
+  confirmed_at timestamptz GENERATED ALWAYS AS (created_at) STORED
+);
+CREATE TABLE auth.identities (
+  id uuid PRIMARY KEY,
+  user_id uuid,
+  provider text,
+  provider_id text,
+  identity_data jsonb
+);
+INSERT INTO auth.users (id, aud, email, encrypted_password) VALUES
+  ('00000000-0000-0000-0000-000000000000', 'env-test', 'admin@env-test.supabase.internal', NULL);
 `;

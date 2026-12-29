@@ -192,7 +192,7 @@ test('Audit Medium 9: --fail-fast 在 schema 失败后立即停止，不执行 a
       const payload = typeof init?.body === 'string' ? (JSON.parse(init.body) as { Sql?: string }) : {};
       const sql = payload.Sql ?? '';
       const rows =
-        sql.includes('pg_get_function_result')
+        sql.includes('pg_typeof(auth.uid())')
           ? [{ uid_type: 'text' }]
           : sql.includes('FROM pg_attribute a')
             ? [{ id_type: 'character varying(64)' }]

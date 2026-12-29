@@ -7,6 +7,22 @@ import { computeTableHash, dataTables } from '../modules/data.ts';
 import { runnerFromSqlApi, sqlBool } from '../modules/realtime.ts';
 import { verifyFunctionsModule } from './verify.ts';
 import { verifySequenceAlignment } from './sequences.ts';
+import { probeTarget } from '../preflight.ts';
+import { runnerFromSqlApi as probeRunnerFromSqlApi } from '../modules/realtime.ts';
+import {
+  foreignKeyRefMatches,
+  parseForeignKeyRef,
+  targetAuthUidRewriteIncomplete,
+  unexpectedRewrittenAuthUidLiterals,
+} from '../schema/authUidSql.ts';
+import {
+  authAudMismatchSql,
+  authIdentitiesCountSql,
+  authUsersCountSql,
+  parseExactCount,
+  shouldIncludeAnonymous,
+  shouldRewriteAud,
+} from '../modules/authShared.ts';
 
 function lit(v: string): string {
   return `'${v.replace(/'/g, "''")}'`;
@@ -29,6 +45,30 @@ export async function verifyViaSqlApi(
   const schemaArr = arr(schemas);
 
   if (modules.includes('schema')) {
+    const targetProbe = await probeTarget({
+      runner: probeRunnerFromSqlApi(api),
+      channel: 'sql-api',
+      reservedSchemas: profile?.reservedTargetSchemas,
+    });
+    const authKind = targetProbe.targetAuthKind;
+    const uidType = targetProbe.authUidReturnType;
+    const authUidCast = cfg.modules.schema.authUidCast ?? 'auto';
+    const uidAligned =
+      targetProbe.status === 'verified' &&
+      authKind !== 'unknown' &&
+      !(authKind === 'pg-auth' && authUidCast === 'none');
+    items.push({
+      module: 'schema',
+      check: 'auth.uid() 类型对齐',
+      passed: uidAligned,
+      detail:
+        targetProbe.status !== 'verified'
+          ? `目标端 auth.uid() 实时探测失败：${targetProbe.reason ?? 'unverifiable'}`
+          : authKind === 'unknown'
+            ? `目标端 auth.uid() 返回类型无法核实（${uidType ?? 'missing'}）`
+            : `目标 AuthKind=${authKind}，auth.uid()=${uidType}，authUidCast=${authUidCast}`,
+    });
+
     const countQuery = async (sql: string): Promise<number> => {
       const rows = await api.query<{ n: string }>(sql);
       return Number(rows[0]?.n ?? 0);
@@ -88,6 +128,140 @@ export async function verifyViaSqlApi(
       passed: expectedTriggers <= targetTriggers,
       detail: `源端 ${expectedTriggers}，目标端 ${targetTriggers}`,
     });
+
+    const constraintKeys = plan.objects.filter((o) => o.kind === 'constraint').map((o) => `${o.schema}.${o.name}`);
+    const targetConstraints = (
+      await api.query<{ k: string }>(
+        `SELECT n.nspname || '.' || c.relname || '.' || con.conname AS k
+           FROM pg_constraint con
+           JOIN pg_class c ON c.oid = con.conrelid
+           JOIN pg_namespace n ON n.oid = c.relnamespace
+          WHERE n.nspname = ANY(${schemaArr}) AND con.contype IN ('p','u','f','c','x')`,
+      )
+    ).map((r) => r.k);
+    const cset = new Set(targetConstraints);
+    const missingConstraints = constraintKeys.filter((k) => !cset.has(k));
+    items.push({
+      module: 'schema',
+      check: '约束清单 diff',
+      passed: missingConstraints.length === 0,
+      detail:
+        missingConstraints.length === 0
+          ? `${constraintKeys.length} 个约束在目标端全部存在`
+          : `缺少约束：${missingConstraints.slice(0, 10).join(', ')}`,
+    });
+
+    const expectedFks = plan.objects
+      .filter((object) => object.kind === 'constraint' && /FOREIGN KEY/i.test(object.sql))
+      .map((object) => ({
+        key: `${object.schema}.${object.name}`,
+        sql: object.sql,
+        ref: parseForeignKeyRef(object.sql),
+      }));
+    const targetFks = await api.query<{
+      k: string;
+      ref_schema: string | null;
+      ref_table: string | null;
+      def: string;
+      refs_auth_users: boolean | string;
+    }>(
+      `SELECT n.nspname || '.' || c.relname || '.' || con.conname AS k,
+              fn.nspname AS ref_schema,
+              fc.relname AS ref_table,
+              pg_get_constraintdef(con.oid, true) AS def,
+              (con.confrelid = to_regclass('auth.users')) AS refs_auth_users
+         FROM pg_constraint con
+         JOIN pg_class c ON c.oid = con.conrelid
+         JOIN pg_namespace n ON n.oid = c.relnamespace
+         LEFT JOIN pg_class fc ON fc.oid = con.confrelid
+         LEFT JOIN pg_namespace fn ON fn.oid = fc.relnamespace
+        WHERE n.nspname = ANY(${schemaArr}) AND con.contype = 'f'`,
+    );
+    const targetFkByKey = new Map(targetFks.map((row) => [row.k, row]));
+    const missingFks = expectedFks
+      .filter((expected) => {
+        const actual = targetFkByKey.get(expected.key);
+        if (!actual || !expected.ref) return true;
+        const actualRef = parseForeignKeyRef(actual.def);
+        if (!actualRef || !foreignKeyRefMatches(expected.ref, actualRef)) return true;
+        if (
+          expected.ref.refSchema === 'auth' &&
+          expected.ref.refTable === 'users' &&
+          !sqlBool(actual.refs_auth_users)
+        ) {
+          return true;
+        }
+        return false;
+      })
+      .map((expected) => expected.key);
+    items.push({
+      module: 'schema',
+      check: '外键清单 diff',
+      passed: missingFks.length === 0,
+      detail:
+        missingFks.length === 0
+          ? `${expectedFks.length} 个外键在目标端全部存在`
+          : `缺少外键：${missingFks.slice(0, 10).join(', ')}`,
+    });
+
+    const exprSelect = (schemaPredicate: string) =>
+      `SELECT 'default:' || n.nspname || '.' || c.relname || '.' || a.attname AS k,
+              pg_get_expr(ad.adbin, ad.adrelid) AS expr
+         FROM pg_attrdef ad
+         JOIN pg_class c ON c.oid = ad.adrelid
+         JOIN pg_namespace n ON n.oid = c.relnamespace
+         JOIN pg_attribute a ON a.attrelid = ad.adrelid AND a.attnum = ad.adnum
+        WHERE n.nspname = ANY(${schemaPredicate})
+       UNION ALL
+       SELECT 'check:' || n.nspname || '.' || c.relname || '.' || con.conname,
+              pg_get_constraintdef(con.oid, true)
+         FROM pg_constraint con
+         JOIN pg_class c ON c.oid = con.conrelid
+         JOIN pg_namespace n ON n.oid = c.relnamespace
+        WHERE n.nspname = ANY(${schemaPredicate}) AND con.contype = 'c'
+       UNION ALL
+       SELECT 'view:' || n.nspname || '.' || c.relname, pg_get_viewdef(c.oid, true)
+         FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+        WHERE n.nspname = ANY(${schemaPredicate}) AND c.relkind IN ('v','m')
+       UNION ALL
+       SELECT 'policy:' || schemaname || '.' || tablename || '.' || policyname,
+              COALESCE(qual, '') || ' ' || COALESCE(with_check, '')
+         FROM pg_policies WHERE schemaname = ANY(${schemaPredicate})
+       UNION ALL
+       SELECT 'domain:' || n.nspname || '.' || t.typname, pg_get_expr(t.typdefaultbin, 0)
+         FROM pg_type t JOIN pg_namespace n ON n.oid = t.typnamespace
+        WHERE t.typtype = 'd' AND n.nspname = ANY(${schemaPredicate}) AND t.typdefaultbin IS NOT NULL
+       UNION ALL
+       SELECT 'function:' || n.nspname || '.' || p.proname, pg_get_functiondef(p.oid)
+         FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
+        WHERE n.nspname = ANY(${schemaPredicate}) AND p.prokind IN ('f','p')`;
+    const exprRows = await api.query<{ k: string; expr: string }>(exprSelect(schemaArr));
+    const source = await connectSourcePg(cfg.source.databaseUrl!);
+    let sourceExprs: Array<{ k: string; expr: string }> = [];
+    try {
+      await source.query(`SET search_path TO pg_catalog`);
+      sourceExprs = (await source.query<{ k: string; expr: string }>(exprSelect('$1::text[]'), [schemas])).rows;
+    } finally {
+      await source.end();
+    }
+    const sourceByKey = new Map(sourceExprs.map((row) => [row.k, row.expr ?? '']));
+    const corrupted = exprRows.some((row) =>
+      unexpectedRewrittenAuthUidLiterals(sourceByKey.get(row.k) ?? '', row.expr ?? ''),
+    );
+    const uncast =
+      authKind === 'pg-auth' && authUidCast !== 'none'
+        ? exprRows.filter((row) => targetAuthUidRewriteIncomplete(sourceByKey.get(row.k) ?? '', row.expr ?? ''))
+        : [];
+    items.push({
+      module: 'schema',
+      check: 'auth.uid() 表达式校验',
+      passed: !corrupted && uncast.length === 0,
+      detail: corrupted
+        ? '目标端字符串字面量中的 auth.uid() 被错误改写'
+        : uncast.length > 0
+          ? '目标端仍有未按 text AuthKind 改写的 auth.uid() 调用'
+          : 'auth.uid() 调用与字面量保持一致',
+    });
   }
 
   if (modules.includes('data')) {
@@ -138,23 +312,90 @@ export async function verifyViaSqlApi(
   if (modules.includes('auth')) {
     const source = await connectSourcePg(cfg.source.databaseUrl!);
     try {
-      for (const table of ['users', 'identities']) {
+      const sourceHasAnonymous = Boolean(
+        (
+          await source.query<{ exists: boolean }>(
+            `SELECT EXISTS (
+               SELECT 1 FROM information_schema.columns
+               WHERE table_schema='auth' AND table_name='users' AND column_name='is_anonymous'
+             ) AS exists`,
+          )
+        ).rows[0]?.exists,
+      );
+      const targetAnonymousRows = await api.query<{ exists: boolean }>(
+        `SELECT EXISTS (
+           SELECT 1 FROM information_schema.columns
+           WHERE table_schema='auth' AND table_name='users' AND column_name='is_anonymous'
+         ) AS exists`,
+      );
+      const targetHasAnonymous = Boolean(targetAnonymousRows[0]?.exists);
+      const excludeAnonymous = !shouldIncludeAnonymous(cfg);
+      for (const table of ['users', 'identities'] as const) {
         const existsRes = await source.query<{ exists: boolean }>(`SELECT to_regclass(${lit(`auth.${table}`)}) IS NOT NULL AS exists`);
         if (!existsRes.rows[0]?.exists) continue;
-        const srcCount = Number((await source.query<{ n: string }>(`SELECT count(*)::text AS n FROM auth.${table}`)).rows[0].n);
-        // 目标端 auth.users 含平台内置管理员账号，排除 @*.supabase.internal 后比较
-        const targetSql =
+        const srcSql =
           table === 'users'
-            ? `SELECT count(*)::text AS n FROM auth.users WHERE email IS NULL OR email NOT LIKE '%@%.supabase.internal'`
-            : `SELECT count(*)::text AS n FROM auth.identities i WHERE NOT EXISTS (SELECT 1 FROM auth.users u WHERE u.id = i.user_id AND u.email LIKE '%@%.supabase.internal')`;
-        const tgtRows = await api.query<{ n: string }>(targetSql);
-        const tgtCount = Number(tgtRows[0]?.n ?? 0);
+            ? authUsersCountSql({
+                excludeBuiltinAdmin: true,
+                excludeAnonymous,
+                hasAnonymousColumn: sourceHasAnonymous,
+              })
+            : authIdentitiesCountSql({
+                excludeBuiltinAdmin: true,
+                excludeAnonymous,
+                hasAnonymousColumn: sourceHasAnonymous,
+              });
+        const tgtSql =
+          table === 'users'
+            ? authUsersCountSql({
+                excludeBuiltinAdmin: true,
+                excludeAnonymous,
+                hasAnonymousColumn: targetHasAnonymous,
+              })
+            : authIdentitiesCountSql({
+                excludeBuiltinAdmin: true,
+                excludeAnonymous,
+                hasAnonymousColumn: targetHasAnonymous,
+              });
+        const srcCount = parseExactCount((await source.query<{ n: string }>(srcSql)).rows, `源端 auth.${table} 行数`);
+        const tgtRows = await api.query<{ n: string }>(tgtSql);
+        const tgtCount = parseExactCount(tgtRows, `目标端 auth.${table} 行数`);
         items.push({
           module: 'auth',
           check: `auth.${table} 行数`,
           passed: srcCount === tgtCount,
-          detail: `源端 ${srcCount}，目标端 ${tgtCount}（已排除平台管理员）`,
+          detail: `源端 ${srcCount}，目标端 ${tgtCount}（已排除平台管理员${excludeAnonymous ? '与匿名用户' : ''}）`,
         });
+      }
+      if (shouldRewriteAud(cfg)) {
+        const audCols = await api.query<{ exists: boolean }>(
+          `SELECT EXISTS (
+             SELECT 1 FROM information_schema.columns
+             WHERE table_schema='auth' AND table_name='users' AND column_name='aud'
+           ) AS exists`,
+        );
+        if (!audCols[0]?.exists) {
+          items.push({
+            module: 'auth',
+            check: 'auth.users aud',
+            passed: false,
+            detail: '目标 auth.users 缺少 aud 列，无法确认 rewriteAud 结果',
+          });
+        } else {
+          const mismatch = await api.query<{ n: string }>(
+            authAudMismatchSql(cfg.target.envId, {
+              excludeAnonymous,
+              hasAnonymousColumn: targetHasAnonymous,
+            }),
+          );
+          const n = parseExactCount(mismatch, 'auth.users aud mismatch');
+          items.push({
+            module: 'auth',
+            check: 'auth.users aud',
+            passed: n === 0,
+            detail: n === 0 ? `迁移用户 aud 均为 ${cfg.target.envId}` : `${n} 个用户 aud 不等于目标 envId`,
+          });
+        }
       }
     } finally {
       await source.end();
