@@ -1,4 +1,5 @@
 import type { CloudApiRequestFn } from './types.js';
+import { getInstanceLang } from './i18n/index.js';
 import { warn } from './utils/logger.js';
 
 /** Loopback hosts only. WHATWG URL keeps the brackets on IPv6 hostnames. */
@@ -83,6 +84,7 @@ export function createLocalCloudApiRequestFn(endpoint: string): CloudApiRequestF
           'x-tc-version': version,
           'x-tc-region': region,
           'x-tc-service': service,
+          'x-tc-language': getInstanceLang() === 'en' ? 'en-US' : 'zh-CN',
         },
         body: JSON.stringify(payload ?? {}),
         signal: AbortSignal.timeout(ENDPOINT_TIMEOUT_MS),

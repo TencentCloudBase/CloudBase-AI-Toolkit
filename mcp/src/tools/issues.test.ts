@@ -1,21 +1,26 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { t } from "../i18n/index.js";
 import type { ExtendedMcpServer } from "../server.js";
 import { registerIssueTools } from "./issues.js";
 
-const { mockGetEnvId, mockGetCloudBaseManager, mockCommonServiceCall, mockCommonService } =
+const { mockGetEnvId, mockGetCloudBaseManager, mockCommonServiceCall } =
   vi.hoisted(() => {
     const mockCommonServiceCall = vi.fn();
-    const mockCommonService = vi.fn(() => ({ call: mockCommonServiceCall }));
     return {
       mockGetEnvId: vi.fn(async (options?: { envId?: string }) => {
         if (!options?.envId) throw new Error("envId required");
         return options.envId;
       }),
       mockGetCloudBaseManager: vi.fn(async () => ({
-        commonService: mockCommonService,
+        currentEnvironment: () => ({
+          cloudBaseContext: {
+            region: "ap-shanghai",
+            requestFn: ({ action, payload }: { action: string; payload: Record<string, unknown> }) =>
+              mockCommonServiceCall({ Action: action, Param: payload }),
+          },
+        }),
       })),
       mockCommonServiceCall,
-      mockCommonService,
     };
   });
 
@@ -66,6 +71,7 @@ const GROUP = {
   FixGuide: "1. Enable RLS.",
   Actions: [
     { ActionName: "Configure Policy", ActionType: "navigation", ActionParam: '{"url":"/db/postgres/policies"}' },
+    { ActionName: "View Documentation", ActionType: "anchor", ActionParam: '{"url":"https://docs.cloudbase.net/database/postgresql/data-permission#configuration-method"}' },
   ],
 };
 
@@ -160,7 +166,6 @@ describe("issue tools", () => {
         requireEnvId: true,
       }),
     );
-    expect(mockCommonService).toHaveBeenCalledWith("tcb", "2018-06-08");
     expect(mockCommonServiceCall).toHaveBeenCalledWith({
       Action: "DescribeEnvIssueList",
       Param: {
@@ -229,6 +234,10 @@ describe("issue tools", () => {
       ResourceType: "pg_table",
       HasMoreResources: false,
     });
+    expect(result.structuredContent.EnvIssueGroups[0].Actions).toEqual(GROUP.Actions);
+    expect(t(tools.queryIssues.meta.description)).toContain("navigation");
+    expect(t(tools.queryIssues.meta.description)).toContain("anchor");
+    expect(t(tools.queryIssueRules.meta.description)).toContain("Link");
     expect(result.structuredContent.Summary.ResourceTypes).toEqual([{ Value: "pg_table", Label: "Table" }]);
     expect(result.structuredContent.Summary).toMatchObject({
       Total: 1,

@@ -7,10 +7,9 @@ import { runInEnvSlot } from "../utils/env-binding.js";
 import { normalizeEnvIdValue } from "../utils/env-id.js";
 import { errorMessageOf, resolveErrorCode, resolveRequestId } from "../utils/error-guidance.js";
 import { t } from "../i18n/index.js";
+import { callIssueCloudApi } from "../issue-cloud-api.js";
 
 const CATEGORY = "issue";
-const TCB_SERVICE = "tcb";
-const TCB_VERSION = "2018-06-08";
 
 const UUID_PATTERN =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -206,11 +205,7 @@ export function registerIssueTools(server: ExtendedMcpServer) {
       mcpServer: server,
     });
     try {
-      const result = await manager.commonService(TCB_SERVICE, TCB_VERSION).call({
-        Action: action,
-        Param: { EnvId: envId, ...param },
-      });
-      return result as Record<string, unknown>;
+      return await callIssueCloudApi(manager, action, { EnvId: envId, ...param });
     } catch (error) {
       // Convert upstream API failures into structured tool errors (code + message + requestId).
       // Throw so isError=true is set without relying on success:false shaping.
