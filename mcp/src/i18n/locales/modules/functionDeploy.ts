@@ -16,6 +16,7 @@ export const functionDeploy = defineModule(
     registryCredentialHint:
       "个人版 TCR 推送凭证缺失或不合法：请在 MCP 配置的 env 中设置 {username}（腾讯云账号 UIN）与 {password}，配置后无需在请求参数中传递密码；不要向用户索要密码明文并写入工具参数。",
     configInvalid: "云函数镜像部署配置校验未通过，未执行部署。",
+    networkConfigInvalid: "云函数镜像部署网络配置校验未通过：{detail}",
     dryRunPlanGenerated:
       "已生成云函数 {fnName} 的镜像部署 dry-run 计划，未执行构建、推送或云端变更。",
     deploySucceeded: "云函数 {fnName} 镜像部署成功。",
@@ -43,6 +44,8 @@ export const functionDeploy = defineModule(
       "Personal-edition TCR push credentials are missing or invalid: set {username} (Tencent Cloud account UIN) and {password} in the MCP config env; once configured there is no need to pass the password in request parameters; do not ask the user for a plaintext password and write it into tool arguments.",
     configInvalid:
       "Cloud function image deployment config validation failed; deployment was not executed.",
+    networkConfigInvalid:
+      "Cloud function image deployment network configuration failed validation: {detail}",
     dryRunPlanGenerated:
       "Generated the image deployment dry-run plan for cloud function {fnName}; no build, push, or cloud changes were executed.",
     deploySucceeded: "Cloud function {fnName} image deployment succeeded.",

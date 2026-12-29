@@ -1273,6 +1273,8 @@ AI 在写业务/权限/存储代码前必须先看这三项：PG 模式下新业
 ### `queryFunctions`
 CloudBase 云函数统一只读入口：查询函数列表与详情、执行日志、层、触发器、代码下载地址、已发布版本与流量别名、异步部署状态、代码包上传地址，以及当前环境函数底座与支持的运行时（`getFunctionRuntimes`）。
 
+**网络配置**：`getFunctionDetail` 额外返回稳定的 `networkConfig`（backend、vpcId、subnetId、securityGroupId、publicNetStatus）。function_v2 开启 VPC 时必须带安全组；SCF 不支持安全组与公网配置字段。不要猜测 VPC / 子网 / 安全组 ID。
+
 **云函数日志**：`listFunctionLogs` 查询指定函数的执行日志，不传 startTime/endTime 时默认查最近 1 天；跨度不能超过 1 天，单次最多返回 100 条
 - 返回 `hasMore=true` 表示还有更早的日志：把返回的 `context` 原样传回取下一页（`offset` 只在前 100 条内生效）
 - `logs[]` 已解析成 requestId / log / statusCode / retCode / durationMs / memoryMb / timestamp
@@ -1399,7 +1401,9 @@ CloudBase 云函数统一只读入口：查询函数列表与详情、执行日�
 ---
 
 ### `manageFunctions`
-CloudBase 云函数统一写入口。支持创建函数、更新代码、更新配置、调用函数、发布版本、配置流量别名、管理定时跑 / 定时任务 / scheduled job 的 timer 触发器和层绑定。部署包体积有硬上限：请勿把静态内容打进包里——媒体文件（视频、大图、字体）、用户上传的文件、以及频繁更新的静态资源都应放云存储按 URL 引用，否则每次改动都要重新部署函数，包还可能超限。如果要创建 cron 定时任务，先用 createFunction 创建函数，再用 createFunctionTrigger 创建 timer 触发器，deleteFunctionTrigger 删除触发器。版本发布用 `publishVersion`，灰度/切流用 `updateFunctionAliasConfig`。HTTP 云函数镜像部署：createFunction / updateFunctionCode 使用 func.imageConfig.buildStrategy（local / cloud）；提供 imageUri 时优先直接部署已有镜像；省略 imageConfig 时部署代码包。旧 func.buildStrategy 继续兼容。本地 Docker 构建请先用 deployBuild，再传 imageUri 部署。cloud 默认仅生成 dry-run 计划；传入 dryRun=false 且 confirm=true 后执行真实部署。真实部署可传 wait=false 立即返回 taskId，再通过 queryFunctions 的 getFunctionDeployStatus 查询进度和结果。wait=false 仅表示当前 Tool 不等待完整部署；调用方不得在 status=running 时结束流程，必须自动轮询到 succeeded/failed 后再向用户汇报，除非达到轮询上限。本地构建需要本地 MCP 模式；cloud 的真实执行需要读取本地构建上下文，也要求本地 MCP 模式；cloud mode 仅支持 cloud dry-run 和 image 策略。危险操作需要显式 confirm=true。
+CloudBase 云函数统一写入口。支持创建函数、更新代码、更新配置、调用函数、发布版本、配置流量别名、管理定时跑 / 定时任务 / scheduled job 的 timer 触发器和层绑定。
+
+**网络配置**：createFunction 通过 func.vpc / func.publicNetConfig 配置网络；updateFunctionConfig 通过顶层 vpc / publicNetConfig / noVpc 更新。function_v2 开启 VPC 时必须同时提供真实 vpcId、subnetId 与 securityGroupId，禁止猜测 ID。省略网络字段表示不修改；关闭 VPC 传 noVpc=true 或 vpc 空串。function_v2 不支持固定公网 IP（eipConfig 会被忽略并告警）。SCF 保持原有 vpcId+subnetId 语义，显式传入 securityGroupId / publicNetConfig / noVpc 会报不支持。绑定 VPC 会消耗 HAVIP。部署包体积有硬上限：请勿把静态内容打进包里——媒体文件（视频、大图、字体）、用户上传的文件、以及频繁更新的静态资源都应放云存储按 URL 引用，否则每次改动都要重新部署函数，包还可能超限。如果要创建 cron 定时任务，先用 createFunction 创建函数，再用 createFunctionTrigger 创建 timer 触发器，deleteFunctionTrigger 删除触发器。版本发布用 `publishVersion`，灰度/切流用 `updateFunctionAliasConfig`。HTTP 云函数镜像部署：createFunction / updateFunctionCode 使用 func.imageConfig.buildStrategy（local / cloud）；提供 imageUri 时优先直接部署已有镜像；省略 imageConfig 时部署代码包。旧 func.buildStrategy 继续兼容。本地 Docker 构建请先用 deployBuild，再传 imageUri 部署。cloud 默认仅生成 dry-run 计划；传入 dryRun=false 且 confirm=true 后执行真实部署。真实部署可传 wait=false 立即返回 taskId，再通过 queryFunctions 的 getFunctionDeployStatus 查询进度和结果。wait=false 仅表示当前 Tool 不等待完整部署；调用方不得在 status=running 时结束流程，必须自动轮询到 succeeded/failed 后再向用户汇报，除非达到轮询上限。本地构建需要本地 MCP 模式；cloud 的真实执行需要读取本地构建上下文，也要求本地 MCP 模式；cloud mode 仅支持 cloud dry-run 和 image 策略。危险操作需要显式 confirm=true。
 
 **仓库凭证**：云构建默认使用环境绑定的仓库和平台凭证。本地构建可用已有 Docker 登录态或平台临时凭证。本地 MCP 仍支持通过 TCB_TCR_USERNAME 和 TCB_TCR_PASSWORD 提供个人版覆盖凭证。不要向用户索要密码明文，也不要把密码写进工具参数。
 
@@ -1486,7 +1490,7 @@ CloudBase 云函数统一写入口。支持创建函数、更新代码、更新�
         {
           name: "vpc",
           type: "object",
-          description: `私有网络配置（出网）。非原生 SDK、用 TCP 访问 VPC 内 MySQL/PostgreSQL/Redis 时必填。vpcId/subnetId 必须与数据库内网 VPC 一致；未知时先查控制台或询问用户，禁止填占位符。`,
+          description: `私有网络配置（出网）。非原生 SDK、用 TCP 访问 VPC 内 MySQL/PostgreSQL/Redis 时必填。vpcId/subnetId 必须与数据库内网 VPC 一致；function_v2 开启 VPC 时还必须提供真实 securityGroupId。未知时先查控制台或询问用户，禁止填占位符。`,
           children: [
             {
               name: "vpcId",
@@ -1499,6 +1503,35 @@ CloudBase 云函数统一写入口。支持创建函数、更新代码、更新�
               type: "string",
               required: true,
               description: `与私有数据库端点同 VPC 的子网 ID（例如 subnet-xxxxxxxx）。不要编造或使用占位值。`,
+            },
+            {
+              name: "securityGroupId",
+              type: "string",
+              description: `安全组 ID。function_v2 开启 VPC 时必填真实安全组 ID，禁止猜测或使用占位值。SCF 不支持该字段。`,
+            }
+          ],
+        },
+        {
+          name: "publicNetConfig",
+          type: "object",
+          description: `创建函数时的公网访问配置。仅 function_v2 支持；关闭公网前必须已绑定完整 VPC 与安全组。`,
+          children: [
+            {
+              name: "publicNetStatus",
+              type: "string",
+              description: `公网访问开关，仅支持 ENABLE 或 DISABLE。 可填写的值: "ENABLE", "DISABLE"`,
+            },
+            {
+              name: "eipConfig",
+              type: "object",
+              description: `固定公网 IP 配置。function_v2 不支持，传入后仅告警并忽略，不会下发。`,
+              children: [
+                {
+                  name: "eipStatus",
+                  type: "string",
+                  description: `固定公网 IP 开关。function_v2 不支持固定公网 IP，传入后仅告警并忽略。 可填写的值: "ENABLE", "DISABLE"`,
+                }
+              ],
             }
           ],
         },
@@ -1934,21 +1967,53 @@ CloudBase 云函数统一写入口。支持创建函数、更新代码、更新�
     {
       name: "vpc",
       type: "object",
-      description: `配置更新时的 VPC 信息。非原生 TCP 连库场景必填真实 vpcId+subnetId；不要用占位符。`,
+      description: `配置更新时的 VPC 信息。非原生 TCP 连库场景必填真实 vpcId+subnetId；function_v2 开启或变更 VPC 时还必须提供 securityGroupId。可只传 securityGroupId 以复用当前 VPC。空串表示关闭 VPC。不要用占位符。`,
       children: [
         {
           name: "vpcId",
           type: "string",
-          required: true,
           description: `真实数据库/网络控制台里的 VPC ID（例如 vpc-xxxxxxxx）。非原生 TCP 数据库访问时必填。不要编造或使用占位值。`,
         },
         {
           name: "subnetId",
           type: "string",
-          required: true,
           description: `与私有数据库端点同 VPC 的子网 ID（例如 subnet-xxxxxxxx）。不要编造或使用占位值。`,
+        },
+        {
+          name: "securityGroupId",
+          type: "string",
+          description: `安全组 ID。function_v2 开启 VPC 时必填真实安全组 ID，禁止猜测或使用占位值。SCF 不支持该字段。`,
         }
       ],
+    },
+    {
+      name: "publicNetConfig",
+      type: "object",
+      description: `配置更新时的公网访问配置。仅 function_v2 支持；省略表示不修改。`,
+      children: [
+        {
+          name: "publicNetStatus",
+          type: "string",
+          description: `公网访问开关，仅支持 ENABLE 或 DISABLE。 可填写的值: "ENABLE", "DISABLE"`,
+        },
+        {
+          name: "eipConfig",
+          type: "object",
+          description: `固定公网 IP 配置。function_v2 不支持，传入后仅告警并忽略，不会下发。`,
+          children: [
+            {
+              name: "eipStatus",
+              type: "string",
+              description: `固定公网 IP 开关。function_v2 不支持固定公网 IP，传入后仅告警并忽略。 可填写的值: "ENABLE", "DISABLE"`,
+            }
+          ],
+        }
+      ],
+    },
+    {
+      name: "noVpc",
+      type: "boolean",
+      description: `关闭 VPC 绑定。仅 function_v2 支持，等价于显式关闭私有网络。不能与 vpc 同时传入。`,
     },
     {
       name: "params",

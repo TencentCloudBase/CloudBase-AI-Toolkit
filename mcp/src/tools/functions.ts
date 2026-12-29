@@ -16,6 +16,17 @@ import {
 import { debug, warn } from "../utils/logger.js";
 import { resolveSiteAndRegion } from "../utils/site-map.js";
 import { invokeFunctionV2 } from "./function-v2-invoke.js";
+import {
+  applyResolvedNetworkToFunc,
+  buildNetworkConfigSummary,
+  buildNetworkInvalidEnvelope,
+  collectNetworkWarnings,
+  extractFunctionNetworkState,
+  resolveFunctionNetwork,
+  resolveHavipQuotaError,
+  type FunctionPublicNetConfigInput,
+  type FunctionVpcInput,
+} from "./function-network.js";
 import { isToolPayloadError, throwToolPayloadError } from "../utils/tool-result.js";
 import {
   diffTriggerCreation,
@@ -558,10 +569,9 @@ type ManageFunctionsInput = {
   timeout?: number;
   memorySize?: number;
   envVariables?: Record<string, string>;
-  vpc?: {
-    vpcId: string;
-    subnetId: string;
-  };
+  vpc?: FunctionVpcInput;
+  publicNetConfig?: FunctionPublicNetConfigInput;
+  noVpc?: boolean;
   params?: Record<string, unknown>;
   triggers?: Array<{
     name: string;
@@ -640,7 +650,39 @@ const VPC_SCHEMA = z.object({  vpcId: z
   subnetId: z
     .string()
     .describe("functions.schema.subnetId"),
+  securityGroupId: z
+    .string()
+    .optional()
+    .describe("functions.schema.vpcSecurityGroupId"),
 });
+
+const UPDATE_VPC_SCHEMA = z.object({
+  vpcId: z.string().optional().describe("functions.schema.vpcId"),
+  subnetId: z.string().optional().describe("functions.schema.subnetId"),
+  securityGroupId: z
+    .string()
+    .optional()
+    .describe("functions.schema.vpcSecurityGroupId"),
+});
+
+const PUBLIC_NET_CONFIG_SCHEMA = z
+  .object({
+    publicNetStatus: z
+      .enum(["ENABLE", "DISABLE"])
+      .optional()
+      .describe("functions.schema.publicNetStatus"),
+    eipConfig: z
+      .object({
+        eipStatus: z
+          .enum(["ENABLE", "DISABLE"])
+          .optional()
+          .describe("functions.schema.eipStatus"),
+      })
+      .strict()
+      .optional()
+      .describe("functions.schema.eipConfig"),
+  })
+  .strict();
 
 // 镜像部署值，对应 SCF Runtime=CustomImage
 export const CUSTOM_IMAGE_RUNTIME = "CustomImage";
@@ -741,6 +783,9 @@ const CREATE_FUNCTION_SCHEMA = z.object({
     .optional()
     .describe("functions.schema.create.envVariables"),
   vpc: VPC_SCHEMA.optional().describe("functions.schema.create.vpc"),
+  publicNetConfig: PUBLIC_NET_CONFIG_SCHEMA.optional().describe(
+    "functions.schema.create.publicNetConfig",
+  ),
   runtime: z
     .string()
     .optional()
@@ -1072,6 +1117,58 @@ function wrapFunctionOperationError(
   return wrappedError;
 }
 
+function readFuncNetwork(func: Record<string, unknown> | undefined): {
+  vpc?: FunctionVpcInput;
+  publicNetConfig?: FunctionPublicNetConfigInput;
+} {
+  return {
+    vpc: func?.vpc as FunctionVpcInput | undefined,
+    publicNetConfig: func?.publicNetConfig as FunctionPublicNetConfigInput | undefined,
+  };
+}
+
+function hasCreateNetworkInput(func: Record<string, unknown> | undefined): boolean {
+  return func?.vpc !== undefined || func?.publicNetConfig !== undefined;
+}
+
+function throwNetworkOrHavip(error: unknown, functionName?: string): void {
+  const havip = resolveHavipQuotaError(error, functionName);
+  if (havip) {
+    throwToolPayloadError(havip);
+  }
+}
+
+async function prepareCreateFunctionNetwork(options: {
+  cloudbase: unknown;
+  envId?: string;
+  func: Record<string, unknown>;
+  functionName: string;
+}): Promise<{ func: Record<string, unknown>; warnings: string[] }> {
+  if (!hasCreateNetworkInput(options.func)) {
+    return { func: options.func, warnings: [] };
+  }
+  const backend = await detectFunctionBackend(
+    options.cloudbase as any,
+    options.envId,
+  );
+  const network = readFuncNetwork(options.func);
+  const resolved = resolveFunctionNetwork({
+    backend,
+    mode: "create",
+    vpc: network.vpc,
+    publicNetConfig: network.publicNetConfig,
+  });
+  if (resolved.errors.length > 0) {
+    throwToolPayloadError(
+      buildNetworkInvalidEnvelope(options.functionName, resolved.errors),
+    );
+  }
+  return {
+    func: applyResolvedNetworkToFunc(options.func, resolved),
+    warnings: collectNetworkWarnings(resolved, { backend }),
+  };
+}
+
 async function waitForManageWriteOrGuide(
   action: "updateFunctionCode" | "updateFunctionConfig",
   functionName: string,
@@ -1113,11 +1210,15 @@ export type FunctionStatusReason = {
 export type FunctionConfigUpdateInput = {
   envId: string;
   functionName: string;
-  /** 必须是**合并后的全量**变量表：SCF 的 Environment 是整份替换，不是增量。 */
+  /** Full merged variable table: SCF Environment is a full replace, not a patch. */
   envVariables: Record<string, string | number | boolean>;
   timeout?: number;
   memorySize?: number;
-  vpc?: { vpcId?: string; subnetId?: string };
+  vpc?: { vpcId?: string; subnetId?: string; securityGroupId?: string };
+  /** function_v2 uses the already resolved VpcConfig; SCF keeps the legacy vpc merge. */
+  vpcConfig?: { VpcId: string; SubnetId: string; SecurityGroupId?: string };
+  publicNetConfig?: { PublicNetStatus: "ENABLE" | "DISABLE" };
+  backend?: FunctionBackend;
 };
 
 /**
@@ -1157,6 +1258,22 @@ export function buildFunctionConfigUpdateParams(
 
   if (typeof input.memorySize === "number") {
     params.MemorySize = input.memorySize;
+  }
+
+  if (input.backend === "function_v2") {
+    if (input.vpcConfig) {
+      params.VpcConfig = {
+        VpcId: input.vpcConfig.VpcId,
+        SubnetId: input.vpcConfig.SubnetId,
+        SecurityGroupId: input.vpcConfig.SecurityGroupId ?? "",
+      };
+    }
+    if (input.publicNetConfig?.PublicNetStatus) {
+      params.PublicNetConfig = {
+        PublicNetStatus: input.publicNetConfig.PublicNetStatus,
+      };
+    }
+    return params;
   }
 
   const vpcId = input.vpc?.vpcId;
@@ -1213,7 +1330,12 @@ export async function applyFunctionConfigUpdate(
     },
     {} as Record<string, string | number | boolean>,
   );
-  const vpcConfig = params.VpcConfig as { VpcId?: string; SubnetId?: string } | undefined;
+  const vpcConfig = params.VpcConfig as
+    | { VpcId?: string; SubnetId?: string; SecurityGroupId?: string }
+    | undefined;
+  const publicNetConfig = params.PublicNetConfig as
+    | { PublicNetStatus?: "ENABLE" | "DISABLE" }
+    | undefined;
 
   return (
     fnService as unknown as {
@@ -1227,8 +1349,17 @@ export async function applyFunctionConfigUpdate(
       ? { memorySize: params.MemorySize }
       : {}),
     vpc: vpcConfig
-      ? { vpcId: vpcConfig.VpcId, subnetId: vpcConfig.SubnetId }
+      ? {
+          vpcId: vpcConfig.VpcId,
+          subnetId: vpcConfig.SubnetId,
+          ...(vpcConfig.SecurityGroupId !== undefined
+            ? { securityGroupId: vpcConfig.SecurityGroupId }
+            : {}),
+        }
       : undefined,
+    ...(publicNetConfig?.PublicNetStatus
+      ? { publicNetConfig: { publicNetStatus: publicNetConfig.PublicNetStatus } }
+      : {}),
   });
 }
 
@@ -1874,11 +2005,19 @@ export function registerFunctionTools(server: ExtendedMcpServer) {
               availableStatus: availability.availableStatus,
             })
           : undefined;
+      const networkBackend =
+        detailBackend ??
+        (typeof (cloudbase as { env?: { getEnvInfo?: unknown } })?.env?.getEnvInfo ===
+        "function"
+          ? await detectFunctionBackend(cloudbase as any, envIdForDetail)
+          : "scf");
+      const networkConfig = buildNetworkConfigSummary(result, networkBackend);
       return buildEnvelope(
         {
           action: input.action,
           functionName: input.functionName,
           functionDetail,
+          networkConfig,
           ...(instanceSpec ? { instanceSpec } : {}),
           availability,
           layers: normalizeFunctionLayers(result.Layers),
@@ -1903,6 +2042,15 @@ export function registerFunctionTools(server: ExtendedMcpServer) {
             action: "getRoute",
             reason: t("functions.reason.checkGateway"),
           },
+          ...(networkBackend === "function_v2" && !networkConfig.vpcId
+            ? [
+                {
+                  tool: "manageFunctions",
+                  action: "updateFunctionConfig",
+                  reason: t("functions.reason.adjustNetwork"),
+                },
+              ]
+            : []),
         ],
         availabilityWarning ? [availabilityWarning] : undefined,
       );
@@ -2570,6 +2718,7 @@ export function registerFunctionTools(server: ExtendedMcpServer) {
         "memorySize",
         "envVariables",
         "vpc",
+        "publicNetConfig",
         "layers",
         "role",
         "clsLogsetId",
@@ -2629,6 +2778,19 @@ export function registerFunctionTools(server: ExtendedMcpServer) {
         func,
         await detectFunctionBackend(cloudbase as any, deployEnvId),
       );
+      const imageNetwork = await prepareCreateFunctionNetwork({
+        cloudbase,
+        envId: deployEnvId,
+        func: parsedDeployConfig.data as unknown as Record<string, unknown>,
+        functionName,
+      });
+      if (imageNetwork.func.vpc !== undefined) {
+        (parsedDeployConfig.data as Record<string, unknown>).vpc = imageNetwork.func.vpc;
+      }
+      if (imageNetwork.func.publicNetConfig !== undefined) {
+        (parsedDeployConfig.data as Record<string, unknown>).publicNetConfig =
+          imageNetwork.func.publicNetConfig;
+      }
       const context = {
         envId: deployEnvId,
         functionPath: input.functionRootPath?.trim()
@@ -2671,6 +2833,7 @@ export function registerFunctionTools(server: ExtendedMcpServer) {
               suggested_args: { taskId: task.taskId },
             },
           ],
+          imageNetwork.warnings,
         );
       }
       const syncResult = await executeFunctionDeployWithProgress(
@@ -2684,16 +2847,26 @@ export function registerFunctionTools(server: ExtendedMcpServer) {
       // wait 默认 true 是为兼容既有调用方保留的，但同步等待最长可达约 15 分钟，
       // 很容易先撞上 MCP Client 的请求超时——超时只断开这次请求，云端部署仍在继续，
       // 调用方却没有 taskId 可追踪。这里在返回里提示下次改用异步路径。
+      const imageWarnings = [
+        ...("warnings" in syncResult && Array.isArray(syncResult.warnings)
+          ? syncResult.warnings
+          : []),
+        ...imageNetwork.warnings,
+      ];
       if (input.dryRun === false && shouldWait) {
         return {
           ...syncResult,
+          ...(imageWarnings.length ? { warnings: imageWarnings } : {}),
           message:
             `${syncResult.message}` +
             "\n" +
             t("functions.imageDeploySyncWaitHint"),
         };
       }
-      return syncResult;
+      return {
+        ...syncResult,
+        ...(imageWarnings.length ? { warnings: imageWarnings } : {}),
+      };
     };
 
     switch (input.action) {
@@ -2769,6 +2942,13 @@ export function registerFunctionTools(server: ExtendedMcpServer) {
         if (resolvedImageMemory !== undefined) {
           imageFunc.memorySize = resolvedImageMemory;
         }
+        const preparedImageNetwork = await prepareCreateFunctionNetwork({
+          cloudbase,
+          envId: imageEnvId,
+          func: imageFunc,
+          functionName,
+        });
+        Object.assign(imageFunc, preparedImageNetwork.func);
 
         let imageResult: unknown;
         try {
@@ -2778,6 +2958,7 @@ export function registerFunctionTools(server: ExtendedMcpServer) {
             force: Boolean(input.force),
           } as any);
         } catch (error) {
+          throwNetworkOrHavip(error, functionName);
           throw wrapFunctionOperationError(
             "createFunction",
             functionName,
@@ -2816,6 +2997,7 @@ export function registerFunctionTools(server: ExtendedMcpServer) {
               reason: t("functions.reason.imageGatewayRoute"),
             },
           ],
+          preparedImageNetwork.warnings,
         );
       }
 
@@ -2858,6 +3040,13 @@ export function registerFunctionTools(server: ExtendedMcpServer) {
         if (resolvedCodeMemory !== undefined) {
           codeFunc.memorySize = resolvedCodeMemory;
         }
+        const preparedCosNetwork = await prepareCreateFunctionNetwork({
+          cloudbase,
+          envId: storage.envId,
+          func: codeFunc,
+          functionName,
+        });
+        Object.assign(codeFunc, preparedCosNetwork.func);
 
         let cosCreateResult: unknown;
         try {
@@ -2868,6 +3057,7 @@ export function registerFunctionTools(server: ExtendedMcpServer) {
             force: Boolean(input.force),
           } as any);
         } catch (error) {
+          throwNetworkOrHavip(error, functionName);
           throw wrapFunctionOperationError(
             "createFunction",
             functionName,
@@ -2902,6 +3092,7 @@ export function registerFunctionTools(server: ExtendedMcpServer) {
                 ]
               : []),
           ],
+          preparedCosNetwork.warnings,
         );
       }
 
@@ -2936,6 +3127,13 @@ export function registerFunctionTools(server: ExtendedMcpServer) {
       if (resolvedMemory !== undefined) {
         func.memorySize = resolvedMemory;
       }
+      const preparedCreateNetwork = await prepareCreateFunctionNetwork({
+        cloudbase,
+        envId: envIdForBackend,
+        func,
+        functionName,
+      });
+      Object.assign(func, preparedCreateNetwork.func);
 
       const processedRootPath = processFunctionRootPath(
         input.functionRootPath,
@@ -2976,6 +3174,7 @@ export function registerFunctionTools(server: ExtendedMcpServer) {
           ...(input.zipFile ? { base64Code: input.zipFile } : {}),
         } as any);
       } catch (error) {
+        throwNetworkOrHavip(error, functionName);
         throw wrapFunctionOperationError(
           "createFunction",
           functionName,
@@ -3060,6 +3259,7 @@ export function registerFunctionTools(server: ExtendedMcpServer) {
         },
         message,
         nextActions,
+        preparedCreateNetwork.warnings,
       );
     }
     case "updateFunctionCode": {
@@ -3448,17 +3648,51 @@ export function registerFunctionTools(server: ExtendedMcpServer) {
       );
 
       const envId = cloudBaseOptions?.envId ?? (await getEnvId(cloudBaseOptions));
+      const updateBackend = await detectFunctionBackend(cloudbase as any, envId);
       const resolvedMemorySize =
         input.memorySize !== undefined
           ? resolveFunctionMemorySize(
               input.memorySize,
-              await detectFunctionBackend(cloudbase as any, envId),
+              updateBackend,
               { applyDefault: false },
             )
           : undefined;
 
+      const hasNetworkInput =
+        input.vpc !== undefined ||
+        input.publicNetConfig !== undefined ||
+        input.noVpc === true;
+      let networkWarnings: string[] = [];
+      let resolvedVpcConfig:
+        | { VpcId: string; SubnetId: string; SecurityGroupId: string }
+        | undefined;
+      let resolvedPublicNetConfig:
+        | { PublicNetStatus: "ENABLE" | "DISABLE" }
+        | undefined;
+
+      if (hasNetworkInput) {
+        const resolvedNetwork = resolveFunctionNetwork({
+          backend: updateBackend,
+          mode: "update",
+          current: extractFunctionNetworkState(functionDetail),
+          vpc: input.vpc,
+          publicNetConfig: input.publicNetConfig,
+          noVpc: input.noVpc,
+        });
+        if (resolvedNetwork.errors.length > 0) {
+          throwToolPayloadError(
+            buildNetworkInvalidEnvelope(input.functionName, resolvedNetwork.errors),
+          );
+        }
+        networkWarnings = collectNetworkWarnings(resolvedNetwork, {
+          backend: updateBackend,
+        });
+        resolvedVpcConfig = resolvedNetwork.params.VpcConfig;
+        resolvedPublicNetConfig = resolvedNetwork.params.PublicNetConfig;
+      }
+
       try {
-        // 只提交环境变量 / 超时 / 内存 / VPC；不提交 CLS 与 Role，SCF 保留原值。
+        // Submit env / timeout / memory / network only; never CLS or Role.
         const result = await applyFunctionConfigUpdate(
           cloudbase,
           buildFunctionConfigUpdateParams({
@@ -3469,7 +3703,17 @@ export function registerFunctionTools(server: ExtendedMcpServer) {
             ...(resolvedMemorySize !== undefined
               ? { memorySize: resolvedMemorySize }
               : {}),
-            vpc: Object.assign({}, currentVpc, input.vpc ?? {}),
+            backend: updateBackend,
+            ...(updateBackend === "function_v2"
+              ? {
+                  ...(resolvedVpcConfig ? { vpcConfig: resolvedVpcConfig } : {}),
+                  ...(resolvedPublicNetConfig
+                    ? { publicNetConfig: resolvedPublicNetConfig }
+                    : {}),
+                }
+              : {
+                  vpc: Object.assign({}, currentVpc, input.vpc ?? {}),
+                }),
           }),
         );
 
@@ -3486,7 +3730,10 @@ export function registerFunctionTools(server: ExtendedMcpServer) {
           });
         }
 
-        const misuseWarnings = functionUpdateMisuseWarnings(input);
+        const misuseWarnings = [
+          ...functionUpdateMisuseWarnings(input),
+          ...networkWarnings,
+        ];
 
         logCloudBaseResult(server.logger, result);
 
@@ -3536,6 +3783,7 @@ export function registerFunctionTools(server: ExtendedMcpServer) {
             rawMessage: getErrorMessage(error),
           });
         }
+        throwNetworkOrHavip(error, input.functionName);
         throw error;
       }
     }
@@ -4300,7 +4548,11 @@ export function registerFunctionTools(server: ExtendedMcpServer) {
           .record(z.string(), z.string())
           .optional()
           .describe("functions.schema.manage.envVariables"),
-        vpc: VPC_SCHEMA.optional().describe("functions.schema.manage.vpc"),
+        vpc: UPDATE_VPC_SCHEMA.optional().describe("functions.schema.manage.vpc"),
+        publicNetConfig: PUBLIC_NET_CONFIG_SCHEMA.optional().describe(
+          "functions.schema.manage.publicNetConfig",
+        ),
+        noVpc: z.boolean().optional().describe("functions.schema.manage.noVpc"),
         params: z.record(z.string(), z.any()).optional().describe("functions.schema.manage.params"),
         triggers: z
           .array(TRIGGER_SCHEMA).max(20)

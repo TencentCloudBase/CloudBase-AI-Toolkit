@@ -158,5 +158,45 @@
     "tool": "manageAppAuth",
     "path": "/properties/template",
     "reason": "Add the enum template selector used by resetEmailTemplate."
+  },
+  {
+    "tool": "manageFunctions",
+    "path": "/properties/func/properties/vpc/properties/securityGroupId",
+    "reason": "Accept the function_v2 security group ID when creating or updating a function VPC binding."
+  },
+  {
+    "tool": "manageFunctions",
+    "path": "/properties/func/properties/publicNetConfig",
+    "reason": "Accept function_v2 public network configuration on createFunction."
+  },
+  {
+    "tool": "manageFunctions",
+    "path": "/properties/vpc/properties/vpcId",
+    "reason": "Relax updateFunctionConfig vpcId so a security-group-only patch or empty-string VPC close can be expressed."
+  },
+  {
+    "tool": "manageFunctions",
+    "path": "/properties/vpc/properties/subnetId",
+    "reason": "Relax updateFunctionConfig subnetId so a security-group-only patch or empty-string VPC close can be expressed."
+  },
+  {
+    "tool": "manageFunctions",
+    "path": "/properties/vpc/properties/securityGroupId",
+    "reason": "Accept the function_v2 security group ID on updateFunctionConfig."
+  },
+  {
+    "tool": "manageFunctions",
+    "path": "/properties/vpc/required",
+    "reason": "Stop requiring vpcId and subnetId on updateFunctionConfig so partial VPC patches remain valid."
+  },
+  {
+    "tool": "manageFunctions",
+    "path": "/properties/publicNetConfig",
+    "reason": "Accept function_v2 public network configuration on updateFunctionConfig."
+  },
+  {
+    "tool": "manageFunctions",
+    "path": "/properties/noVpc",
+    "reason": "Add the explicit function_v2 switch that closes a VPC binding."
   }
 ]

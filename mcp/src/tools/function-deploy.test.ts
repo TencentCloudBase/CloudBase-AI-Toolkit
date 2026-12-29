@@ -7,6 +7,7 @@ import type {
 import {
   cleanupFunctionDeployTasks,
   describeFunctionDeployTask,
+  executeFunctionDeploy,
   FUNCTION_DEPLOY_TASK_LIMITS,
   resetFunctionDeployTasks,
   serializeFunctionDeployTask,
@@ -406,5 +407,122 @@ describe("function deploy task cache", () => {
     const message = describeFunctionDeployTask(task);
     expect(message).toContain("已过期");
     expect(message).toContain("getFunctionDetail");
+  });
+});
+
+describe("executeFunctionDeploy network mapping", () => {
+  const networkInput = {
+    ...imageInput,
+    vpc: {
+      vpcId: "vpc-1",
+      subnetId: "subnet-1",
+      securityGroupId: "sg-1",
+    },
+    publicNetConfig: { publicNetStatus: "ENABLE" },
+  } as unknown as FunctionDeployConfigInput;
+
+  it("forwards network fields into prepareMinimalConfig and checkConfig", async () => {
+    const prepareMinimalConfig = vi.fn((config) => ({
+      config,
+      missing: [],
+      appliedDefaults: [],
+    }));
+    const checkConfig = vi.fn(() => ({ ready: true, checks: [] }));
+    const deployFunction = vi.fn(async () => deployResult());
+    const manager = {
+      functionDeployer: { prepareMinimalConfig, checkConfig, deployFunction },
+    } as unknown as FunctionDeployManager;
+
+    const response = await executeFunctionDeploy(manager, networkInput, {
+      dryRun: true,
+    });
+    expect(response.success).toBe(true);
+    expect(prepareMinimalConfig).toHaveBeenCalledWith(
+      expect.objectContaining({
+        vpc: networkInput.vpc,
+        publicNetConfig: networkInput.publicNetConfig,
+      }),
+      {},
+    );
+    expect(checkConfig).toHaveBeenCalled();
+  });
+
+  it("maps configReport fail and warn items into MCP errors and warnings", async () => {
+    const failManager = {
+      functionDeployer: {
+        prepareMinimalConfig: (config: unknown) => ({
+          config,
+          missing: [],
+          appliedDefaults: [],
+        }),
+        checkConfig: () => ({
+          ready: false,
+          checks: [
+            {
+              id: "CBF_VPC_SECURITY_GROUP_REQUIRED",
+              status: "fail",
+              summary: "missing security group",
+            },
+          ],
+        }),
+        deployFunction: vi.fn(),
+      },
+    } as unknown as FunctionDeployManager;
+
+    const failed = await executeFunctionDeploy(failManager, networkInput, {
+      dryRun: true,
+    });
+    expect(failed.success).toBe(false);
+    expect(failed.errorCode).toBe("CONFIG_INVALID");
+    expect(failed.message).toContain("FUNCTION_VPC_SECURITY_GROUP_REQUIRED");
+
+    const warnManager = {
+      functionDeployer: {
+        prepareMinimalConfig: (config: unknown) => ({
+          config,
+          missing: [],
+          appliedDefaults: [],
+        }),
+        checkConfig: () => ({
+          ready: true,
+          checks: [
+            {
+              id: "CBF_EIP_UNSUPPORTED",
+              status: "warn",
+              summary: "eip ignored",
+            },
+          ],
+        }),
+        deployFunction: vi.fn(async () => deployResult({ warnings: [] })),
+      },
+    } as unknown as FunctionDeployManager;
+    const warned = await executeFunctionDeploy(warnManager, networkInput, {
+      dryRun: true,
+    });
+    expect(warned.success).toBe(true);
+    if (warned.success) {
+      expect(warned.warnings?.join("\n")).toContain("固定公网 IP");
+    }
+  });
+
+  it("maps HAVIP quota errors from deployFunction", async () => {
+    const manager = {
+      functionDeployer: {
+        prepareMinimalConfig: (config: unknown) => ({
+          config,
+          missing: [],
+          appliedDefaults: [],
+        }),
+        checkConfig: () => ({ ready: true, checks: [] }),
+        deployFunction: vi.fn(async () => {
+          throw { code: "ResourceInsufficient.HAVIPQuota", message: "quota" };
+        }),
+      },
+    } as unknown as FunctionDeployManager;
+    const response = await executeFunctionDeploy(manager, networkInput, {
+      dryRun: false,
+    });
+    expect(response.success).toBe(false);
+    expect(response.errorCode).toBe("HAVIP_QUOTA_EXCEEDED");
   });
 });

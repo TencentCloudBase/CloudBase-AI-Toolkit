@@ -3381,4 +3381,197 @@ describe("SDK contract regressions", () => {
     expect(functionUpdateMisuseWarnings({})).toEqual([]);
     expect(functionUpdateMisuseWarnings({ wait: true }).join("\n")).toContain("wait");
   });
+
+  describe("function_v2 network configuration", () => {
+    function mockFunctionV2Manager() {
+      mockGetCloudBaseManager.mockResolvedValue({
+        env: {
+          getEnvInfo: async () => ({ Functions: [{ Backend: "cbf" }] }),
+        },
+        functions: {
+          createFunction: mockCreateFunction,
+          updateFunctionCode: mockUpdateFunctionCode,
+          updateFunctionConfig: mockUpdateFunctionConfig,
+          getFunctionDetail: mockGetFunctionDetail,
+          publishVersion: mockPublishVersion,
+          listVersionByFunction: mockListVersionByFunction,
+          updateFunctionAliasConfig: mockUpdateFunctionAliasConfig,
+          getFunctionAlias: mockGetFunctionAlias,
+        },
+        functionDeployer: {
+          prepareMinimalConfig: (config: unknown) => ({
+            config,
+            missing: [],
+            appliedDefaults: [],
+          }),
+          checkConfig: mockCheckDeployConfig,
+          deployFunction: mockDeployFunction,
+        },
+        access: { createAccess: mockCreateAccess },
+        log: {
+          searchClsLog: mockSearchClsLog,
+          checkLogServiceEnabled: mockCheckLogServiceEnabled,
+        },
+      });
+    }
+
+    it("creates a function_v2 function with a full VPC triple and public net status", async () => {
+      mockFunctionV2Manager();
+      const result = await tools.manageFunctions.handler({
+        action: "createFunction",
+        functionRootPath: "/tmp/cloudfunctions",
+        func: {
+          name: "netDemo",
+          runtime: "Nodejs24.11",
+          vpc: {
+            vpcId: "vpc-1",
+            subnetId: "subnet-1",
+            securityGroupId: "sg-1",
+          },
+          publicNetConfig: { publicNetStatus: "ENABLE" },
+        },
+      });
+      const payload = JSON.parse(result.content[0].text);
+      expect(payload.success).toBe(true);
+      expect(mockCreateFunction).toHaveBeenCalledWith(
+        expect.objectContaining({
+          func: expect.objectContaining({
+            vpc: {
+              vpcId: "vpc-1",
+              subnetId: "subnet-1",
+              securityGroupId: "sg-1",
+            },
+            publicNetConfig: { publicNetStatus: "ENABLE" },
+          }),
+        }),
+      );
+      expect(payload.warnings?.join("\n")).toContain("HAVIP");
+    });
+
+    it("rejects function_v2 create without a security group and does not call the SDK", async () => {
+      mockFunctionV2Manager();
+      const result = await tools.manageFunctions.handler({
+        action: "createFunction",
+        functionRootPath: "/tmp/cloudfunctions",
+        func: {
+          name: "netDemo",
+          runtime: "Nodejs24.11",
+          vpc: { vpcId: "vpc-1", subnetId: "subnet-1" },
+        },
+      });
+      const payload = JSON.parse(result.content[0].text);
+      expect(payload.success).toBe(false);
+      expect(payload.errorCode).toBe("FUNCTION_NETWORK_INVALID");
+      expect(payload.data.errors[0].code).toBe("FUNCTION_VPC_SECURITY_GROUP_REQUIRED");
+      expect(mockCreateFunction).not.toHaveBeenCalled();
+    });
+
+    it("warns and strips EIP on function_v2 create", async () => {
+      mockFunctionV2Manager();
+      const result = await tools.manageFunctions.handler({
+        action: "createFunction",
+        functionRootPath: "/tmp/cloudfunctions",
+        func: {
+          name: "netDemo",
+          runtime: "Nodejs24.11",
+          vpc: {
+            vpcId: "vpc-1",
+            subnetId: "subnet-1",
+            securityGroupId: "sg-1",
+          },
+          publicNetConfig: {
+            publicNetStatus: "ENABLE",
+            eipConfig: { eipStatus: "ENABLE" },
+          },
+        },
+      });
+      const payload = JSON.parse(result.content[0].text);
+      expect(payload.success).toBe(true);
+      expect(payload.warnings?.join("\n")).toContain("固定公网 IP");
+      const createdFunc = mockCreateFunction.mock.calls[0][0].func;
+      expect(createdFunc.publicNetConfig).toEqual({ publicNetStatus: "ENABLE" });
+      expect(createdFunc.publicNetConfig.eipConfig).toBeUndefined();
+    });
+
+    it("rejects SCF securityGroupId", async () => {
+      const result = await tools.manageFunctions.handler({
+        action: "createFunction",
+        functionRootPath: "/tmp/cloudfunctions",
+        func: {
+          name: "scfNet",
+          runtime: "Nodejs20.19",
+          vpc: {
+            vpcId: "vpc-1",
+            subnetId: "subnet-1",
+            securityGroupId: "sg-1",
+          },
+        },
+      });
+      const payload = JSON.parse(result.content[0].text);
+      expect(payload.success).toBe(false);
+      expect(payload.errorCode).toBe("FUNCTION_NETWORK_INVALID");
+      expect(payload.data.errors[0].code).toBe(
+        "FUNCTION_VPC_SECURITY_GROUP_UNSUPPORTED",
+      );
+      expect(mockCreateFunction).not.toHaveBeenCalled();
+    });
+
+    it("maps HAVIP quota errors on create", async () => {
+      mockFunctionV2Manager();
+      mockCreateFunction.mockRejectedValue({
+        code: "ResourceInsufficient.HAVIPQuota",
+        message: "quota",
+      });
+      const result = await tools.manageFunctions.handler({
+        action: "createFunction",
+        functionRootPath: "/tmp/cloudfunctions",
+        func: {
+          name: "netDemo",
+          runtime: "Nodejs24.11",
+          vpc: {
+            vpcId: "vpc-1",
+            subnetId: "subnet-1",
+            securityGroupId: "sg-1",
+          },
+        },
+      });
+      const payload = JSON.parse(result.content[0].text);
+      expect(payload.success).toBe(false);
+      expect(payload.errorCode).toBe("HAVIP_QUOTA_EXCEEDED");
+    });
+
+    it("returns a stable networkConfig summary from getFunctionDetail", async () => {
+      mockFunctionV2Manager();
+      mockGetFunctionDetail.mockResolvedValue({
+        Status: "Active",
+        MemorySize: 1024,
+        Timeout: 20,
+        Environment: { Variables: [] },
+        VpcConfig: {
+          VpcId: "vpc-1",
+          SubnetId: "subnet-1",
+          SecurityGroupId: "sg-1",
+          vpc: { VpcName: "e2e-vpc" },
+          subnet: { SubnetName: "e2e-subnet", CidrBlock: "10.0.0.0/16" },
+        },
+        PublicNetConfig: { PublicNetStatus: "ENABLE" },
+      });
+      const result = await tools.queryFunctions.handler({
+        action: "getFunctionDetail",
+        functionName: "netDemo",
+      });
+      const payload = JSON.parse(result.content[0].text);
+      expect(payload.success).toBe(true);
+      expect(payload.data.networkConfig).toMatchObject({
+        backend: "function_v2",
+        vpcId: "vpc-1",
+        subnetId: "subnet-1",
+        securityGroupId: "sg-1",
+        publicNetStatus: "ENABLE",
+        vpcName: "e2e-vpc",
+      });
+      expect(payload.data.functionDetail).toBeDefined();
+      expect(payload.data.raw).toBeDefined();
+    });
+  });
 });

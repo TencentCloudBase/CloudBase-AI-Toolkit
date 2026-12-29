@@ -10,6 +10,10 @@ import { t } from "../i18n/index.js";
 
 import type { FunctionDeployConfigInput } from "./function-deploy-schema.js";
 import {
+  localizeDeployCheckIssue,
+  resolveHavipQuotaError,
+} from "./function-network.js";
+import {
   applyFunctionDeployProgress,
   failInFlightStages,
   IN_FLIGHT_BUILD_STATUSES,
@@ -413,26 +417,71 @@ export async function executeFunctionDeploy(
 ) {
   const { config } = manager.functionDeployer.prepareMinimalConfig(toFunctionDeployConfig(input), context);
   const configReport = manager.functionDeployer.checkConfig(config);
+  const failChecks = (configReport.checks ?? []).filter((check) => check.status === "fail");
+  const warnChecks = (configReport.checks ?? []).filter((check) => check.status === "warn");
+  const localizedFails = failChecks
+    .map((check) =>
+      localizeDeployCheckIssue({
+        id: typeof check.id === "string" ? check.id : undefined,
+        summary: typeof check.summary === "string" ? check.summary : undefined,
+        remediation:
+          typeof check.remediation === "string" ? check.remediation : undefined,
+      }),
+    )
+    .filter((item): item is NonNullable<typeof item> => item !== null);
+  const localizedWarns = warnChecks
+    .map((check) => {
+      const localized = localizeDeployCheckIssue({
+        id: typeof check.id === "string" ? check.id : undefined,
+        summary: typeof check.summary === "string" ? check.summary : undefined,
+        remediation:
+          typeof check.remediation === "string" ? check.remediation : undefined,
+      });
+      if (localized) {
+        return localized.message;
+      }
+      return typeof check.summary === "string" ? check.summary : undefined;
+    })
+    .filter((item): item is string => Boolean(item));
 
   if (!configReport.ready) {
     const credentialHint = buildRegistryCredentialHint(configReport.checks);
+    const networkDetail = localizedFails
+      .map((item) => `${item.code}: ${item.message}`)
+      .join("; ");
     return {
       success: false as const,
-      data: { configReport },
+      data: { configReport, ...(localizedFails.length ? { errors: localizedFails } : {}) },
       errorCode: "CONFIG_INVALID",
-      message: t("functionDeploy.configInvalid") + credentialHint,
+      message:
+        (networkDetail
+          ? t("functionDeploy.networkConfigInvalid", { detail: networkDetail })
+          : t("functionDeploy.configInvalid")) + credentialHint,
     };
   }
 
-  const result = await manager.functionDeployer.deployFunction(config, options);
+  try {
+    const result = await manager.functionDeployer.deployFunction(config, options);
+    const sanitized = sanitizeFunctionDeployResult(result);
+    const warnings = [
+      ...new Set([...(sanitized.warnings ?? []), ...localizedWarns]),
+    ];
 
-  return {
-    success: true as const,
-    data: sanitizeFunctionDeployResult(result),
-    message: result.dryRun
-      ? t("functionDeploy.dryRunPlanGenerated", { fnName: result.functionName })
-      : t("functionDeploy.deploySucceeded", { fnName: result.functionName }),
-  };
+    return {
+      success: true as const,
+      data: { ...sanitized, ...(warnings.length ? { warnings } : {}) },
+      ...(warnings.length ? { warnings } : {}),
+      message: result.dryRun
+        ? t("functionDeploy.dryRunPlanGenerated", { fnName: result.functionName })
+        : t("functionDeploy.deploySucceeded", { fnName: result.functionName }),
+    };
+  } catch (error) {
+    const havip = resolveHavipQuotaError(error, input.name);
+    if (havip) {
+      return havip;
+    }
+    throw error;
+  }
 }
 
 /**
