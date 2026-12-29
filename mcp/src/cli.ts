@@ -15,7 +15,7 @@ declare const __MCP_VERSION__: string;
 
 /**
  * Parse command line arguments
- * Supports --cloud-mode, --integration-ide, --client, --api-key, --env-id, and --site flags
+ * Supports --cloud-mode, --integration-ide, --client, --api-key, --env-id, --site, and --narrow-by-env-type flags
  */
 function parseCommandLineArgs(): {
   cloudMode: boolean;
@@ -24,6 +24,7 @@ function parseCommandLineArgs(): {
   apiKey?: string;
   envId?: string;
   site?: string;
+  narrowByEnvType: boolean;
 } {
   const args = process.argv.slice(2);
   let cloudMode = false;
@@ -32,12 +33,15 @@ function parseCommandLineArgs(): {
   let apiKey: string | undefined;
   let envId: string | undefined;
   let site: string | undefined;
+  let narrowByEnvType = false;
 
   for (let i = 0; i < args.length; i++) {
     const arg = args[i];
 
     if (arg === "--cloud-mode") {
       cloudMode = true;
+    } else if (arg === "--narrow-by-env-type") {
+      narrowByEnvType = true;
     } else if (arg === "--integration-ide" && i + 1 < args.length) {
       ide = args[i + 1];
       i++;
@@ -66,7 +70,15 @@ function parseCommandLineArgs(): {
     }
   }
 
-  return { cloudMode, ide, client, apiKey, envId, site };
+  return {
+    cloudMode,
+    ide,
+    client,
+    apiKey,
+    envId,
+    site,
+    narrowByEnvType,
+  };
 }
 
 // 劫持 console.log/info/warn，防止污染 stdout 协议流
@@ -101,7 +113,7 @@ const isTestEnvironment =
 const enableTelemetry = !isTestEnvironment;
 
 // Parse command line arguments
-let { cloudMode, ide, client, apiKey, envId, site } = parseCommandLineArgs();
+let { cloudMode, ide, client, apiKey, envId, site, narrowByEnvType } = parseCommandLineArgs();
 
 // Set API Key env vars from CLI flags (if provided)
 if (apiKey) {
@@ -137,6 +149,7 @@ const server = createCloudBaseMcpServer({
   cloudMode,
   ide,
   client,
+  ...(narrowByEnvType ? { narrowByEnvType: true } : {}),
 });
 
 async function reportLifecycle(

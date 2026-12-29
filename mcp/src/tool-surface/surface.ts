@@ -36,12 +36,16 @@ export interface ToolSurface {
   zodSchemas: Map<string, unknown>;
 }
 
-export async function readToolSurface(lang: Lang): Promise<ToolSurface> {
+export async function readToolSurface(
+  lang: Lang,
+  options?: { narrowByEnvType?: boolean },
+): Promise<ToolSurface> {
   const server = await createCloudBaseMcpServer({
     name: "cloudbase-mcp",
     lang,
     enableTelemetry: false,
     cloudBaseOptions: { envId: "surface-env", secretId: "surface-id", secretKey: "surface-key" },
+    ...(options?.narrowByEnvType ? { narrowByEnvType: true } : {}),
   });
   const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
   let rawTools: WireTool[] | undefined;

@@ -29,6 +29,7 @@ import type { AuthOptions } from "./auth.js";
 import { isMessageKey, resolveInstanceLang, runWithInstanceLang, setInstanceLang, t, type Lang } from "./i18n/index.js";
 import { localizeZodSchemaShape } from "./i18n/schema.js";
 import { resolveServerInstructions } from "./prompts/server-instructions.js";
+import { resolveEnvTypeNarrowedPlugins } from "./utils/env-narrowing.js";
 import { runWithCloudMode, setCloudMode } from "./utils/cloud-mode.js";
 import { hasEnvSlot, runWithEnvSlot, withRequestedEnvId, type EnvSlot } from "./utils/env-binding.js";
 import { normalizeEnvIdValue } from "./utils/env-id.js";
@@ -57,7 +58,8 @@ interface PluginDefinition {
 // 默认插件列表
 const DEFAULT_PLUGINS = [
   "env",
-  "database",
+  "database-nosql",
+  "data-model",
   "pg_database",
   "pg_storage",
   "mysql_database",
@@ -77,18 +79,6 @@ const DEFAULT_PLUGINS = [
   "feedback",
 ];
 
-function registerDatabase(server: ExtendedMcpServer) {
-  // NoSQL 数据库按站点能力集合注册（国际站默认不支持 NoSQL）
-  const { site } = resolveSiteAndRegion({
-    site: server.cloudBaseOptions?.site,
-    region: server.cloudBaseOptions?.region,
-  });
-  if (SITE_REGION_MAP[site].capabilities.noSql) {
-    registerDatabaseTools(server);
-  }
-  registerDataModelTools(server);
-}
-
 function registerMysqlDatabase(server: ExtendedMcpServer) {
   registerSQLDatabaseTools(server);
 }
@@ -106,7 +96,6 @@ function registerNoSQLDatabase(server: ExtendedMcpServer) {
 // 可用插件映射
 const AVAILABLE_PLUGINS: Record<string, PluginDefinition> = {
   env: { name: "env", register: registerEnvTools },
-  database: { name: "database", register: registerDatabase },
   mysql_database: { name: "mysql_database", register: registerMysqlDatabase },
   pg_database: { name: "pg_database", register: registerPGDatabaseTools },
   pg_storage: { name: "pg_storage", register: registerPGStorageTools },
@@ -143,9 +132,24 @@ const PLUGIN_ALIASES: Record<string, string> = {
   users: "permissions",
 };
 
+/**
+ * Legacy composite plugin names. `database` used to register NoSQL + data
+ * model together; after splitting it into `database-nosql` + `data-model`, the
+ * old name stays valid in enabled/disabled lists with the same meaning.
+ */
+const COMPOSITE_PLUGINS: Record<string, string[]> = {
+  database: ["database-nosql", "data-model"],
+};
+
 function normalizePluginName(name: string): string {
   const normalized = name.trim().toLowerCase().replace(/\s+/g, "-");
   return PLUGIN_ALIASES[normalized] ?? normalized;
+}
+
+function expandPluginNames(names: string[]): string[] {
+  return names
+    .map((name) => normalizePluginName(name))
+    .flatMap((name) => COMPOSITE_PLUGINS[name] ?? [name]);
 }
 
 /**
@@ -175,22 +179,16 @@ function parseEnabledPlugins(
   const allDisabledPlugins = new Set<string>();
 
   if (disabledEnv) {
-    disabledEnv
-      .split(",")
-      .map((p) => normalizePluginName(p))
-      .forEach((p) => allDisabledPlugins.add(p));
+    expandPluginNames(disabledEnv.split(",")).forEach((p) => allDisabledPlugins.add(p));
   }
 
   if (pluginsDisabled && pluginsDisabled.length > 0) {
-    pluginsDisabled
-      .map((p) => normalizePluginName(p))
-      .forEach((p) => allDisabledPlugins.add(p));
+    expandPluginNames(pluginsDisabled).forEach((p) => allDisabledPlugins.add(p));
   }
 
   enabledPlugins = Array.from(
     new Set(
-      enabledPlugins
-        .map((p) => normalizePluginName(p))
+      expandPluginNames(enabledPlugins)
         .filter((p) => !allDisabledPlugins.has(p)),
     ),
   );
@@ -252,6 +250,15 @@ export async function createCloudBaseMcpServer(options?: {
   logger?: Logger;
   pluginsEnabled?: string[];
   pluginsDisabled?: string[];
+  /**
+   * Explicitly ask to narrow the tool surface by environment type. Off by
+   * default: when enabled and the bound environment is PG, `storage` is
+   * disabled and `mysql_database` is disabled too unless the environment also
+   * provisions a MySQL instance (exactly four tools fewer in the default
+   * case); classic environments keep the full surface. Can also be enabled
+   * with `CLOUDBASE_MCP_NARROW_BY_ENV_TYPE=true`.
+   */
+  narrowByEnvType?: boolean;
   pluginOptions?: PluginOptions;
   /**
    * 实例输出语言（zh/en）。解析链：本参数 > TCB_LANG 环境变量
@@ -274,6 +281,7 @@ export async function createCloudBaseMcpServer(options?: {
     logger,
     pluginsEnabled,
     pluginsDisabled,
+    narrowByEnvType,
     pluginOptions,
     lang,
   } = options ?? {};
@@ -506,11 +514,20 @@ export async function createCloudBaseMcpServer(options?: {
   }
 
   // Register plugins based on configuration inside this server's cloudMode & lang scopes
-  const enabledPlugins = parseEnabledPlugins(pluginsEnabled, pluginsDisabled);
-  server.enabledPlugins = enabledPlugins;
-
+  const narrowToolsByEnvType =
+    narrowByEnvType ?? process.env.CLOUDBASE_MCP_NARROW_BY_ENV_TYPE === "true";
+  let enabledPlugins: string[] = [];
   await runWithCloudMode(scopedCloudMode, () =>
     runWithInstanceLang(instanceLang, async () => {
+      const envNarrowedPlugins = narrowToolsByEnvType
+        ? await resolveEnvTypeNarrowedPlugins(server.cloudBaseOptions ?? cloudBaseOptions)
+        : [];
+      enabledPlugins = parseEnabledPlugins(pluginsEnabled, [
+        ...(pluginsDisabled ?? []),
+        ...envNarrowedPlugins,
+      ]);
+      server.enabledPlugins = enabledPlugins;
+
       for (const pluginName of enabledPlugins) {
         const plugin = AVAILABLE_PLUGINS[pluginName];
         if (plugin) {

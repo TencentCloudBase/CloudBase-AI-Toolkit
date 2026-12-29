@@ -22,6 +22,7 @@ const {
   mockRegisterMsgPushTools,
   mockRegisterFeedbackTools,
   mockResolveSiteAndRegion,
+  mockQueryEnvRuntimeBackends,
 } = vi.hoisted(() => ({
   mockRegisterEnvTools: vi.fn(),
   mockRegisterDatabaseTools: vi.fn(),
@@ -44,9 +45,13 @@ const {
   mockRegisterMsgPushTools: vi.fn(),
   mockRegisterFeedbackTools: vi.fn(),
   mockResolveSiteAndRegion: vi.fn(() => ({ site: "domestic", region: "ap-shanghai" })),
+  mockQueryEnvRuntimeBackends: vi.fn(),
 }));
 
-vi.mock("./tools/env.js", () => ({ registerEnvTools: mockRegisterEnvTools }));
+vi.mock("./tools/env.js", () => ({
+  registerEnvTools: mockRegisterEnvTools,
+  queryEnvRuntimeBackends: mockQueryEnvRuntimeBackends,
+}));
 vi.mock("./tools/databaseNoSQL.js", () => ({ registerDatabaseTools: mockRegisterDatabaseTools }));
 vi.mock("./tools/databaseSQL.js", () => ({ registerSQLDatabaseTools: mockRegisterSqlDatabaseTools }));
 vi.mock("./tools/databasePG.js", () => ({ registerPGDatabaseTools: mockRegisterPgDatabaseTools }));
@@ -95,6 +100,10 @@ describe("server plugin registration", () => {
     vi.resetModules();
     vi.clearAllMocks();
     process.env.npm_package_version = "0.0.0-test";
+    delete process.env.CLOUDBASE_MCP_PLUGINS_ENABLED;
+    delete process.env.CLOUDBASE_MCP_PLUGINS_DISABLED;
+    delete process.env.CLOUDBASE_MCP_NARROW_BY_ENV_TYPE;
+    mockResolveSiteAndRegion.mockReturnValue({ site: "domestic", region: "ap-shanghai" });
   });
 
   it("should register default plugins", async () => {
@@ -193,6 +202,168 @@ describe("server plugin registration", () => {
     });
 
     expect(mockRegisterMsgPushTools).toHaveBeenCalledTimes(1);
+  });
+
+  it("should register NoSQL and data-model as separate default plugins", async () => {
+    const { createCloudBaseMcpServer } = await import("./server.js");
+
+    const server = await createCloudBaseMcpServer({ enableTelemetry: false });
+
+    expect(mockRegisterDatabaseTools).toHaveBeenCalledTimes(1);
+    expect(mockRegisterDataModelTools).toHaveBeenCalledTimes(1);
+    expect(server.enabledPlugins).toContain("database-nosql");
+    expect(server.enabledPlugins).toContain("data-model");
+    expect(server.enabledPlugins).not.toContain("database");
+  });
+
+  it("should disable only data-model tools with CLOUDBASE_MCP_PLUGINS_DISABLED=data-model", async () => {
+    process.env.CLOUDBASE_MCP_PLUGINS_DISABLED = "data-model";
+    const { createCloudBaseMcpServer } = await import("./server.js");
+
+    const server = await createCloudBaseMcpServer({ enableTelemetry: false });
+
+    expect(mockRegisterDataModelTools).not.toHaveBeenCalled();
+    expect(mockRegisterDatabaseTools).toHaveBeenCalledTimes(1);
+    expect(mockRegisterFunctionTools).toHaveBeenCalledTimes(1);
+    expect(mockRegisterStorageTools).toHaveBeenCalledTimes(1);
+    expect(server.enabledPlugins).not.toContain("data-model");
+    expect(server.enabledPlugins).toContain("database-nosql");
+  });
+
+  it("should keep legacy composite database plugin name for enabled and disabled lists", async () => {
+    const { createCloudBaseMcpServer } = await import("./server.js");
+
+    const disabled = await createCloudBaseMcpServer({
+      enableTelemetry: false,
+      pluginsEnabled: ["env", "database", "storage"],
+      pluginsDisabled: ["database"],
+    });
+    expect(mockRegisterDatabaseTools).not.toHaveBeenCalled();
+    expect(mockRegisterDataModelTools).not.toHaveBeenCalled();
+    expect(mockRegisterStorageTools).toHaveBeenCalledTimes(1);
+    expect(disabled.enabledPlugins).toEqual(["env", "storage"]);
+
+    await createCloudBaseMcpServer({
+      enableTelemetry: false,
+      pluginsEnabled: ["database"],
+    });
+    expect(mockRegisterDatabaseTools).toHaveBeenCalledTimes(1);
+    expect(mockRegisterDataModelTools).toHaveBeenCalledTimes(1);
+  });
+
+  it("should not narrow tools by environment type unless explicitly enabled", async () => {
+    mockQueryEnvRuntimeBackends.mockResolvedValue({
+      envId: "env-test",
+      runtimeMode: "postgresql",
+      runtimeBackends: { postgresql: true, nosql: false, mysql: false },
+    });
+    const { createCloudBaseMcpServer } = await import("./server.js");
+
+    await createCloudBaseMcpServer({
+      enableTelemetry: false,
+      cloudBaseOptions: { envId: "env-test", secretId: "sid", secretKey: "skey" },
+    });
+
+    expect(mockQueryEnvRuntimeBackends).not.toHaveBeenCalled();
+    expect(mockRegisterSqlDatabaseTools).toHaveBeenCalledTimes(1);
+    expect(mockRegisterStorageTools).toHaveBeenCalledTimes(1);
+  });
+
+  it("should drop mysql_database and storage plugins on PG when narrowing is explicitly enabled", async () => {
+    mockQueryEnvRuntimeBackends.mockResolvedValue({
+      envId: "env-test",
+      runtimeMode: "postgresql",
+      runtimeBackends: { postgresql: true, nosql: false, mysql: false },
+    });
+    const { createCloudBaseMcpServer } = await import("./server.js");
+
+    const server = await createCloudBaseMcpServer({
+      enableTelemetry: false,
+      narrowByEnvType: true,
+      cloudBaseOptions: { envId: "env-test", secretId: "sid", secretKey: "skey" },
+    });
+
+    expect(mockQueryEnvRuntimeBackends).toHaveBeenCalledTimes(1);
+    expect(mockRegisterSqlDatabaseTools).not.toHaveBeenCalled();
+    expect(mockRegisterStorageTools).not.toHaveBeenCalled();
+    expect(mockRegisterPgDatabaseTools).toHaveBeenCalledTimes(1);
+    expect(mockRegisterDatabaseTools).toHaveBeenCalledTimes(1);
+    expect(server.enabledPlugins).not.toContain("mysql_database");
+    expect(server.enabledPlugins).not.toContain("storage");
+  });
+
+  it("should keep the full tool surface on classic environments when narrowing is enabled", async () => {
+    mockQueryEnvRuntimeBackends.mockResolvedValue({
+      envId: "env-test",
+      runtimeMode: "nosql",
+      runtimeBackends: { postgresql: false, nosql: true, mysql: false },
+    });
+    process.env.CLOUDBASE_MCP_NARROW_BY_ENV_TYPE = "true";
+    const { createCloudBaseMcpServer } = await import("./server.js");
+
+    const server = await createCloudBaseMcpServer({
+      enableTelemetry: false,
+      cloudBaseOptions: { envId: "env-test", secretId: "sid", secretKey: "skey" },
+    });
+
+    expect(mockQueryEnvRuntimeBackends).toHaveBeenCalledTimes(1);
+    expect(mockRegisterSqlDatabaseTools).toHaveBeenCalledTimes(1);
+    expect(mockRegisterStorageTools).toHaveBeenCalledTimes(1);
+    expect(server.enabledPlugins).toContain("mysql_database");
+    expect(server.enabledPlugins).toContain("storage");
+  });
+
+  it("should keep MySQL tools on PG when a MySQL instance is also provisioned", async () => {
+    mockQueryEnvRuntimeBackends.mockResolvedValue({
+      envId: "env-test",
+      runtimeMode: "postgresql",
+      runtimeBackends: { postgresql: true, nosql: false, mysql: true },
+    });
+    const { createCloudBaseMcpServer } = await import("./server.js");
+
+    const server = await createCloudBaseMcpServer({
+      enableTelemetry: false,
+      narrowByEnvType: true,
+      cloudBaseOptions: { envId: "env-test", secretId: "sid", secretKey: "skey" },
+    });
+
+    expect(mockRegisterSqlDatabaseTools).toHaveBeenCalledTimes(1);
+    expect(mockRegisterStorageTools).not.toHaveBeenCalled();
+    expect(server.enabledPlugins).toContain("mysql_database");
+    expect(server.enabledPlugins).not.toContain("storage");
+  });
+
+  it("should drop an explicitly enabled database-sql plugin on PG when narrowing is enabled", async () => {
+    mockQueryEnvRuntimeBackends.mockResolvedValue({
+      envId: "env-test",
+      runtimeMode: "postgresql",
+      runtimeBackends: { postgresql: true, nosql: false, mysql: false },
+    });
+    const { createCloudBaseMcpServer } = await import("./server.js");
+
+    const server = await createCloudBaseMcpServer({
+      enableTelemetry: false,
+      narrowByEnvType: true,
+      pluginsEnabled: ["pg_database", "database-sql"],
+      cloudBaseOptions: { envId: "env-test", secretId: "sid", secretKey: "skey" },
+    });
+
+    expect(mockRegisterSqlDatabaseTools).not.toHaveBeenCalled();
+    expect(server.enabledPlugins).toEqual(["pg_database"]);
+  });
+
+  it("should fail open when environment type cannot be read during narrowing", async () => {
+    mockQueryEnvRuntimeBackends.mockRejectedValue(new Error("env info unavailable"));
+    const { createCloudBaseMcpServer } = await import("./server.js");
+
+    await createCloudBaseMcpServer({
+      enableTelemetry: false,
+      narrowByEnvType: true,
+      cloudBaseOptions: { envId: "env-test", secretId: "sid", secretKey: "skey" },
+    });
+
+    expect(mockRegisterSqlDatabaseTools).toHaveBeenCalledTimes(1);
+    expect(mockRegisterStorageTools).toHaveBeenCalledTimes(1);
   });
 
   it("snapshots the host's declared env as boundEnvId", async () => {
