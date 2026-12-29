@@ -7,7 +7,7 @@
 ## When to Use
 
 - **Any** CloudBase CLI operation (always start here)
-- Authenticating with `tcb login` or switching environments with `tcb env use`
+- Authenticating with `tcb login` or selecting a target environment with `-e <envId>`
 - Choosing between the domestic site and the international site
 - Querying CLI docs with `tcb docs` or checking command help
 - Diagnosing CLI errors via exit codes
@@ -37,7 +37,7 @@
 ## First-session + MCP coexistence
 
 1. If MCP is missing: install/configure it (plugin / `mcp.json` / mcporter) so the **next** session gets tools.
-2. Immediately continue with CLI in **this** session: `tcb login` → confirm envId → `tcb env use <envId>` → domain command from the matching reference (`functions` / `hosting` / `cloudrun` / …). Do **not** use `tcb deploy`.
+2. Immediately continue with CLI in **this** session: confirm the site → `tcb login` → confirm envId with the user → run the matching domain command (`functions` / `hosting` / `cloudrun` / …) and its read-back with the same `-e <envId>`. Do **not** use `tcb deploy` as a shortcut.
 3. Tell the user briefly that after restart/reload, MCP becomes the preferred path.
 4. Do not hard-code SecretId/SecretKey into MCP config as the default path.
 5. If `npm`/`npx`/`node` are missing, stop and follow guideline `tooling-fallback.md` (“No npm/npx”) before retrying installs.
@@ -54,8 +54,8 @@ tcb login --flow web           # Web authorization (same-machine only)
 tcb login --cloudbase-api-key <cloudbaseApiKey> -e <envId>  # Env API Key (no Tencent Cloud account)
 tcb login --apiKeyId <Id> --apiKey <Key>            # CI / Tencent Cloud SecretId+SecretKey
 tcb login --apiKeyId <Id> --apiKey <Key> --token <T> # Temp token (CI, more secure)
-tcb login --intl true          # Use the INTERNATIONAL site for this process only
-tcb login --intl false         # Use the DOMESTIC site for this process only
+tcb login --intl true          # Use the international site now and save it for later commands
+tcb login --intl false         # Use the domestic site now and save it for later commands
 tcb login -k                   # Interactive secret-key input mode (permanent key)
 tcb login --endpoint <url>     # Custom device-authorization endpoint
 tcb logout                     # Clear account-level credentials (account-login mode only)
@@ -66,14 +66,11 @@ tcb logout                     # Clear account-level credentials (account-login 
 `tcb` talks to **one** site at a time. A credential issued on one site does not work on the other, and
 the failure looks like an auth problem rather than a site problem.
 
-| Scope | How |
-|-------|-----|
-| This process only | `tcb login --intl true` / `tcb login --intl false` (persisted for the login, effective immediately) |
-| Persistent | `tcb config set isIntl true` / `false` (see `config.md`) |
-| CI / one-off | `TCB_IS_INTL=true` environment variable |
-
-> ⚠️ Pick **one** mechanism per session and keep it consistent. Mixing a persistent `isIntl false` with
-> a one-off `--intl true` produces credentials the other half of the session cannot use.
+| Task | How |
+|------|-----|
+| Choose the site at login | `tcb login --intl true` (international) or `tcb login --intl false` (domestic). The flag takes effect for this login and writes the persistent `isIntl` setting. |
+| Change the saved site without logging in | `tcb config set isIntl true` or `tcb config set isIntl false` (see `config.md`). Use credentials issued for the chosen site. |
+| Supply an environment default | `TCB_IS_INTL=true` selects international when the saved setting is not true. `TCB_IS_INTL=false` does **not** override a saved `isIntl=true`. |
 
 > ⚠️ `--cloudbase-api-key` is a CloudBase **environment** API Key; `--apiKeyId` / `--apiKey` are Tencent
 > Cloud **account** credentials. Do not confuse them (see the table above).
@@ -219,9 +216,8 @@ The identity can change **within one session**: calling a CloudBase product API 
   Non-`--json` runs print one extra line showing where the target came from.
 - Explicitly passing a different `-e/--env-id` than the credential's bound env fails early with
   **`ENV_ID_MISMATCH`** (exit 3) instead of a raw `AuthFailure.UnauthorizedOperation`.
-- Account-level commands — `env list --all`, `env create`, `env modify`, `env renew`, `env delete`,
-  `env usage`, `env info` — are rejected with **`ACCOUNT_SCOPE_UNAVAILABLE`** (exit 2). `env list`
-  still works but returns only the bound environment (`DescribeEnvInfo`).
+- `env list --all`, `env create`, `env modify`, `env renew`, `env delete`, `env info` and ordinary `env usage` require an account credential; an environment credential gets **`ACCOUNT_SCOPE_UNAVAILABLE`** (exit 2).
+- An environment credential can use `tcb env list` to see its bound environment. For a platform environment, it can also query usage for **that environment only**: `tcb env usage --platform-id <platformId> -e <boundEnvId>`.
 
 ---
 
@@ -242,19 +238,19 @@ tcb login
 Ask user: "Which environment? (please provide the envId)"
     |
 User knows envId?
-    +-- YES --> tcb env use <envId>
-    +-- NO  --> tcb env list  <-- fallback only; sub-accounts may see limited results
+    +-- YES --> Use the confirmed ID via -e <envId> on the operation and its read-back
+    +-- NO  --> Offer tcb env list (sub-accounts may see limited results)
                     |
-                User selects --> tcb env use <envId>
+                User selects --> Use that ID via -e <envId> on both commands
 ```
 
 ### Basic Operations
 
 ```bash
-tcb env use <envId>                          # Set default env for all subsequent commands
-tcb env use --unset                          # Clear the global default env
-tcb env detail <envId>                       # View environment details
-tcb env rename <newAlias> --env-id <envId> --yes  # Rename alias
+tcb env use <envId>                          # Optional: save the lowest-priority environment default
+tcb env use --unset                          # Clear that default
+tcb env detail -e <envId>                    # View the confirmed environment
+tcb env rename <newAlias> -e <envId>          # Rename its alias after confirmation
 tcb env list                                 # List environments (pagination: --limit / --offset)
 tcb env list --all                           # List ALL account envs (incl. platform/CloudRun)
 ```
@@ -269,14 +265,15 @@ modify-only flags differ and mixing them is rejected.
 ### Per-Command Override
 
 ```bash
-tcb app deploy --env-id <envId>   # Override without changing default
+tcb app deploy my-app -e <envId>  # Cloud-build and deploy this one app; does not change the default env
+tcb app info my-app -e <envId>    # Verify the app in the same environment
 ```
 
 ### Multi-Environment Best Practices
 
 - Use **separate envIds** for dev / staging / production — never share
-- Before production operations: confirm envId with user + `--dry-run`
-- When switching environments, explicitly confirm the new envId before proceeding
+- Pass the confirmed `-e <envId>` on writes, production or multi-environment operations, and their read-backs. `tcb env use` is a fallback, not a safety check.
+- Before a production change, verify the target and impact using a supported preview or read-only inspection. Show the user what will change and wait for confirmation.
 
 ---
 
@@ -319,8 +316,8 @@ User describes a task
 Know exact command + all flags?
     +-- NO  --> tcb docs list --> tcb docs read --> confirm flags
     +-- YES --> Destructive operation?
-                    +-- YES --> --dry-run first
-                    +-- NO  --> Execute directly
+                    +-- YES --> Supported preview or read-only impact check; get user confirmation
+                    +-- NO  --> Run against the confirmed target
 ```
 
 ### Query docs when
@@ -341,7 +338,7 @@ Know exact command + all flags?
 | Anti-pattern | Do instead |
 |-------------|-----------|
 | Guessing a flag name | `tcb docs list` -> `tcb docs read <module>` first |
-| Running full deploy to "test" if it works | Use `--dry-run` |
+| Running a deploy to test it | Preview only if that deploy command implements a preview; otherwise inspect the target and intended changes without deploying. |
 | Repeating same failed command with same flags | Re-read docs, change flags |
 | Assuming v2.x flag names still work | Query docs after version upgrade |
 | Jumping to `tcb docs read <path>` without listing | Start with `tcb docs list` |
@@ -368,16 +365,7 @@ Help shows API doc link?
 > Without reading it, agents construct wrong `Command` field format (should be a JSON-encoded
 > string of MongoDB shell syntax, NOT a raw array). **This mistake cost 10+ minutes. Don't repeat it.**
 
-> ⚠️ **`--help` is unreliable on this CLI version — do not read its failure as "the command does not exist".**
-> Documented behaviour (verified against 3.8.7):
-> - `tcb <cmd> --help` works for most **top-level** commands (`tcb cloudrun --help`, `tcb function --help`).
-> - Many **second-level** commands reject it with `error: unknown option '--help'` (e.g. `tcb docs list --help`,
->   `tcb cloudrun traffic --help`, `tcb db nosql -h`). Some of those accept `-h` instead; others accept neither.
-> - `tcb help <cmd>` (the help subcommand) works one level deep only — `tcb help cloudrun` is fine,
->   `tcb help env create` is rejected.
->
-> So when help fails: try `-h`, then `tcb help <cmd>`, and only after that fall back to
-> `tcb docs search "<keyword>"`. **Never** conclude a command is missing because its `--help` errored.
+> Ask for help on the **full command path**. CLI 3.11.0 supports `tcb docs list --help`, `tcb cloudrun traffic --help`, `tcb db nosql -h` and `tcb help env create`. If help fails on an older installation, check `tcb --version`, try `-h` or `tcb help <command path>`, then `tcb docs search "<keyword>"`. A help error alone does not establish that the command is missing.
 
 > ⚠️ **`tcb --help` lists only the primary commands generated from the CLI registry**
 > (`src/constants/command-visibility.ts`, since 3.9.5), not an enumeration of what exists. `tcb gateway`,
@@ -444,36 +432,30 @@ Absence/presence in `tcb --help` is **not** the criterion — the table below is
 
 ### --dry-run Safety Mechanism
 
-> 所有破坏性操作必须先 `--dry-run` 预览，等用户确认后再执行。
+> `--dry-run` is not a global flag. Verify that the **exact subcommand and module** implement a non-writing preview in your CLI version. Do not test support by adding the flag to a write.
 
-Workflow: `--dry-run` -> show preview -> wait for user confirmation -> re-run without `--dry-run`.
+For a destructive change, use the supported preview, or inspect the target and impact with read-only commands if there is no preview. Show the user the affected environment and resources; wait for explicit confirmation before writing.
 
-⚠️ **`--dry-run` is NOT a global flag.** It exists on exactly these commands (verified against the CLI's
-command registry). Anywhere else it fails with `error: unknown option '--dry-run'`.
-
-| Area | Commands that accept `--dry-run` |
+| Area | Examples with a `--dry-run` mode |
 |------|----------------------------------|
 | Deletes | `agent delete`, `app delete`, `cloudrun delete`, `env delete`, `function delete`, `hosting delete`, `storage rm` |
 | HTTP gateway | `gateway domain add/update/delete`, `gateway route add/update/delete`, `gateway cache set`, `gateway cors add/delete`, `gateway security set` (deprecated equivalents: `domains edit/rm`, `cors rm`, `routes delete`) |
 | PostgreSQL | `postgres migration fetch/up/repair`, `postgres backup restore`, `postgres instance resize`, `postgres pgdoc enable` (deprecated aliases: `db pg migration fetch/up/repair`) |
-| Config | `config update` (auth sync) |
-| Other | `tcb deploy` (declarative all-in-one), `cloudrun run` (validate code loads, do not start) |
+| Config | `config update auth` reads cloud auth state to preview changes but does not write them. |
+| Other | `tcb deploy` (plan for resources declared in `cloudbaserc.json`; no build), `cloudrun run` (validate code loads, do not start the service) |
 
 ```bash
-tcb function delete my-function --dry-run  # preview which function is removed
-tcb storage rm "temp/**" --dry-run         # preview the matched files
-tcb env delete --dry-run                   # preview environment destruction
-tcb postgres migration up --dry-run        # preview pending migrations
+tcb function delete my-function -e <envId> --dry-run  # Preview which function would be removed
+tcb storage rm "temp/**" -e <envId> --dry-run         # Preview matched files in non-PG storage
+tcb env delete -e <envId> --dry-run                   # Preview environment destruction
+tcb postgres migration up -e <envId> --dry-run        # Preview pending migrations
 tcb postgres pgdoc enable -e <envId> --dry-run
-tcb cloudrun delete --service-name my-service --dry-run
+tcb cloudrun delete --service-name my-service -e <envId> --dry-run
 ```
 
-> ⚠️ **Common trap:** `tcb function deploy --dry-run` and `tcb app deploy --dry-run` are **not** supported —
-> only the top-level declarative `tcb deploy` has `--dry-run`. There is no deploy preview in the
-> `function` (`fn`) / `app` / `hosting` paths; verify the target with `tcb function list` / `tcb app list` plus the
-> confirmed envId instead.
+**Config trap (CLI 3.11.0):** `config update fn` and `config update integration` accept `--dry-run` but ignore it and can write to the cloud. Do not use either as a preview. For functions, run `tcb config diff fn <name> -e <envId>`. For integrations, compare `tcb integration get <keyId> -e <envId>` with the intended local configuration; secret values in the response are masked.
 
-⚠️ Never skip `--dry-run` for destructive operations (overwrite / delete / rollback).
+**Deploy trap:** `tcb function deploy`, `tcb app deploy` and `tcb hosting deploy` have no deploy preview. Inspect the local inputs and the existing target first (e.g. `tcb app list -e <envId>`). The top-level `tcb deploy --dry-run` plans a **different**, declarative deployment; it is not a preview or shorthand for a single-app cloud build.
 
 ---
 
@@ -491,7 +473,7 @@ project-root/
 ```
 
 ```bash
-tcb app deploy --config-file config/staging.json
+tcb app deploy my-app --config-file config/staging.json -e <stagingEnvId>
 ```
 
 ### Root Structure (`ICloudBaseConfig`)
@@ -522,9 +504,9 @@ Each entry is an `ICloudFunction`:
 |-------|------|---------|-------------|
 | `name` | string | (required) | Function name, unique in env |
 | `handler` | string | — | Entry point, e.g. `"index.main"` |
-| `runtime` | string | auto-detected | `Nodejs18.15`, `Python3.9`, `Go1.8`, `Java11`, etc. |
-| `timeout` | number | `3` | Execution timeout in seconds (1-900) |
-| `memorySize` | number | `256` | Memory in MB (128-3008, multiples of 128) |
+| `runtime` | string | Backend-specific | For Node.js defaults and supported runtimes, see `functions.md` |
+| `timeout` | number | `3` | Seconds; limits depend on the function type |
+| `memorySize` | number | SCF: `256`; CBF: `1024` | Memory in MB; validate against the target backend |
 | `type` | string | `"Event"` | `"Event"` (background) or `"HTTP"` (web-accessible) |
 | `envVariables` | object | `{}` | Runtime env vars (`process.env.*` / `os.environ[]`) |
 | `triggers` | array | `[]` | Timer, COS, API Gateway triggers |
@@ -590,17 +572,15 @@ Each entry is an `ICloudFunction`:
 }
 ```
 
-### Config Priority (highest to lowest)
+### Selecting the target in CI/CD
 
-1. **CLI flags** (`--env-id`, `--deploy-path`, etc.)
-2. **cloudbaserc.json**
-3. **CLI defaults**
+For environment-scoped commands, `-e/--env-id` takes precedence over `cloudbaserc.json`, then the credential-bound environment, then the `tcb env use` fallback. An environment credential cannot target a different environment.
 
-CI/CD environment variable overrides:
+`TCB_ENV_ID` and `TCB_FRAMEWORK` are not global CLI overrides. Pass the confirmed values explicitly, using options supported by the chosen command:
 
 ```bash
-export TCB_ENV_ID=env-production    # Override envId
-export TCB_FRAMEWORK=vue            # Override framework detection
+tcb app deploy my-app -e "${ENV_ID:?set the confirmed envId}" --framework vue
+tcb app info my-app -e "$ENV_ID" --json
 ```
 
 ### Config Best Practices
@@ -608,7 +588,7 @@ export TCB_FRAMEWORK=vue            # Override framework detection
 - **Commit** `cloudbaserc.json` to git for team consistency; **never** add secrets
 - Use separate config files per environment (`cloudbaserc.production.json`)
 - Add `cloudbaserc.*.json` to `.gitignore`
-- Validate: `tcb app info --config-file cloudbaserc.json --json`
+- Validate the local project config with `tcb validate --config-file cloudbaserc.json --json`; inspect a deployed app separately with `tcb app info <serviceName> -e <envId> --json`.
 
 ---
 
@@ -622,7 +602,7 @@ CloudBase CLI uses structured exit codes for CI/CD and agent error handling.
 | 1 | General error | Uncategorized exception | Check message, investigate |
 | 2 | Auth failed | Not logged in, token expired | `tcb login` |
 | 3 | Invalid input | Missing/malformed params | Check `--help`, fix params |
-| 4 | Resource not found | Wrong envId, missing function/collection | Verify with `tcb env list` / `tcb function list` |
+| 4 | Resource not found | Wrong envId, missing function/collection | Verify the target with `tcb env detail -e <envId>`, then the resource (e.g. `tcb function list -e <envId>`) |
 | 5 | Cloud API error | Network timeout, SDK error | Retry with backoff |
 | 6 | Local file error | `cloudbaserc.json` missing/corrupt | Check config, `tcb init --without-template` |
 | 7 | Service not enabled | Product not activated for the account (CloudBase, log service, static hosting) | Enable it in the console — retrying or changing params won't help |
@@ -658,14 +638,18 @@ Do not read the second shape as a permission problem — no CAM policy fixes it.
 ### CI/CD Script Pattern
 
 ```bash
-tcb function deploy || {
+# After confirming the environment and deployment with the user:
+: "${ENV_ID:?set the confirmed envId}"
+tcb function deploy my-function -e "$ENV_ID" || {
   code=$?
   case $code in
-    2) echo "Auth failed"; tcb login && tcb function deploy ;;
-    5) echo "API error, retrying..."; sleep 30 && tcb function deploy ;;
-    *) echo "Unrecoverable (code $code)"; exit $code ;;
+    2) echo "Check the CI credential and site" >&2 ;;
+    5) echo "Cloud API error; check deployment state before retrying" >&2 ;;
+    *) echo "Deploy failed (code $code)" >&2 ;;
   esac
+  exit "$code"
 }
+tcb function detail my-function -e "$ENV_ID" --json
 ```
 
 > ⚠️ `tcb help exit-codes` no longer exists in current CLI versions (`exit-codes is not a valid command`).
@@ -679,10 +663,9 @@ tcb function deploy || {
 > 每次 CLI 操作前的核心检查清单
 
 ### Environment Setup
-- [ ] `tcb --version` >= 3.0.0
-- [ ] `tcb login` completed (token valid)
-- [ ] Target envId confirmed with user
-- [ ] `tcb env use <envId>` executed
+- [ ] Checked `tcb --version`; the examples here target CLI 3.11.0
+- [ ] Confirmed the site and completed `tcb login` with credentials for that site
+- [ ] Target envId confirmed with user; writes, production/multi-env operations and read-backs explicitly use that same `-e <envId>`
 
 ### Before Any Command
 - [ ] Run `<command> --help` for any new command
@@ -690,10 +673,10 @@ tcb function deploy || {
 - [ ] Verify parameter names/formats match help
 
 ### Destructive Operations
-- [ ] `--dry-run` to preview first
-- [ ] Show preview to user
-- [ ] Wait for explicit confirmation
-- [ ] Re-run without `--dry-run` only after "yes"
+- [ ] Checked whether this specific subcommand/module implements a non-writing preview
+- [ ] Used that preview if supported; otherwise verified the target and impact with read-only commands
+- [ ] Showed the affected environment and resources and received explicit confirmation before writing
+- [ ] Verified the result in the same environment
 
 ### Error Handling
 - [ ] Check exit code (`$?`)

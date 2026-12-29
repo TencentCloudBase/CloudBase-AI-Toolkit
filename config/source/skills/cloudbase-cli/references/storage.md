@@ -346,13 +346,13 @@ tcb storage buckets list --env-id <envId>
 tcb storage policies list --env-id <envId>
 tcb storage policies list --table objects --env-id <envId>   # --table: buckets | objects
 
-tcb storage objects list --env-id <envId>
-tcb storage objects list --prefix images/ --limit 50 --with-delimiter --env-id <envId>
-tcb storage objects list --sort-by created_at --sort-order desc --env-id <envId>
+# Object commands require a bucket: pass -b/--bucket or set TCB_BUCKET_ID.
+tcb storage objects list -b <bucketId> --prefix images/ --limit 50 --with-delimiter --env-id <envId>
+tcb storage objects list -b <bucketId> --sort-by created_at --sort-order desc --env-id <envId>
 
 # Upload: 200MB+ auto-uses resumable upload; force it with --resumable
 tcb storage objects upload ./file.png my-key -b <bucketId> --content-type image/png
-tcb storage objects upload ./file.png my-key --upsert          # overwrite if it exists
+tcb storage objects upload ./file.png my-key -b <bucketId> --upsert          # overwrite if it exists
 tcb storage objects upload ./video.mp4 videos/v.mp4 -b <bucketId> --resumable
 tcb storage objects upload ./file.txt test/file.txt -b <bucketId> --cache-control 7200
 tcb storage objects upload ./file.txt test/file.txt -b <bucketId> --cache-control "max-age=600"
@@ -363,12 +363,11 @@ tcb storage objects upload ./file.txt test/file.txt -b <bucketId> --cache-contro
 tcb storage objects download <key> ./local.png -b <bucketId>
 tcb storage objects download <key> ./local.png -b <bucketId> --overwrite
 tcb storage objects stat <key> -b <bucketId> -m HEAD
-tcb storage objects cp <srcKey> <dstKey> --dst-bucket <bucketId>
-tcb storage objects mv <srcKey> <dstKey> --dst-bucket <bucketId>
+tcb storage objects cp <srcKey> <dstKey> -b <srcBucketId> --dst-bucket <dstBucketId>
+tcb storage objects mv <srcKey> <dstKey> -b <srcBucketId> --dst-bucket <dstBucketId>
 tcb storage objects rm <key1> <key2> -b <bucketId> --yes
-tcb storage objects sign <key1> --expires-in 600     # download mode (default)
-tcb storage objects sign <key1> --upload             # upload mode
-tcb storage objects sign <key1> --upload --upsert    # upload mode + allow overwrite
+tcb storage objects sign <key1> -b <bucketId> --expires-in 600    # download mode (default)
+tcb storage objects sign <key1> -b <bucketId> --upload --upsert   # upload mode; allow overwrite
 ```
 
 > ℹ️ **Resumable upload**: files **≥ 200 MB** automatically use resumable upload; `--resumable`
@@ -391,8 +390,8 @@ tcb storage objects sign <key1> --upload --upsert    # upload mode + allow overw
 > - `tcb storage objects cp|mv <srcKey> <dstKey>` — **PG** object copy/move, with `--dst-bucket`
 > They are not interchangeable; using the COS form on a PG environment targets the wrong store.
 
-> ⚠️ `storage objects sign --expires-in` and `--upsert` are **only effective in the matching mode**
-> (download vs `--upload`); passing the wrong one is silently ignored. Default is download mode.
+> ⚠️ `storage objects sign` rejects `--upload` with `--expires-in` and rejects `--upsert` without
+> `--upload`. Download is the default mode; use `--expires-in` only for download signatures.
 
 > ⚠️ For anything beyond moving bytes — RLS policy design, `pgstore` semantics, auth integration —
 > read `../postgresql-development-cloudbase/SKILL.md` instead of improvising from these flags.

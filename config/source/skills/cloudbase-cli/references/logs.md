@@ -40,7 +40,9 @@ tcb logs search --env-id <envId> --json
 
 > ⚠️ **`--service` is a log *service*, not a service name.** For CloudRun use `--service tcbr` (or
 > `--module tcbr`, which is equivalent) and put the service name into the query. `--service my-service`
-> silently queries the wrong backend.
+> is rejected, as are conflicting `--module` and `--service` values.
+
+For a read-only check, use `tcb logs search -e <envId> --json`. If logging is disabled, this returns an error without enabling it. Without `--json`, the CLI offers to enable logging, and `--yes` accepts that change.
 
 ### `--module` values and default queries (3.9.1+)
 
@@ -64,11 +66,9 @@ tcb logs search --env-id <envId> --json
 Invalid `--module` values are rejected with the list of valid values. When `-q` is passed it
 overrides the module default; `--module` still controls how results are rendered.
 
-Pagination: pass the returned `Context` back via `--context` to get the next page (the CLI prints the
-exact next command).
+For pagination, keep the same environment, query and absolute time window. When `meta.listOver` is false, the JSON output includes `meta.context` and the exact next command in `meta.nextSteps`.
 
-> ⚠️ In `--json` mode, `logs search` returns the raw `LogResults` (or invocation array for pure
-> function calls); mixed pages (`-q '*'`) return raw results so non-function rows are not lost.
+> In `--json` mode, pure function invocation pages return an array in `data`. For raw results, including mixed pages, use `data.LogResults` (for example `data.LogResults.Results`), not the invocation-array shape.
 
 ---
 
@@ -147,9 +147,9 @@ tcb logs search --query 'module:app AND eventType:AppProdPub'
 # Gateway access logs
 tcb logs search --query 'logType:accesslog'
 
-# Shortcut: let --module supply the default query
+# Let --module supply the default query, or include the full filter when overriding it
 tcb logs search --module auth --timeRange 1h
-tcb logs search --module database --query 'eventType:MongoSlowQuery'
+tcb logs search --module database --query 'module:database AND eventType:MongoSlowQuery'
 ```
 
 `module:` / `accessSource:` values seen in the CLI: `database`, `rdb`, `model`, `workflow`,

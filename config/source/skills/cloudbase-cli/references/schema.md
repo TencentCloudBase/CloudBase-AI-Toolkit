@@ -47,7 +47,7 @@ Local definitions live in `database-schemas/` by default. Traditional (non-PG) e
 tcb db model list                        # list all cloud-side data models
 tcb db model list --json
 
-tcb db model pull                        # cloud -> local (all models)
+tcb db model pull                        # choose models interactively; use -n in scripts
 tcb db model pull -n user,order          # only the named models (comma-separated)
 tcb db model pull -d ./database-schemas  # custom local directory
 
@@ -59,7 +59,7 @@ tcb db model push -d ./database-schemas
 | Flag | Meaning |
 |------|---------|
 | `-d, --dir <dir>` | Local directory holding model definitions, default `database-schemas` |
-| `-n, --name <name>` | Model identifiers, comma-separated; omitted = all |
+| `-n, --name <name>` | Comma-separated model identifiers; without this flag, pull prompts for a selection and push reads all local model JSON files |
 
 > ⚠️ `tcb db list` / `tcb db pull` / `tcb db push` are **deprecated aliases** of
 > `tcb db model list` / `pull` / `push`. They still run but print a migration warning — use the
@@ -93,7 +93,7 @@ It needs a real envId (`requiredEnvId: true`).
 | Subcommand | Purpose |
 |---|---|
 | `tcb postgres query --sql <sql> [--role <role>]` | Execute SQL on the PG instance |
-| `tcb postgres migration new\|list\|fetch\|up\|repair` | Migration lifecycle (`cloudbase/migrations/`) |
+| `tcb postgres migration new\|list\|fetch\|up\|repair` | Migration lifecycle (default: `cloudbase/migrations/`) |
 | `tcb postgres realtime enable\|get\|set` | Realtime (Supabase-style) service and config |
 | `tcb postgres backup list\|restore` | Data backups and restore |
 | `tcb postgres instance describe\|resize\|restart\|upgrade` | PG instance lifecycle |
@@ -126,9 +126,10 @@ tcb postgres query -e <envId> --role postgres \
 
 ### Migrations
 
-Migration files live in **`cloudbase/migrations/<YYYYMMDDHHMMSS>_<name>.sql`**. That path must match
-what the MCP `managePgDatabase` tools use — if an older workspace keeps `migrations/` at the repo
-root, move the files into `cloudbase/migrations/` before mixing CLI and MCP.
+Migration files are named `<YYYYMMDDHHMMSS>_<name>.sql`. The CLI uses the first non-empty string in
+`cloudbaserc.json` → `database.migrations`: a `.sql` entry selects its parent directory; otherwise the
+entry is the directory. Paths resolve from the project root. The fallback is `cloudbase/migrations/`.
+Check the configured directory before moving files or mixing CLI and MCP.
 
 ```bash
 tcb postgres migration new add_user_table     # scaffold a new migration file
@@ -152,7 +153,7 @@ tcb postgres migration repair <version> --status reverted --reason "manual fix" 
 
 | Command | Flags |
 |---------|-------|
-| `new <name>` | — (creates `cloudbase/migrations/<version>_<name>.sql`) |
+| `new <name>` | — (creates `<version>_<name>.sql` in the resolved migration directory) |
 | `list` | `--remote-only`, `--limit <n>` (1-500, default 100), `--offset <n>` — `--limit/--offset` are **only** valid together with `--remote-only` |
 | `fetch [version]` | `-f/--force` (overwrite local), `--dry-run` |
 | `up` | `--dry-run`, `--include-all`, `--no-wait` |
@@ -208,13 +209,11 @@ tcb postgres backup list -e <envId> \
 # Check the restorable time window first
 tcb postgres backup restore -e <envId> --show-recovery-window
 
-# Restore by backup set OR point in time (mutually exclusive)
-tcb postgres backup restore -e <envId> --backup-id <backupId>
-tcb postgres backup restore -e <envId> --time "2026-11-17 09:30:00"
-
-# Preview the plan / skip waiting
+# Preview one source: a backup set OR a point in time
 tcb postgres backup restore -e <envId> --backup-id <backupId> --dry-run
-tcb postgres backup restore -e <envId> --backup-id <backupId> --no-wait
+tcb postgres backup restore -e <envId> --time "2026-11-17 09:30:00" --dry-run
+
+# After approval, repeat the chosen command without --dry-run. Add --no-wait to return the task ID.
 ```
 
 `backup restore` rules:
@@ -222,10 +221,11 @@ tcb postgres backup restore -e <envId> --backup-id <backupId> --no-wait
 - `--time` is UTC+8, format `YYYY-MM-DD` or `YYYY-MM-DD HH:mm:ss` (date-only = `00:00:00`).
 - `--show-recovery-window` cannot be combined with `--backup-id`, `--time`, `--dry-run` or `--no-wait`.
 - `--dry-run` and `--no-wait` are mutually exclusive.
-- Non-interactive runs need `--yes`.
+- Only submission needs confirmation (`--yes` for JSON / non-interactive runs), not the preview or recovery-window query.
 
-> ⚠️ Restore overwrites / rewinds the environment's PG instance. Confirm the scope and impact with
-> the user, and prefer a `--dry-run` preview first.
+Restore copies the instance's **default database** to a new database named `<default_db>_bak_<timestamp>`.
+It does **not** overwrite the original database or rewind the instance. Both `backup list` and `restore`
+require a dedicated instance with local SSD storage (`PHYSICAL_LOCAL_SSD`).
 
 ### Instance management (`tcb postgres instance`)
 
@@ -280,16 +280,18 @@ backup / restore / resize / restart tasks when a command was run with `--no-wait
 ### Document extension (`tcb postgres pgdoc enable`)
 
 ```bash
-tcb postgres pgdoc enable -e <envId> --dry-run   # local check only, nothing submitted
-tcb postgres pgdoc enable -e <envId>             # enable (may modify preload params + restart)
-tcb postgres pgdoc enable -e <envId> --force     # confirm destructive coexistence switch
+tcb postgres pgdoc enable -e <envId> --dry-run   # read the environment and current plugin status only
 ```
 
-> ⚠️ Enabling pgdoc can switch a previously document-DB environment onto the PostgreSQL Document
-> plugin. The CLI reports coexistence warnings and may adjust `shared_preload_libraries` and restart
-> the instance; shared micro instances may not support it yet (platform upgrade required), and older
-> kernels may need an upgrade. Confirm with the user first; use `--dry-run` to inspect the current
-> state. Migration workflow: `../postgresql-development-cloudbase/references/pgdoc.md`.
+`--dry-run` does not submit enablement, so it cannot predict a coexistence conflict or a required
+restart. Before enabling, verify that any existing document data has been migrated and validated;
+see `../../postgresql-development-cloudbase/references/pgdoc.md`.
+
+> ⚠️ With an existing document database, accepting the switch clears its data without migrating it.
+> On a dedicated instance, enablement may also change `shared_preload_libraries` and restart the
+> instance, briefly interrupting connections. **Even without `--force`, `--yes` can approve both
+> prompts automatically** (`CLOUDBASE_CI=1` has the same effect). Obtain explicit approval for data
+> loss and any restart before running without `--dry-run`; do not add `--yes` just to avoid a prompt.
 
 ---
 
@@ -325,7 +327,7 @@ tcb postgres pgdoc enable [--dry-run]
 | `db pull` prints a deprecation warning | Old alias | Use `tcb db model pull` |
 | `--limit` rejected on `migration list` | Used without `--remote-only` | Add `--remote-only`, or drop the pagination flags |
 | `migration up` skips a version | Version older than latest applied | Intentional; pass `--include-all` only if the user asked for a backfill |
-| Migration file not found | Files not in `cloudbase/migrations/` | Move legacy root `migrations/` into `cloudbase/migrations/` |
+| Migration file not found | Files outside the CLI's migration directory | Check `database.migrations` first; if unset, look in `cloudbase/migrations/` |
 | PG commands behave oddly / RLS denies / "traditional mode only" errors | PG environment driven like a NoSQL/MySQL env (or vice versa) | Use `tcb postgres …` on PG; `tcb db model/nosql/mysql` only on traditional envs; see `../postgresql-development-cloudbase/SKILL.md` |
 | Deprecation warning for `db pg migration` / `db pg realtime` | Old path | Switch to `tcb postgres migration …` / `tcb postgres realtime …` |
 | `resize` fails on a shared instance | Shared (tenant) instances cannot be resized | Use `tcb postgres instance upgrade` |
@@ -344,5 +346,6 @@ tcb postgres pgdoc enable [--dry-run]
 - [ ] For `migration up`: ran `--dry-run` first?
 - [ ] For `--include-all`: confirmed with the user that an out-of-order apply is intended?
 - [ ] For `migration repair`: `--dry-run` + explicit approval (it rewrites recorded state only)?
-- [ ] For `backup restore` / `instance resize|upgrade|restart` / `realtime set`: previewed and confirmed with the user?
+- [ ] For backup restore or instance resize: previewed with `--dry-run`? For upgrade, restart or realtime set: reviewed the target and impact, then obtained approval?
+- [ ] Before enabling pgdoc: validated the data migration and obtained approval for a possible destructive switch and restart?
 - [ ] For PG design / migration workflow: handed over to the PostgreSQL skill instead of improvising?

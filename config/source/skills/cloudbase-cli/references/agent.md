@@ -49,8 +49,8 @@ tcb agent delete <agentId> --env-id <envId> --yes
 |------|---------|---------|
 | `--name <name>` | Agent name (**required**) | — |
 | `--agent-id <agentId>` | Explicit id | auto-generated |
-| `--code [path]` | Local code directory, packed and uploaded | current directory |
-| `--runtime <runtime>` | e.g. `Nodejs20.19` | — |
+| `--code [path]` | Bare `--code` uses the project directory; an explicit relative path is resolved from the shell's working directory | no local code uploaded if omitted |
+| `--runtime <runtime>` | e.g. `Nodejs20.19`; required with `--yes` or `--json`, like `--name` | prompted interactively |
 | `--timeout <seconds>` | Execution timeout | `7200` (agents need long-lived connections) |
 | `--memory-size <MB>` | `64`, or `128`-`3072` | `128` |
 | `--install-dep` | Install dependencies in the cloud (needed when the upload excludes them) | off |
@@ -61,6 +61,9 @@ tcb agent delete <agentId> --env-id <envId> --yes
 
 Same as create **except** `--name` and `--agent-id` (the id is positional): `--code`, `--runtime`,
 `--timeout`, `--memory-size`, `--install-dep`, `--ignore`, `--env`.
+
+If `agent update --json` returns `status: "deploying"` and `timeout: true` after 120 seconds, exit 0
+means the update was submitted, **not** that deployment finished. Check `tcb agent detail <agentId> -e <envId>` before retrying.
 
 > ⚠️ `agent delete` **also removes the underlying function / CloudRun resources** and is not
 > recoverable. Always run `--dry-run` first, show the preview, and wait for explicit confirmation.
@@ -78,7 +81,7 @@ Same as create **except** `--name` and `--agent-id` (the id is positional): `--c
 ```bash
 tcb agent list [--limit N] [--offset N]   # List agents
 tcb agent detail <agentId>                # Detail + underlying resource status
-tcb agent create --name <n> [...]         # Create (packs --code and uploads)
+tcb agent create --name <n> --runtime <runtime> --code <dir>   # Create with local code
 tcb agent update <agentId> [...]          # Update code / config
 tcb agent delete <agentId> [--dry-run]    # Delete agent + underlying resources
 ```
@@ -102,7 +105,7 @@ tcb agent delete <agentId> [--dry-run]    # Delete agent + underlying resources
 ## Self-Check
 
 - [ ] Confirmed the envId with the user?
-- [ ] For `create`: passed `--name` and the correct `--code` directory?
+- [ ] For automated `create`: passed `--name`, `--runtime`, and the intended `--code <dir>` if uploading code?
 - [ ] `--ignore` excludes `.git` / `node_modules` unless intentionally uploadable?
 - [ ] Timeout large enough for the agent's connection pattern?
 - [ ] For `delete`: ran `--dry-run` and got explicit approval?

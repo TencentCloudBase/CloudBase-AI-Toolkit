@@ -55,6 +55,25 @@ describe('skill quality standards', () => {
     expect(combined).toMatch(/do not switch to email otp or phone otp unless/i);
   });
 
+  test('cloudbase-cli 3.11 examples do not issue writes with ignored safety or target flags', () => {
+    const refs = path.join(SOURCE_SKILLS_DIR, 'cloudbase-cli', 'references');
+    for (const file of fs.readdirSync(refs).filter((name) => name.endsWith('.md'))) {
+      const markdown = fs.readFileSync(path.join(refs, file), 'utf8').replace(/^> ?/gm, '');
+      for (const [, block] of markdown.matchAll(/^```(?:bash|sh|shell)[ \t]*\r?\n([\s\S]*?)^```/gm)) {
+        const commands = block.replace(/\\\r?\n\s*/g, ' ').split('\n');
+        for (const command of commands.map((line) => line.split(/\s+#/)[0].trim())) {
+          if (!command.startsWith('tcb ')) continue;
+          expect(command, file).not.toMatch(/^tcb config update (?:fn|integration)\b.*--dry-run\b/);
+          expect(command, file).not.toMatch(/^tcb (?:function|fn) copy\b.*\s(?:-t|--target)\b/);
+          expect(command, file).not.toMatch(/^tcb deploy\s+(?!\[?-)[^\s]/);
+          if (/^tcb env (?:modify|delete|usage)\b.*--platform-id\b/.test(command)) {
+            expect(command, file).toMatch(/\s(?:-e|--env-id)(?:\s|=)/);
+          }
+        }
+      }
+    }
+  });
+
   test('cloud-storage-web documents exact-origin security-domain setup for local uploads', () => {
     const raw = readSourceSkill('cloud-storage-web');
 

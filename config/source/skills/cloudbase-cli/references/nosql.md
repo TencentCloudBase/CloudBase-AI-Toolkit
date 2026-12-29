@@ -50,7 +50,7 @@ tcb db nosql backup task          Track restore task status
 
 - `-e, --env-id <envId>` — target environment
 - `--json` — structured output (use for automation)
-- `--tag <tag>` — select instance when multiple document DBs exist in the environment
+- `--tag <tag>` — select the instance for `execute` and `backup` subcommands; not accepted by `dump`
 
 > ⚠️ Use the kebab-case `--env-id`. The old camelCase `--envId` still resolves as a hidden deprecated
 > alias, but it prints `⚠️ --envId 已废弃，请使用 --env-id` on every call — do not generate it.
@@ -58,24 +58,13 @@ tcb db nosql backup task          Track restore task status
 ### Export a collection
 
 ```bash
-tcb db nosql dump orders -e <envId>
-tcb db nosql dump orders --fields "_id,status,createdAt" -e <envId>   # CSV requires --fields
+tcb db nosql dump orders -e <envId>   # JSON by default; prints the download URL
+tcb db nosql dump orders --file-type csv --fields "_id,status,createdAt" --output-dir ./exports -e <envId>
 ```
 
-`--fields` is a comma-separated field list and is **required for CSV output**.
+CSV requires both `--file-type csv` and a comma-separated `--fields` list. Use `--output-dir` to download the result locally.
 
-**Migrating to pgdoc**: this dump is only the export step. Import into the `pgdoc_data` schema, validate, then enable pgdoc — the CLI does not migrate data for you. Read `../../postgresql-development-cloudbase/references/pgdoc.md`. Enablement goes through the dedicated PostgreSQL command (since 3.11.0):
-
-```bash
-tcb postgres pgdoc enable -e <envId> --dry-run   # local check / preview first
-tcb postgres pgdoc enable -e <envId>             # enable (may adjust preload params + restart)
-tcb postgres pgdoc enable -e <envId> --force     # confirm coexistence switch
-```
-
-> ⚠️ `tcb postgres pgdoc enable` replaces the old raw API call
-> `tcb api tcb EnablePGDocumentExt`. Enabling can switch a previously document-DB environment onto
-> the PostgreSQL Document plugin (existing document data is cleared and not migrated automatically) —
-> confirm with the user and `--dry-run` first. It is PostgreSQL-env only. See `schema.md`.
+**Migrating to pgdoc:** dump, import into `pgdoc_data`, and validate the data before enabling pgdoc. See `../../postgresql-development-cloudbase/references/pgdoc.md` for the migration and `schema.md` for `tcb postgres pgdoc enable`. Its `--dry-run` checks current status only. Even without `--force`, `--yes` can approve clearing the old document data without migration and restarting the PG instance. Do not use it without explicit approval for those effects.
 
 ---
 

@@ -56,7 +56,7 @@ tcb db monitor slow-query   Analyze slow queries
 > ⚠️ Use the kebab-case `--env-id`. The old camelCase `--envId` still resolves as a hidden deprecated
 > alias, but it prints `⚠️ --envId 已废弃，请使用 --env-id` on every call — do not generate it.
 
-⚠️ In `--json` mode, interactive prompts are suppressed — commands that need `--instance-id` or `--yes` will **fail silently** without them.
+In `--json` mode, specify `--instance-id` on commands that select an instance. `config set` also requires `--yes` after approval; missing required options produce errors.
 
 ---
 
@@ -93,7 +93,7 @@ tcb db execute -e <envId> --sql "UPDATE users SET status = 'inactive' WHERE id =
 | Option | Description |
 |--------|-------------|
 | `-s, --sql <sql>` | Required — the SQL statement |
-| `--read-only` | Run in read-only mode |
+| `--read-only` | MySQL only; `db execute` on PostgreSQL warns and ignores it. It is not a PG write guard. |
 | `--json` | Rows for SELECT; affected-row info for mutations |
 
 ---
@@ -122,7 +122,7 @@ tcb db instance config set -e <envId> --instance-id <instanceId> --cpu 2 --memor
 
 ⚠️ Resizing changes CPU and memory together. May cause brief service interruption.
 
-⚠️ In `--json` mode, `config set` **requires `--yes`** — otherwise it fails silently (no interactive prompt available).
+⚠️ In `--json` mode, `config set` rejects a resize without `--yes`; obtain approval before adding it.
 
 ### Restart instance
 
@@ -159,7 +159,7 @@ tcb db backup create -e <envId> --type logic --databases db1,db2 --name nightly-
 
 ### Restore from backup — two strategies
 
-⚠️ Verify which strategy you need before running. Mixing flags causes validation failure.
+Choose one strategy and pass only its matching source. If you pass both source flags, the selected strategy uses its own and ignores the other; the CLI does not reject the combination.
 
 ```bash
 # Strategy A: Snapshot rollback (requires --backup-id)
@@ -271,7 +271,7 @@ tcb db backup drop -e <envId> --backup-id <backupId> --yes
 | Error / Symptom | Cause | Fix |
 |-----------------|-------|-----|
 | Missing instance in `--json` mode | `--instance-id` omitted | Add `--instance-id <id>` explicitly |
-| `config set` fails silently in JSON mode | Missing `--yes` | Add `--yes` to skip suppressed prompt |
+| `config set` reports a missing confirmation in JSON mode | Missing `--yes` | Confirm the resize with the user before adding `--yes` |
 | `--sql` missing | No SQL statement provided | Add `--sql "..."` |
 | Backup restore validation error | Strategy/flag mismatch | `snapRollback` → `--backup-id`; `timeRollback` → `--expect-time` |
 | `--cpu`/`--memory` missing | Incomplete resize | Both `--cpu` and `--memory` are required |

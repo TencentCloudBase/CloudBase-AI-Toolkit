@@ -28,13 +28,13 @@ Covers both Event Functions (普通云函数) and HTTP Functions (HTTP 云函数
 | Deploy single Event Function | `tcb function deploy <name>` |
 | Deploy HTTP Function | `tcb function deploy <name> --httpFn` |
 | Deploy HTTP + WebSocket | `tcb function deploy <name> --httpFn --ws` |
-| Deploy multiple | `tcb function deploy fn1 fn2` |
+| Deploy a subset | Run `tcb function deploy <name>` once per function |
 | Update code only (仅更新代码) | `tcb function code update <name>` |
 | Download deployed code | `tcb function code download <name> [dest]` |
 | Update config only (仅更新配置) | `tcb config update fn [name]` |
 | Invoke remotely (调用函数) | `tcb function invoke <name>` |
 | Invoke with params | `tcb function invoke <name> --params '{"key":"val"}'` |
-| Run locally (本地调试) | `tcb function run <name>` |
+| Run locally (本地调试) | `tcb function run --name <name>` |
 | View logs (查看日志) | `tcb logs search --query 'function_name:"<name>"'` |
 | View log by RequestId | `tcb logs search --query 'request_id:("<requestId>")'` |
 | Create trigger (创建触发器) | `tcb function trigger create <functionName> --trigger-name <t> --cron <cron>` |
@@ -46,8 +46,17 @@ Covers both Event Functions (普通云函数) and HTTP Functions (HTTP 云函数
 | Delete a version | `tcb function version delete <name> <version>` |
 | Get / set traffic split (流量) | `tcb function traffic get <name>` / `tcb function traffic set <name> <v1> <w1> [v2] [w2]` |
 | Get / set / delete provisioned concurrency | `tcb function concurrency get <name> [version]` / `set <name> <version> <n>` / `delete <name> <version>` |
-| Copy to another env | `tcb function copy <name> -t/--target <targetEnvId> [--force]` |
+| Copy under a new name in the same env | `tcb function copy <name> <newName> -e <envId>` |
 | Delete function | `tcb function delete <name>` |
+
+> **CLI 3.11.0 known defect:** `function copy` parses `-t` / `--target` as `target`, but its handler reads `targetEnvId` and falls back to the source environment. Do not use it for cross-environment promotion or add `--force`: it could overwrite a function in the source environment. From reviewed, version-controlled source and target-specific config, deploy and verify the target explicitly:
+>
+> ```bash
+> tcb function deploy my-function -e "$TARGET_ENV_ID"
+> tcb function detail my-function -e "$TARGET_ENV_ID"
+> ```
+>
+> This deploys only the named function from local source; it is not a full clone of online state. Check target-specific triggers, permissions, environment variables, versions and traffic separately.
 
 > Always run `tcb function <subcommand> --help` first to check current syntax. `tcb fn …` is a
 > compatibility alias for `tcb function …` (the 3.11.0 canonical name is `tcb function`).
@@ -66,32 +75,32 @@ Covers both Event Functions (普通云函数) and HTTP Functions (HTTP 云函数
 
 ## Workflow 1: Deploy Functions
 
+Set `ENV_ID` to the confirmed target. In CI or when switching environments, pass `-e` to both the write and its verification; a saved environment is not a substitute.
+
 ### Deploy All
 
 ```bash
 # Reads cloudbaserc.json → deploys every function listed
-tcb function deploy --all
+tcb function deploy --all -e "$ENV_ID"
 # Verify
-tcb function list
+tcb function list -e "$ENV_ID"
 ```
 
 ### Deploy Single Function
 
 ```bash
 # Event Function（普通云函数）
-tcb function deploy my-function
+tcb function deploy my-function -e "$ENV_ID"
 
 # HTTP Function（HTTP 云函数）— requires scf_bootstrap
-tcb function deploy my-http-fn --httpFn
-
-# Force overwrite existing
-tcb function deploy my-function --force
+tcb function deploy my-http-fn --httpFn -e "$ENV_ID"
+tcb function detail my-http-fn -e "$ENV_ID"
 ```
 
 ### Deploy Multiple (Selective)
 
 ```bash
-tcb function deploy func-a func-b func-c
+tcb function deploy func-a -e "$ENV_ID" && tcb function deploy func-b -e "$ENV_ID"
 ```
 
 ### Config-Only Update (仅更新配置，不上传代码)
@@ -126,8 +135,8 @@ tcb config update fn --all
 | ZIP package | `deployMode: "zip"` | Bundled dependencies |
 | Image (镜像) | `deployMode: "image"` | Custom runtime, large dependencies |
 
-Additional `function deploy` flags: `--path <path>` (deploy from a directory), `--runtime <runtime>`,
-`--install-dependency <boolean>`, `--code-secret <codeSecret>`, `--dir <dir>`, `--force`,
+Additional `function deploy` flags: `--path <path>` (create an HTTP access path), `--runtime <runtime>`,
+`--install-dependency <boolean>`, `--code-secret <codeSecret>`, `--dir <dir>` (local function directory), `--force`,
 `--metadata-file <path>`.
 
 > ⚠️ **Code encryption (代码加密)**: Once enabled, code cannot be downloaded in console.
@@ -148,13 +157,12 @@ When only code changed (no config changes):
 tcb function code update my-function
 ```
 
-When you need the **deployed** code locally (e.g. to inspect what is actually running):
+To inspect deployed code, download to a **new, empty directory**. Without `dest`, the CLI uses `<project>/<functionRoot>/<name>` (or `<name>-v<version>`). Confirming overwrite deletes the existing directory first; `--yes` does this without prompting.
 
 ```bash
-tcb function code download my-function              # newest code into ./my-function
-tcb function code download my-function ./out
-tcb function code download my-function --fn-version 3   # a published version (default $LATEST)
-tcb function code download my-function --code-secret <secret>  # if code encryption is enabled
+tcb function code download my-function ./inspect-latest -e "$ENV_ID"
+tcb function code download my-function ./inspect-v3 --fn-version 3 -e "$ENV_ID"
+# For encrypted code, the command also takes --code-secret <secret>.
 ```
 
 When only config changed (timeout, memory, env vars):
@@ -197,8 +205,7 @@ tcb logs search --query 'function_name:"my-function" AND "timeout"'
 # Failures only (aggregate by request_id; 202 = START/END middle state, must be excluded)
 tcb logs search --query 'function_name:"my-function" | select request_id, max(status_code) as status_code, max(ret_msg) as ret_msg where status_code>200 AND status_code!=202 AND retry_num=0 group by request_id limit 10'
 
-# Page through results: pass the Context returned by the previous call
-tcb logs search --query 'function_name:"my-function"' --context "<context>"
+# For another page, use the printed next command; it preserves the absolute window and envId.
 ```
 
 Useful cloud-function fields in `--query`: `function_name`, `request_id`, `status_code` (200 = success), `src` (`system` = platform log, `app` = user-code log), `log` (message body), `namespace` (envId), `qualifier` (version, `$LATEST`), `retry_num`.
@@ -216,7 +223,7 @@ tcb logs search --query 'request_id:("abc-123-def-456")' --sort asc
 tcb function invoke my-function --params '{"action":"test"}'
 
 # Local run for fast iteration（本地调试）
-tcb function run my-function --params '{"action":"test"}'
+tcb function run --name my-function --params '{"action":"test"}'
 ```
 
 ### Common Error Patterns
@@ -276,13 +283,14 @@ tcb function trigger delete daily-cleanup daily-timer
 
 ```bash
 # Deploy cron function to dev, then staging
-tcb env use env-dev-xxx
-tcb function deploy daily-cleanup
-tcb function trigger create daily-cleanup
+tcb function deploy daily-cleanup -e env-dev-xxx
+tcb function trigger create daily-cleanup -e env-dev-xxx
+tcb function detail daily-cleanup -e env-dev-xxx
 
-tcb env use env-staging-xxx
-tcb function deploy daily-cleanup
-tcb function trigger create daily-cleanup
+# Promote only after verifying dev.
+tcb function deploy daily-cleanup -e env-staging-xxx
+tcb function trigger create daily-cleanup -e env-staging-xxx
+tcb function detail daily-cleanup -e env-staging-xxx
 ```
 
 ### Publish a Version
@@ -339,9 +347,9 @@ tcb function layer list --layer my-layer            # a specific layer alias
 tcb function layer create my-layer --file ./layer.zip --runtime Nodejs18.15,Nodejs16.13
 tcb function layer delete                            # delete a layer in this env (interactive pick)
 
-# Bind / unbind
-tcb function layer bind my-function --layer my-layer --layer-version 1
-tcb function layer unbind my-function --layer my-layer
+# Bind / unbind use the exact LayerName from layer list, not the create alias.
+tcb function layer bind my-function --layer "my-layer_${ENV_ID}" --layer-version 1 -e "$ENV_ID"
+tcb function layer unbind my-function --layer "my-layer_${ENV_ID}" -e "$ENV_ID"
 tcb function layer sort my-function                  # re-order bound layers (path priority!)
 
 # Download a layer's content
@@ -362,9 +370,8 @@ You can also declare layers in `cloudbaserc.json` (`layers` array) and let `tcb 
 ### Function environment variables (`tcb function env`)
 
 ```bash
-# Pull the deployed environment variables of a function into a local file
-tcb function env pull my-function
-tcb function env pull my-function --output-file .env.local
+# --output-file is required. Choose a private, untracked path (it will be overwritten).
+tcb function env pull my-function --output-file .env.local -e "$ENV_ID"
 ```
 
 This is the read side. To **write** env vars, edit `envVariables` in `cloudbaserc.json` and push with
@@ -383,7 +390,7 @@ Inject secrets via environment variables — never hardcode credentials.
     "name": "my-function",
     "envVariables": {
       "DB_HOST": "10.0.0.1",
-      "API_KEY": "{{YOUR_API_KEY}}"  // 替换为实际密钥
+      "API_KEY": "{{env.API_KEY}}"  // resolved from the deployment environment
     }
   }]
 }
@@ -391,19 +398,16 @@ Inject secrets via environment variables — never hardcode credentials.
 
 ```bash
 # Update env vars without redeploying code
-tcb config update fn my-function
-# Verify
-tcb function detail my-function
-tcb function env pull my-function --output-file .env.local   # or dump them to a file
+tcb config update fn my-function -e "$ENV_ID"
+# Verify in the same environment; keep the output private.
+tcb function detail my-function -e "$ENV_ID"
 ```
 
 > 💡 For values you do not want in git, prefer CloudBase-managed configuration over a committed
 > `cloudbaserc.json`. The CLI has no per-function secret store — `tcb secrets`
 > only returns session credentials (see `cloudrun.md`).
 
-> ⚠️ **Env var update is a full replace, not a merge (环境变量更新为全量覆盖).**
-> Always include ALL env vars in the config — omitting one will delete it.
-> Workflow: `tcb function detail <name>` → copy existing vars → add new → update config.
+> ⚠️ **`config update fn` with nonempty `envVariables`:** interactively choose overwrite (the default) or merge (local values win on matching keys). `--yes` or `CLOUDBASE_CI=1` selects overwrite; non-interactive mode without either selects merge. Before an overwrite, compare the target variables and include every key you intend to keep.
 
 For CI/CD pipelines, use shell variable substitution:
 
@@ -444,7 +448,7 @@ const dbUrl = process.env.DB_URL;
       "runtime": "Nodejs18.15",
       "timeout": 60,
       "memorySize": 512,
-      "isHTTP": true                   // HTTP 云函数
+      "type": "HTTP"                   // HTTP 云函数
     }
   ]
 }
@@ -456,36 +460,27 @@ const dbUrl = process.env.DB_URL;
 |-------|-------------|---------|
 | `name` | 函数名称 (required) | — |
 | `handler` | 入口，格式 `filename.export` | `index.main` |
-| `runtime` | 运行时版本 | `Nodejs18.15` |
-| `timeout` | 超时时间（秒，max 900） | `3` |
-| `memorySize` | 内存（MB，128–3072，64 的倍数） | `256` |
-| `installDependency` | 云端安装依赖（仅 Event Function） | `false` |
+| `runtime` | Node.js runtime | SCF: `Nodejs20.19`; CBF: `Nodejs24.11` |
+| `timeout` | Seconds; the valid range depends on the function type (CLI validation accepts 7200 for WebSocket) | `3` |
+| `memorySize` | MB; CLI validation accepts 4096 for CBF | SCF: `256`; CBF: `1024` |
+| `installDependency` | Online dependency installation; for SCF Node.js 22+ package dependencies locally | `true` in the default Node.js deploy config |
 | `envVariables` | 环境变量 key-value | `{}` |
-| `isHTTP` | 是否为 HTTP 云函数 | `false` |
+| `type` | 函数类型 (`Event` / `HTTP`) | `Event` |
 | `triggers` | 触发器数组 | `[]` |
 | `functionRoot` | 所有函数的代码根目录 | `functions` |
-| `dir` | 单个函数的子目录（覆盖 name） | same as `name` |
+| `dir` | Function directory relative to the project root | `<functionRoot>/<name>` |
 | `ignore` | 部署时排除的文件 glob | `[]` |
 
 > ⚠️ **`handler` format (入口格式):** Must be `filename.export` — e.g., `index.main`.
 > Do NOT include file extension or directory path. Wrong: `src/index.main`, `index.js.main`.
 
 > ⚠️ **`functionRoot` vs `dir`:** `functionRoot` is the parent directory for ALL functions.
-> Each function folder name must match `name`. Use `dir` to override if the folder name
-> differs: `"dir": "actual-folder-name"`.
+> By default the directory is `<functionRoot>/<name>`. To override it, set the full project-relative
+> path, e.g. `"dir": "cloudfunctions/actual-folder-name"`.
 
 ### Supported Runtimes (运行时)
 
-| Runtime | Value | Notes |
-|---------|-------|-------|
-| Node.js 18 | `Nodejs18.15` | ✅ Recommended |
-| Node.js 16 | `Nodejs16.13` | ✅ Supported |
-| Node.js 14 | `Nodejs14.18` | ⚠️ Maintenance |
-| Node.js 12 | `Nodejs12.16` | ⚠️ Deprecated |
-| Python 3.10 | `Python3.10` | HTTP Function only |
-| Go 1.x | `Go1` | HTTP Function only |
-| Java 11 | `Java11` | HTTP Function only |
-| PHP 8 | `Php8.0` | HTTP Function only |
+CLI 3.11.0 accepts only `Nodejs24.11` for the CBF backend. On SCF, the Node.js choices are `Nodejs16.13`, `Nodejs18.15`, `Nodejs20.19`, `Nodejs22.21` and `Nodejs24.11`; non-Node choices include `Python3.10`, `Go1`, `Java11` and `Php8.0`. Check the target backend before reusing a config across environments.
 
 > HTTP Functions require `scf_bootstrap` file (executable, port 9000, LF line endings).
 
@@ -560,7 +555,7 @@ Before deploying:
 
 After deploying:
 
-- [ ] Verified with `tcb function detail <name>`?
+- [ ] Verified with `tcb function detail <name> -e <envId>` in the deployment target?
 - [ ] Tested with `tcb function invoke <name>`?
 - [ ] Checked logs with `tcb logs search --query 'function_name:"<name>"'` for startup errors?
 - [ ] Triggers working? (`tcb function detail <name>` — triggers are listed there; there is no `function trigger list`)
@@ -568,5 +563,4 @@ After deploying:
 When updating env vars:
 
 - [ ] Queried current vars first? (`tcb function detail <name>`)
-- [ ] Merged existing + new vars in config?
-- [ ] Did NOT overwrite — all existing vars preserved?
+- [ ] Chose merge or reviewed the complete set before overwrite (including CI `--yes`)?

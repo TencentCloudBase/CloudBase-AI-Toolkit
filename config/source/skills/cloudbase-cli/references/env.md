@@ -27,15 +27,17 @@ plus the per-environment sub-resources the CLI exposes under `tcb env`.
 
 ## `--platform-id`: environment vs platform pool
 
-Several `tcb env` subcommands switch behaviour when `--platform-id <platformId>` is passed:
-they then target the **platform resource pool** instead of a single environment.
+`--platform-id <platformId>` selects platform mode. Only `env create` targets the pool itself.
+For platform `modify`, `delete` and `usage`, pass the member environment explicitly with `-e <envId>`.
+Verify its membership in the intended pool first: the CLI sends the envId, not the pool ID, to those
+APIs. Even the platform delete preview echoes the supplied IDs; it does not verify membership.
 
 | Command | Without `--platform-id` | With `--platform-id` |
 |---------|------------------------|----------------------|
 | `env create` | Create an environment (needs `--package` etc.) | Create an environment under the pool — **mutually exclusive** with `--package/--region/--duration/--auto-renew` |
 | `env modify` | Change the environment package | Change **platform environment status** (`--status` / `--storage-status` / `--flexdb-status`) — mutually exclusive with `--package` |
 | `env delete` | Destroy the environment | Destroy a platform-pool environment (the pool and its other environments are untouched) |
-| `env usage` | Environment usage details | Pool usage by resource type, incl. credit consumption |
+| `env usage` | Environment usage details | One member environment's usage by resource type, including credit consumption |
 
 > ⚠️ Never mix the two modes: passing `--platform-id` together with `--package` is rejected.
 
@@ -44,7 +46,6 @@ they then target the **platform resource pool** instead of a single environment.
 ## Workflow 1: Inspect
 
 ```bash
-tcb env list --env-id <envId>            # env list supports pagination
 tcb env list --limit 20 --offset 0
 tcb env list --all                       # list ALL envs under the account (incl. platform/CloudRun)
 tcb env detail --env-id <envId>          # resource configuration detail
@@ -72,9 +73,9 @@ Omit it to show all modules returned by the service.
 > ⚠️ **Account-level vs environment-level credentials.** With an environment-level credential
 > (environment API Key, or `tcb login -e <envId>`), `env list` works but only shows the bound env
 > (it uses `DescribeEnvInfo`), and account-level commands — `env list --all`, `env create`,
-> `env modify`, `env renew`, `env delete`, `env usage`, `env info` — are rejected up front with
-> `ACCOUNT_SCOPE_UNAVAILABLE` (exit 2). Ask the user to log in with an account-level session for
-> those operations.
+> `env modify`, `env renew`, `env delete`, ordinary `env usage`, `env info` — are rejected with
+> `ACCOUNT_SCOPE_UNAVAILABLE` (exit 2). Platform-mode `env usage` can query the credential's bound
+> environment; it does not grant access to the rest of the pool.
 
 ### Usage / billing
 
@@ -82,8 +83,8 @@ Omit it to show all modules returned by the service.
 # Environment mode — resource usage / billing summary
 tcb env usage --env-id <envId>
 
-# Platform pool mode — usage by resource type, with resource-point consumption
-tcb env usage --platform-id <platformId> \
+# Platform mode — usage and resource-point consumption for this environment only
+tcb env usage --platform-id <platformId> -e <envId> \
   --start-date 2026-10-01 --end-date 2026-10-16 \
   --resource-types Database,Function,Storage --need-details
 ```
@@ -129,7 +130,7 @@ Other flags:
 | Flag | Meaning |
 |------|---------|
 | `--alias <alias>` | Environment alias |
-| `-r, --region <region>` | Region, default `ap-shanghai` |
+| `-r, --region <region>` | With `--yes` and no configured region, defaults to `ap-shanghai` (domestic) or `ap-singapore` (international) |
 | `--duration <duration>` | Purchase duration in months: `1-12`, `24` (default `1`) |
 | `--auto-renew` | Enable auto-renewal (default off) |
 | `--platform-id <platformId>` | Create under a platform resource pool |
@@ -175,7 +176,7 @@ tcb env modify --package baas_pf_enterprise --env-id <envId>
 tcb env renew --duration 12 --env-id <envId>
 
 # Platform-pool mode: enable/disable the environment and its services
-tcb env modify --platform-id <platformId> \
+tcb env modify --platform-id <platformId> -e <envId> \
   --status ENABLE --storage-status READONLY --flexdb-status ENABLE
 ```
 
@@ -197,8 +198,10 @@ tcb env delete --env-id <envId> --dry-run
 # 3. Destroy
 tcb env delete --env-id <envId> --yes
 
-# Platform pool
-tcb env delete --platform-id <platformId>
+# Platform member: verify pool membership first, then preview this exact environment.
+tcb env delete --platform-id <platformId> -e <envId> --dry-run
+# Only after explicit approval:
+tcb env delete --platform-id <platformId> -e <envId> --yes
 ```
 
 > ⚠️ Destroying an environment removes its resources. There is no undo. The `--dry-run` preview is
@@ -222,7 +225,7 @@ tcb env apikey delete --key-id <keyId> --env-id <envId>   # use this form for id
 | Flag | Meaning |
 |------|---------|
 | `--type <type>` | `api_key` (default) or `publish_key` |
-| `--expire <expire>` | Validity in **seconds**, minimum `7200`; `0` / omitted = never expires |
+| `--expire <expire>` | Validity in **seconds**; `0` / omitted = never expires. Nonzero values below `7200` trigger a warning but are sent to the service for validation. |
 | `--limit` / `--offset` | Pagination for `list` (defaults 10 / 0) |
 | `--key-id <keyId>` | Alternative to the positional arg for `delete` |
 
@@ -348,8 +351,8 @@ tcb env info --env-id <id> [--type M1,M2]    # Resource metric usage
 tcb env usage --env-id <id>                  # Usage / billing
 tcb env use <envId> | --unset                # Set / clear the global default env
 tcb env create [...]                         # Create (always PostgreSQL mode; --package/--region/...)
-tcb env modify --package <pkg>               # Change package (or platform status)
-tcb env renew --duration <months>            # Renew
+tcb env modify --package <pkg> -e <id>       # Change package
+tcb env renew --duration <months> -e <id>    # Renew
 tcb env rename <alias> --env-id <id>         # Change alias
 tcb env delete --env-id <id> [--dry-run]     # Destroy
 tcb env apikey list|create|delete            # Environment API Keys
@@ -358,7 +361,7 @@ tcb env login list|get|create|update|set     # Login methods / MFA (legacy auth_
 tcb env domain list|create|delete            # Safe domains (same as tcb gateway cors; tcb cors deprecated)
 ```
 
-**Global flags:** `-e/--env-id <envId>`, `--platform-id <platformId>`, `--json`, `--yes`, `--dry-run` (delete).
+**Global flags:** `-e/--env-id <envId>`, `--json`, `--yes`. `--platform-id` applies only to the four commands above; `--dry-run` is available on `env delete`.
 
 ---
 
@@ -366,14 +369,14 @@ tcb env domain list|create|delete            # Safe domains (same as tcb gateway
 
 | Error | Cause | Fix |
 |-------|-------|-----|
-| "环境不存在" / env not found | Wrong envId, or wrong site (国内站 vs 国际站) | Confirm envId with the user; check `tcb login --intl` site |
+| "环境不存在" / env not found | Wrong envId, or wrong site (国内站 vs 国际站) | Confirm envId with the user; check the site with `tcb config get isIntl` |
 | `ENV_ID_MISMATCH` (exit 3) | `-e/--env-id` disagrees with the env bound to the current environment-level credential | Use the bound envId, or log in with an account-level session for other envs |
-| `ACCOUNT_SCOPE_UNAVAILABLE` (exit 2) | Used `env list --all` / `env create` / `env usage` / `env info` / `modify` / `renew` / `delete` with an environment-level credential | Log in with a Tencent Cloud account-level session |
+| `ACCOUNT_SCOPE_UNAVAILABLE` (exit 2) | Used an account-level command such as `env create` or ordinary `env usage` with an environment-level credential | Log in with an account-level session; platform usage for the bound env is an exception |
 | `unknown option '--postgresql'` | `env create` no longer accepts `--postgresql` (removed in 3.9.5) | Drop the flag — all new environments are PostgreSQL mode |
 | `--package` rejected on `env create` | Passed together with `--platform-id` | They are mutually exclusive — pick one mode |
 | Package change not applied | Used `env create` flags on `env modify` | `env modify` takes `--package`, not the create-only flags |
 | `env usage` returns nothing | Sub-account lacks billing permission, or wrong date range | Use platform mode dates, or ask the user |
-| API Key immediately invalid | `--expire` below 7200 s | Minimum validity is `7200` seconds; use `0` for no expiry |
+| API Key expiry warning | Nonzero `--expire` below 7200 s | The CLI forwards it; check the service response or request at least 7200 seconds |
 | Safe domain add silently partial | Mixed separators (`,` vs `/`) | `tcb gateway cors` splits on `,`/space; `tcb env domain` splits on `/` |
 | `env login` fails on an auth_v4 env with `CAPABILITY_UNAVAILABLE` | `env login` only supports auth_v2 / auth_v3 | Use `tcb config pull auth --stdout` / `tcb config update auth` (see `auth.md`) |
 | `env access` rejected | Package is not enterprise / platform | `env access` is only available on enterprise / platform packages |
@@ -383,7 +386,7 @@ tcb env domain list|create|delete            # Safe domains (same as tcb gateway
 ## Self-Check
 
 - [ ] Confirmed the target envId with the user (never auto-picked)?
-- [ ] Checked whether the task is environment mode or `--platform-id` pool mode?
+- [ ] For platform `modify` / `delete` / `usage`: verified pool membership and passed the member's envId with `-e`?
 - [ ] For `env delete`: ran `--dry-run` and showed the preview before executing?
 - [ ] For PG environments: handed over to the `postgresql-development-cloudbase` skill?
 - [ ] For API Keys: never echoed the key into logs / commits?

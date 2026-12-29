@@ -40,8 +40,8 @@ tcb hosting list --env-id <envId>
 ### Deploy Variations
 
 ```bash
-# Deploy current directory
-tcb hosting deploy --env-id <envId>
+# From a directory containing only publishable files
+tcb hosting deploy . -e <envId>
 
 # Deploy to a sub-path
 tcb hosting deploy ./dist /v2 --env-id <envId>
@@ -53,10 +53,10 @@ tcb hosting deploy ./index.html --env-id <envId>
 tcb hosting deploy ./dist/index.html /index.html --env-id <envId>
 
 # CI/CD: non-interactive with JSON output
-tcb hosting deploy ./dist --env-id $ENV_ID --json
+tcb hosting deploy ./dist -e "$ENV_ID" --verify --json
 ```
 
-> ⚠️ Deploy overwrites existing files at the same path. There is no built-in versioning — consider cleaning old files before redeploying.
+> ⚠️ Deploy overwrites existing files at the same path. There is no built-in version history; do not clear the live site before uploading.
 
 ### Deploying to a Shared Bucket Environment
 
@@ -69,31 +69,26 @@ Platforms that create many environments under one account may keep hosting files
 ## Workflow 2: Safe Deletion
 
 ```bash
-# 1. Always preview first
-tcb hosting delete --dry-run --env-id <envId>
+# File: review the preview and get approval before running the second command
+tcb hosting delete path/to/file --dry-run -e <envId>
+tcb hosting delete path/to/file -e <envId>
 
-# 2. Delete a specific file
-tcb hosting delete path/to/file --env-id <envId> --yes
-
-# 3. Delete a directory
-tcb hosting delete path/to/dir --dir --env-id <envId> --yes
+# Directory: keep the prefix, --dir and environment identical
+tcb hosting delete path/to/dir --dir --dry-run -e <envId>
+tcb hosting delete path/to/dir --dir -e <envId>
 ```
 
 > ⚠️ Always use `--dry-run` first before bulk deletions.
 
 > ⚠️ CDN cache delay: deleted files may remain accessible for 5-10 minutes. Flush CDN cache in console if needed.
 
-### Clean Redeploy Pattern
+### Redeploy without clearing the site
+
+Upload the new build and check the same destination; a normal deploy leaves unrelated files intact. If old files must be removed, use the scoped deletion workflow above. An empty delete path targets the entire site and its confirmation defaults to **no**; bare `hosting delete --yes` does not clear it.
 
 ```bash
-# Preview what will be deleted
-tcb hosting delete --dry-run --env-id <envId>
-
-# Delete all hosted files
-tcb hosting delete --env-id <envId> --yes
-
-# Deploy fresh build
-tcb hosting deploy ./dist --env-id <envId>
+tcb hosting deploy ./dist --verify -e "$ENV_ID"
+tcb hosting list -e "$ENV_ID"
 ```
 
 ---
@@ -144,12 +139,10 @@ tcb hosting download / ./hosting-backup --dir --env-id <envId>
 | Option | Description |
 |--------|-------------|
 | `-e, --env-id <envId>` | Target environment ID |
-| `--yes` | Skip interactive confirmation |
+| `--yes` | Use the confirmation default (empty-path deletion defaults to no) |
 | `--json` | JSON output for scripting |
 | `--dry-run` | Preview mode (delete only) |
 | `-d, --dir` | Operate on directory |
-| `-l, --limit <n>` | Max items returned (default 50) |
-| `--offset <n>` | Skip N items (default 0) |
 
 ---
 
@@ -180,10 +173,10 @@ tcb hosting download <cloudPath> [localPath] --env-id <id>  # Download files
 ## Self-Check
 
 - [ ] `tcb` CLI installed, version >= 3.0.0
-- [ ] Logged in (`tcb login`) and correct environment set (`tcb env use <envId>`)
+- [ ] Logged in (`tcb login`) and using the confirmed `-e <envId>` for deploy and verification
 - [ ] Static hosting already enabled for the environment (the CLI does not enable it)
 - [ ] On a shared hosting bucket, `cloudPath` is written as a plain path with no BasePath
 - [ ] Build output ready locally before deploying (e.g. `npm run build` completed)
 - [ ] For deletion: previewed with `--dry-run` first
-- [ ] For CI/CD: `--env-id` specified (deletions also need `--yes`)
+- [ ] For CI/CD: explicit `--env-id`; destructive steps previewed and approved for the same path
 - [ ] CDN cache delay considered (5-10 min after updates/deletions)

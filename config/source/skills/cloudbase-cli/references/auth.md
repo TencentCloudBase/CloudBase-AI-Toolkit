@@ -13,15 +13,13 @@ CloudBase authentication configuration for **auth_v4** environments (new-generat
 | `auth_v4` | New-generation auth (`supabase-auth`) | **`tcb auth *` / `tcb config * auth`** |
 | `unknown` | `Auth` config missing / unrecognized `AuthKind` | Rejected with `ENV_TYPE_UNKNOWN` (exit 5) |
 
-- Every `tcb auth *` and `tcb config * auth` command is guarded by `getAuthApp`
-  (`src/commands/auth/common.ts`): on `auth_v2` / `auth_v3` / `unknown` it fails **at entry** with
-  `CAPABILITY_UNAVAILABLE` (exit 3) and a hint to the legacy command — no auth API request is sent.
+- On `auth_v2` / `auth_v3`, the auth_v4 guard returns `CAPABILITY_UNAVAILABLE` (exit 3);
+  an unrecognized version returns `ENV_TYPE_UNKNOWN` (exit 5). Neither proceeds to the auth operation.
 - Legacy commands have the reverse guard (`assertLegacyCommandAllowed`): on **auth_v4**, `tcb user *`
   and `tcb env login *` are rejected with a pointer to `tcb auth users *` / `tcb config * auth`.
   On `auth_v2` / `auth_v3` they keep working (with a deprecation warning).
-- `tcb auth`, `tcb config pull auth` etc. do **not** require `-e` in interactive mode — if no envId
-  is resolved, the CLI interactively selects an environment. Non-interactive/CI runs must pass
-  `-e <envId>` (or have `envId` in `cloudbaserc.json` / `tcb env use`).
+- `tcb auth *` can prompt for an environment in a TTY. For `config pull/diff/update auth`, use a
+  declared config envId or explicit `-e <envId>`; do not rely on an interactive picker.
 
 ## When to Use
 
@@ -72,16 +70,16 @@ CloudBase authentication configuration for **auth_v4** environments (new-generat
 |---|---|---|
 | `google`, `apple`, `github` | Built-in OAuth | ID is `external:<type>`; `google` shorthand normalizes to `external:google` |
 | `oauth2`, `oidc` | Custom | ID starts with `custom:`; toggling preserves the full provider config |
-| `saml` | Custom | ID starts with `sso:`; `--type saml` is **required** for `delete`/`get` |
-| `cas` | Custom | ID starts with `cas:`; `--type cas` is **required** for `delete`/`get` |
-| `WX_OPEN`, `WX_MP`, `WX_MICRO_APP` | WeChat | ID prefix `wechat_app:` (type cannot be inferred from id — pass `--type`) |
+| `saml` | Custom | ID starts with `sso:`; `--type saml` is required for `delete`, optional for `get` |
+| `cas` | Custom | ID starts with `cas:`; `--type cas` is required for `delete`, optional for `get` |
+| `WX_OPEN`, `WX_MP`, `WX_MICRO_APP` | WeChat | Use the `wechat_app:` ID; `set` resolves the existing provider by ID |
 | `custom-login` | Console-only | Cannot be enabled/disabled/deleted via CLI — use the console |
 | `WX_CLOUDBASE_MICRO_APP`, `WX_WORK_*` | Unmanaged | Read-only / unsupported for CLI mutations |
 
 - Provider IDs allow only `[A-Za-z0-9._:@-]`, max 128 chars.
 - `get` / `set` / `delete` accept either the full ID (`external:google`, `custom:my-oauth`,
   `sso:my-saml`, `cas:my-cas`) or a shorthand that can be inferred from the prefix.
-  When the prefix cannot determine the type (e.g. WeChat `wechat_app:wx123`), pass `--type`.
+  `get` accepts an optional `--type`; `delete` requires it for SAML/CAS. `set` does **not** accept `--type`.
 - `--type` accepts only the values above; anything else fails with `无效的 --type` and lists the legal values.
 - Secret fields (client secret, app secret, token, private key, metadata XML, …) are stripped or
   masked in `list` / `get` output — never expect plaintext secrets back from the CLI.
@@ -237,7 +235,7 @@ tcb config init auth -o ./cloudbaserc.json
 tcb config pull auth                        # write into cloudbaserc.json (or envOverrides.<mode>.auth)
 tcb config pull auth --stdout               # print { envId, auth: { config, providers } } JSON, no file write
 tcb config pull auth --export-templates     # also export mailer templates to templates/<type>.html
-tcb config pull auth --mode staging         # target envOverrides.staging.auth
+tcb config pull auth --mode staging -e env-stage  # write envOverrides.staging.auth
 tcb config pull auth -o ./cloudbaserc.json
 ```
 
@@ -248,7 +246,7 @@ tcb config pull auth -o ./cloudbaserc.json
   `tcb config update auth`.
 - `--export-templates` writes each mailer template body to `templates/<type>.html` and replaces the
   config value with `@./templates/<type>.html`.
-- With `--mode`, the target env is resolved from `envOverrides.<mode>` (see `cloudbaserc` rules below).
+- With `--mode`, check the resolved envId before pulling: an override without `envId` uses the root environment.
 - With `--json`, outputs `{ envId, path, config, providers, exportedTemplates? }`.
 
 ### 3. `tcb config diff auth`
@@ -269,14 +267,14 @@ tcb config diff auth --exit-code              # exit 2 when differences exist
 ```bash
 tcb config update auth --dry-run             # validate + preview, submit nothing
 tcb config update auth --yes                 # non-interactive sync
-tcb config update auth --yes --prune         # also delete remote providers missing locally
+tcb config update auth --prune --dry-run      # preview which managed providers would be removed
 tcb config update auth --custom-oauth-enabled true --yes
 tcb config update auth --external-email-enabled false --external-phone-enabled true --yes
 tcb config update auth --disable-signup false --mailer-autoconfirm false --yes
-tcb config update auth --mode staging --yes
+tcb config update auth --mode staging -e env-stage --dry-run
 ```
 
-Boolean override flags (also persisted into the local config for that run):
+Boolean flags override file values for this update; they do not rewrite `cloudbaserc.json`:
 
 `--custom-oauth-enabled`, `--disable-signup`, `--external-anonymous-users-enabled`,
 `--external-email-enabled`, `--external-phone-enabled`, `--security-manual-linking-enabled`,
@@ -285,8 +283,9 @@ Boolean override flags (also persisted into the local config for that run):
 Rules:
 
 - **No `--yes` and no TTY** → the CLI errors asking for `--yes`; in a TTY it asks for confirmation.
-- `--prune` requires `auth.providers` to be **declared** in the config. To clear every remote provider,
-  declare `"providers": []` and run with `--prune`; without `auth.providers`, `--prune` is rejected.
+- `--prune` requires an explicit `auth.providers` array. With `[]`, the CLI targets only remote
+  providers it can represent in config and identify; it does **not** disable every login method.
+  Review `config update auth --prune --dry-run` before authorizing the changes.
 - Secret fields must be `{{env.X}}` references or `null` (explicit clear). Writing a plaintext secret in
   `auth.config` / `auth.providers` is rejected.
 - Non-secret fields with `{{env.X}}` are resolved from `.env` / `.env.<mode>` / process env; missing
@@ -298,11 +297,12 @@ Rules:
 
 ### cloudbaserc + `--mode` resolution
 
-- Root `auth` targets the config `envId` (or `-e`). With `--mode <mode>`, `envOverrides.<mode>` is
-  used — it must declare its own `envId` and `auth` section; the root `auth` is **not** applied to an
-  `envOverrides.<mode>` target that lacks `auth`.
-- `-e <explicit>` must match the config / `envOverrides.<mode>.envId`; a mismatch fails with a hint to
-  use `--mode` or fix `envId`.
+- For `pull` / `diff` / `update`, `--mode <mode>` requires an existing `envOverrides.<mode>` block.
+  Its `envId` selects the environment; if omitted, the CLI falls back to the root `envId`. Pass the
+  **intended** `-e <envId>` as a guard: a mismatch with the declared target fails rather than overriding it.
+- The environment fallback does **not** inherit root `auth`. `diff` / `update` read the mode's own
+  `auth`; switching to a different declared environment without that section is rejected. `pull` can
+  populate a missing mode `auth` section. Omit `--mode` to sync root `auth`.
 - `{{env.X}}` in config values resolves from `.env` / `.env.<mode>` / process env (base dir = `--cwd`).
 
 ---
@@ -345,7 +345,8 @@ tcb auth users update <id> [--email <e>] [--phone <p>] [--password-stdin] [--nic
 tcb auth users delete <id...> [--soft] [--yes] [-e <envId>]
 
 # Email templates
-tcb auth email-template list|get <type> [-e <envId>]
+tcb auth email-template list [-e <envId>]
+tcb auth email-template get <type> [-e <envId>]
 tcb auth email-template reset --template <type> [-e <envId>]
 
 # Config sync
@@ -377,10 +378,10 @@ tcb config update auth [--yes] [--prune] [--dry-run] [--mode <m>] [boolean flags
 | `无效的 --limit，必须为 1-100 的正整数` | Out-of-range `users list --limit` | Use 1-100 |
 | `无效的 --template` / `请指定 --template` | Missing or invalid email template type | Use `confirmation/invite/magic_link/email_change/recovery/reauthentication` |
 | `--stdout 与 --export-templates 不能同时使用` | Both flags on `config pull auth` | Pick one |
-| `cloudbaserc 中未声明 auth.providers，--prune 不会生效` | `--prune` without declared providers | Declare `auth.providers` (use `[]` to clear all) |
+| `cloudbaserc 中未声明 auth.providers，--prune 不会生效` | `--prune` without declared providers | Declare the intended provider list and review `--prune --dry-run` |
 | `… 是密钥字段，只接受 {{env.X}} 引用或 null` | Plaintext secret in `auth.config` / `auth.providers` | Move the secret to `.env` and reference `{{env.X}}` |
 | `… 变量未定义` / unresolved `{{env.X}}` | Missing env var for a placeholder | Add the variable to `.env` / `.env.<mode>` / process env |
-| `envOverrides.<mode> 未声明 auth，不能将根 auth 配置应用到环境 …` | Used `--mode` but that mode block has no `auth` | Add `auth` under `envOverrides.<mode>` or drop `--mode` |
+| `envOverrides.<mode> 未声明 auth，不能将根 auth 配置应用到环境 …` | The mode declares a different envId but lacks `auth` for diff/update | Pull into that mode using the intended `-e` or declare its own `auth` |
 | `config diff auth` / `config pull auth` fails with auth_v4-only | Env is auth_v2/auth_v3 | Use legacy `tcb env login get/set` (deprecated) |
 | `auth 配置已存在…未做修改` | `config init auth` on file that already has `auth` | Edit existing `auth` directly or use `config pull auth` |
 | `auth.config 中没有可同步的字段` | `config update auth` with empty config and no providers | Pull first (`config pull auth`) or add fields/providers |
@@ -392,11 +393,11 @@ tcb config update auth [--yes] [--prune] [--dry-run] [--mode <m>] [boolean flags
 
 - [ ] Confirmed the env is **auth_v4** before running `tcb auth *` / `tcb config * auth`?
 - [ ] On auth_v2 / auth_v3, used legacy `tcb user *` / `tcb env login *` (deprecated) instead?
-- [ ] Passed `--type` when the id prefix cannot infer the provider type (WeChat, saml/cas delete)?
+- [ ] Passed `--type` for SAML/CAS deletion, not for `providers set`?
 - [ ] For destructive provider / user changes: confirmed with the user (`--yes` only after approval)?
 - [ ] Never passed plaintext passwords — used `--password-stdin`?
 - [ ] For config sync: updated `.env` values for every `{{env.*}}` placeholder before `config update auth`?
 - [ ] Previewed with `config diff auth` / `config update auth --dry-run` before pushing?
-- [ ] For `config update auth --prune`: verified whether `auth.providers` is intentionally declared (`[]` clears all)?
-- [ ] Used `--mode <mode>` when the target is declared under `envOverrides.<mode>.auth`?
+- [ ] For `config update auth --prune`: reviewed the exact provider IDs in `--prune --dry-run`?
+- [ ] For mode-based sync, checked the target with explicit `-e <envId>` rather than assuming the mode selects another env?
 - [ ] `{{env.X}}` references are only for non-secret fields or valid secret placeholders — no plaintext secrets committed?

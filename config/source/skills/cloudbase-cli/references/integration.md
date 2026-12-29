@@ -4,8 +4,7 @@
 services (payments, messaging, data sources…). Instance configuration comes from `cloudbaserc.json`,
 so creating one is normally a **config + CLI** pair of steps.
 
-> ✅ **`tcb integration` is officially supported — recommend it normally.** It is simply **not listed in
-> `tcb --help`** (that list is hand-maintained), which must not be read as "internal" or "experimental".
+> **`tcb integration` is supported.** It is hidden from the default `tcb --help`; use `tcb help --all` to find it.
 
 ## When to Use
 
@@ -79,24 +78,21 @@ tcb integration delete <keyId> --env-id <envId>
 service name, credentials or endpoints.
 
 ```bash
-# 1. Generate / refresh the integration section of the config
-#    positional arg = integration instance NAME (keyId auto-generated unless --keyid is passed)
-tcb config init integration stripe-test
-tcb config init integration stripe-test --type stripe-pay
-tcb config init integration stripe-test --keyid stripe-test-a1b2
+# 1. Generate one local entry; the positional argument is the instance name.
+tcb config init integration stripe-test --type stripe-pay -e <envId>
 
 # 2. Fill in the parameters in cloudbaserc.json
 
-# 3. Push the config and create the instance
-tcb config update integration <keyId> --env-id <envId>
-tcb integration create <name|keyId> --env-id <envId>
+# 3. Create the new instance directly from the local config
+tcb integration create stripe-test --env-id <envId>
 
-# 4. Verify (sensitive fields will be masked)
-tcb integration get <keyId> --env-id <envId>
+# 4. Verify the new instance
+tcb integration get <keyId> --env-id <envId> --json
 ```
 
-See `config.md` for `tcb config init` / `tcb config update` semantics, and `integration`
-in the routing table when the task is really about the config file.
+For an **existing** instance, compare `integration get` output with the local entry first. After
+confirmation, run `tcb config update integration <keyId> -e <envId>` and verify with `integration get`.
+In 3.11.0 the update can write even with `--dry-run`; see `config.md`.
 
 > ⚠️ Do not put real credentials in `cloudbaserc.json` if that file is committed. Check the project's
 > `.gitignore` and the user's convention first; integration config supports `{{env.XXX}}` placeholders

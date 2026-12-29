@@ -60,8 +60,8 @@ Almost every subcommand accepts the same four:
 
 | Flag | Meaning | Default |
 |------|---------|---------|
-| `--since <since>` | Start time; relative (`1h`, `30m`, `2d`) or absolute | `1h` |
-| `--until <until>` | End time; relative (`now`, `5m`) or absolute | `now` |
+| `--since <since>` | Relative start (`30s`, `30m`, `1h`, `2d`, or `now`) | `1h` |
+| `--until <until>` | Relative end (same syntax as `--since`; no absolute timestamps) | `now` |
 | `--metric-name <name...>` | Metric(s) to query; comma-separated single value (`A,B`) or repeat the flag. Omitted = all metrics for that resource | all |
 | `--period <period>` | Aggregation period **in seconds**: `300` (5 min) / `3600` (1 h) / `86400` (1 d) | auto by range |
 
@@ -82,16 +82,15 @@ tcb monitor function my-func --env-id <envId>
 
 # Last 6 hours, 5-minute buckets, only two metrics
 tcb monitor function my-func --since 6h --period 300 \
-  --metric-name Invocation,MemoryUse --env-id <envId>
+  --metric-name FunctionInvocation,FunctionConcurrencyMemoryMB --env-id <envId>
 
-# Absolute window
-tcb monitor function my-func \
-  --since "2026-10-16 00:00:00" --until "2026-10-16 12:00:00" --env-id <envId>
+# Window from 12 hours ago until 1 hour ago
+tcb monitor function my-func --since 12h --until 1h -e <envId>
 
 # PostgreSQL metrics (PG env only)
 tcb monitor pgsql --env-id <pgEnvId>
 tcb monitor pgsql --metric-name PostgreSQLCpu --since 1d --env-id <pgEnvId>
-tcb monitor pgsql --metric-name PostgreSQLQps --metric-name PostgreSQLTps --env-id <pgEnvId>
+tcb monitor pgsql --metric-name PostgreSQLQps,PostgreSQLTps -e <dedicatedPgEnvId>
 tcb monitor schema pgsql                       # list valid PostgreSQL metric names
 
 # CloudRun service, single version
@@ -100,15 +99,14 @@ tcb monitor cloudrun my-service --service-version my-service-001 --since 2h --en
 # Gateway API-dimension calls from mini-program APIs
 tcb monitor gateway api --api-type wx --since 1h --env-id <envId>
 
-# Gateway resource dimension (quote the id — it contains |)
-tcb monitor gateway resource --resource-id "<domain>|<path>|<resource>" --env-id <envId>
+# Gateway resource dimension: quote the full resource ID, including both |:| separators
+tcb monitor gateway resource --resource-id "example.com|:|/api/users|:|cloudfunction" --env-id <envId>
 
 # JSON for programmatic use
 tcb monitor function my-func --env-id <envId> --json
 ```
 
-> ⚠️ `monitor gateway` takes a **positional** `dimension` (`api` | `resource`). Unlike `--api-type`,
-> it cannot be omitted.
+> `monitor gateway api` requires `--api-type wx` or `--api-type http_openapi`; `monitor gateway resource` requires `--resource-id` instead.
 
 > ⚠️ `--period` is in **seconds**, not a string like `5m`. `--period 300`, not `--period 5m`.
 

@@ -127,9 +127,9 @@ deprecated `tcb policy list`):
         "writable": true
       }
       // "extension": { "configured": ..., "rego": "...", "source": "platform", "writable": false }
-    },
-    "requestIds": { "custom": "<id>" }
-  }
+    }
+  },
+  "meta": { "requestIds": { "custom": "<id>" } }
 }
 ```
 
@@ -196,8 +196,8 @@ tcb gateway policy set "$(cat policy.rego)" --env-id <envId> --yes
 ### Step 3 — `tcb gateway policy reset` (clear the custom layer)
 
 ```bash
-tcb gateway policy reset --env-id <envId> --yes
-tcb gateway policy reset --env-id <envId> --json
+# After saving the current policy and obtaining approval:
+tcb gateway policy reset --env-id <envId> --yes --json
 ```
 
 - Clears `authz.user.rego`, falling back to platform default authorization.

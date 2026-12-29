@@ -46,7 +46,7 @@ tcb config delete isIntl            # fall back to env var / default
 
 Only two keys exist:
 
-| Key | Type | Meaning | Env var override |
+| Key | Type | Meaning | Env var fallback |
 |-----|------|---------|------------------|
 | `isIntl` | boolean | Whether to use the international site | `TCB_IS_INTL` |
 | `lang` | string | Language: `zh` (中文) / `en` (English) | `TCB_LANG` |
@@ -55,10 +55,9 @@ Resolution order for `get`: local store → env var → default.
 
 > ⚠️ **Site confusion is the #1 cause of "invalid token" / "env not found".** `isIntl` decides which
 > site the CLI talks to. A credential issued on one site does not work on the other.
-> - One-off: `tcb login --intl true` / `--intl false` (takes effect immediately for that process)
-> - Persistent: `tcb config set isIntl <true|false>`
->
-> Pick one method, and make sure it matches the site the target envId actually lives on.
+> `tcb login --intl true` / `--intl false` selects the site for this login **and saves `isIntl` for
+> subsequent commands**. To change it without logging in, use `tcb config set isIntl true` or
+> `tcb config set isIntl false`. Check `tcb config get isIntl` against the target environment's site.
 
 ---
 
@@ -117,6 +116,12 @@ tcb config diff auth --exit-code             # exit code 2 when differences exis
 
 ### Push the config file to the cloud
 
+> ⚠️ In CLI 3.11.0, `config update fn` and `config update integration` **accept `--dry-run` but can still write to the cloud**. Do not use it to preview either module.
+> - Functions: run `tcb config diff fn <name> -e <envId>`; review command-line overrides separately.
+> - Existing integrations: compare `tcb integration get <keyId> -e <envId> --json` with the local entry (sensitive fields are masked).
+>
+> Show the changes and get confirmation before updating.
+
 ```bash
 tcb config update fn myFunc                  # push one function's config (no code upload)
 tcb config update fn myFunc --timeout 30 --memory 512
@@ -124,7 +129,7 @@ tcb config update fn --all
 tcb config update integration key-xxx
 
 # auth_v4 config sync (see auth.md)
-tcb config update auth --dry-run             # local validation + preview only
+tcb config update auth --dry-run             # reads cloud auth state to build the preview; no cloud writes
 tcb config update auth --yes                 # push auth.config (+ auth.providers)
 tcb config update auth --prune --yes         # also delete extra cloud identity providers
 tcb config update auth --custom-oauth-enabled true --yes
@@ -138,13 +143,10 @@ tcb config update auth --disable-signup false --mailer-autoconfirm false --yes
 `config update auth` boolean overrides: `--custom-oauth-enabled`, `--disable-signup`,
 `--external-anonymous-users-enabled`, `--external-email-enabled`, `--external-phone-enabled`,
 `--security-manual-linking-enabled`, `--mailer-autoconfirm`; plus `--prune`, `--dry-run`;
-`--prune` requires `auth.providers` to be declared (use `[]` to clear all). Non-interactive runs
-need `--yes`.
+`--prune` requires `auth.providers` to be declared (use `[]` to clear all). Non-interactive writes
+need `--yes`; a dry run does not.
 
 > ⚠️ `tcb function config update <name>` (legacy `tcb fn config update`) is deprecated — this is its replacement. See `functions.md`.
-
-> ⚠️ **Verify before pushing.** `config update` overwrites the cloud-side config. Run
-> `tcb config diff fn` / `config diff auth` first and show the user what will change.
 
 ---
 
@@ -272,8 +274,7 @@ tcb ai --reset                          # reset it
 > ⚠️ Writing MCP/Skills config modifies the user's IDE/tool setup. `--scope global` touches the user's
 > home directory — confirm the scope and directory with the user before running it.
 >
-> ℹ️ `tcb ai` **is** listed in `tcb --help` (the version banner advertises it too). Use it when the user
-> asks to set up CloudBase MCP / Skills in an AI tool.
+> ℹ️ `tcb ai` is hidden from default `tcb --help`, but appears in `tcb help --all`.
 
 ---
 
@@ -309,7 +310,7 @@ tcb rollback                                     # revert the standalone CLI one
 |-------|-------|-----|
 | `invalid token` / env not found | CLI pointed at the wrong site | Check `tcb config get isIntl`; align with the env's site |
 | "未知的配置项" | `config get/set` only accepts `isIntl` / `lang` | Do not pass `cloudbaserc.json` keys here |
-| `config diff integration` not supported | `diff` is `fn` / `auth` only | Diff integrations manually via `tcb integration list` |
+| `config diff integration` not supported | `diff` is `fn` / `auth` only | Compare the local entry with `tcb integration get <keyId> -e <envId> --json` |
 | `config diff auth` fails with "auth_v4 only" | Env is auth_v2/auth_v3 | Use legacy `tcb env login get` / `set` (deprecated) instead |
 | `config update auth --prune` rejected | `auth.providers` not declared in `cloudbaserc.json` | Declare `auth.providers` (use `[]` to clear all) or drop `--prune` |
 | Config pushed but function unchanged | `config update` only pushes config, not code | Use `tcb function code update` / `tcb function deploy` for code |
@@ -325,8 +326,8 @@ tcb rollback                                     # revert the standalone CLI one
 
 - [ ] Did I use the right half of `tcb config` (local settings vs project sync)?
 - [ ] For site changes: is `isIntl` consistent with the target envId's site?
-- [ ] For `config update`: ran `tcb config diff` and showed the user the changes first?
-- [ ] For `config * auth`: confirmed the env is auth_v4 (see `auth.md`) and non-interactive runs pass `--yes`?
+- [ ] Before a config update, reviewed the function/auth diff or compared the existing integration by keyId?
+- [ ] For `config * auth`: confirmed the env is auth_v4 (see `auth.md`) and passed `--yes` for non-interactive writes?
 - [ ] For `validate`: remembered it is local-only and exits 1 on failure?
 - [ ] Did I avoid the retired `tcb pull` / `tcb init <template>` / `tcb new <appName>` and point the user to `tcb ai --template <name>` or the examples repo instead?
 - [ ] For `self-update`: got user approval (or pinned a version in CI instead)?
