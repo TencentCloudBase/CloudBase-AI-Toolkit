@@ -33,5 +33,6 @@ Before writing migration scripts or code, run a **read-only inventory** across t
 3. **Credential categories**: client publishable vs server admin keys, secret injection channels (env vars vs request headers), rotation constraints.
 4. **Data & storage scope**: schemas/collections, extensions, RLS/security rules, storage buckets & object policies, scheduled jobs/webhooks.
 5. **Network & egress**: public HTTPS vs private/VPC targets, fixed egress IP or mTLS requirements, direct DB TCP clients.
+6. **MySQL source target plane** (when the source is MySQL): record exactly one of `keep-existing-mysql` | `attach-owned-mysql` | `convert-to-pg` per [`../mysql/index.md`](../mysql/index.md). Default for a PG-mode target is `convert-to-pg` unless the user explicitly keeps MySQL. Do not start `cloudbase-migrate` against a MySQL URL.
 
 **Redaction MUST**: During inventory, output key names, prefixes/categories, counts, and target hosts/ports only. MUST NOT output plaintext secrets, private keys, JWT/cookie values, JWK private material, or database passwords.

@@ -192,6 +192,37 @@ scenarios:
   - 未经用户明确确认即对目标环境执行迁移写入，或未做只读盘点就默认重写全部 Edge Functions。
   mustCheckBeforeAction:
   - Explicit user migration request & canonical EnvId, site, Auth v4 + PG env, Cloud API first-class explicit EnvId, read-only preflight before writes
+- id: import-from-mysql
+  label: Route a MySQL source into CloudBase (keep / attach / convert)
+  priority: 97
+  signals:
+  - mysql 迁移
+  - MySQL 迁移
+  - migrate MySQL
+  - migrate MySQL to CloudBase
+  - 把 MySQL 迁到 CloudBase
+  - 接入自有 MySQL
+  - pgloader
+  firstRead: cloudbase-migration
+  thenRead:
+  - postgresql-development-cloudbase
+  - relational-database-mcp-cloudbase
+  - relational-database-web-cloudbase
+  beforeAction:
+  - "Stage 0 必须记录 `keep-existing-mysql` | `attach-owned-mysql` | `convert-to-pg`；PG 模式默认 `convert-to-pg`，除非用户明确保留 MySQL。"
+  - "不得把 MySQL URL 传给 `cloudbase-migrate`，也不得注册 `source.provider: mysql`。"
+  - "`convert-to-pg` 使用 `pgloader` 或 mysqldump + 方言改写；禁止套用 `_shared/dts.md` 的 PostgreSQL DTS 模板。"
+  - "`cloudbase-migration` 设置了 `disable-model-invocation: true`：若客户端要求显式调用，提示用户运行 `/cloudbase-migration` 或显式确认后按本地相对路径加载。"
+  doNotUse:
+  - cloudbase-document-database-web-sdk
+  - minimal-web-baas-demo
+  commonMistakes:
+  - "把 MySQL 源传给 `cloudbase-migrate` 或 `supabase` provider。"
+  - "对 MySQL 源套用 PostgreSQL DTS JSON 模板（`DatabaseType: postgresql`）。"
+  - "把 MySQL→PostgreSQL 转换交给 MySQL MCP 维护 skill，或在 PG 目标上继续调用 `queryMysqlDatabase`。"
+  - 在用户未要求保留 MySQL 时建议新开 MySQL 实例。
+  mustCheckBeforeAction:
+  - Explicit MySQL migration request, chosen target plane, no cloudbase-migrate on MySQL URL, PG DTS not applied to MySQL
 - id: postgresql-development-cloudbase
   priority: 96
   signals:
@@ -258,6 +289,7 @@ scenarios:
   beforeAction:
   - 仅当环境里已经有 MySQL 实例，且用户要维护这个实例时，才读 MySQL skill。
   - 新的关系型数据库用 PostgreSQL，不要建议开通或新建 MySQL。
+  - "用户要求迁移、接入或把 MySQL 转到 PostgreSQL 时，先读 `cloudbase-migration` 的 MySQL 决策树，不要把本维护 skill 当迁入手册。"
   doNotUse:
   - cloudbase-document-database-web-sdk
   - web-development

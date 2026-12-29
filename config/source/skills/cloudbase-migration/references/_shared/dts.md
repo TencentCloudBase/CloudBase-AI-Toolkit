@@ -1,5 +1,7 @@
 # DTS PostgreSQL 迁移
 
+> **Fence:** this file is **PostgreSQL → PostgreSQL only**. Do not apply it to a MySQL source. MySQL routing lives in [`../mysql/index.md`](../mysql/index.md).
+
 > 适用接口：数据传输服务 DTS 新版数据迁移接口
 > 请求域名：`dts.tencentcloudapi.com`　接口版本：`2021-12-06`　请求方式：腾讯云云 API（需 AK/SK）
 >

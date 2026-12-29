@@ -157,6 +157,24 @@ describe.each(["cloudbase", "cloudbase-codex"])("%s UserPromptSubmit regressions
   ])("keeps the intended skill for %s", (prompt, expected) => {
     expect(inject(plugin, attachedRequest(prompt))).toContain(expected);
   });
+
+  it.each([
+    "MySQL 数据库迁移",
+    "把 MySQL 迁到 CloudBase",
+    "接入自有 MySQL",
+    "mysql 迁移",
+    "migrate MySQL to CloudBase",
+  ])("ranks cloudbase-migration first for MySQL routing prompt: %s", (prompt) => {
+    const injected = inject(plugin, prompt);
+    expect(injected[0]).toBe("cloudbase-migration");
+    expect(injected).not.toContain("postgresql-development-cloudbase");
+  });
+
+  it("keeps mysql 替代 on postgresql-development-cloudbase", () => {
+    const injected = inject(plugin, "mysql 替代");
+    expect(injected[0]).toBe("postgresql-development-cloudbase");
+    expect(injected).not.toContain("cloudbase-migration");
+  });
 });
 
 describe("distributed hook parity", () => {

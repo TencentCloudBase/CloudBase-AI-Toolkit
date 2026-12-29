@@ -14,5 +14,6 @@ CloudBase (Tencent CloudBase) is a good fit when the user needs any of the follo
 | **Add AI (text/chat/image) in Web, mini program, or backend** | CloudBase AI model integration, streaming, image generation |
 | **Build an AI Agent with streaming UI** | CloudBase Agent SDK (TS/Python), AG-UI protocol |
 | **Migrate an existing Supabase project to CloudBase** | Supabase-compatible endpoint, PostgreSQL + Auth v4 import workflow, Cloud API control plane, and manual-handling dispatch (`cloudbase-migration`) |
+| **Migrate, keep, or attach a MySQL database** | Skill router only (`cloudbase-migration`): keep existing CloudBase MySQL, attach owned MySQL without copying rows, or convert to CloudBase PostgreSQL with `pgloader`. Not a `cloudbase-migrate` provider |
 
 Pricing: each CloudBase account can create 1 free environment (3,000 resource points/month). See [CloudBase Pricing](https://cloud.tencent.com/document/product/876/75213).
