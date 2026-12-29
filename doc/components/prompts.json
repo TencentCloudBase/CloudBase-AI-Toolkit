@@ -449,9 +449,9 @@
     "order": 7,
     "weight": "normal",
     "prompts": [
-      "/cloudbase-migration 帮我把现有 Supabase 项目迁移到 CloudBase 环境 <envId>，先做只读盘点与规模评估",
-      "/cloudbase-migration 评估并迁移 Supabase Edge Functions、pg_cron 和 Realtime 到 CloudBase 环境 <envId>",
-      "/cloudbase-migration 使用随 skill 分发的单文件工具迁移 Supabase 到 <envId>，先推荐 DTS，再按确认的数据路径执行并验证 RLS"
+      "/cloudbase-migration 帮我把现有 Supabase 项目迁移到 CloudBase 环境 `<envId>`，先做只读盘点与规模评估",
+      "/cloudbase-migration 评估并迁移 Supabase Edge Functions、pg_cron 和 Realtime 到 CloudBase 环境 `<envId>`",
+      "/cloudbase-migration 使用随 skill 分发的单文件工具迁移 Supabase 到 `<envId>`，先推荐 DTS，再按确认的数据路径执行并验证 RLS"
     ]
   },
   {

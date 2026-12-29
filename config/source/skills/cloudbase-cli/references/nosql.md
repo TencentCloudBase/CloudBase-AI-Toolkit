@@ -20,17 +20,17 @@ Execute MongoDB-style commands against CloudBase document database — CRUD, agg
 - In-app database queries via Web/Mini-Program SDK → use `cloudbase-document-database-web-sdk` skill
 - Cloud function database access via server SDK → use `cloud-functions` skill
 - Storage file management → use `storage.md`
-- Moving the exported collections onto CloudBase PG → use `../../postgresql-development-cloudbase/references/pgdoc.md` (dump is step 1; import, validation and enablement follow there)
+- Moving the exported collections onto CloudBase PG → use `../../postgresql-development-cloudbase/references/pgdoc.md` (dump is step 1; enable `pgdoc` on the target PG environment first, then import, rebuild indexes/permissions, and validate)
 
 ## Command Quick Reference
 
 ```
 tcb db nosql execute              Run Mongo-style commands
 tcb db nosql dump <collection>    Export a collection's data
-tcb db nosql backup time          Discover restoreable timestamps
-tcb db nosql backup collection    List restoreable collections at a given time
-tcb db nosql backup restore       Submit a restore task
-tcb db nosql backup task          Track restore task status
+tcb db nosql backup time          Discover restoreable timestamps (v1 only)
+tcb db nosql backup collection    List restoreable collections at a given time (v1 only)
+tcb db nosql backup restore       Submit a restore task (v1 only)
+tcb db nosql backup task          Track restore task status (v1 only)
 ```
 
 ⚠️ Three similarly-named families — keep them apart:
@@ -64,7 +64,9 @@ tcb db nosql dump orders --file-type csv --fields "_id,status,createdAt" --outpu
 
 CSV requires both `--file-type csv` and a comma-separated `--fields` list. Use `--output-dir` to download the result locally.
 
-**Migrating to pgdoc:** dump, import into `pgdoc_data`, and validate the data before enabling pgdoc. See `../../postgresql-development-cloudbase/references/pgdoc.md` for the migration and `schema.md` for `tcb postgres pgdoc enable`. Its `--dry-run` checks current status only. Even without `--force`, `--yes` can approve clearing the old document data without migration and restarting the PG instance. Do not use it without explicit approval for those effects.
+**Migrating to pgdoc:** export the v1 collections as JSON/EJSON (not CSV) and verify the export before changing the target. Then **enable pgdoc on the target PG environment before importing**: enablement creates the `pgdoc_data` schema and the Document Editor import entry. Import into `pgdoc_data` (up to 1,000 documents per editor batch, or use batched SDK writes), rebuild indexes and permissions, and validate. `tcb db nosql` has no standalone `import` command. See `../../postgresql-development-cloudbase/references/pgdoc.md` for the migration workflow.
+
+On CLI 3.11.0 use `tcb postgres pgdoc enable` (see `schema.md`). Its `--dry-run` checks current status only. Even without `--force`, `--yes` can approve clearing existing document data without migrating it and restarting the PG instance. Obtain explicit approval before either action.
 
 ---
 
@@ -176,6 +178,8 @@ tcb db nosql execute -e <envId> --command \
 ---
 
 ## Workflow 6: Backup and Restore
+
+> ⚠️ **Traditional document DB (v1) only**: `tcb db nosql backup *` is **not supported** on PostgreSQL-mode `database_v2` / `pgdoc` environments. Use PostgreSQL instance snapshots and point-in-time recovery (PITR) instead.
 
 Resolve restore inputs **in order** — do not skip steps:
 

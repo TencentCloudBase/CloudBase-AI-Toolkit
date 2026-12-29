@@ -284,8 +284,8 @@ tcb postgres pgdoc enable -e <envId> --dry-run   # read the environment and curr
 ```
 
 `--dry-run` does not submit enablement, so it cannot predict a coexistence conflict or a required
-restart. Before enabling, verify that any existing document data has been migrated and validated;
-see `../../postgresql-development-cloudbase/references/pgdoc.md`.
+restart. Export and verify a backup of any existing document data first. Enable pgdoc on the target
+before importing into `pgdoc_data`, then validate the migrated data; see `../../postgresql-development-cloudbase/references/pgdoc.md`.
 
 > ⚠️ With an existing document database, accepting the switch clears its data without migrating it.
 > On a dedicated instance, enablement may also change `shared_preload_libraries` and restart the
@@ -347,5 +347,5 @@ tcb postgres pgdoc enable [--dry-run]
 - [ ] For `--include-all`: confirmed with the user that an out-of-order apply is intended?
 - [ ] For `migration repair`: `--dry-run` + explicit approval (it rewrites recorded state only)?
 - [ ] For backup restore or instance resize: previewed with `--dry-run`? For upgrade, restart or realtime set: reviewed the target and impact, then obtained approval?
-- [ ] Before enabling pgdoc: validated the data migration and obtained approval for a possible destructive switch and restart?
+- [ ] Before enabling pgdoc: verified the export and obtained approval for a possible destructive switch and restart? After enabling: imported and validated the data?
 - [ ] For PG design / migration workflow: handed over to the PostgreSQL skill instead of improvising?
