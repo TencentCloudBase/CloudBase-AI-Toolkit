@@ -75,14 +75,14 @@ tcb sandbox instance list --instance-ids <id1>,<id2> --env-id <envId>
 tcb sandbox instance update <instanceId> --timeout 2h --metadata stage=warm
 tcb sandbox instance pause  <instanceId> --env-id <envId>
 tcb sandbox instance resume <instanceId> --env-id <envId>
-tcb sandbox instance token  <instanceId> --env-id <envId>   # access token for the instance
+tcb sandbox instance token  <instanceId> --env-id <envId>   # masked token and expiry
 tcb sandbox instance stop   <instanceId> --env-id <envId>
 ```
 
-`instance start` flags: `--tool-id` **or** `--tool-name` (mutually exclusive, one required),
-`--timeout <t>`, `--auth-mode DEFAULT|TOKEN|NONE`, `--client-token <token>`,
+For `instance start`, specify one target: `--tool-id` or `--tool-name`.
+Other options: `--timeout <t>`, `--auth-mode DEFAULT|TOKEN|NONE`, `--client-token <token>`,
 `--mount-options <json>` (`MountOption[]`, each needs `Name`), `--custom-configuration <json>`,
-`--metadata key=value` (repeatable).
+`--metadata 'key1=value1,key2=value2'` (use one flag; repeating it retains only the last argument).
 
 `instance list` flags: `--instance-ids <ids...>` (max 100), `--tool-id <id>`, `--filter Name=Values`
 (repeatable; multiple conditions AND, multiple values in one condition OR), `--offset`, `--limit`
@@ -91,8 +91,8 @@ tcb sandbox instance stop   <instanceId> --env-id <envId>
 > ⚠️ `instance update --timeout` **restarts the timeout clock** from the moment you set it — it is not
 > "extend by N". Minimum 30s, maximum 24h.
 >
-> ⚠️ `instance token` returns a live access credential. Do not print it into logs, commits, or the
-> conversation transcript; hand it to the user, not into a file under version control.
+> ⚠️ `instance token` masks the token in human-readable output. `--json` returns the full live
+> credential; use it only in a private process, never in logs or a conversation transcript.
 
 ---
 
@@ -107,8 +107,8 @@ tcb sandbox apikey delete <keyId> --env-id <envId>
 > ⚠️ `sandbox apikey delete` is **irreversible**. Confirm the keyId with the user and check
 > `sandbox apikey list` first.
 >
-> ⚠️ A sandbox API key grants programmatic access. Treat it like any other credential: env vars only,
-> never in the repo.
+> ⚠️ Unlike `instance token`, `sandbox apikey create` prints the **full API key** even without
+> `--json`. Run it only in a private terminal or secret-capture workflow; never log or paste the output.
 
 ---
 
@@ -140,7 +140,7 @@ tcb sandbox apikey delete <keyId>
 
 | Error | Cause | Fix |
 |-------|-------|-----|
-| `instance start` rejects the target | Both `--tool-id` and `--tool-name`, or neither | Pass exactly one |
+| `instance start` has no target | Neither `--tool-id` nor `--tool-name` supplied | Pass one identifier |
 | `--subnet-ids` / `--security-group-ids` rejected | `--network-mode` is not `VPC` | Set `--network-mode VPC` first |
 | Timeout value rejected | Passed seconds-only value where a duration is expected (or vice versa) | `sandbox` uses `5m` / `300s` / `1h`; `monitor` uses seconds |
 | Instance already stopped | `stop` on a paused/stopped instance | Re-check with `instance list` |

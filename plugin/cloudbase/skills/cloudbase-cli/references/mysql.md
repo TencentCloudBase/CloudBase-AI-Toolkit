@@ -6,6 +6,12 @@ Execute SQL, manage instances, backups, and slow queries for an environment that
 
 ⚠️ MySQL commands live under **`tcb db ...`** (NOT `tcb db mysql ...`). Don't confuse with `tcb db nosql ...` (NoSQL).
 
+> ⚠️ **Environment guard:** `tcb db backup *`, `tcb db instance *`, `tcb db monitor slow-query` and
+> `tcb db model *` are rejected on **PostgreSQL** environments with a "traditional mode only"
+> capability error. `tcb db monitor slow-query` points to `tcb monitor pgsql`; PG SQL goes through
+> `tcb postgres query` (see `schema.md`). `tcb db execute` itself is dual-mode and has no guard, but
+> prefer `tcb postgres query` on PG environments.
+
 ## When to Use
 
 - Execute SQL queries or mutations against CloudBase MySQL
@@ -50,7 +56,7 @@ tcb db monitor slow-query   Analyze slow queries
 > ⚠️ Use the kebab-case `--env-id`. The old camelCase `--envId` still resolves as a hidden deprecated
 > alias, but it prints `⚠️ --envId 已废弃，请使用 --env-id` on every call — do not generate it.
 
-⚠️ In `--json` mode, interactive prompts are suppressed — commands that need `--instance-id` or `--yes` will **fail silently** without them.
+In `--json` mode, specify `--instance-id` on commands that select an instance. `config set` also requires `--yes` after approval; missing required options produce errors.
 
 ---
 
@@ -87,7 +93,7 @@ tcb db execute -e <envId> --sql "UPDATE users SET status = 'inactive' WHERE id =
 | Option | Description |
 |--------|-------------|
 | `-s, --sql <sql>` | Required — the SQL statement |
-| `--read-only` | Run in read-only mode |
+| `--read-only` | MySQL only; `db execute` on PostgreSQL warns and ignores it. It is not a PG write guard. |
 | `--json` | Rows for SELECT; affected-row info for mutations |
 
 ---
@@ -116,7 +122,7 @@ tcb db instance config set -e <envId> --instance-id <instanceId> --cpu 2 --memor
 
 ⚠️ Resizing changes CPU and memory together. May cause brief service interruption.
 
-⚠️ In `--json` mode, `config set` **requires `--yes`** — otherwise it fails silently (no interactive prompt available).
+⚠️ In `--json` mode, `config set` rejects a resize without `--yes`; obtain approval before adding it.
 
 ### Restart instance
 
@@ -153,7 +159,7 @@ tcb db backup create -e <envId> --type logic --databases db1,db2 --name nightly-
 
 ### Restore from backup — two strategies
 
-⚠️ Verify which strategy you need before running. Mixing flags causes validation failure.
+Choose one strategy and pass only its matching source. If you pass both source flags, the selected strategy uses its own and ignores the other; the CLI does not reject the combination.
 
 ```bash
 # Strategy A: Snapshot rollback (requires --backup-id)
@@ -265,18 +271,21 @@ tcb db backup drop -e <envId> --backup-id <backupId> --yes
 | Error / Symptom | Cause | Fix |
 |-----------------|-------|-----|
 | Missing instance in `--json` mode | `--instance-id` omitted | Add `--instance-id <id>` explicitly |
-| `config set` fails silently in JSON mode | Missing `--yes` | Add `--yes` to skip suppressed prompt |
+| `config set` reports a missing confirmation in JSON mode | Missing `--yes` | Confirm the resize with the user before adding `--yes` |
 | `--sql` missing | No SQL statement provided | Add `--sql "..."` |
 | Backup restore validation error | Strategy/flag mismatch | `snapRollback` → `--backup-id`; `timeRollback` → `--expect-time` |
 | `--cpu`/`--memory` missing | Incomplete resize | Both `--cpu` and `--memory` are required |
 | `UPDATE`/`DELETE` affects all rows | Missing `WHERE` clause | Always add a `WHERE` condition |
 | No rows returned for mutation | Expected result set from INSERT/UPDATE | Mutations return affected-row info, not rows |
 | Timeout on large queries | Query scans too many rows | Add indexes, use `LIMIT`, or narrow the `WHERE` clause |
+| Rejected with "仅适用于传统模式" / traditional-mode error | Environment is PostgreSQL mode | Use `tcb postgres query` / `tcb monitor pgsql` / `tcb postgres backup` (see `schema.md`) |
+| `db monitor slow-query` rejected on a PG env | MySQL slow-query is traditional-mode only | Use `tcb monitor pgsql` |
 
 ---
 
 ## Self-Check
 
+- [ ] Confirmed the environment is traditional (non-PG) MySQL — PG envs use `tcb postgres query` / `backup`?
 - [ ] Using `tcb db ...` (not `tcb db mysql ...`) for MySQL commands?
 - [ ] Started with `--read-only` for exploratory queries?
 - [ ] Included `WHERE` clause in all `UPDATE` and `DELETE` statements?
