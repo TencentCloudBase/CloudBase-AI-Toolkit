@@ -9,7 +9,12 @@ Resource authorization itself is split in two, and conflating them is the most c
 | **Resource Authorization — legacy gateway entries** | `tcb gateway policy get` on an `authpolicy` environment | Old `authpolicy` per-resource entries; **only meaningful while the environment still runs the `authpolicy` engine** |
 | **Resource Permission (legacy)** | `tcb permission get/set` — ⚠️ **offline** | Prints a migration notice and performs nothing. Do not use. |
 | **Role** | `tcb role ...` | Policy bundles + member assignments (identity dimension) |
-| **User** | `tcb user ...` | Account attributes only (name, email, status) — NOT role binding |
+| **User** (legacy auth_v2/v3) | `tcb user ...` — ⚠️ deprecated since 3.11.0, removeIn 5.0.0 | Account attributes only (name, email, status) — NOT role binding. On **auth_v4** use `tcb auth users` (`auth.md`) |
+
+> ⚠️ **`tcb user *` is deprecated (since 3.11.0, removeIn 5.0.0) and rejected on auth_v4.**
+> On auth_v2 / auth_v3 it still works (prints a deprecation warning) and has no `--role` parameter.
+> On auth_v4 use `tcb auth users list/get/create/update/delete` — see `auth.md`. Assigning roles is
+> separate and stays on `tcb role ...`.
 
 > ⚠️ **Old authorization commands are deprecated (since 3.10.1, removed in 4.0.0).** Use
 > `tcb gateway policy` instead; the old commands still run but print a deprecation warning to stderr:
@@ -44,13 +49,14 @@ Resource authorization itself is split in two, and conflating them is the most c
 - Managing resource-level authorization (now: `tcb gateway policy` — Rego on OPA/PG environments,
   legacy entry view on `authpolicy` environments)
 - Creating, updating, or deleting roles with policies and user assignments
-- Managing user accounts (create, update status, delete)
+- Managing user accounts (create, update status, delete) — legacy auth_v2/v3; on auth_v4 use `tcb auth users` (`auth.md`)
 - Auditing authorization state across policies and roles
 
 ## Do NOT use for
 
 - Storage ACL rules (use `tcb-storage` `rules get/update`)
 - CORS / domain / routing access (use `references/access.md`)
+- auth_v4 identity providers / users / email templates / auth config sync (use `auth.md`)
 - CloudBase console access control (CLI-managed permissions only)
 
 ---
@@ -121,9 +127,9 @@ deprecated `tcb policy list`):
         "writable": true
       }
       // "extension": { "configured": ..., "rego": "...", "source": "platform", "writable": false }
-    },
-    "requestIds": { "custom": "<id>" }
-  }
+    }
+  },
+  "meta": { "requestIds": { "custom": "<id>" } }
 }
 ```
 
@@ -190,8 +196,8 @@ tcb gateway policy set "$(cat policy.rego)" --env-id <envId> --yes
 ### Step 3 — `tcb gateway policy reset` (clear the custom layer)
 
 ```bash
-tcb gateway policy reset --env-id <envId> --yes
-tcb gateway policy reset --env-id <envId> --json
+# After saving the current policy and obtaining approval:
+tcb gateway policy reset --env-id <envId> --yes --json
 ```
 
 - Clears `authz.user.rego`, falling back to platform default authorization.
@@ -309,7 +315,10 @@ tcb role delete <roleId1> <roleId2> --yes --env-id <envId>   # max 100, custom o
 
 ---
 
-## Workflow 3: Manage Users (`tcb user`)
+## Workflow 3: Manage Users (`tcb user` — legacy auth_v2/v3 only)
+
+> ⚠️ Deprecated since 3.11.0 (removeIn 5.0.0); on **auth_v4** these commands are rejected. Use
+> `tcb auth users …` there — see `auth.md`.
 
 ```bash
 # List (filters combinable)
@@ -346,7 +355,7 @@ tcb gateway policy get --json --env-id <envId>
 # 3) Revoke temporary access
 tcb role update --id <roleId> --remove-users "u_temp" --yes --env-id <envId>
 
-# 4) Optional: block account
+# 4) Optional: block account (legacy auth_v2/v3; auth_v4 -> tcb auth users update <id> --status BLOCKED)
 tcb user update u_temp --status BLOCKED --env-id <envId>
 ```
 
@@ -363,7 +372,7 @@ tcb user update u_temp --status BLOCKED --env-id <envId>
 | Explain a 403 / "permission denied" | `tcb gateway policy get --json` first; an empty legacy list proves nothing |
 | Manage access policies for an identity group | `role create/update` |
 | Assign user to a role | `role create --users` (new) or `role update --add-users` (existing) |
-| Change user profile/status | `user update` |
+| Change user profile/status | auth_v2/v3: `tcb user update` (deprecated); auth_v4: `tcb auth users update` (`auth.md`) |
 | Full audit | `role list --detail` + `gateway policy get --scope all --json` |
 
 ---
@@ -386,10 +395,12 @@ tcb role create                        # Create role (--policies, --users)
 tcb role update                        # Update role (--add-*/-remove-*, --id required)
 tcb role delete <roleIds...>           # Delete roles (custom only, max 100)
 
+# Legacy auth_v2/v3 only — deprecated since 3.11.0 (removeIn 5.0.0), rejected on auth_v4
 tcb user list                          # List users
 tcb user create <name>                 # Create user
 tcb user update <uid>                  # Update user (NO --role!)
 tcb user delete <uids...>             # Delete users (max 100)
+# On auth_v4 use: tcb auth users list|get|create|update|delete (see auth.md)
 ```
 
 **Global flags:** `--env-id <envId>` (required), `--json` (machine output), `--yes` (skip confirmation for CI)
@@ -416,6 +427,7 @@ tcb user delete <uids...>             # Delete users (max 100)
 | "设置 Rego 策略失败" / "读取鉴权策略失败" / "重置鉴权策略失败" | Invalid Rego syntax, wrong envId, or API error | Validate the Rego policy; confirm `--env-id` and login |
 | JSON parse error | `--policies`/`--add-policies` not valid JSON array | Validate JSON before execution |
 | Role update silently fails | Violating system role constraints | Check system role table — admin can't change policies, etc. |
+| Legacy `tcb user` rejected on auth_v4 | auth_v4 guard (`CAPABILITY_UNAVAILABLE`, exit 3) | Use `tcb auth users …` (`auth.md`); `tcb user` remains for auth_v2/v3 only |
 
 ---
 
@@ -439,6 +451,7 @@ tcb role update --id <roleId> --add-users "<contractorUid>" --yes --env-id <envI
 
 # Revoke on contract end
 tcb role update --id <roleId> --remove-users "<contractorUid>" --yes --env-id <envId>
+# legacy auth_v2/v3 (auth_v4: tcb auth users update <contractorUid> --status BLOCKED)
 tcb user update <contractorUid> --status BLOCKED --env-id <envId>
 ```
 

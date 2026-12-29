@@ -37,15 +37,20 @@ tcb db nosql backup task          Track restore task status (v1 only)
 
 | Command | What it is |
 |---------|-----------|
-| `tcb db nosql <...>` | **NoSQL** document DB (this file) |
+| `tcb db nosql <...>` | **NoSQL** document DB (this file) — traditional (non-PG) environments only |
 | `tcb db <instance\|backup\|execute\|monitor>` | **MySQL** (see `mysql.md`) — note `db backup` is the MySQL backup |
 | `tcb db model <list\|pull\|push>` | Low-code **data model** definitions (see `schema.md`) |
+| `tcb postgres <migration\|query\|backup\|instance\|realtime\|task\|pgdoc>` | **PostgreSQL** environment (see `schema.md`) — alias `tcb pg` |
+
+> ⚠️ **Environment guard:** `tcb db nosql *` (and `db model`, MySQL `db backup|instance|monitor`) is
+> rejected on **PostgreSQL** environments with a "traditional mode only" capability error. On a PG
+> environment use `tcb postgres query` / `tcb postgres migration` / `tcb postgres backup` instead.
 
 ### Global options
 
 - `-e, --env-id <envId>` — target environment
 - `--json` — structured output (use for automation)
-- `--tag <tag>` — select instance when multiple document DBs exist in the environment
+- `--tag <tag>` — select the instance for `execute` and `backup` subcommands; not accepted by `dump`
 
 > ⚠️ Use the kebab-case `--env-id`. The old camelCase `--envId` still resolves as a hidden deprecated
 > alias, but it prints `⚠️ --envId 已废弃，请使用 --env-id` on every call — do not generate it.
@@ -53,17 +58,15 @@ tcb db nosql backup task          Track restore task status (v1 only)
 ### Export a collection
 
 ```bash
-tcb db nosql dump orders -e <envId>
-tcb db nosql dump orders --fields "_id,status,createdAt" -e <envId>   # CSV requires --fields
+tcb db nosql dump orders -e <envId>   # JSON by default; prints the download URL
+tcb db nosql dump orders --file-type csv --fields "_id,status,createdAt" --output-dir ./exports -e <envId>
 ```
 
-`--fields` is a comma-separated field list and is **required for CSV output**.
+CSV requires both `--file-type csv` and a comma-separated `--fields` list. Use `--output-dir` to download the result locally.
 
-**Migrating to pgdoc**: `tcb db nosql dump` is only the export step (export JSON/EJSON; avoid CSV). `tcb db nosql` has no standalone `import` subcommand and does not migrate data for you. Follow the required order in `../../postgresql-development-cloudbase/references/pgdoc.md`: export from v1 → **enable `pgdoc` first** on the target PG environment (so the `pgdoc_data` schema and Document Editor import entry are created) → import into `pgdoc_data` (Document Editor supports ≤ 1,000 docs/batch; split larger sets or use batched document API/SDK writes) → rebuild indexes/permissions and validate. Enablement goes through the generic cloud API channel:
+**Migrating to pgdoc:** export the v1 collections as JSON/EJSON (not CSV) and verify the export before changing the target. Then **enable pgdoc on the target PG environment before importing**: enablement creates the `pgdoc_data` schema and the Document Editor import entry. Import into `pgdoc_data` (up to 1,000 documents per editor batch, or use batched SDK writes), rebuild indexes and permissions, and validate. `tcb db nosql` has no standalone `import` command. See `../../postgresql-development-cloudbase/references/pgdoc.md` for the migration workflow.
 
-```bash
-tcb api tcb EnablePGDocumentExt --api-version 2018-06-08 --body '{"EnvId":"<envId>"}'
-```
+On CLI 3.11.0 use `tcb postgres pgdoc enable` (see `schema.md`). Its `--dry-run` checks current status only. Even without `--force`, `--yes` can approve clearing existing document data without migrating it and restarting the PG instance. Obtain explicit approval before either action.
 
 ---
 
@@ -266,11 +269,13 @@ Use `--instance-id` and `--database-name` only when targeting a specific connect
 | `--tables` parse failure | Not a non-empty JSON array | Validate: `[{"OldTableName":"x","NewTableName":"y"}]` |
 | `aggregate` returns error | Missing `"cursor":{}` | Add `\"cursor\":{}` to the aggregate command |
 | Restore seems to have no effect | Looking at original collection | Check the `NewTableName` collection instead |
+| Rejected with "仅适用于传统模式" / traditional-mode error | Running on a PostgreSQL environment | Use `tcb postgres query` / `backup` / `migration` (see `schema.md`) |
 
 ---
 
 ## Self-Check
 
+- [ ] Confirmed the environment is traditional (non-PG) NoSQL — PG envs use `tcb postgres`?
 - [ ] Ran `tcb db nosql execute --help` to verify current command syntax?
 - [ ] `--command` is a valid JSON **array** (not a single object)?
 - [ ] Inner `Command` field is a JSON-encoded **string** (with escaped quotes)?

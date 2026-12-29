@@ -8,6 +8,10 @@ files, and configure ACL rules.
 > - **PG storage** (`pgstore`, PostgreSQL environments) → `storage buckets` / `storage policies` /
 >   `storage objects`
 > See *COS vs PG storage* at the end of this file.
+>
+> ⚠️ The two families are guarded: COS storage commands (incl. `rules get/update`, `get-acl`,
+> `set-acl`) are rejected on PostgreSQL environments, and PG storage commands are rejected on
+> traditional environments.
 
 ## When to Use
 
@@ -42,6 +46,9 @@ tcb storage search        Find files by name pattern
 tcb storage rules get     Get storage ACL rules
 tcb storage rules update  Update storage ACL rules
 ```
+
+PG environments use `storage buckets` / `storage policies` / `storage objects` instead — see the
+last section.
 
 ⚠️ `storage delete`, `storage get-acl`, `storage set-acl` are **deprecated** — use the new commands:
 
@@ -284,6 +291,10 @@ tcb storage cp old-path/config.json new-path/config.json --move -e <envId>
 | `cp` silently skips subdirectories | `cp` is file-only | Loop over `tcb storage list` and copy each file |
 | `command not found: delete` | Deprecated command | Use `tcb storage rm` |
 | `command not found: get-acl` | Deprecated command | Use `tcb storage rules get` / `rules update` |
+| COS command rejected on PG env ("PostgreSQL only") / PG command rejected on traditional env | Wrong storage generation for the environment | Match the command family to the env: `storage rules` on COS, `storage buckets/policies/objects` on PG |
+| Resumable upload rejects `--robots-tag` | `--robots-tag` is unsupported in resumable mode | Remove `--robots-tag`, or use normal upload if the file is < 200 MB |
+| Resumable upload rejects `--cache-control` | Only seconds / `max-age=<n>` / `no-cache` allowed in resumable mode | Shorten to `max-age=<n>` / `no-cache`, or drop `--resumable` |
+| PG storage returns `AUTH_FAILED` / `HTTP_401` | Token missing/expired (`stat` / `download` always require auth) | Re-run `tcb login`; check environment access |
 
 ### JSON output key fields
 
@@ -335,26 +346,52 @@ tcb storage buckets list --env-id <envId>
 tcb storage policies list --env-id <envId>
 tcb storage policies list --table objects --env-id <envId>   # --table: buckets | objects
 
-tcb storage objects list --env-id <envId>
-tcb storage objects list --sort-by created_at --sort-order desc --env-id <envId>
+# Object commands require a bucket: pass -b/--bucket or set TCB_BUCKET_ID.
+tcb storage objects list -b <bucketId> --prefix images/ --limit 50 --with-delimiter --env-id <envId>
+tcb storage objects list -b <bucketId> --sort-by created_at --sort-order desc --env-id <envId>
+
+# Upload: 200MB+ auto-uses resumable upload; force it with --resumable
 tcb storage objects upload ./file.png my-key -b <bucketId> --content-type image/png
-tcb storage objects upload ./file.png my-key --upsert          # overwrite if it exists
+tcb storage objects upload ./file.png my-key -b <bucketId> --upsert          # overwrite if it exists
+tcb storage objects upload ./video.mp4 videos/v.mp4 -b <bucketId> --resumable
+tcb storage objects upload ./file.txt test/file.txt -b <bucketId> --cache-control 7200
+tcb storage objects upload ./file.txt test/file.txt -b <bucketId> --cache-control "max-age=600"
+tcb storage objects upload ./file.txt test/file.txt -b <bucketId> --cache-control no-cache
+# --use-put forces PUT upload (always overwrites); --robots-tag sets X-Robots-Tag
+# (not supported in resumable mode)
+
 tcb storage objects download <key> ./local.png -b <bucketId>
-tcb storage objects stat <key> -m HEAD
-tcb storage objects cp <srcKey> <dstKey> --dst-bucket <bucketId>
-tcb storage objects mv <srcKey> <dstKey> --dst-bucket <bucketId>
-tcb storage objects rm <key1> <key2>
-tcb storage objects sign <key1> --expires-in 600     # download mode
-tcb storage objects sign <key1> --upsert             # upload mode
+tcb storage objects download <key> ./local.png -b <bucketId> --overwrite
+tcb storage objects stat <key> -b <bucketId> -m HEAD
+tcb storage objects cp <srcKey> <dstKey> -b <srcBucketId> --dst-bucket <dstBucketId>
+tcb storage objects mv <srcKey> <dstKey> -b <srcBucketId> --dst-bucket <dstBucketId>
+tcb storage objects rm <key1> <key2> -b <bucketId> --yes
+tcb storage objects sign <key1> -b <bucketId> --expires-in 600    # download mode (default)
+tcb storage objects sign <key1> -b <bucketId> --upload --upsert   # upload mode; allow overwrite
 ```
+
+> ℹ️ **Resumable upload**: files **≥ 200 MB** automatically use resumable upload; `--resumable`
+> forces it for smaller files (empty files fall back to normal upload). If interrupted, re-run the
+> same command to continue from the breakpoint. Progress bar adapts to terminal width; output is
+> `{ Id, Key }` (plus `IdError` in `--json` when applicable).
+>
+> ⚠️ In resumable mode `--robots-tag` is **not supported**, and `--cache-control` only accepts
+> seconds (`7200` → `max-age=7200`), `max-age=<n>`, or `no-cache` — other Cache-Control strings are
+> rejected during validation. Normal upload accepts full Cache-Control strings. Default
+> `--cache-control` is `max-age=3600`.
+
+> ℹ️ `storage objects stat` and `storage objects download` always require authentication now (no
+> anonymous fallback); an auth token failure fails with `AUTH_FAILED`. HTTP errors from PG storage
+> map to structured exit codes (`401/403` auth, `404` not found, `409` invalid input, `429/5xx` API
+> error) and include `http_status` in `--json` errors.
 
 > ⚠️ `storage objects cp` / `mv` vs `storage cp`:
 > - `tcb storage cp <src> <dst>` — **COS** copy, with `--move` for a move
 > - `tcb storage objects cp|mv <srcKey> <dstKey>` — **PG** object copy/move, with `--dst-bucket`
 > They are not interchangeable; using the COS form on a PG environment targets the wrong store.
 
-> ⚠️ `storage objects sign --expires-in` applies to **download** mode only; `--upsert` applies to
-> **upload** mode only. Passing the wrong one is silently ignored.
+> ⚠️ `storage objects sign` rejects `--upload` with `--expires-in` and rejects `--upsert` without
+> `--upload`. Download is the default mode; use `--expires-in` only for download signatures.
 
 > ⚠️ For anything beyond moving bytes — RLS policy design, `pgstore` semantics, auth integration —
 > read `../postgresql-development-cloudbase/SKILL.md` instead of improvising from these flags.
@@ -371,5 +408,6 @@ tcb storage objects sign <key1> --upsert             # upload mode
 - [ ] Used new commands (`rm`, `rules get/update`) not deprecated ones?
 - [ ] Used `--dir` for directory download/delete?
 - [ ] Used `--force` for non-interactive CI/script usage?
-- [ ] For PG objects: passed `-b/--bucket`, and used the flag that matches the mode (upload vs download)?
+- [ ] For PG objects: passed `-b/--bucket`, and used the flag that matches the mode (download vs `--upload`, `--upsert` only in upload mode)?
+- [ ] For large PG uploads: used automatic ≥200MB / `--resumable` mode and avoided `--robots-tag` + restricted `--cache-control`?
 - [ ] Verified result with `list` / `detail` after each operation?
