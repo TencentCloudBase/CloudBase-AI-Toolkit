@@ -1,6 +1,6 @@
 # MCP Tools
 
-Currently includes 43 tools, grouped by function as follows.
+Currently lists 45 tools (43 default tools plus optional plugins `msg-push` and `issue`, which require explicitly enabling the corresponding plugin in MCP config), grouped by function as follows.
 
 Source data: [tools.json](https://github.com/TencentCloudBase/CloudBase-AI-ToolKit/blob/main/scripts/tools.json)
 
@@ -112,6 +112,11 @@ Source data: [tools.json](https://github.com/TencentCloudBase/CloudBase-AI-ToolK
 
 - [`queryMessagePush`](#querymessagepush)
 - [`manageMessagePush`](#managemessagepush)
+
+### Environment Issues
+
+- [`queryIssues`](#queryissues)
+- [`queryIssueRules`](#queryissuerules)
 
 ---
 
@@ -1439,6 +1444,47 @@ Manage Mini Program cloud development message push configuration (write operatio
 <tr><td><code>qbase_env</code></td><td>string</td><td></td><td>CloudRun service environment ID (optional for ensureContainerMode/setContainerCallback; defaults to env_id when omitted)</td></tr>
 <tr><td><code>text_mode</code></td><td>number</td><td></td><td>CloudRun message body encoding: 1=json, 2=xml (required for ensureContainerMode; optional update for setContainerCallback). Allowed values: 1, 2</td></tr>
 <tr><td><code>confirm</code></td><td>string</td><td></td><td>Write operation confirmation: pass confirm="yes" to confirm execution; returns a pending configuration summary (CONFIRM_REQUIRED) when omitted or other value is passed, review and retry. No confirmation needed when the collection has no changes.</td></tr>
+</tbody>
+</table>
+
+---
+
+### `queryIssues`
+Read-only query for platform-detected issues aggregated by (rule, environment) where GroupId = RuleId. Requires explicitly enabling the optional issue plugin in MCP config (not in the default plugin list). action=list returns rule-grouped EnvIssueGroups (up to 20 Resources preview items per group; ResourceCount is the full resource count), Summary.ResourceTypes (deduplicated across pages for the active filter), and Summary (Summary.LastCheckedAt is the last committed scan completion time, omitted before any trustworthy scan commits). action=group calls DescribeEnvIssueGroup by GroupId (RuleId) and returns all Resources, Markdown Description/FixGuide, ResourceType/ResourceTypeLabel, Status/IgnoredUntil and navigation Actions. action=get also accepts a GroupId, RuleId, rule Code, or a single-resource UUID (EnvIssueId). Group-level ignore applies to all resources of that rule (Status=IGNORED). Resource types are limited to pg_table, pg_view, pg_function, pg_policy, pg_instance, storage_bucket and pg_extension. Summary describes the environment: Healthy is true only when ScanStatus is SUCCEEDED with Undetectable=0, all applicable rules were covered in this run, HiddenIssueCount=0, and no issue groups exist (ignored groups also prevent Healthy). Summary.ScanStatus is SUCCEEDED/PARTIAL/FAILED; NOT_APPLICABLE means the environment has no PostgreSQL (legacy backlog applies); an empty string means it has PostgreSQL but has never been scanned. Partial=true, or non-empty LastCheckedAt with Checks[].CheckedAt &lt; LastCheckedAt, indicates rules not finished in the latest run (old issues are kept). RunEnvIssueScan and IgnoreEnvIssue are not exposed through MCP so models cannot trigger scans or hide findings.
+
+#### Parameters
+
+<table>
+<thead><tr><th>Parameter</th><th>Type</th><th>Required</th><th>Description</th></tr></thead>
+<tbody>
+<tr><td><code>action</code></td><td>string</td><td>Yes</td><td>list for rule groups and summary; group for full detail of one rule group (recommended); get by GroupId, RuleId, Code or UUID Allowed values: "list", "group", "get"</td></tr>
+<tr><td><code>groupId</code></td><td>string</td><td></td><td>Rule group ID (GroupId = RuleId, e.g. pg.rls_disabled_public) for action=group/get; a rule Code is also accepted</td></tr>
+<tr><td><code>issueId</code></td><td>string</td><td></td><td>For action=get: GroupId (RuleId), rule Code, or a single-resource UUID (EnvIssueId, which calls DescribeEnvIssue)</td></tr>
+<tr><td><code>codes</code></td><td>array of string</td><td></td><td>Filter by external rule code, e.g. PG_RLS_NOT_ENABLED</td></tr>
+<tr><td><code>envId</code></td><td>string</td><td></td><td>Environment ID for this call; overrides the bound environment for this call only</td></tr>
+<tr><td><code>categories</code></td><td>array of string</td><td></td><td>Filter by issue category</td></tr>
+<tr><td><code>levels</code></td><td>array of string</td><td></td><td>Filter by severity level</td></tr>
+<tr><td><code>sources</code></td><td>array of string</td><td></td><td>Filter by detection source</td></tr>
+<tr><td><code>statuses</code></td><td>array of string</td><td></td><td>Filter by status (OPEN or IGNORED); defaults to OPEN only</td></tr>
+<tr><td><code>limit</code></td><td>integer</td><td></td><td>Page size in rule groups; default 20, max 200</td></tr>
+<tr><td><code>offset</code></td><td>integer</td><td></td><td>Pagination offset; must not be negative</td></tr>
+</tbody>
+</table>
+
+---
+
+### `queryIssueRules`
+Read-only catalog of registered issue rules. Does not trigger scans or require existing issues. Requires explicitly enabling the optional issue plugin in MCP config. Use queryIssues(action=list) for findings in an environment. envId only authorizes the caller against that environment; when omitted, the currently bound environment is used. Each rule includes RuleId, Code, Category, Level, Source, Module, Title, Brief, Markdown Description and FixGuide, Detection, public DocLink, console hash route Link, and IsIgnorable.
+
+#### Parameters
+
+<table>
+<thead><tr><th>Parameter</th><th>Type</th><th>Required</th><th>Description</th></tr></thead>
+<tbody>
+<tr><td><code>envId</code></td><td>string</td><td></td><td>Environment ID to authorize against; defaults to the currently bound environment when omitted</td></tr>
+<tr><td><code>categories</code></td><td>array of string</td><td></td><td>Filter by issue category</td></tr>
+<tr><td><code>levels</code></td><td>array of string</td><td></td><td>Filter by severity level</td></tr>
+<tr><td><code>sources</code></td><td>array of string</td><td></td><td>Filter by detection source</td></tr>
 </tbody>
 </table>
 

@@ -291,7 +291,7 @@ https://tcb-api.cloud.tencent.com/mcp/v1?env_id=YOUR_ENV_ID&enable_plugins=env,d
 https://tcb-api.cloud.tencent.com/mcp/v1?env_id=YOUR_ENV_ID&disable_plugins=rag,env
 ```
 
-The available plugin names are defined by `mcp/src/server.ts`. Prefer these canonical names: `env`, `database`, `pg_database`, `pg_storage`, `mysql_database`, `functions`, `hosting`, `storage`, `setup`, `rag`, `download`, `gateway`, `cloudrun`, `app-auth`, `permissions`, `logs`, `agents`, `apps`, `capi`, `feedback`, `database-nosql`, `database-sql`, `data-model`.
+The available plugin names are defined by `mcp/src/server.ts`. Prefer these canonical names: `env`, `database`, `pg_database`, `pg_storage`, `mysql_database`, `functions`, `hosting`, `storage`, `setup`, `rag`, `download`, `gateway`, `cloudrun`, `app-auth`, `permissions`, `logs`, `agents`, `apps`, `capi`, `issue`, `feedback`, `database-nosql`, `database-sql`, `data-model`.
 
 > ⚠️ **There is no `site` parameter and no `region` parameter.** The hostname determines the site—the China-site endpoint selects the China site even when the environment is in `ap-singapore`; adding `site=domestic` has no effect. The environment determines the region: with OAuth, it comes from the environment bound to the token. To query another region, pass `region` in the relevant tool call.
 
@@ -531,6 +531,7 @@ The current plugin names, default-enabled set, and compatible aliases are define
 | `logs` | Yes | Log service status and log search |
 | `apps` | Yes | CloudApp application and version management |
 | `capi` | Yes | Generic Cloud API calls |
+| `issue` | No | Environment issue list, details, and rule catalog queries |
 | `feedback` | Yes | Registers `prepareFeedback` by default, which drafts a case study or retrospective and returns a submission link after confirmation; it never submits on your behalf |
 | `database-nosql` | No | NoSQL database only (subset of `database`) |
 | `database-sql` | No | SQL database only (subset of `mysql_database`) |
