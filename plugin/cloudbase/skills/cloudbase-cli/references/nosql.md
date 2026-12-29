@@ -20,17 +20,17 @@ Execute MongoDB-style commands against CloudBase document database — CRUD, agg
 - In-app database queries via Web/Mini-Program SDK → use `cloudbase-document-database-web-sdk` skill
 - Cloud function database access via server SDK → use `cloud-functions` skill
 - Storage file management → use `storage.md`
-- Moving the exported collections onto CloudBase PG → use `../../postgresql-development-cloudbase/references/pgdoc.md` (dump is step 1; import, validation and enablement follow there)
+- Moving the exported collections onto CloudBase PG → use `../../postgresql-development-cloudbase/references/pgdoc.md` (dump is step 1; enable `pgdoc` on the target PG environment first, then import, rebuild indexes/permissions, and validate)
 
 ## Command Quick Reference
 
 ```
 tcb db nosql execute              Run Mongo-style commands
 tcb db nosql dump <collection>    Export a collection's data
-tcb db nosql backup time          Discover restoreable timestamps
-tcb db nosql backup collection    List restoreable collections at a given time
-tcb db nosql backup restore       Submit a restore task
-tcb db nosql backup task          Track restore task status
+tcb db nosql backup time          Discover restoreable timestamps (v1 only)
+tcb db nosql backup collection    List restoreable collections at a given time (v1 only)
+tcb db nosql backup restore       Submit a restore task (v1 only)
+tcb db nosql backup task          Track restore task status (v1 only)
 ```
 
 ⚠️ Three similarly-named families — keep them apart:
@@ -59,7 +59,7 @@ tcb db nosql dump orders --fields "_id,status,createdAt" -e <envId>   # CSV requ
 
 `--fields` is a comma-separated field list and is **required for CSV output**.
 
-**Migrating to pgdoc**: this dump is only the export step. Import into the `pgdoc_data` schema, validate, then enable pgdoc — the CLI does not migrate data for you. Read `../../postgresql-development-cloudbase/references/pgdoc.md`. Enablement goes through the generic cloud API channel:
+**Migrating to pgdoc**: `tcb db nosql dump` is only the export step (export JSON/EJSON; avoid CSV). `tcb db nosql` has no standalone `import` subcommand and does not migrate data for you. Follow the required order in `../../postgresql-development-cloudbase/references/pgdoc.md`: export from v1 → **enable `pgdoc` first** on the target PG environment (so the `pgdoc_data` schema and Document Editor import entry are created) → import into `pgdoc_data` (Document Editor supports ≤ 1,000 docs/batch; split larger sets or use batched document API/SDK writes) → rebuild indexes/permissions and validate. Enablement goes through the generic cloud API channel:
 
 ```bash
 tcb api tcb EnablePGDocumentExt --api-version 2018-06-08 --body '{"EnvId":"<envId>"}'
@@ -175,6 +175,8 @@ tcb db nosql execute -e <envId> --command \
 ---
 
 ## Workflow 6: Backup and Restore
+
+> ⚠️ **Traditional document DB (v1) only**: `tcb db nosql backup *` is **not supported** on PostgreSQL-mode `database_v2` / `pgdoc` environments. Use PostgreSQL instance snapshots and point-in-time recovery (PITR) instead.
 
 Resolve restore inputs **in order** — do not skip steps:
 
