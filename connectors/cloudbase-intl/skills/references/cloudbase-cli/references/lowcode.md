@@ -42,8 +42,6 @@ tcb lowcode build:app-config --out ./out --build-type-list <list> --domain <doma
 
 tcb lowcode publish:app               # publish the app
 tcb lowcode publish:app --src ./dist --sync-cloud
-
-tcb lowcode sync                      # sync low-code sources
 ```
 
 ## Component commands
@@ -59,15 +57,15 @@ tcb lowcode debug --debug-port 9229 --wx-devtool-path <path>
 tcb lowcode publish                   # publish the component
 tcb lowcode publish --admin
 
-tcb lowcode publishVersion            # publish a new component version
-tcb lowcode publishVersion --comment "fix" --tag latest --admin
+# A version needs both a comment and a valid SemVer tag (not 'latest').
+tcb lowcode publishVersion --comment "fix" --tag 1.0.1
 ```
 
 ## Dependencies
 
 ```bash
-tcb lowcode deps                      # install low-code dependencies
-tcb lowcode deps --force --registry https://registry.npmjs.org
+tcb lowcode deps install              # install low-code dependencies
+tcb lowcode deps install --force --registry https://registry.npmjs.org
 ```
 
 ---
@@ -80,18 +78,16 @@ tcb lowcode build:app [--clean --out <dir>]
 tcb lowcode preview:app [--platform <p>]
 tcb lowcode build:app-config [--out <dir>]
 tcb lowcode publish:app [--src <dir> --sync-cloud]
-tcb lowcode sync
 
 tcb lowcode create <name>              # Component: scaffold
 tcb lowcode build | debug | publish
-tcb lowcode publishVersion [--comment <c>] [--tag <t>] [--admin]
+tcb lowcode publishVersion --comment <comment> --tag <semver> [--admin]
 
-tcb lowcode deps [--force] [--registry <url>]
+tcb lowcode deps install [--force] [--registry <url>]
 ```
 
-> ℹ️ `tcb lowcode` **is** listed in `tcb --help`, but the `build:app` / `preview:app` /
-> `build:app-config` / `publish:app` names use a colon — some shells and docs render them oddly.
-> Copy them exactly.
+> `tcb lowcode` is hidden from default help; use `tcb help --all`. Keep the colons in app commands.
+> There is no `lowcode sync`; for data-model TypeScript definitions, see `tcb sync-model-dts` in `schema.md`.
 
 ---
 
@@ -101,7 +97,7 @@ tcb lowcode deps [--force] [--registry <url>]
 |-------|-------|-----|
 | Cannot find WeChat DevTools | `preview:app` / `debug` need it installed | Install DevTools and pass `--wx-devtool-path <path>`; not available in CI |
 | `publish` asks for admin | The account lacks publishing rights | Use `--admin` only with an admin account, or ask the owner |
-| Component build fails after editing | Stale deps | Re-run `tcb lowcode deps --force` |
+| Component build fails after editing | Stale deps | Re-run `tcb lowcode deps install --force` |
 | Wrong project targeted | Project is not a 微搭 project | Confirm with the user; use `app.md` / `hosting.md` for CloudBase-native web apps |
 
 ---
