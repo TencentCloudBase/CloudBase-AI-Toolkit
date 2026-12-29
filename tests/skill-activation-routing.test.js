@@ -59,6 +59,9 @@ describe('skill activation routing contract', async () => {
       expect(Array.isArray(scenario.commonMistakes)).toBe(true);
       expect(scenario.beforeAction.length).toBeGreaterThan(0);
       expect(scenario.doNotUse.length).toBeGreaterThan(0);
+      for (const item of scenario.beforeAction) {
+        expect(typeof item).toBe('string');
+      }
     }
   });
 
@@ -92,6 +95,11 @@ describe('skill activation routing contract', async () => {
     expect(byId.get('minimal-web-baas-demo').doNotUse).toContain('cloud-functions');
     expect(byId.get('minimal-web-baas-demo').doNotUse).toContain('ui-design');
     expect(byId.get('minimal-web-baas-demo').priority).toBeGreaterThan(byId.get('cloud-functions').priority);
+
+    const aliyun = byId.get('import-from-aliyun');
+    expect(aliyun.firstRead).toBe('cloudbase-migration');
+    expect(aliyun.beforeAction.every((item) => typeof item === 'string')).toBe(true);
+    expect(aliyun.beforeAction.join('\n')).toContain('source.provider: aliyun');
   });
 
   test('keeps the source guideline routing table aligned with activation checks', () => {

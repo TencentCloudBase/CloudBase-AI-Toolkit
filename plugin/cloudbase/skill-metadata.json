@@ -5,17 +5,60 @@
     "cloudbase-migration": {
       "priority": 7,
       "promptSignals": {
-        "phrases": ["cloudbase-migration", "cloudbase-migrate", "Supabase 迁移", "迁移到 CloudBase", "migration.yaml", "对象存储迁移", "Supabase Storage 迁移", "S3 迁移"],
-        "allOf": [["Supabase", "迁移"], ["CloudBase", "迁入"], ["对象存储", "迁移"], ["pgstore", "迁移"]],
-        "anyOf": ["DTS", "pg_cron", "Edge Functions", "Realtime", "pgstore", "TUS"],
+        "phrases": [
+          "cloudbase-migration",
+          "cloudbase-migrate",
+          "Supabase 迁移",
+          "迁移到 CloudBase",
+          "migration.yaml",
+          "对象存储迁移",
+          "Supabase Storage 迁移",
+          "S3 迁移",
+          "阿里云迁移",
+          "迁阿里云",
+          "从阿里云迁移",
+          "migrate from aliyun",
+          "aliyun migration",
+          "OSS 迁移",
+          "RDS 迁移",
+          "PolarDB 迁移",
+          "迁 PolarDB",
+          "函数计算迁移",
+          "迁函数计算",
+          "SAE 迁移",
+          "ACK 迁移"
+        ],
+        "allOf": [
+          ["Supabase", "迁移"],
+          ["CloudBase", "迁入"],
+          ["对象存储", "迁移"],
+          ["pgstore", "迁移"],
+          ["阿里云", "迁移"],
+          ["阿里云", "迁"],
+          ["aliyun", "migrate"],
+          ["aliyun", "migration"],
+          ["OSS", "迁移"],
+          ["OSS", "迁"],
+          ["RDS", "迁移"],
+          ["RDS", "迁"],
+          ["PolarDB", "迁移"],
+          ["PolarDB", "迁"],
+          ["函数计算", "迁移"],
+          ["函数计算", "迁"],
+          ["SAE", "迁移"],
+          ["SAE", "迁"],
+          ["ACK", "迁移"],
+          ["ACK", "迁"]
+        ],
+        "anyOf": ["DTS", "pg_cron", "Edge Functions", "Realtime", "pgstore", "TUS", "RDS", "PolarDB", "函数计算", "SAE", "ACK", "Aliyun", "阿里云"],
         "noneOf": [],
         "minScore": 6
       },
       "retrieval": {
-        "aliases": ["统一迁移", "Supabase 迁移", "对象存储迁移"],
-        "intents": ["迁移已有应用到 CloudBase", "迁移校验与报告", "评估 DTS 数据路径", "对象存储路径分界与迁移（pgstore vs COS）"],
-        "entities": ["Supabase", "cloudbase-migrate", "migration.yaml", "pgstore", "coscli", "rclone"],
-        "examples": ["/cloudbase-migration 把 Supabase 项目迁入 CloudBase，先只读盘点", "迁移 Edge Functions、pg_cron 和 Realtime 并验收", "评估 Supabase Storage 或 S3 迁入 pgstore 还是腾讯云 COS"]
+        "aliases": ["统一迁移", "Supabase 迁移", "对象存储迁移", "阿里云迁移", "迁阿里云", "migrate from aliyun"],
+        "intents": ["迁移已有应用到 CloudBase", "迁移校验与报告", "评估 DTS 数据路径", "对象存储路径分界与迁移（pgstore vs COS）", "按产品拆分阿里云来源并路由"],
+        "entities": ["Supabase", "cloudbase-migrate", "migration.yaml", "pgstore", "coscli", "rclone", "Aliyun", "OSS", "RDS", "PolarDB"],
+        "examples": ["/cloudbase-migration 把 Supabase 项目迁入 CloudBase，先只读盘点", "迁移 Edge Functions、pg_cron 和 Realtime 并验收", "评估 Supabase Storage 或 S3 迁入 pgstore 还是腾讯云 COS", "迁阿里云 RDS PostgreSQL 和 OSS 到 CloudBase，先按产品盘点"]
       }
     },
     "ai-model-nodejs": {
