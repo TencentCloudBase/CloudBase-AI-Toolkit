@@ -2,7 +2,13 @@ import type { RequestId } from "@modelcontextprotocol/sdk/types.js";
 import { readDisplayedEnvId } from "./env-binding.js";
 import { t } from "../i18n/index.js";
 import { isFormElicitationSupported, requestChoiceElicitation } from "./elicitation.js";
-import { destructiveConfirmationKeys, isFailClosedAction, resolveDestructiveAction } from "./destructive-actions.js";
+import { resolveBillingDisclosure } from "./billing-disclosure.js";
+import {
+    destructiveConfirmationKeys,
+    isBillableActionKey,
+    isFailClosedAction,
+    resolveDestructiveAction,
+} from "./destructive-actions.js";
 import { debug } from "./logger.js";
 import { isSkippedByList, parseSkipList } from "./skip-list.js";
 
@@ -154,12 +160,15 @@ function blockedText(
     targetInfo: { resource: string; envId: string },
     params: Record<string, string | number>,
 ): string {
+    const billable = isBillableActionKey(actionKey);
     const keyByStatus = {
         cancelled: "confirmation.blocked.cancelled",
-        timeout: "confirmation.blocked.timeout",
+        timeout: billable ? "confirmation.blocked.timeoutBillable" : "confirmation.blocked.timeout",
         error: "confirmation.blocked.error",
         auto_approved_blocked: "confirmation.blocked.autoApprovedBlocked",
-        unsupported: "confirmation.blocked.unsupported",
+        unsupported: billable
+            ? "confirmation.blocked.unsupportedBillable"
+            : "confirmation.blocked.unsupported",
     } as const;
     const reasonKey = keyByStatus[status as keyof typeof keyByStatus] ?? "confirmation.blocked.error";
     return [
@@ -239,6 +248,15 @@ export async function guardDestructiveAction(
         envId: resolveEnvId(server),
     };
 
+    const billing =
+        spec.billable || isBillableActionKey(key)
+            ? await resolveBillingDisclosure({
+                  actionKey: key,
+                  args: (params.args ?? {}) as Record<string, unknown>,
+                  envId: server.cloudBaseOptions?.envId,
+              })
+            : undefined;
+
     let outcome;
     try {
         outcome = await requestChoiceElicitation(server, {
@@ -246,6 +264,13 @@ export async function guardDestructiveAction(
                 resource: targetInfo.resource,
                 ...(typeof target.count === "number" ? { count: target.count } : {}),
                 envId: targetInfo.envId,
+                ...(billing
+                    ? {
+                          resourceType: billing.resourceType,
+                          pricing: billing.pricing,
+                          billingCycle: billing.billingCycle,
+                      }
+                    : {}),
             }),
             field: "confirm",
             // 受控选项：客户端只能回这两个值之一（不接受自由文本，见 MCP 规范 MUST NOT）

@@ -34,6 +34,17 @@ export const credential = defineModule(
     "blocked.error": "未执行：核对流程出错（{reason}）。请重试。",
     "hint.release": "如需放行：把 {action} 加入 CLOUDBASE_MCP_SKIP_CREDENTIAL_GUARD。",
 
+    "input.urlMessage":
+      "需要在 CloudBase 控制台填写凭证，密钥不会进入对话。请打开控制台入口页完成配置：{url}",
+    "input.consoleFallback":
+      "当前客户端无法打开 URL 确认。请到 CloudBase 控制台入口页填写凭证，不要把密钥贴进对话：{url}",
+    "input.neverPaste": "表单模式不会收集任何凭证。配置完成后请用环境变量或本机授权页登录，再重试。",
+    "input.afterUrl":
+      "请在控制台完成凭证配置后，改用环境变量或本机授权页登录，不要把密钥贴进对话。控制台入口：{url}",
+    "input.cancelled": "未执行：你取消了控制台凭证引导。",
+    "input.timeout": "未执行：{seconds}s 内没有完成控制台凭证引导（超时）。",
+    "input.error": "未执行：凭证引导流程出错（{reason}）。",
+
     "expired.pg":
       "临时密钥已过期，不是 PostgreSQL 实例尚未就绪。MCP 会重新换取密钥，请重试该操作；不要解绑重连。原始错误：{reason}",
     "expired.env":
@@ -85,6 +96,18 @@ export const credential = defineModule(
     "blocked.timeout": "Not executed: no check result within {seconds}s (timed out). Please retry.",
     "blocked.error": "Not executed: the check failed ({reason}). Please retry.",
     "hint.release": "To allow it: add {action} to CLOUDBASE_MCP_SKIP_CREDENTIAL_GUARD.",
+
+    "input.urlMessage":
+      "Enter the credential in the CloudBase console. The secret never enters this conversation. Open the console entry page to continue: {url}",
+    "input.consoleFallback":
+      "This client cannot open a URL confirmation. Enter the credential on the CloudBase console entry page and do not paste the secret into the conversation: {url}",
+    "input.neverPaste":
+      "Form mode never collects credentials. After configuring the credential, sign in with environment variables or the local auth page, then retry.",
+    "input.afterUrl":
+      "Finish credential setup in the console, then sign in with environment variables or the local auth page. Do not paste the secret into the conversation. Console entry: {url}",
+    "input.cancelled": "Not executed: you cancelled the console credential guidance.",
+    "input.timeout": "Not executed: console credential guidance did not finish within {seconds}s (timed out).",
+    "input.error": "Not executed: credential guidance failed ({reason}).",
 
     "expired.pg":
       "The temporary credential expired; this is not a PostgreSQL instance that is still initializing. A new credential will be requested. Retry the operation; do not reconnect. Original error: {reason}",

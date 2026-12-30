@@ -16,6 +16,7 @@ export const confirmation = defineModule(
     "option.confirm": "确认删除",
     // 非删除类动作（如改 Realtime 的 Suspend）用这个标签覆盖，避免在"只是断连"的场景说"删除"
     "option.confirmSetting": "确认修改",
+    "option.confirmCharge": "确认开通",
     "option.cancel": "取消",
 
     // 每个 message 都必须带 {resource}（这次要动什么），环境 ID 只在拿到时拼进去
@@ -55,22 +56,42 @@ export const confirmation = defineModule(
     "message.realtimeEnableAction": "开通 / 恢复服务（Suspend=false）",
     "message.unknownResource": "（未能从参数中取到资源名）",
     "message.unknownEnv": "未知",
+    "message.billable":
+      "即将开通或变更计费资源 {resourceType}：{resource}（环境 {envId}）。计费依据：{pricing}。计费周期：{billingCycle}。确认后才会执行，取消则不会创建或变更任何资源。",
+    "billing.consoleFallback": "费用以控制台为准",
+    "billing.quotedPrice": "预计 {currency}{amount}",
+    "billing.cycleMonths": "{months} 个月",
+    "billing.cycleSpan": "{span} {unit}",
+    "billing.resourceType.env": "CloudBase 环境",
+    "billing.resourceType.envPlan": "CloudBase 环境套餐",
+    "billing.resourceType.envRenew": "CloudBase 环境续费",
+    "billing.resourceType.logService": "CLS 日志服务",
+    "billing.resourceType.cloudRun": "云托管环境",
+    "billing.resourceType.cloudRunServer": "云托管服务",
+    "billing.resourceType.branch": "CloudBase 环境分支",
+    "billing.resourceType.envResource": "CloudBase 环境资源",
+    "billing.resourceType.generic": "计费资源",
 
     "blocked.target": "目标：{resource}（环境 {envId}）",
     "blocked.cancelled": "未执行：你在确认框里点了取消（{durationMs}ms）。",
     "blocked.timeout":
       "未执行：{seconds}s 内没有收到确认（超时）。宿主确认框可能未弹出或未转发；请到 CloudBase 控制台完成删除（控制台会二次确认，且有回收站/快照可回退）。",
+    "blocked.timeoutBillable":
+      "未执行：{seconds}s 内没有收到确认（超时）。宿主确认框可能未弹出或未转发；请到 CloudBase 控制台完成开通或变更，费用以控制台为准。",
     "blocked.error": "未执行：确认流程出错（{reason}）。",
     "blocked.autoApprovedBlocked":
       "未执行：Agent 自动审批通过（{durationMs}ms，未询问你），但 CLOUDBASE_MCP_ELICIT_AUTO_APPROVE=block。",
     "blocked.unsupported":
       "未执行：当前客户端不支持执行前确认，这一类操作（删掉一整块数据、且没有回收站）在这里不会被执行。\n请到 CloudBase 控制台操作：控制台的删除会二次确认，并且有回收站/快照可回退。",
+    "blocked.unsupportedBillable":
+      "未执行：当前客户端不支持执行前确认，计费资源不会在这里被静默创建或变更。\n请到 CloudBase 控制台操作，费用以控制台为准。",
     "hint.release":
       "如需放行：把客户端权限改成会询问，或把它加入 CLOUDBASE_MCP_SKIP_ELICITATIONS（本次为 {action}）。",
   },
   {
     "option.confirm": "Delete",
     "option.confirmSetting": "Apply change",
+    "option.confirmCharge": "Confirm and proceed",
     "option.cancel": "Cancel",
 
     "message.deleteFunction": "About to delete the cloud function {resource} (env {envId}). This cannot be undone.",
@@ -103,16 +124,35 @@ export const confirmation = defineModule(
     "message.realtimeEnableAction": "provision / resume the service (Suspend=false)",
     "message.unknownResource": "(could not read the resource name from the arguments)",
     "message.unknownEnv": "unknown",
+    "message.billable":
+      "About to create or change the billable resource {resourceType}: {resource} (env {envId}). Pricing basis: {pricing}. Billing cycle: {billingCycle}. The action runs only after you confirm; cancelling creates or changes nothing.",
+    "billing.consoleFallback": "Fees are as shown in the console",
+    "billing.quotedPrice": "estimated {currency}{amount}",
+    "billing.cycleMonths": "{months} month(s)",
+    "billing.cycleSpan": "{span} {unit}",
+    "billing.resourceType.env": "CloudBase environment",
+    "billing.resourceType.envPlan": "CloudBase environment plan",
+    "billing.resourceType.envRenew": "CloudBase environment renewal",
+    "billing.resourceType.logService": "CLS log service",
+    "billing.resourceType.cloudRun": "CloudRun environment",
+    "billing.resourceType.cloudRunServer": "CloudRun service",
+    "billing.resourceType.branch": "CloudBase environment branch",
+    "billing.resourceType.envResource": "CloudBase environment resource",
+    "billing.resourceType.generic": "billable resource",
 
     "blocked.target": "Target: {resource} (env {envId})",
     "blocked.cancelled": "Not executed: you cancelled in the confirmation dialog ({durationMs}ms).",
     "blocked.timeout":
       "Not executed: no confirmation within {seconds}s (timed out). The host dialog may not have opened or been forwarded. Delete it in the CloudBase console instead (it asks again and keeps a recycle bin / snapshot).",
+    "blocked.timeoutBillable":
+      "Not executed: no confirmation within {seconds}s (timed out). The host dialog may not have opened or been forwarded. Create or change it in the CloudBase console instead. Fees are as shown in the console.",
     "blocked.error": "Not executed: the confirmation flow failed ({reason}).",
     "blocked.autoApprovedBlocked":
       "Not executed: the agent auto-approved it ({durationMs}ms, you were not asked) while CLOUDBASE_MCP_ELICIT_AUTO_APPROVE=block.",
     "blocked.unsupported":
       "Not executed: this client cannot ask you before running a tool, so operations that wipe a whole block of data - with no recycle bin - are not run here.\nUse the CloudBase console instead: its delete flow asks for confirmation and keeps a recycle bin / snapshot you can roll back to.",
+    "blocked.unsupportedBillable":
+      "Not executed: this client cannot ask you before running a tool, so billable resources are not created or changed here.\nUse the CloudBase console instead. Fees are as shown in the console.",
     "hint.release":
       "To allow it: switch the client permission to ask, or add it to CLOUDBASE_MCP_SKIP_ELICITATIONS (this call was {action}).",
   },
