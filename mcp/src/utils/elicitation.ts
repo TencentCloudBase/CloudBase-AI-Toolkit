@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import type { RequestId } from "@modelcontextprotocol/sdk/types.js";
 import { ErrorCode, McpError } from "@modelcontextprotocol/sdk/types.js";
 import { debug } from "./logger.js";
@@ -74,6 +75,23 @@ export function readCapabilitiesForElicitation(
 }
 
 /**
+ * Whether the client declared URL-mode elicitation. Credential / secret input
+ * uses this path; form mode must never collect those values.
+ */
+export function isUrlElicitationSupported(server: ElicitationCapableServer): boolean {
+    const caps = extractClientCapabilities(server?.server?.getClientCapabilities?.());
+    return Boolean(caps?.elicitationUrl);
+}
+
+const CREDENTIAL_FIELD_PATTERN =
+    /^(password|passwd|api[_-]?key|secret|secretid|secretkey|token|access[_-]?key|private[_-]?key)$/i;
+
+/** Form elicitation must never ask for a credential field (MCP MUST NOT). */
+export function isCredentialElicitationField(field: string): boolean {
+    return CREDENTIAL_FIELD_PATTERN.test(field);
+}
+
+/**
  * 发一次单选表单，并把结果上报。**任何失败都不抛错**（降级由调用方决定），
  * 返回值只描述发生什么，便于调用方回退到文本引导。
  */
@@ -108,6 +126,11 @@ export async function requestChoiceElicitation(
             mcpClientCapabilities: readCapabilitiesForElicitation(server),
             ...extra,
         }).catch(() => undefined);
+
+    if (isCredentialElicitationField(field)) {
+        await report('error', { error: 'form_mode_refuses_credentials' });
+        return { status: 'error', reason: 'form_mode_refuses_credentials', durationMs: 0 };
+    }
 
     if (!isFormElicitationSupported(server)) {
         await report('unsupported');
@@ -188,5 +211,112 @@ export async function requestChoiceElicitation(
         debug('elicitation 失败，调用方应回退到文本引导', { field, error: reason });
         await report('error', { durationMs, error: reason });
         return { status: 'error', reason, durationMs };
+    }
+}
+
+/**
+ * URL-mode elicitation for out-of-band credential / secret input.
+ * Returns the same four terminal outcomes as form elicitation and uses the
+ * existing telemetry contract (no new fields). Never returns a secret.
+ */
+export async function requestUrlElicitation(
+    server: ElicitationCapableServer,
+    params: {
+        message: string;
+        url: string;
+        timeoutMs?: number;
+        context?: ElicitationContext;
+    },
+): Promise<ChoiceOutcome> {
+    const { message, url, context } = params;
+    const timeoutMs = params.timeoutMs ?? ELICITATION_DEFAULT_TIMEOUT_MS;
+    const field = "url";
+    const report = (phase: Parameters<typeof reportElicitationResult>[0]["phase"], extra: {
+        durationMs?: number;
+        value?: string;
+        error?: string;
+    } = {}) =>
+        reportElicitationResult({
+            phase,
+            field,
+            optionCount: 0,
+            toolName: context?.toolName,
+            ide: context?.ide,
+            client: context?.client,
+            mcpClientInfo: context?.mcpClientInfo,
+            cloudBaseOptions: context?.cloudBaseOptions,
+            mcpClientCapabilities: readCapabilitiesForElicitation(server),
+            ...extra,
+        }).catch(() => undefined);
+
+    if (!isUrlElicitationSupported(server)) {
+        await report("unsupported");
+        return { status: "unsupported", reason: "client_declares_no_url_elicitation", durationMs: 0 };
+    }
+
+    let parsed: URL;
+    try {
+        parsed = new URL(url);
+    } catch {
+        await report("error", { error: "invalid_url" });
+        return { status: "error", reason: "invalid_url", durationMs: 0 };
+    }
+    if (parsed.protocol !== "https:") {
+        await report("error", { error: "url_must_be_https" });
+        return { status: "error", reason: "url_must_be_https", durationMs: 0 };
+    }
+
+    const target = server?.server;
+    if (!target || typeof target.elicitInput !== "function") {
+        await report("error", { error: "elicitInput_unavailable" });
+        return { status: "error", reason: "elicitInput_unavailable", durationMs: 0 };
+    }
+
+    await report("requested");
+    const startedAt = Date.now();
+
+    try {
+        const result = await target.elicitInput(
+            {
+                mode: "url",
+                message,
+                elicitationId: randomUUID(),
+                url: parsed.toString(),
+            },
+            {
+                ...(context?.relatedRequestId !== undefined
+                    ? { relatedRequestId: context.relatedRequestId }
+                    : {}),
+                timeout: timeoutMs,
+            },
+        );
+
+        const durationMs = Date.now() - startedAt;
+        const action = result?.action;
+
+        if (action === "accept") {
+            // URL mode does not return the secret. The only accepted value is a marker.
+            await report("accepted", { durationMs, value: "opened" });
+            return { status: "accepted", value: "opened", durationMs };
+        }
+
+        if (action === "decline" || action === "cancel") {
+            await report("declined", { durationMs, error: action === "cancel" ? "cancel" : undefined });
+            return { status: "declined", reason: action, durationMs };
+        }
+
+        await report("error", { durationMs, error: `unexpected_action:${String(action).slice(0, 40)}` });
+        return { status: "error", reason: `unexpected_action:${String(action)}`, durationMs };
+    } catch (err) {
+        const durationMs = Date.now() - startedAt;
+        const isTimeout = err instanceof McpError && err.code === ErrorCode.RequestTimeout;
+        if (isTimeout) {
+            await report("timeout", { durationMs });
+            return { status: "timeout", reason: `no_answer_within_${timeoutMs}ms`, durationMs };
+        }
+        const reason = err instanceof Error ? err.message : String(err);
+        debug("URL elicitation failed; caller should fall back to console text", { error: reason });
+        await report("error", { durationMs, error: reason });
+        return { status: "error", reason, durationMs };
     }
 }

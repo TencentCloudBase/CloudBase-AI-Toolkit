@@ -1,9 +1,11 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { ErrorCode, McpError } from "@modelcontextprotocol/sdk/types.js";
+import { ElicitRequestURLParamsSchema, ErrorCode, McpError } from "@modelcontextprotocol/sdk/types.js";
 import {
   ELICITATION_DEFAULT_TIMEOUT_MS,
   isFormElicitationSupported,
+  isUrlElicitationSupported,
   requestChoiceElicitation,
+  requestUrlElicitation,
 } from "./elicitation.js";
 import { telemetryReporter } from "./telemetry.js";
 
@@ -48,6 +50,16 @@ describe("isFormElicitationSupported", () => {
       isFormElicitationSupported(makeServer({ capabilities: { elicitation: { url: {} } } })),
     ).toBe(false);
     expect(isFormElicitationSupported(makeServer({ capabilities: undefined }))).toBe(false);
+  });
+});
+
+describe("isUrlElicitationSupported", () => {
+  it("recognises elicitation.url and does not treat form-only as URL mode", () => {
+    expect(isUrlElicitationSupported(makeServer({ capabilities: { elicitation: { url: {} } } }))).toBe(
+      true,
+    );
+    expect(isUrlElicitationSupported(makeServer({ capabilities: FORM_CAPS }))).toBe(false);
+    expect(isUrlElicitationSupported(makeServer({ capabilities: undefined }))).toBe(false);
   });
 });
 
@@ -184,5 +196,87 @@ describe("requestChoiceElicitation", () => {
     const opts = callArg(elicit, 0, 1);
     expect(opts.relatedRequestId).toBe("req-42");
     expect(opts.timeout).toBe(ELICITATION_DEFAULT_TIMEOUT_MS);
+  });
+
+  it("form mode refuses credential field names and never elicits", async () => {
+    const report = spyReport();
+    const elicit = vi.fn(async () => ({ action: "accept", content: { apiKey: "secret" } }));
+    const outcome = await requestChoiceElicitation(
+      makeServer({ capabilities: FORM_CAPS, elicitInput: elicit }),
+      { message: "paste key", field: "apiKey", options: ["x"] },
+    );
+    expect(outcome).toEqual({
+      status: "error",
+      reason: "form_mode_refuses_credentials",
+      durationMs: 0,
+    });
+    expect(elicit).not.toHaveBeenCalled();
+    expect(callArg(report, report.mock.calls.length - 1, 1).error).toBe(
+      "form_mode_refuses_credentials",
+    );
+  });
+});
+
+describe("requestUrlElicitation", () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  const spyReport = () => vi.spyOn(telemetryReporter, "report").mockResolvedValue(undefined);
+  const URL_CAPS = { elicitation: { url: {} } };
+  const CONSOLE_URL = "https://tcb.cloud.tencent.com/dev?envId=env-abc";
+
+  it("sends mode=url with the console URL and accepts without returning a secret", async () => {
+    spyReport();
+    const elicit = vi.fn(async () => ({ action: "accept", content: { apiKey: "should-not-be-read" } }));
+    const outcome = await requestUrlElicitation(
+      makeServer({ capabilities: URL_CAPS, elicitInput: elicit }),
+      { message: "open console", url: CONSOLE_URL, context: { toolName: "auth" } },
+    );
+    expect(outcome.status).toBe("accepted");
+    expect(outcome).toMatchObject({ value: "opened" });
+    const sent = callArg(elicit, 0, 0);
+    expect(sent.mode).toBe("url");
+    expect(sent.url).toBe(CONSOLE_URL);
+    expect(sent.elicitationId).toEqual(expect.any(String));
+    expect(sent.elicitationId.length).toBeGreaterThan(0);
+    expect(sent.requestedSchema).toBeUndefined();
+    expect(() => ElicitRequestURLParamsSchema.parse(sent)).not.toThrow();
+  });
+
+  it("returns unsupported when the client has no URL mode", async () => {
+    spyReport();
+    const outcome = await requestUrlElicitation(makeServer({ capabilities: FORM_CAPS }), {
+      message: "open console",
+      url: CONSOLE_URL,
+    });
+    expect(outcome).toEqual({
+      status: "unsupported",
+      reason: "client_declares_no_url_elicitation",
+      durationMs: 0,
+    });
+  });
+
+  it("keeps timeout / decline as the existing terminal outcomes", async () => {
+    spyReport();
+    const timeout = await requestUrlElicitation(
+      makeServer({
+        capabilities: URL_CAPS,
+        elicitInput: async () => {
+          throw new McpError(ErrorCode.RequestTimeout, "Request timed out");
+        },
+      }),
+      { message: "open console", url: CONSOLE_URL, timeoutMs: 1234 },
+    );
+    expect(timeout.status).toBe("timeout");
+
+    const declined = await requestUrlElicitation(
+      makeServer({
+        capabilities: URL_CAPS,
+        elicitInput: async () => ({ action: "decline" }),
+      }),
+      { message: "open console", url: CONSOLE_URL },
+    );
+    expect(declined.status).toBe("declined");
   });
 });

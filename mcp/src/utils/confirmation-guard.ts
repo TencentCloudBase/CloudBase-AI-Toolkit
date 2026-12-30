@@ -2,7 +2,13 @@ import type { RequestId } from "@modelcontextprotocol/sdk/types.js";
 import { readDisplayedEnvId } from "./env-binding.js";
 import { t } from "../i18n/index.js";
 import { isFormElicitationSupported, requestChoiceElicitation } from "./elicitation.js";
-import { destructiveConfirmationKeys, isFailClosedAction, resolveDestructiveAction } from "./destructive-actions.js";
+import { resolveBillingDisclosure } from "./billing-disclosure.js";
+import {
+    destructiveConfirmationKeys,
+    isBillableActionKey,
+    isFailClosedAction,
+    resolveDestructiveAction,
+} from "./destructive-actions.js";
 import { debug } from "./logger.js";
 import { isSkippedByList, parseSkipList } from "./skip-list.js";
 
@@ -77,7 +83,7 @@ export type ConfirmationServer = {
         getClientCapabilities?: () => unknown;
         elicitInput?: (params: any, options?: any) => Promise<any>;
     };
-    cloudBaseOptions?: { envId?: string };
+    cloudBaseOptions?: { envId?: string; site?: string; region?: string };
     ide?: string;
     client?: string;
 };
@@ -154,12 +160,15 @@ function blockedText(
     targetInfo: { resource: string; envId: string },
     params: Record<string, string | number>,
 ): string {
+    const billable = isBillableActionKey(actionKey);
     const keyByStatus = {
         cancelled: "confirmation.blocked.cancelled",
-        timeout: "confirmation.blocked.timeout",
+        timeout: billable ? "confirmation.blocked.timeoutBillable" : "confirmation.blocked.timeout",
         error: "confirmation.blocked.error",
         auto_approved_blocked: "confirmation.blocked.autoApprovedBlocked",
-        unsupported: "confirmation.blocked.unsupported",
+        unsupported: billable
+            ? "confirmation.blocked.unsupportedBillable"
+            : "confirmation.blocked.unsupported",
     } as const;
     const reasonKey = keyByStatus[status as keyof typeof keyByStatus] ?? "confirmation.blocked.error";
     return [
@@ -239,6 +248,16 @@ export async function guardDestructiveAction(
         envId: resolveEnvId(server),
     };
 
+    const billing =
+        spec.billable || isBillableActionKey(key)
+            ? await resolveBillingDisclosure({
+                  actionKey: key,
+                  args: (params.args ?? {}) as Record<string, unknown>,
+                  envId: server.cloudBaseOptions?.envId,
+                  cloudBaseOptions: server.cloudBaseOptions,
+              })
+            : undefined;
+
     let outcome;
     try {
         outcome = await requestChoiceElicitation(server, {
@@ -246,6 +265,13 @@ export async function guardDestructiveAction(
                 resource: targetInfo.resource,
                 ...(typeof target.count === "number" ? { count: target.count } : {}),
                 envId: targetInfo.envId,
+                ...(billing
+                    ? {
+                          resourceType: billing.resourceType,
+                          pricing: billing.pricing,
+                          billingCycle: billing.billingCycle,
+                      }
+                    : {}),
             }),
             field: "confirm",
             // 受控选项：客户端只能回这两个值之一（不接受自由文本，见 MCP 规范 MUST NOT）
@@ -294,16 +320,22 @@ export async function guardDestructiveAction(
         return block("cancelled", { durationMs: outcome.durationMs, reason: "form_returned_cancel_option" });
     }
 
-    // 只有"没带内容的 decline/cancel"才适用"即时应答＝客户端处于不询问模式"这条规则
+    // Instant decline/cancel is treated as "client is in auto-approve mode" only
+    // for non-billable destructive actions. Billable creates must never run on a
+    // fast Esc or client decline: that would silently provision a paid resource.
     if (outcome.status === "declined") {
         const instant = outcome.durationMs < AUTO_ANSWER_THRESHOLD_MS;
-        if (instant && readAutoApprovePolicy() === "allow") {
+        const billable = Boolean(spec.billable) || isBillableActionKey(key);
+        if (!billable && instant && readAutoApprovePolicy() === "allow") {
             debug("客户端自行应答，按未询问放行", {
                 tool: params.toolName,
                 action: key,
                 durationMs: outcome.durationMs,
             });
             return { intercept: false, status: "auto_approved" };
+        }
+        if (billable) {
+            return block("cancelled", { durationMs: outcome.durationMs, reason: outcome.reason });
         }
         return instant
             ? block("auto_approved_blocked", { durationMs: outcome.durationMs })
