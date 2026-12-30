@@ -83,7 +83,7 @@ export type ConfirmationServer = {
         getClientCapabilities?: () => unknown;
         elicitInput?: (params: any, options?: any) => Promise<any>;
     };
-    cloudBaseOptions?: { envId?: string };
+    cloudBaseOptions?: { envId?: string; site?: string; region?: string };
     ide?: string;
     client?: string;
 };
@@ -254,6 +254,7 @@ export async function guardDestructiveAction(
                   actionKey: key,
                   args: (params.args ?? {}) as Record<string, unknown>,
                   envId: server.cloudBaseOptions?.envId,
+                  cloudBaseOptions: server.cloudBaseOptions,
               })
             : undefined;
 

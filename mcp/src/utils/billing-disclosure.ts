@@ -1,5 +1,6 @@
 import { t } from "../i18n/index.js";
 import { debug } from "./logger.js";
+import { resolveSiteAndRegion } from "./site-map.js";
 
 /**
  * Billing disclosure for pre-charge confirmation.
@@ -22,6 +23,8 @@ export type BillingProbeInput = {
     actionKey: string;
     args: Record<string, unknown>;
     envId?: string;
+    /** Session options used by manageEnv(create) region resolution. */
+    cloudBaseOptions?: { site?: string; region?: string; envId?: string };
 };
 
 export type BillingProbeResult = {
@@ -62,6 +65,26 @@ function capiParams(args: Record<string, unknown>): Record<string, unknown> {
         return params as Record<string, unknown>;
     }
     return {};
+}
+
+/**
+ * Region used to quote manageEnv(create) / CreateEnv.
+ * Matches env creation: explicit args.region, otherwise the same
+ * resolveSiteAndRegion chain as the session manager (cloudBaseOptions →
+ * TCB_REGION → project config → site default).
+ */
+export function resolveCreateBillingRegion(
+    args: Record<string, unknown>,
+    cloudBaseOptions?: { site?: string; region?: string },
+): string {
+    const explicit = asText(args.region) ?? asText(capiParams(args).Region);
+    if (explicit) {
+        return explicit;
+    }
+    return resolveSiteAndRegion({
+        site: cloudBaseOptions?.site,
+        region: cloudBaseOptions?.region,
+    }).region;
 }
 
 function readDurationMonths(args: Record<string, unknown>): number | undefined {
@@ -150,7 +173,7 @@ export async function defaultBillingProbe(input: BillingProbeInput): Promise<Bil
         const packageId = asText(args.packageId) ?? asText(params.PackageId);
         const envId = asText(args.envId) ?? asText(params.EnvId) ?? asText(input.envId);
         const duration = readDurationMonths(args) ?? 1;
-        const region = asText(args.region) ?? asText(params.Region) ?? "ap-shanghai";
+        const region = resolveCreateBillingRegion(args, input.cloudBaseOptions);
 
         if (
             (input.actionKey === "manageEnv.create" || input.actionKey === "callCloudApi.tcb.CreateEnv") &&
