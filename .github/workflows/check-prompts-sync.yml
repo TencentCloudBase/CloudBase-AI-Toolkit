@@ -69,6 +69,11 @@ jobs:
       - name: Check skill docs sync (coverage + artifacts + link targets)
         run: pnpm run check:prompts-sync
 
+      - name: Check that Mermaid diagrams in skill sources parse
+        uses: jasonworden/mermaid-lint-action@0b6789f8538285cad949c039ae06e4656a2dbc5e # v1.7.0
+        with:
+          files: 'config/source/skills/**/*.md'
+
       - name: Check CNB links are reachable
         # 在上一步的离线检查之上，联网确认 CNB 镜像确实可访问。
         # 限流/超时不会判失败（脚本区分「死链」与「无法确认」），只有 404/非文本才红。
