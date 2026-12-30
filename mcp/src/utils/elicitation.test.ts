@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { ErrorCode, McpError } from "@modelcontextprotocol/sdk/types.js";
+import { ElicitRequestURLParamsSchema, ErrorCode, McpError } from "@modelcontextprotocol/sdk/types.js";
 import {
   ELICITATION_DEFAULT_TIMEOUT_MS,
   isFormElicitationSupported,
@@ -238,7 +238,10 @@ describe("requestUrlElicitation", () => {
     const sent = callArg(elicit, 0, 0);
     expect(sent.mode).toBe("url");
     expect(sent.url).toBe(CONSOLE_URL);
+    expect(sent.elicitationId).toEqual(expect.any(String));
+    expect(sent.elicitationId.length).toBeGreaterThan(0);
     expect(sent.requestedSchema).toBeUndefined();
+    expect(() => ElicitRequestURLParamsSchema.parse(sent)).not.toThrow();
   });
 
   it("returns unsupported when the client has no URL mode", async () => {

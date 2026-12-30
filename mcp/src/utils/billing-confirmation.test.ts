@@ -178,4 +178,43 @@ describe("billable action confirmation", () => {
         expect(first.elicitInput).toHaveBeenCalledTimes(1);
         expect(second.elicitInput).toHaveBeenCalledTimes(1);
     });
+
+    it.each(["decline", "cancel"] as const)(
+        "does not auto-approve a billable action on protocol %s, including <500ms replies",
+        async (action) => {
+            setBillingProbeForTests(async () => ({}));
+            const { server } = makeServer({ action });
+            const decision = await guardDestructiveAction(server, {
+                toolName: "manageEnv",
+                args: CREATE_ARGS,
+            });
+            expect(decision.intercept).toBe(true);
+            expect(decision.status).toBe("cancelled");
+            expect(decision.status).not.toBe("auto_approved");
+        },
+    );
+
+    it.each(["decline", "cancel"] as const)(
+        "still blocks a delayed billable %s without creating a resource",
+        async (action) => {
+            setBillingProbeForTests(async () => ({}));
+            const elicitInput = vi.fn(async () => {
+                await new Promise((resolve) => setTimeout(resolve, 550));
+                return { action };
+            });
+            const server: ConfirmationServer = {
+                server: {
+                    getClientCapabilities: () => FORM_CAPS,
+                    elicitInput,
+                },
+                cloudBaseOptions: { envId: "env-abc" },
+            };
+            const decision = await guardDestructiveAction(server, {
+                toolName: "manageEnv",
+                args: CREATE_ARGS,
+            });
+            expect(decision.intercept).toBe(true);
+            expect(decision.status).toBe("cancelled");
+        },
+    );
 });

@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import type { RequestId } from "@modelcontextprotocol/sdk/types.js";
 import { ErrorCode, McpError } from "@modelcontextprotocol/sdk/types.js";
 import { debug } from "./logger.js";
@@ -279,6 +280,7 @@ export async function requestUrlElicitation(
             {
                 mode: "url",
                 message,
+                elicitationId: randomUUID(),
                 url: parsed.toString(),
             },
             {

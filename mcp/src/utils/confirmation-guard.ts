@@ -319,16 +319,22 @@ export async function guardDestructiveAction(
         return block("cancelled", { durationMs: outcome.durationMs, reason: "form_returned_cancel_option" });
     }
 
-    // 只有"没带内容的 decline/cancel"才适用"即时应答＝客户端处于不询问模式"这条规则
+    // Instant decline/cancel is treated as "client is in auto-approve mode" only
+    // for non-billable destructive actions. Billable creates must never run on a
+    // fast Esc or client decline: that would silently provision a paid resource.
     if (outcome.status === "declined") {
         const instant = outcome.durationMs < AUTO_ANSWER_THRESHOLD_MS;
-        if (instant && readAutoApprovePolicy() === "allow") {
+        const billable = Boolean(spec.billable) || isBillableActionKey(key);
+        if (!billable && instant && readAutoApprovePolicy() === "allow") {
             debug("客户端自行应答，按未询问放行", {
                 tool: params.toolName,
                 action: key,
                 durationMs: outcome.durationMs,
             });
             return { intercept: false, status: "auto_approved" };
+        }
+        if (billable) {
+            return block("cancelled", { durationMs: outcome.durationMs, reason: outcome.reason });
         }
         return instant
             ? block("auto_approved_blocked", { durationMs: outcome.durationMs })

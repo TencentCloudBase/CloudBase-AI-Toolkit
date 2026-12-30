@@ -71,6 +71,7 @@ describe("credential input guidance", () => {
         expect(elicitInput).toHaveBeenCalledTimes(1);
         const sent = elicitInput.mock.calls[0][0];
         expect(sent.mode).toBe("url");
+        expect(sent.elicitationId).toEqual(expect.any(String));
         expect(sent.url).toMatch(/^https:\/\//);
         expect(sent.url).toContain("tcb.cloud.tencent.com");
         expect(sent.requestedSchema).toBeUndefined();
