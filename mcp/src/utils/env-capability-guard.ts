@@ -297,6 +297,7 @@ export type ResolvedEnvCapabilityForGuard = {
   probeFailed?: boolean;
   /** `getEnvInfo` threw, so unknown is not a successful Auth.Version miss. */
   probeUnavailable?: boolean;
+  probeError?: unknown;
 };
 
 /**
@@ -366,15 +367,15 @@ async function resolveCapabilityForEnv(
       cached: false,
     };
   } catch (error) {
-    // No credentials / no env binding: the handler reports these with an
-    // actionable next step (AUTH_REQUIRED etc.), so the gate must not replace
-    // them with "environment type unknown".
+    // Probe exceptions are not cached. Backend tools still leave AUTH_REQUIRED
+    // to the handler; auth_v4-only actions intercept and surface this error.
     return {
       kind: "unknown",
       authVersion: "unknown",
       cached: false,
       probeFailed: probeFailureIsActionable(error),
       probeUnavailable: true,
+      probeError: error,
     };
   }
 }
@@ -542,21 +543,25 @@ export async function guardEnvCapability(
   }
 
   const needed = requirement.capability === "auth_v4" ? "auth" : "backend";
-  const { kind, authVersion, probeFailed, probeUnavailable } = await resolveCapabilityForEnv(
-    server,
-    envId,
-    needed,
-  );
+  const { kind, authVersion, probeFailed, probeUnavailable, probeError } =
+    await resolveCapabilityForEnv(server, envId, needed);
+
+  // auth_v4-only actions must not fall through to delete confirmation or the
+  // handler when the probe itself failed. Surface the original error instead.
+  if (requirement.capability === "auth_v4" && (probeFailed || probeUnavailable)) {
+    return {
+      intercept: true,
+      result: {
+        ...buildJsonToolResult(buildAuthProbeFailurePayload(probeError, envId)),
+        isError: true,
+      },
+    };
+  }
 
   // A failed probe is not a verdict. The likely causes (not logged in, network)
   // are reported far better by the handler itself; turning them into
   // "environment type unknown" would mask the real error.
   if (probeFailed) {
-    return { intercept: false };
-  }
-  // auth_v4 is fail-closed on a successful probe with no Auth.Version. A thrown
-  // getEnvInfo is not that verdict: do not report it as a missing Auth field.
-  if (requirement.capability === "auth_v4" && probeUnavailable) {
     return { intercept: false };
   }
 
@@ -625,6 +630,34 @@ export async function guardEnvCapability(
   };
 }
 
+function buildAuthProbeFailurePayload(
+  error: unknown,
+  envId: string,
+): Record<string, unknown> {
+  if (isToolPayloadError(error)) {
+    return {
+      success: false,
+      retryable: true,
+      ...error.payload,
+    };
+  }
+  const message =
+    error instanceof Error && error.message
+      ? error.message
+      : t("envCapability.authV4ProbeFailed", { envId });
+  const code =
+    error && typeof error === "object" && typeof (error as { code?: unknown }).code === "string"
+      ? (error as { code: string }).code
+      : undefined;
+  return {
+    success: false,
+    retryable: true,
+    message,
+    ...(code ? { errorCode: code, code } : {}),
+    data: { envId },
+  };
+}
+
 function buildAuthV4GuardPayload(
   toolName: string,
   args: Record<string, unknown> | undefined,
@@ -638,12 +671,12 @@ function buildAuthV4GuardPayload(
     const solution = [
       t("appAuth.authV4UnknownSolutionConfirmEnv", { envId }),
       t("appAuth.authV4UnknownSolutionCheckConfig"),
-      retryNotice,
+      t("envCapability.authV4UnknownRetryHint"),
     ];
     return {
       success: false,
-      errorCode: "CAPABILITY_UNAVAILABLE",
-      retryable: false,
+      errorCode: "ENV_TYPE_UNKNOWN",
+      retryable: true,
       message: t("appAuth.authV4UnknownMessage", {
         envId,
         reason: t("appAuth.authVersionUnknownMissingReason"),

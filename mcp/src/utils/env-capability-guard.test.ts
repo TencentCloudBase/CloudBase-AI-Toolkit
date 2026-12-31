@@ -475,8 +475,8 @@ describe("guardEnvCapability", () => {
     expect(decision.intercept).toBe(true);
     if (!decision.intercept) return;
     const payload = parseResult(decision.result);
-    expect(payload.errorCode).toBe("CAPABILITY_UNAVAILABLE");
-    expect(payload.retryable).toBe(false);
+    expect(payload.errorCode).toBe("ENV_TYPE_UNKNOWN");
+    expect(payload.retryable).toBe(true);
     expect(payload.templates).toBeUndefined();
     expect(payload.data.authVersion).toBe("unknown");
   });
@@ -554,6 +554,24 @@ describe("guardEnvCapability", () => {
     expect(mockGetEnvInfo).toHaveBeenCalledTimes(2);
   });
 
+  it("surfaces AUTH_REQUIRED on auth_v4 tools instead of falling through", async () => {
+    mockGetCloudBaseManager.mockRejectedValue(
+      new ToolPayloadError({ code: "AUTH_REQUIRED", message: "login first" }),
+    );
+
+    const decision = await guardEnvCapability(createServer(), {
+      toolName: "manageAuthUsers",
+      args: { action: "delete", ids: ["user-1"] },
+    });
+
+    expect(decision.intercept).toBe(true);
+    if (!decision.intercept) return;
+    const payload = parseResult(decision.result);
+    expect(payload.code).toBe("AUTH_REQUIRED");
+    expect(payload.errorCode).not.toBe("CAPABILITY_UNAVAILABLE");
+    expect(payload.errorCode).not.toBe("ENV_TYPE_UNKNOWN");
+  });
+
   it("does not treat a failed auth probe as a missing Auth.Version verdict", async () => {
     mockGetEnvInfo.mockRejectedValue(new Error("network down"));
 
@@ -562,7 +580,14 @@ describe("guardEnvCapability", () => {
       args: { action: "list" },
     });
 
-    expect(decision.intercept).toBe(false);
+    expect(decision.intercept).toBe(true);
+    if (!decision.intercept) return;
+    const payload = parseResult(decision.result);
+    expect(payload.success).toBe(false);
+    expect(payload.retryable).toBe(true);
+    expect(payload.errorCode).not.toBe("CAPABILITY_UNAVAILABLE");
+    expect(payload.errorCode).not.toBe("ENV_TYPE_UNKNOWN");
+    expect(payload.message).toContain("network down");
   });
 
   it("still fail-closes auth_v4 reads when the probe succeeds without Auth.Version", async () => {
@@ -575,6 +600,8 @@ describe("guardEnvCapability", () => {
 
     expect(decision.intercept).toBe(true);
     if (!decision.intercept) return;
-    expect(parseResult(decision.result).retryable).toBe(false);
+    const payload = parseResult(decision.result);
+    expect(payload.errorCode).toBe("ENV_TYPE_UNKNOWN");
+    expect(payload.retryable).toBe(true);
   });
 });

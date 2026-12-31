@@ -62,7 +62,7 @@ export const ERROR_CODES = {
   "DESTRUCTIVE_CONFIRM_REQUIRED": { category: "action_required", origin: "self", since: "legacy", note: "部署 · 需要使用者确认、换凭据或开通服务" },
   "DOMAINS_REQUIRED": { category: "invalid_argument", origin: "self", since: "legacy", note: "环境/登录 · 参数或输入不符合要求，改参数可重试" },
   "ENV_REQUIRED": { category: "action_required", origin: "self", since: "legacy", note: "环境/登录 · 需要使用者确认、换凭据或开通服务" },
-  "ENV_TYPE_UNKNOWN": { category: "precondition", origin: "self", since: "next", note: "MySQL / PG / 存储 · 环境代际无法判定，写操作按未知拒绝" },
+  "ENV_TYPE_UNKNOWN": { category: "precondition", origin: "self", since: "next", note: "MySQL / PG / 存储 / auth_v4 · 环境代际无法判定，按未知拒绝" },
   "ENV_UNRESOLVED": { category: "action_required", origin: "self", since: "legacy", note: "部署 · 需要使用者确认、换凭据或开通服务" },
   "EXCEED_REQUEST_LIMIT": { category: "unavailable", origin: "cloud_api", since: "legacy", note: "云 API · 外部依赖、网络、配额或超时" },
   "FUNCTION_LOG_QUERY_FAILED": { category: "internal", origin: "self", since: "legacy", note: "函数/日志 · 服务端执行失败" },

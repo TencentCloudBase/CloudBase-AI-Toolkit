@@ -77,7 +77,10 @@ If a referenced sibling skill file is missing from this environment, ask the use
 
 ### Common mistakes / gotchas
 
-- Running `manageAuthUsers` or email-template actions against an auth_v2/auth_v3 environment: they return `CAPABILITY_UNAVAILABLE`. Follow the returned guidance instead of retrying the same call.
+- Before `manageAuthUsers` or email-template actions, call `queryEnv(action=info)` and confirm `EnvInfo.auth` is `auth_v4`.
+- Running those actions against an auth_v2/auth_v3 environment returns `CAPABILITY_UNAVAILABLE`. Follow the returned guidance instead of retrying the same call.
+- A missing or unrecognized `Auth.Version` returns `ENV_TYPE_UNKNOWN`. Confirm the environment and `EnvInfo.auth` before retrying.
+- A `getEnvInfo` probe failure returns the original retryable error and does not proceed to delete confirmation.
 - Treating `password` as readable: password is input-only, never returned in responses, and must never be logged or repeated back to the user.
 - Passing both `status` and `banDuration` in one update; they are mutually exclusive.
 - Creating a user without `email` or `phone`; at least one is required.
@@ -125,7 +128,7 @@ tcb auth email-template reset --template confirmation
 2. For auth_v2/auth_v3 user operations, use legacy commands: `tcb user list`, `tcb user create`, `tcb user update`, `tcb user delete`, or the console.
 3. Login strategy for legacy environments: `tcb env login get/set` or the console.
 4. Email templates are not available on auth_v2/auth_v3; configure them in the console on auth_v4 environments.
-5. If the error says the auth version cannot be determined (`Auth 字段缺失` / `AuthKind 无法识别`), confirm the environment exists and check its Auth configuration in the console before taking further action.
+5. If the error is `ENV_TYPE_UNKNOWN` (`Auth 字段缺失` / `AuthKind 无法识别`), confirm the environment exists, re-check `queryEnv(action=info).EnvInfo.auth`, and inspect Auth configuration in the console before retrying.
 
 ## `manageAuthUsers` reference
 
@@ -164,7 +167,7 @@ Supported template types (enum): `confirmation`, `invite`, `magic_link`, `email_
 
 ## Minimal checklist
 
-- [ ] Confirm the environment is auth_v4 before using `manageAuthUsers` or the email-template actions (`CAPABILITY_UNAVAILABLE` means fall back to legacy commands/console).
+- [ ] Confirm `queryEnv(action=info).EnvInfo.auth` is `auth_v4` before using `manageAuthUsers` or the email-template actions (`ENV_TYPE_UNKNOWN` means re-check the environment; `CAPABILITY_UNAVAILABLE` means fall back to legacy commands/console).
 - [ ] For creates, provide `email` or `phone` (and `nickname` 2-64 chars if set).
 - [ ] Never echo `password` in output, summaries, or logs.
 - [ ] For bans, choose either `status` or `banDuration`, not both.

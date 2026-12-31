@@ -1079,7 +1079,7 @@ Unified write entry for the gateway domain. Create target access entries via act
 ---
 
 ### `queryAppAuth`
-Read-only entry for application-side authentication configuration. Used to query login methods, providers, publishable key, API key, client configuration, static domain authentication readiness status, and auth_v4 email templates (listEmailTemplates / getEmailTemplate). If the business needs to accept plain username-style identifiers, first query action=getLoginConfig; if usernamePassword=false, the next step should immediately call manageAppAuth(action=patchLoginStrategy, patch=&#123; usernamePassword: true &#125;), do not directly write email login API.
+Read-only entry for application-side authentication configuration. Used to query login methods, providers, publishable key, API key, client configuration, static domain authentication readiness status, and auth_v4 email templates (listEmailTemplates / getEmailTemplate). Before listEmailTemplates or getEmailTemplate, call queryEnv(action=info) and confirm EnvInfo.auth is auth_v4; unknown returns ENV_TYPE_UNKNOWN, and auth_v2/auth_v3 return CAPABILITY_UNAVAILABLE. If the business needs to accept plain username-style identifiers, first query action=getLoginConfig; if usernamePassword=false, the next step should immediately call manageAppAuth(action=patchLoginStrategy, patch=&#123; usernamePassword: true &#125;), do not directly write email login API.
 
 #### Parameters
 
@@ -1099,7 +1099,7 @@ Read-only entry for application-side authentication configuration. Used to query
 ---
 
 ### `manageAppAuth`
-Write entry for application-side authentication configuration. Used to modify login methods, providers, client configuration, ensure publishable key, create or delete API keys and custom login keys, and reset auth_v4 email templates (resetEmailTemplate). If the frontend needs to accept plain username-style identifiers, first execute action=patchLoginStrategy with patch=&#123; usernamePassword: true &#125;, then implement the corresponding frontend login logic.
+Write entry for application-side authentication configuration. Used to modify login methods, providers, client configuration, ensure publishable key, create or delete API keys and custom login keys, and reset auth_v4 email templates (resetEmailTemplate). Before resetEmailTemplate, call queryEnv(action=info) and confirm EnvInfo.auth is auth_v4; unknown returns ENV_TYPE_UNKNOWN, and auth_v2/auth_v3 return CAPABILITY_UNAVAILABLE. If the frontend needs to accept plain username-style identifiers, first execute action=patchLoginStrategy with patch=&#123; usernamePassword: true &#125;, then implement the corresponding frontend login logic.
 
 #### Parameters
 
@@ -1124,7 +1124,7 @@ Write entry for application-side authentication configuration. Used to modify lo
 ---
 
 ### `manageAuthUsers`
-User management entry for auth_v4 (next-generation auth / supabase-auth) environments. Supports list / get / create / update / delete, including banning (status / banDuration), batch delete, and soft delete. Only available on auth_v4 environments; non-auth_v4 environments return CAPABILITY_UNAVAILABLE with legacy command guidance (auth_v2/v3 user management uses tcb user *; email templates use the console). password is input-only and is never returned or logged.
+User management entry for auth_v4 (next-generation auth / supabase-auth) environments. Supports list / get / create / update / delete, including banning (status / banDuration), batch delete, and soft delete. Before calling, use queryEnv(action=info) and confirm EnvInfo.auth is auth_v4. Only available on auth_v4 environments; a missing or unrecognized Auth.Version returns ENV_TYPE_UNKNOWN; explicit auth_v2/auth_v3 returns CAPABILITY_UNAVAILABLE with legacy command guidance (user management uses tcb user *). password is input-only and is never returned or logged.
 
 #### Parameters
 

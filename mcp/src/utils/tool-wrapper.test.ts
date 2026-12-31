@@ -710,4 +710,53 @@ describe("wrapServerWithTelemetry", () => {
     expect(mockGetEnvInfo).toHaveBeenCalledTimes(2);
   });
 
+  it("blocks manageAuthUsers.delete before confirmation on unsupported and unknown auth", async () => {
+    const elicitInput = vi.fn();
+    let wrappedHandler: ((args: any) => Promise<any>) | undefined;
+    const handler = vi.fn(async () => ({
+      content: [{ type: "text", text: JSON.stringify({ success: true }) }],
+    }));
+
+    const server = {
+      registerTool: vi.fn((_name: string, _meta: any, fn: (args: any) => Promise<any>) => {
+        wrappedHandler = fn;
+        return undefined;
+      }),
+      logger: vi.fn(),
+      cloudBaseOptions: { envId: "env-auth" },
+      ide: "Cursor",
+      elicitInput,
+    } as any;
+
+    wrapServerWithTelemetry(server);
+    server.registerTool("manageAuthUsers", {}, handler);
+
+    mockGetEnvInfo.mockResolvedValue({
+      EnvInfo: { Auth: { AuthKind: "pg-auth" }, PostgreSQL: [{ InstanceName: "pg-1" }], Meta: [] },
+    });
+    const unsupported = await wrappedHandler?.({ action: "delete", ids: ["user-1"] });
+    expect(handler).not.toHaveBeenCalled();
+    expect(elicitInput).not.toHaveBeenCalled();
+    expect(JSON.parse(unsupported.content[0].text).errorCode).toBe("CAPABILITY_UNAVAILABLE");
+
+    __resetEnvCapabilityCacheForTests();
+    mockGetEnvInfo.mockResolvedValue({
+      EnvInfo: { PostgreSQL: [{ InstanceName: "pg-1" }], Meta: [] },
+    });
+    const unknown = await wrappedHandler?.({ action: "delete", ids: ["user-1"] });
+    expect(handler).not.toHaveBeenCalled();
+    expect(elicitInput).not.toHaveBeenCalled();
+    expect(JSON.parse(unknown.content[0].text).errorCode).toBe("ENV_TYPE_UNKNOWN");
+
+    __resetEnvCapabilityCacheForTests();
+    mockGetEnvInfo.mockRejectedValue(new Error("network down"));
+    const probeFailed = await wrappedHandler?.({ action: "delete", ids: ["user-1"] });
+    expect(handler).not.toHaveBeenCalled();
+    expect(elicitInput).not.toHaveBeenCalled();
+    const probePayload = JSON.parse(probeFailed.content[0].text);
+    expect(probePayload.retryable).toBe(true);
+    expect(probePayload.errorCode).not.toBe("CAPABILITY_UNAVAILABLE");
+    expect(probePayload.message).toContain("network down");
+  });
+
 });

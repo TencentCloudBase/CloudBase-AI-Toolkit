@@ -13,6 +13,8 @@ export const envCapability = defineModule(
     "capability.auth_v4": "auth_v4 认证",
     authV4DoNotRetry: "不要原样重试该调用，重试不会改变环境的认证代际。",
     authV4ConsoleHint: "也可在控制台处理：{url}",
+    authV4ProbeFailed: "无法探测环境 {envId} 的认证代际，请稍后重试。",
+    authV4UnknownRetryHint: "先用 queryEnv(action=info) 确认 EnvInfo.auth 后再决定是否重试。",
     docLink: "环境模式说明：{url}",
     pgStorageWriteUnsupported:
       "PG 存储写入请用 SDK 或控制台，MCP 仅提供执行计划。",
@@ -33,6 +35,8 @@ export const envCapability = defineModule(
     "capability.auth_v4": "auth_v4 authentication",
     authV4DoNotRetry: "Do not retry this call unchanged; a retry will not change the environment auth generation.",
     authV4ConsoleHint: "You can also use the console: {url}",
+    authV4ProbeFailed: "Could not probe the auth generation of environment {envId}. Retry later.",
+    authV4UnknownRetryHint: "Call queryEnv(action=info) and confirm EnvInfo.auth before deciding whether to retry.",
     docLink: "Environment mode reference: {url}",
     pgStorageWriteUnsupported:
       "PostgreSQL storage writes must use the SDK or the console; MCP only provides an execution plan.",
