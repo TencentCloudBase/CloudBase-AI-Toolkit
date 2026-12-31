@@ -60,6 +60,7 @@ describe("guardEnvCapability", () => {
     vi.restoreAllMocks();
     __resetEnvCapabilityCacheForTests();
     delete process.env.CLOUDBASE_ENV_ID;
+    delete process.env.CLOUDBASE_LOCAL_ENDPOINT;
   });
 
   it("allows queryPgDatabase on a PostgreSQL environment", async () => {
@@ -710,5 +711,47 @@ describe("guardEnvCapability", () => {
 
     expect(decision).toEqual({ intercept: false });
     expect(mockGetCloudBaseManager).not.toHaveBeenCalled();
+  });
+
+  it("skips probing when a local endpoint short-circuits env resolution", async () => {
+    process.env.CLOUDBASE_LOCAL_ENDPOINT = "http://127.0.0.1:8797";
+    mockGetEnvId.mockResolvedValue("env-from-login");
+    mockEnvInfo({
+      Auth: { AuthKind: "pg-auth" },
+      PostgreSQL: [{ InstanceName: "pg-1" }],
+      Meta: [],
+    });
+    const server = { cloudBaseOptions: {}, logger: vi.fn() } as unknown as ExtendedMcpServer;
+
+    const decision = await guardEnvCapability(server, {
+      toolName: "manageAuthUsers",
+      args: { action: "list" },
+    });
+
+    expect(decision).toEqual({ intercept: false });
+    expect(mockGetEnvId).not.toHaveBeenCalled();
+    expect(mockGetCloudBaseManager).not.toHaveBeenCalled();
+  });
+
+  it("keeps explicit success=false and retryable=true on a probe payload", async () => {
+    mockGetCloudBaseManager.mockRejectedValue(
+      new ToolPayloadError({
+        code: "AUTH_REQUIRED",
+        message: "login first",
+        success: true,
+        retryable: false,
+      }),
+    );
+
+    const decision = await guardEnvCapability(createServer(), {
+      toolName: "manageAuthUsers",
+      args: { action: "list" },
+    });
+
+    expect(decision.intercept).toBe(true);
+    if (!decision.intercept) return;
+    const payload = parseResult(decision.result);
+    expect(payload.success).toBe(false);
+    expect(payload.retryable).toBe(true);
   });
 });

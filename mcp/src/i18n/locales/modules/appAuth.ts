@@ -71,7 +71,7 @@ export const appAuth = defineModule(
     authVersionLabelV4: "auth_v4（新一代）",
     authVersionLabelUnknown: "未知认证版本",
     authVersionLabelUnknownKind: "未知（AuthKind={kind}）",
-    authVersionUnknownMissingReason: "Auth 字段缺失",
+    authVersionUnknownMissingReason: "Auth 字段缺失或 AuthKind 无法识别",
     authVersionUnknownKindReason: "AuthKind 无法识别（AuthKind={kind}）",
     authV4UnsupportedMessage:
       "当前环境是 {version}，{command} 仅支持 auth_v4（新一代认证 / supabase-auth）",
@@ -179,7 +179,7 @@ export const appAuth = defineModule(
     authVersionLabelV4: "auth_v4 (next-generation)",
     authVersionLabelUnknown: "unknown auth version",
     authVersionLabelUnknownKind: "unknown (AuthKind={kind})",
-    authVersionUnknownMissingReason: "Auth field is missing",
+    authVersionUnknownMissingReason: "Auth field is missing or AuthKind is unrecognized",
     authVersionUnknownKindReason: "unrecognized AuthKind (AuthKind={kind})",
     authV4UnsupportedMessage:
       "The current environment is {version}; {command} only supports auth_v4 (next-generation auth / supabase-auth)",

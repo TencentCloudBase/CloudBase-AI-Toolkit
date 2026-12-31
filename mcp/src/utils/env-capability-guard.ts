@@ -9,6 +9,7 @@ import {
 } from "./env-capabilities.js";
 import { peekLocalEnvBinding, readRequestedEnvId } from "./env-binding.js";
 import { getConsoleDevUrl } from "./site-map.js";
+import { resolveLocalEndpoint } from "../local-endpoint.js";
 
 /**
  * Structural view of the server the guard needs.
@@ -433,6 +434,15 @@ async function resolveGuardEnvId(
   // Cloud mode must not fall back to process env or project files. `getEnvId`
   // already applies that boundary and auto-binds a single request-scoped env.
   if (!isCloudMode()) {
+    // Match `pickEnvIdForCall`: a local endpoint short-circuits before cached
+    // bindings, and `local` is not a probeable environment.
+    try {
+      if (resolveLocalEndpoint()) {
+        return undefined;
+      }
+    } catch {
+      return undefined;
+    }
     const localEnvId = peekLocalEnvBinding({ cachedEnvId: getCachedEnvId() }).envId ?? undefined;
     if (isProbeableEnvId(localEnvId)) {
       return localEnvId;
@@ -515,12 +525,11 @@ function buildCapabilityMessage(
     const base = t("envCapability.unknownWriteBlocked", { tool: toolName });
     return note ? `${base} ${note}` : base;
   }
+  // auth_v4 requirements return earlier via buildAuthV4GuardPayload.
   const capabilityKey: MessageKey =
     requirement.capability === "postgres"
       ? "envCapability.capability.postgres"
-      : requirement.capability === "auth_v4"
-        ? "envCapability.capability.auth_v4"
-        : "envCapability.capability.non-postgres";
+      : "envCapability.capability.non-postgres";
   const actualKey: MessageKey =
     kind === "postgres"
       ? "envCapability.capability.postgres"
@@ -664,10 +673,12 @@ function buildAuthProbeFailurePayload(
   envId: string,
 ): Record<string, unknown> {
   if (isToolPayloadError(error)) {
+    // Explicit fields win over the payload so a stray success/retryable can
+    // never make an intercepted probe failure look like a success.
     return {
+      ...error.payload,
       success: false,
       retryable: true,
-      ...error.payload,
     };
   }
   const message =
