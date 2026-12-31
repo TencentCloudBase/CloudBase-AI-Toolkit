@@ -8,7 +8,7 @@ const { api, mockDerive, mockProvision } = vi.hoisted(() => ({
 
 vi.mock("@cloudbase/manager-node", () => ({ default: api }));
 
-import { resolveEnvCapability, versionOf } from "./env-capabilities.js";
+import { authVersionFromDerived, resolveEnvCapability, versionOf } from "./env-capabilities.js";
 
 describe("resolveEnvCapability", () => {
   beforeEach(() => {
@@ -45,7 +45,10 @@ describe("resolveEnvCapability", () => {
       throw new Error("boom");
     });
 
-    expect(resolveEnvCapability({ EnvId: "env-x" })).toEqual({ kind: "unknown" });
+    expect(resolveEnvCapability({ EnvId: "env-x" })).toEqual({
+      kind: "unknown",
+      authVersion: "unknown",
+    });
   });
 
   it("passes the EnvInfo increment through untouched", () => {
@@ -53,13 +56,25 @@ describe("resolveEnvCapability", () => {
       Databases: [{ InstanceId: "tnt-1", Version: "database" }],
       Storages: [{ Bucket: "b-1", Version: "storage_v2" }],
       Functions: [{ Name: "f", Backend: "cbf", Version: "function_v2" }],
-      Auth: { AuthKind: "pg-auth", Version: "auth_v2" },
+      Auth: { AuthKind: "pg-auth", Version: "auth_v3" },
     });
 
-    const derived = resolveEnvCapability({}).derived;
-    expect(derived?.Auth).toEqual({ AuthKind: "pg-auth", Version: "auth_v2" });
-    expect(versionOf(derived, "Storages")).toBe("storage_v2");
-    expect(versionOf(derived, "Functions")).toBe("function_v2");
+    const resolved = resolveEnvCapability({});
+    expect(resolved.derived?.Auth).toEqual({ AuthKind: "pg-auth", Version: "auth_v3" });
+    expect(resolved.authVersion).toBe("auth_v3");
+    expect(versionOf(resolved.derived, "Storages")).toBe("storage_v2");
+    expect(versionOf(resolved.derived, "Functions")).toBe("function_v2");
+  });
+
+  it("reads auth generation only from derived Auth.Version", () => {
+    mockDerive.mockReturnValue({ Auth: { AuthKind: "supabase-auth" } });
+    mockProvision.mockReturnValue(true);
+
+    expect(resolveEnvCapability({ Auth: { AuthKind: "supabase-auth" } }).authVersion).toBe(
+      "unknown",
+    );
+    expect(authVersionFromDerived({ Auth: { Version: "auth_v4" } })).toBe("auth_v4");
+    expect(authVersionFromDerived({ Auth: { AuthKind: "supabase-auth" } })).toBe("unknown");
   });
 });
 
@@ -72,8 +87,8 @@ describe("stale SDK (capability functions missing)", () => {
 
   it("has no verdict instead of re-implementing the rules", () => {
     expect(
-      resolveEnvCapability({ PostgreSQL: [{ InstanceName: "pg-1" }], Meta: [] }).kind,
-    ).toBe("unknown");
+      resolveEnvCapability({ PostgreSQL: [{ InstanceName: "pg-1" }], Meta: [] }),
+    ).toEqual({ kind: "unknown", authVersion: "unknown" });
     expect(resolveEnvCapability({ PostgreSQL: [], Meta: [] }).kind).toBe("unknown");
     expect(resolveEnvCapability(undefined).kind).toBe("unknown");
   });

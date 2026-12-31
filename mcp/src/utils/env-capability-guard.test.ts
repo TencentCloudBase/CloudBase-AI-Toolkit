@@ -1,9 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ExtendedMcpServer } from "../server.js";
 
-const { mockGetCloudBaseManager, mockGetEnvInfo } = vi.hoisted(() => ({
+const { mockGetCloudBaseManager, mockGetEnvInfo, mockGetEnvId } = vi.hoisted(() => ({
   mockGetCloudBaseManager: vi.fn(),
   mockGetEnvInfo: vi.fn(),
+  mockGetEnvId: vi.fn(),
 }));
 
 vi.mock("../cloudbase-manager.js", () => ({
@@ -11,6 +12,7 @@ vi.mock("../cloudbase-manager.js", () => ({
   // The guard resolves envId through the shared non-throwing resolver, which
   // consults the envManager slot last. Tests pin it to "no cached env".
   getCachedEnvId: () => null,
+  getEnvId: mockGetEnvId,
 }));
 
 vi.mock("./project-config.js", async (importOriginal) => ({
@@ -24,6 +26,7 @@ import {
   clearEnvCapabilityCache,
   guardEnvCapability,
 } from "./env-capability-guard.js";
+import { runWithCloudMode } from "./cloud-mode.js";
 import { ToolPayloadError } from "./tool-result.js";
 
 function createServer(envId = "env-test"): ExtendedMcpServer {
@@ -48,12 +51,16 @@ describe("guardEnvCapability", () => {
     mockGetCloudBaseManager.mockResolvedValue({
       env: { getEnvInfo: mockGetEnvInfo },
     });
+    mockGetEnvId.mockRejectedValue(
+      new ToolPayloadError({ code: "ENV_REQUIRED", message: "env required" }),
+    );
   });
 
   afterEach(() => {
     vi.restoreAllMocks();
     __resetEnvCapabilityCacheForTests();
     delete process.env.CLOUDBASE_ENV_ID;
+    delete process.env.CLOUDBASE_LOCAL_ENDPOINT;
   });
 
   it("allows queryPgDatabase on a PostgreSQL environment", async () => {
@@ -344,11 +351,14 @@ describe("guardEnvCapability", () => {
 
   it("covers every environment-dependent tool with a requirement", () => {
     const toolNames = [
+      "manageAppAuth",
+      "manageAuthUsers",
       "manageDataModel",
       "manageMysqlDatabase",
       "managePgDatabase",
       "manageStorage",
       "modifyDataModel",
+      "queryAppAuth",
       "queryMysqlDatabase",
       "queryPgDatabase",
       "queryPgStorage",
@@ -373,6 +383,7 @@ describe("guardEnvCapability", () => {
     });
 
     expect(decision.intercept).toBe(false);
+    expect(mockGetEnvId).toHaveBeenCalled();
     expect(mockGetCloudBaseManager).not.toHaveBeenCalled();
   });
 
@@ -413,5 +424,334 @@ describe("guardEnvCapability", () => {
         cloudBaseOptions: expect.objectContaining({ envId: "env-from-args" }),
       }),
     );
+  });
+
+  it("lets queryAppAuth login-config actions through on non-v4 environments", async () => {
+    mockEnvInfo({
+      Auth: { AuthKind: "pg-auth" },
+      PostgreSQL: [{ InstanceName: "pg-1" }],
+      Meta: [],
+    });
+
+    const decision = await guardEnvCapability(createServer(), {
+      toolName: "queryAppAuth",
+      args: { action: "getLoginConfig" },
+    });
+
+    expect(decision.intercept).toBe(false);
+    expect(mockGetEnvInfo).not.toHaveBeenCalled();
+  });
+
+  it("blocks manageAuthUsers.list on auth_v3 with CLI guidance and no empty list", async () => {
+    mockEnvInfo({
+      Auth: { AuthKind: "pg-auth" },
+      PostgreSQL: [{ InstanceName: "pg-1" }],
+      Meta: [],
+    });
+
+    const decision = await guardEnvCapability(createServer(), {
+      toolName: "manageAuthUsers",
+      args: { action: "list" },
+    });
+
+    expect(decision.intercept).toBe(true);
+    if (!decision.intercept) return;
+    const payload = parseResult(decision.result);
+    expect(payload).toMatchObject({
+      success: false,
+      errorCode: "CAPABILITY_UNAVAILABLE",
+      retryable: false,
+      data: {
+        authVersion: "auth_v3",
+        legacyCommand: "tcb user list",
+      },
+    });
+    expect(payload.users).toBeUndefined();
+    expect(payload.next_step).toContain("tcb user list");
+    expect(payload.next_step).toContain("不要原样重试");
+    expect(payload.consoleUrl).toContain("env-test");
+  });
+
+  it("blocks email-template reads when auth version is unknown", async () => {
+    mockEnvInfo({ PostgreSQL: [{ InstanceName: "pg-1" }], Meta: [] });
+
+    const decision = await guardEnvCapability(createServer(), {
+      toolName: "queryAppAuth",
+      args: { action: "listEmailTemplates" },
+    });
+
+    expect(decision.intercept).toBe(true);
+    if (!decision.intercept) return;
+    const payload = parseResult(decision.result);
+    expect(payload.errorCode).toBe("ENV_TYPE_UNKNOWN");
+    expect(payload.retryable).toBe(true);
+    expect(payload.templates).toBeUndefined();
+    expect(payload.data.authVersion).toBe("unknown");
+  });
+
+  it("allows manageAuthUsers on auth_v4", async () => {
+    mockEnvInfo({
+      Auth: { AuthKind: "supabase-auth" },
+      PostgreSQL: [{ InstanceName: "pg-1" }],
+      Meta: [],
+    });
+
+    const decision = await guardEnvCapability(createServer(), {
+      toolName: "manageAuthUsers",
+      args: { action: "list" },
+    });
+
+    expect(decision.intercept).toBe(false);
+  });
+
+  it("caches backend and auth dimensions independently for 60 seconds", async () => {
+    mockEnvInfo({
+      Auth: { AuthKind: "supabase-auth" },
+      PostgreSQL: [{ InstanceName: "pg-1" }],
+      Meta: [],
+    });
+    const now = vi.spyOn(Date, "now").mockReturnValue(2_000_000);
+
+    await guardEnvCapability(createServer(), {
+      toolName: "queryPgDatabase",
+      args: { action: "sql" },
+    });
+    await guardEnvCapability(createServer(), {
+      toolName: "manageAuthUsers",
+      args: { action: "list" },
+    });
+    expect(mockGetEnvInfo).toHaveBeenCalledTimes(1);
+
+    now.mockReturnValue(2_000_000 + 61_000);
+    await guardEnvCapability(createServer(), {
+      toolName: "manageAuthUsers",
+      args: { action: "list" },
+    });
+    expect(mockGetEnvInfo).toHaveBeenCalledTimes(2);
+  });
+
+  it("does not extend a dimension TTL when later calls keep hitting the cache", async () => {
+    mockEnvInfo({
+      Auth: { AuthKind: "supabase-auth" },
+      PostgreSQL: [{ InstanceName: "pg-1" }],
+      Meta: [],
+    });
+    const now = vi.spyOn(Date, "now").mockReturnValue(3_000_000);
+
+    await guardEnvCapability(createServer(), {
+      toolName: "queryPgDatabase",
+      args: { action: "sql" },
+    });
+    now.mockReturnValue(3_000_000 + 30_000);
+    await guardEnvCapability(createServer(), {
+      toolName: "manageAuthUsers",
+      args: { action: "list" },
+    });
+    now.mockReturnValue(3_000_000 + 59_000);
+    await guardEnvCapability(createServer(), {
+      toolName: "queryPgDatabase",
+      args: { action: "sql" },
+    });
+    expect(mockGetEnvInfo).toHaveBeenCalledTimes(1);
+
+    now.mockReturnValue(3_000_000 + 61_000);
+    await guardEnvCapability(createServer(), {
+      toolName: "manageAuthUsers",
+      args: { action: "list" },
+    });
+    expect(mockGetEnvInfo).toHaveBeenCalledTimes(2);
+  });
+
+  it("surfaces AUTH_REQUIRED on auth_v4 tools instead of falling through", async () => {
+    mockGetCloudBaseManager.mockRejectedValue(
+      new ToolPayloadError({ code: "AUTH_REQUIRED", message: "login first" }),
+    );
+
+    const decision = await guardEnvCapability(createServer(), {
+      toolName: "manageAuthUsers",
+      args: { action: "delete", ids: ["user-1"] },
+    });
+
+    expect(decision.intercept).toBe(true);
+    if (!decision.intercept) return;
+    const payload = parseResult(decision.result);
+    expect(payload.code).toBe("AUTH_REQUIRED");
+    expect(payload.errorCode).not.toBe("CAPABILITY_UNAVAILABLE");
+    expect(payload.errorCode).not.toBe("ENV_TYPE_UNKNOWN");
+  });
+
+  it("does not treat a failed auth probe as a missing Auth.Version verdict", async () => {
+    mockGetEnvInfo.mockRejectedValue(new Error("network down"));
+
+    const decision = await guardEnvCapability(createServer(), {
+      toolName: "manageAuthUsers",
+      args: { action: "list" },
+    });
+
+    expect(decision.intercept).toBe(true);
+    if (!decision.intercept) return;
+    const payload = parseResult(decision.result);
+    expect(payload.success).toBe(false);
+    expect(payload.retryable).toBe(true);
+    expect(payload.errorCode).not.toBe("CAPABILITY_UNAVAILABLE");
+    expect(payload.errorCode).not.toBe("ENV_TYPE_UNKNOWN");
+    expect(payload.message).toContain("network down");
+  });
+
+  it("still fail-closes auth_v4 reads when the probe succeeds without Auth.Version", async () => {
+    mockEnvInfo({ PostgreSQL: [{ InstanceName: "pg-1" }], Meta: [] });
+
+    const decision = await guardEnvCapability(createServer(), {
+      toolName: "queryAppAuth",
+      args: { action: "listEmailTemplates" },
+    });
+
+    expect(decision.intercept).toBe(true);
+    if (!decision.intercept) return;
+    const payload = parseResult(decision.result);
+    expect(payload.errorCode).toBe("ENV_TYPE_UNKNOWN");
+    expect(payload.retryable).toBe(true);
+  });
+
+  it("gates manageAuthUsers when envId is omitted and only login state has the environment", async () => {
+    mockGetEnvId.mockResolvedValue("env-from-login");
+    mockEnvInfo({
+      Auth: { AuthKind: "pg-auth" },
+      PostgreSQL: [{ InstanceName: "pg-1" }],
+      Meta: [],
+    });
+    const server = { cloudBaseOptions: {}, logger: vi.fn() } as unknown as ExtendedMcpServer;
+
+    const decision = await guardEnvCapability(server, {
+      toolName: "manageAuthUsers",
+      args: { action: "delete", ids: ["user-1"] },
+    });
+
+    expect(mockGetEnvId).toHaveBeenCalledWith(server.cloudBaseOptions);
+    expect(mockGetCloudBaseManager).toHaveBeenCalledWith(
+      expect.objectContaining({
+        cloudBaseOptions: expect.objectContaining({ envId: "env-from-login" }),
+        requireEnvId: true,
+      }),
+    );
+    expect(decision.intercept).toBe(true);
+    if (!decision.intercept) return;
+    const payload = parseResult(decision.result);
+    expect(payload).toMatchObject({
+      success: false,
+      errorCode: "CAPABILITY_UNAVAILABLE",
+      retryable: false,
+      data: { envId: "env-from-login", authVersion: "auth_v3" },
+    });
+    expect(payload.next_step).toContain("不要原样重试");
+  });
+
+  it("gates email-template reads when envId is omitted and getEnvId auto-binds the only environment", async () => {
+    mockGetEnvId.mockResolvedValue("env-auto-bound");
+    mockEnvInfo({
+      Auth: { AuthKind: "pg-auth" },
+      PostgreSQL: [{ InstanceName: "pg-1" }],
+      Meta: [],
+    });
+    const server = { cloudBaseOptions: {}, logger: vi.fn() } as unknown as ExtendedMcpServer;
+
+    const decision = await guardEnvCapability(server, {
+      toolName: "queryAppAuth",
+      args: { action: "listEmailTemplates" },
+    });
+
+    expect(decision.intercept).toBe(true);
+    if (!decision.intercept) return;
+    expect(parseResult(decision.result)).toMatchObject({
+      errorCode: "CAPABILITY_UNAVAILABLE",
+      retryable: false,
+      data: { envId: "env-auto-bound", authVersion: "auth_v3" },
+    });
+  });
+
+  it("gates resetEmailTemplate in cloud mode when getEnvId auto-binds the request environment", async () => {
+    mockGetEnvId.mockResolvedValue("env-cloud-bound");
+    mockEnvInfo({
+      Auth: { AuthKind: "pg-auth" },
+      PostgreSQL: [{ InstanceName: "pg-1" }],
+      Meta: [],
+    });
+    const server = {
+      cloudBaseOptions: { secretId: "sid", secretKey: "skey" },
+      logger: vi.fn(),
+    } as unknown as ExtendedMcpServer;
+
+    const decision = await runWithCloudMode(true, () =>
+      guardEnvCapability(server, {
+        toolName: "manageAppAuth",
+        args: { action: "resetEmailTemplate", template: "confirmation" },
+      }),
+    );
+
+    expect(mockGetEnvId).toHaveBeenCalledWith(server.cloudBaseOptions);
+    expect(decision.intercept).toBe(true);
+    if (!decision.intercept) return;
+    expect(parseResult(decision.result)).toMatchObject({
+      errorCode: "CAPABILITY_UNAVAILABLE",
+      retryable: false,
+      data: { envId: "env-cloud-bound" },
+    });
+  });
+
+  it("leaves AUTH_REQUIRED to the handler when envId is omitted and login is missing", async () => {
+    mockGetEnvId.mockRejectedValue(
+      new ToolPayloadError({ code: "AUTH_REQUIRED", message: "login first" }),
+    );
+    const server = { cloudBaseOptions: {}, logger: vi.fn() } as unknown as ExtendedMcpServer;
+
+    const decision = await guardEnvCapability(server, {
+      toolName: "manageAuthUsers",
+      args: { action: "list" },
+    });
+
+    expect(decision).toEqual({ intercept: false });
+    expect(mockGetCloudBaseManager).not.toHaveBeenCalled();
+  });
+
+  it("skips probing when a local endpoint short-circuits env resolution", async () => {
+    process.env.CLOUDBASE_LOCAL_ENDPOINT = "http://127.0.0.1:8797";
+    mockGetEnvId.mockResolvedValue("env-from-login");
+    mockEnvInfo({
+      Auth: { AuthKind: "pg-auth" },
+      PostgreSQL: [{ InstanceName: "pg-1" }],
+      Meta: [],
+    });
+    const server = { cloudBaseOptions: {}, logger: vi.fn() } as unknown as ExtendedMcpServer;
+
+    const decision = await guardEnvCapability(server, {
+      toolName: "manageAuthUsers",
+      args: { action: "list" },
+    });
+
+    expect(decision).toEqual({ intercept: false });
+    expect(mockGetEnvId).not.toHaveBeenCalled();
+    expect(mockGetCloudBaseManager).not.toHaveBeenCalled();
+  });
+
+  it("keeps explicit success=false and retryable=true on a probe payload", async () => {
+    mockGetCloudBaseManager.mockRejectedValue(
+      new ToolPayloadError({
+        code: "AUTH_REQUIRED",
+        message: "login first",
+        success: true,
+        retryable: false,
+      }),
+    );
+
+    const decision = await guardEnvCapability(createServer(), {
+      toolName: "manageAuthUsers",
+      args: { action: "list" },
+    });
+
+    expect(decision.intercept).toBe(true);
+    if (!decision.intercept) return;
+    const payload = parseResult(decision.result);
+    expect(payload.success).toBe(false);
+    expect(payload.retryable).toBe(true);
   });
 });

@@ -237,6 +237,7 @@ CloudBase（腾讯云开发）开发阶段登录与环境绑定。不确定该�
 - `EnvInfo.RuntimeModeHints`：每个后端对应的 API/工具/skill 提示。
 - `EnvInfo.FunctionBackend` / `EnvInfo.FunctionRuntimes`：当前环境云函数底座（`'function_v2'` 或 `'scf'`）及该底座支持的运行时版本与规格（`function_v2` 当前仅支持 `Nodejs24.11`，默认 `memorySize=1024`）。
 - `EnvInfo.PostgreSQL[].TenantType`：PG 实例形态 —— `SHARED`（仅支持 SDK / 网关访问）或 `DEDICATED`（有私网 host / TCP 直连）。
+- `EnvInfo.auth`：认证代际，取值 `auth_v2` / `auth_v3` / `auth_v4` / `unknown`，只来自 SDK `deriveEnvCapabilities().Auth.Version`。
 
 🌐 action=info 还返回默认静态域名的路由状态 `StaticStorages[].staticDomainRouteEnabled` 与 `EnvInfo.staticDomainRouteEnabled`（与 queryHosting websiteConfig 同源）；`StaticStorages[].StaticDomain` 仍是名义域名。`false` 表示默认静态域名根路由已禁用（访问会返回 GATEWAY_ROUTE_DISABLED），勿把名义域名当成可达 URL。
 
@@ -4172,7 +4173,7 @@ CloudBase HTTP 网关统一写入口（Domain/Route）。createRoute/updateRoute
 ---
 
 ### `queryAppAuth`
-CloudBase 应用侧认证配置只读入口。用于查询登录方式、provider、publishable key、API key、client 配置、静态域名等认证准备状态，以及 auth_v4 环境的邮件模板（listEmailTemplates / getEmailTemplate）。⚠️ 本工具为管理端配置查询工具，不执行用户登录。当任务要求编写客户端登录代码时（例如「用 JS SDK 登录」），应先通过本工具确认配置状态，再在项目代码中编写 @cloudbase/js-sdk 客户端登录代码（如 auth.signInWithPassword()），而非使用本工具完成登录。若业务要接受普通用户名样式标识符，先查询 action=getLoginConfig；若 usernamePassword=false，下一步应立即调用 manageAppAuth(action=patchLoginStrategy, patch=\{ usernamePassword: true \})，不要直接写 email 登录 API。
+CloudBase 应用侧认证配置只读入口。用于查询登录方式、provider、publishable key、API key、client 配置、静态域名等认证准备状态，以及 auth_v4 环境的邮件模板（listEmailTemplates / getEmailTemplate）。调用 listEmailTemplates 或 getEmailTemplate 前，先用 queryEnv(action=info) 确认 EnvInfo.auth 为 auth_v4；unknown 返回 ENV_TYPE_UNKNOWN，auth_v2/auth_v3 返回 CAPABILITY_UNAVAILABLE。⚠️ 本工具为管理端配置查询工具，不执行用户登录。当任务要求编写客户端登录代码时（例如「用 JS SDK 登录」），应先通过本工具确认配置状态，再在项目代码中编写 @cloudbase/js-sdk 客户端登录代码（如 auth.signInWithPassword()），而非使用本工具完成登录。若业务要接受普通用户名样式标识符，先查询 action=getLoginConfig；若 usernamePassword=false，下一步应立即调用 manageAppAuth(action=patchLoginStrategy, patch=\{ usernamePassword: true \})，不要直接写 email 登录 API。
 
 #### 参数
 
@@ -4225,7 +4226,7 @@ CloudBase 应用侧认证配置只读入口。用于查询登录方式、provide
 ---
 
 ### `manageAppAuth`
-CloudBase 应用侧认证配置写入口。用于修改登录方式、provider、client 配置，确保 publishable key，创建或删除 API key、自定义登录密钥，以及重置 auth_v4 邮件模板（resetEmailTemplate）。⚠️ 本工具为管理端配置工具，不执行用户登录。当任务要求编写客户端登录代码时（例如「用 JS SDK 登录」），应先通过本工具完成配置（如启用 usernamePassword、获取 publishable key），再在项目代码中编写 @cloudbase/js-sdk 客户端登录代码（如 auth.signInWithPassword()），而非使用本工具完成登录。若前端要接受普通用户名样式标识符，应先执行 action=patchLoginStrategy 并传入 patch=\{ usernamePassword: true \}，再实现对应前端登录逻辑。⚠️ 手机号短信验证码登录（patch=\{ phone: true \}）开启后还需自行接入短信服务商，验证码才会发出；仅打开开关不能收发短信。跑通登录流程优先使用邮箱验证码登录。短信通道配置见 https://docs.cloudbase.net/authentication-v2/auth/custom-sms-provider。⚠️ action=createApiKey 返回体中的 created 字段表示是否真正新建：created=false 说明复用了环境中已存在的 key，此时 keyName/expireIn 入参不会生效，返回的 keyName/expireAt 均为服务端真实值，并会附带 warnings，切勿把它当作临时凭证分发。
+CloudBase 应用侧认证配置写入口。用于修改登录方式、provider、client 配置，确保 publishable key，创建或删除 API key、自定义登录密钥，以及重置 auth_v4 邮件模板（resetEmailTemplate）。调用 resetEmailTemplate 前，先用 queryEnv(action=info) 确认 EnvInfo.auth 为 auth_v4；unknown 返回 ENV_TYPE_UNKNOWN，auth_v2/auth_v3 返回 CAPABILITY_UNAVAILABLE。⚠️ 本工具为管理端配置工具，不执行用户登录。当任务要求编写客户端登录代码时（例如「用 JS SDK 登录」），应先通过本工具完成配置（如启用 usernamePassword、获取 publishable key），再在项目代码中编写 @cloudbase/js-sdk 客户端登录代码（如 auth.signInWithPassword()），而非使用本工具完成登录。若前端要接受普通用户名样式标识符，应先执行 action=patchLoginStrategy 并传入 patch=\{ usernamePassword: true \}，再实现对应前端登录逻辑。⚠️ 手机号短信验证码登录（patch=\{ phone: true \}）开启后还需自行接入短信服务商，验证码才会发出；仅打开开关不能收发短信。跑通登录流程优先使用邮箱验证码登录。短信通道配置见 https://docs.cloudbase.net/authentication-v2/auth/custom-sms-provider。⚠️ action=createApiKey 返回体中的 created 字段表示是否真正新建：created=false 说明复用了环境中已存在的 key，此时 keyName/expireIn 入参不会生效，返回的 keyName/expireAt 均为服务端真实值，并会附带 warnings，切勿把它当作临时凭证分发。
 
 #### 参数
 
@@ -4303,7 +4304,7 @@ CloudBase 应用侧认证配置写入口。用于修改登录方式、provider�
 ---
 
 ### `manageAuthUsers`
-auth_v4（新一代认证 / supabase-auth）环境用户管理入口。支持 list / get / create / update / delete 用户，可执行封禁（status / banDuration）、批量删除与软删除。仅 auth_v4 环境可用；非 auth_v4 环境会返回 CAPABILITY_UNAVAILABLE 并给出 legacy 命令引导（auth_v2/v3 用户管理走 tcb user *，邮件模板走控制台）。password 仅作为入参，不会出现在响应与日志中。
+auth_v4（新一代认证 / supabase-auth）环境用户管理入口。支持 list / get / create / update / delete 用户，可执行封禁（status / banDuration）、批量删除与软删除。调用前先用 queryEnv(action=info) 确认 EnvInfo.auth 为 auth_v4。仅 auth_v4 环境可用；Auth.Version 缺失或无法识别时返回 ENV_TYPE_UNKNOWN；明确的 auth_v2/auth_v3 返回 CAPABILITY_UNAVAILABLE 并给出 legacy 命令引导（用户管理走 tcb user *）。password 仅作为入参，不会出现在响应与日志中。
 
 #### 参数
 

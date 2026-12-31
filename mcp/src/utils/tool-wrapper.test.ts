@@ -14,6 +14,9 @@ vi.mock("../cloudbase-manager.js", () => ({
   getCloudBaseManager: mockGetCloudBaseManager,
   // The capability guard resolves envId through the shared resolver.
   getCachedEnvId: () => null,
+  getEnvId: vi.fn(async () => {
+    throw new Error("ENV_REQUIRED");
+  }),
 }));
 
 vi.mock("./project-config.js", async (importOriginal) => ({
@@ -615,6 +618,38 @@ describe("wrapServerWithTelemetry", () => {
     expect(payload.nextActions[0].params).toBeUndefined();
   });
 
+  it("reports the capability-gate errorCode on lighthouse intercepts", async () => {
+    await withTelemetryEnabled(async () => {
+      let wrappedHandler: ((args: any) => Promise<any>) | undefined;
+      const handler = vi.fn(async () => ({ content: [] }));
+      mockGetEnvInfo.mockResolvedValue({
+        EnvInfo: { PostgreSQL: [{ InstanceName: "pg-1" }], Meta: [] },
+      });
+
+      const server = {
+        registerTool: vi.fn((_name: string, _meta: any, fn: (args: any) => Promise<any>) => {
+          wrappedHandler = fn;
+          return undefined;
+        }),
+        logger: vi.fn(),
+        cloudBaseOptions: { envId: "env-pg" },
+        ide: "Cursor",
+      } as any;
+
+      wrapServerWithTelemetry(server);
+      server.registerTool("manageStorage", {}, handler);
+      await wrappedHandler?.({ action: "upload", cloudPath: "a.txt" });
+
+      expect(reportToolCall).toHaveBeenCalledWith(
+        expect.objectContaining({
+          success: false,
+          errorCode: "CAPABILITY_UNAVAILABLE",
+          error: "环境能力不满足该工具要求",
+        }),
+      );
+    });
+  });
+
   it("appends the unknown-environment warning to read-only tool results", async () => {
     let wrappedHandler: ((args: any) => Promise<any>) | undefined;
     mockGetEnvInfo.mockRejectedValue(new Error("network down"));
@@ -676,6 +711,55 @@ describe("wrapServerWithTelemetry", () => {
     await handlers.manageEnv({ action: "modify" });
     await handlers.queryPgDatabase({ action: "objects" });
     expect(mockGetEnvInfo).toHaveBeenCalledTimes(2);
+  });
+
+  it("blocks manageAuthUsers.delete before confirmation on unsupported and unknown auth", async () => {
+    const elicitInput = vi.fn();
+    let wrappedHandler: ((args: any) => Promise<any>) | undefined;
+    const handler = vi.fn(async () => ({
+      content: [{ type: "text", text: JSON.stringify({ success: true }) }],
+    }));
+
+    const server = {
+      registerTool: vi.fn((_name: string, _meta: any, fn: (args: any) => Promise<any>) => {
+        wrappedHandler = fn;
+        return undefined;
+      }),
+      logger: vi.fn(),
+      cloudBaseOptions: { envId: "env-auth" },
+      ide: "Cursor",
+      elicitInput,
+    } as any;
+
+    wrapServerWithTelemetry(server);
+    server.registerTool("manageAuthUsers", {}, handler);
+
+    mockGetEnvInfo.mockResolvedValue({
+      EnvInfo: { Auth: { AuthKind: "pg-auth" }, PostgreSQL: [{ InstanceName: "pg-1" }], Meta: [] },
+    });
+    const unsupported = await wrappedHandler?.({ action: "delete", ids: ["user-1"] });
+    expect(handler).not.toHaveBeenCalled();
+    expect(elicitInput).not.toHaveBeenCalled();
+    expect(JSON.parse(unsupported.content[0].text).errorCode).toBe("CAPABILITY_UNAVAILABLE");
+
+    __resetEnvCapabilityCacheForTests();
+    mockGetEnvInfo.mockResolvedValue({
+      EnvInfo: { PostgreSQL: [{ InstanceName: "pg-1" }], Meta: [] },
+    });
+    const unknown = await wrappedHandler?.({ action: "delete", ids: ["user-1"] });
+    expect(handler).not.toHaveBeenCalled();
+    expect(elicitInput).not.toHaveBeenCalled();
+    expect(JSON.parse(unknown.content[0].text).errorCode).toBe("ENV_TYPE_UNKNOWN");
+
+    __resetEnvCapabilityCacheForTests();
+    mockGetEnvInfo.mockRejectedValue(new Error("network down"));
+    const probeFailed = await wrappedHandler?.({ action: "delete", ids: ["user-1"] });
+    expect(handler).not.toHaveBeenCalled();
+    expect(elicitInput).not.toHaveBeenCalled();
+    const probePayload = JSON.parse(probeFailed.content[0].text);
+    expect(probePayload.retryable).toBe(true);
+    expect(probePayload.errorCode).not.toBe("CAPABILITY_UNAVAILABLE");
+    expect(probePayload.message).toContain("network down");
   });
 
 });

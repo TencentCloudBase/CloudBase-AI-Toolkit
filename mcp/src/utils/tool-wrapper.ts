@@ -420,7 +420,11 @@ function createWrappedHandler(
             }
             if (envDecision.intercept) {
                 success = false;
+                const gateFailure = failureMessageOf(envDecision.result);
+                // Keep the lighthouse error string stable: detailed gate messages
+                // can include envId, which already has its own telemetry column.
                 errorMessage = "环境能力不满足该工具要求";
+                errorCodeValue = gateFailure.code;
                 return envDecision.result;
             }
 
