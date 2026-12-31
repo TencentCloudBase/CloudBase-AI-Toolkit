@@ -99,6 +99,24 @@ describe("buildFunctionConfigUpdateParams", () => {
     expect(params).not.toHaveProperty("VpcConfig");
     expect(params).not.toHaveProperty("Timeout");
   });
+
+  it("writes function_v2 VpcConfig including empty strings that close VPC", () => {
+    const params = buildFunctionConfigUpdateParams({
+      envId: "env-test",
+      functionName: "fn",
+      envVariables: {},
+      backend: "function_v2",
+      vpcConfig: { VpcId: "", SubnetId: "", SecurityGroupId: "" },
+      publicNetConfig: { PublicNetStatus: "ENABLE" },
+    });
+    expect(params.VpcConfig).toEqual({
+      VpcId: "",
+      SubnetId: "",
+      SecurityGroupId: "",
+    });
+    expect(params.PublicNetConfig).toEqual({ PublicNetStatus: "ENABLE" });
+    expect(params).not.toHaveProperty("EipConfig");
+  });
 });
 
 describe("applyFunctionConfigUpdate", () => {
@@ -344,6 +362,115 @@ describe("manageFunctions updateFunctionConfig", () => {
       expect.stringContaining("wait"),
     ]);
     expect(mockScfRequest).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not submit network fields when function_v2 only updates timeout", async () => {
+    mockGetCloudBaseManager.mockResolvedValue({
+      env: { getEnvInfo: async () => ({ Functions: [{ Backend: "cbf" }] }) },
+      functions: {
+        tcbService: { request: mockScfRequest },
+        getFunctionDetail: mockGetFunctionDetail,
+        updateFunctionConfig: mockSdkUpdateFunctionConfig,
+        updateFunctionCode: mockUpdateFunctionCode,
+      },
+    });
+    mockGetFunctionDetail
+      .mockResolvedValueOnce({
+        Status: "Active",
+        Timeout: 10,
+        Environment: { Variables: [] },
+        VpcConfig: {
+          VpcId: "vpc-1",
+          SubnetId: "subnet-1",
+          SecurityGroupId: "sg-1",
+        },
+        PublicNetConfig: { PublicNetStatus: "ENABLE" },
+      })
+      .mockResolvedValue({ Status: "Active", StatusReasons: [] });
+
+    const result = await tools.manageFunctions.handler({
+      action: "updateFunctionConfig",
+      functionName: "notification-get-list",
+      timeout: 20,
+      confirm: true,
+    });
+    const payload = JSON.parse(result.content[0].text);
+    expect(payload.success).toBe(true);
+    const [, body] = mockScfRequest.mock.calls[0];
+    expect(body).not.toHaveProperty("VpcConfig");
+    expect(body).not.toHaveProperty("PublicNetConfig");
+  });
+
+  it("closes function_v2 VPC with an empty triple and enables public access", async () => {
+    mockGetCloudBaseManager.mockResolvedValue({
+      env: { getEnvInfo: async () => ({ Functions: [{ Backend: "cbf" }] }) },
+      functions: {
+        tcbService: { request: mockScfRequest },
+        getFunctionDetail: mockGetFunctionDetail,
+        updateFunctionConfig: mockSdkUpdateFunctionConfig,
+        updateFunctionCode: mockUpdateFunctionCode,
+      },
+    });
+    mockGetFunctionDetail
+      .mockResolvedValueOnce({
+        Status: "Active",
+        Timeout: 10,
+        Environment: { Variables: [] },
+        VpcConfig: {
+          VpcId: "vpc-1",
+          SubnetId: "subnet-1",
+          SecurityGroupId: "sg-1",
+        },
+        PublicNetConfig: { PublicNetStatus: "DISABLE" },
+      })
+      .mockResolvedValue({ Status: "Active", StatusReasons: [] });
+
+    const result = await tools.manageFunctions.handler({
+      action: "updateFunctionConfig",
+      functionName: "notification-get-list",
+      noVpc: true,
+      confirm: true,
+    });
+    const payload = JSON.parse(result.content[0].text);
+    expect(payload.success).toBe(true);
+    const [, body] = mockScfRequest.mock.calls[0];
+    expect(body.VpcConfig).toEqual({
+      VpcId: "",
+      SubnetId: "",
+      SecurityGroupId: "",
+    });
+    expect(body.PublicNetConfig).toEqual({ PublicNetStatus: "ENABLE" });
+    expect(payload.warnings?.join("\n")).toContain("公网");
+  });
+
+  it("rejects noVpc combined with vpc before calling UpdateFunctionConfiguration", async () => {
+    mockGetCloudBaseManager.mockResolvedValue({
+      env: { getEnvInfo: async () => ({ Functions: [{ Backend: "cbf" }] }) },
+      functions: {
+        tcbService: { request: mockScfRequest },
+        getFunctionDetail: mockGetFunctionDetail,
+        updateFunctionConfig: mockSdkUpdateFunctionConfig,
+        updateFunctionCode: mockUpdateFunctionCode,
+      },
+    });
+    mockGetFunctionDetail.mockResolvedValue({
+      Status: "Active",
+      Timeout: 10,
+      Environment: { Variables: [] },
+      VpcConfig: {},
+    });
+
+    const result = await tools.manageFunctions.handler({
+      action: "updateFunctionConfig",
+      functionName: "notification-get-list",
+      noVpc: true,
+      vpc: { vpcId: "vpc-1", subnetId: "subnet-1", securityGroupId: "sg-1" },
+      confirm: true,
+    });
+    const payload = JSON.parse(result.content[0].text);
+    expect(payload.success).toBe(false);
+    expect(payload.errorCode).toBe("FUNCTION_NETWORK_INVALID");
+    expect(mockScfRequest).not.toHaveBeenCalled();
   });
 
   it("surfaces UpdateFailed after a code update too", async () => {

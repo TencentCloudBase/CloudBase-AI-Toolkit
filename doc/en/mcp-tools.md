@@ -570,6 +570,8 @@ classDiagram
 ### `queryFunctions`
 Unified read-only entry for CloudBase Functions. It queries function lists, function details, execution logs, layers, triggers, code download URLs, published versions, and traffic aliases through self-explanatory actions.
 
+**Network configuration**: `getFunctionDetail` also returns a stable `networkConfig` (`backend`, `vpcId`, `subnetId`, `securityGroupId`, `publicNetStatus`). `function_v2` requires a security group when VPC is enabled. SCF does not accept security-group or public-network fields. Do not guess VPC, subnet, or security-group IDs.
+
 **Pagination**: `listFunctions`, `listLayers`, and `listVersionByFunction` support `limit` and `offset`.
 - `limit`: page size; the backend chooses the default
 - `offset`: pagination offset starting at 0
@@ -621,7 +623,11 @@ Unified read-only entry for CloudBase Functions. It queries function lists, func
 ---
 
 ### `manageFunctions`
-Unified write entry for CloudBase Functions. It supports creating functions, updating code and configuration, invoking functions, publishing versions, configuring traffic aliases, and managing timer triggers and layer bindings. The deployment package has a hard size limit: do not bundle static content into it — media files (video, large images, fonts), user uploads, and frequently updated static assets belong in cloud storage, referenced by URL. Otherwise every change needs a redeploy and the package may exceed the limit. To create a scheduled job, first create the function, then call createFunctionTrigger with a seven-field cron expression; delete it with deleteFunctionTrigger. `publishVersion` aligns with `tcb fn publish-version` / SDK publishVersion; `updateFunctionAliasConfig` aligns with `tcb fn config-route` / SDK updateFunctionAliasConfig and defaults `aliasName` to `$DEFAULT`. For cloud image builds, set `func.imageConfig.buildStrategy` to `cloud`. For local builds, use `deployBuild` and then deploy the returned image. An `imageUri` takes precedence and deploys an existing image. Omit `func.imageConfig` for code packages. Legacy `func.buildStrategy` and top-level `imageConfig` remain accepted. Single-env credentials cannot invoke functions. Use account credentials in local MCP.
+Unified write entry for CloudBase Functions. It supports creating functions, updating code and configuration, invoking functions, publishing versions, configuring traffic aliases, and managing timer triggers and layer bindings.
+
+**Network configuration**: `createFunction` uses `func.vpc` / `func.publicNetConfig`. `updateFunctionConfig` uses top-level `vpc` / `publicNetConfig` / `noVpc`. `function_v2` requires real `vpcId`, `subnetId`, and `securityGroupId` when VPC is enabled; never guess IDs. Omitting network fields leaves them unchanged. Close VPC with `noVpc=true` or empty VPC strings. `function_v2` does not support a fixed public IP (`eipConfig` is ignored with a warning). SCF keeps the existing `vpcId` + `subnetId` semantics; explicitly passing `securityGroupId` / `publicNetConfig` / `noVpc` is rejected. Binding a VPC consumes a HAVIP.
+
+The deployment package has a hard size limit: do not bundle static content into it — media files (video, large images, fonts), user uploads, and frequently updated static assets belong in cloud storage, referenced by URL. Otherwise every change needs a redeploy and the package may exceed the limit. To create a scheduled job, first create the function, then call createFunctionTrigger with a seven-field cron expression; delete it with deleteFunctionTrigger. `publishVersion` aligns with `tcb fn publish-version` / SDK publishVersion; `updateFunctionAliasConfig` aligns with `tcb fn config-route` / SDK updateFunctionAliasConfig and defaults `aliasName` to `$DEFAULT`. For cloud image builds, set `func.imageConfig.buildStrategy` to `cloud`. For local builds, use `deployBuild` and then deploy the returned image. An `imageUri` takes precedence and deploys an existing image. Omit `func.imageConfig` for code packages. Legacy `func.buildStrategy` and top-level `imageConfig` remain accepted. Single-env credentials cannot invoke functions. Use account credentials in local MCP.
 
 Real cloud builds require `dryRun=false`, `confirm=true`, and a source directory supplied through `func.imageConfig.build.cwd` or `functionRootPath`. Use `wait=false` to get a task ID and poll `queryFunctions` with `getFunctionDeployStatus` until completion. Hosted MCP supports cloud build dry-runs and existing images. To preview an existing image deployment, set `dryRun=true`.
 
@@ -647,9 +653,14 @@ Cloud builds use the environment-bound registry, platform-generated tag, and pla
 <tr><td><code>func.instanceConcurrencyConfig.maxConcurrency</code></td><td>number</td><td></td><td></td></tr>
 <tr><td><code>func.timeout</code></td><td>number</td><td></td><td>Function timeout</td></tr>
 <tr><td><code>func.envVariables</code></td><td>object</td><td></td><td>Environment variables</td></tr>
-<tr><td><code>func.vpc</code></td><td>object</td><td></td><td>VPC configuration</td></tr>
-<tr><td><code>func.vpc.vpcId</code></td><td>string</td><td>Yes</td><td></td></tr>
-<tr><td><code>func.vpc.subnetId</code></td><td>string</td><td>Yes</td><td></td></tr>
+<tr><td><code>func.vpc</code></td><td>object</td><td></td><td>Private network configuration. Required for non-native TCP access to MySQL, PostgreSQL, or Redis in a VPC. vpcId and subnetId must match the private database endpoint. function_v2 also requires a real securityGroupId when VPC is enabled. Never use placeholders.</td></tr>
+<tr><td><code>func.vpc.vpcId</code></td><td>string</td><td>Yes</td><td>VPC ID from the real network console. Do not invent or use placeholders.</td></tr>
+<tr><td><code>func.vpc.subnetId</code></td><td>string</td><td>Yes</td><td>Subnet ID in the same VPC as the private endpoint. Do not invent or use placeholders.</td></tr>
+<tr><td><code>func.vpc.securityGroupId</code></td><td>string</td><td></td><td>Security group ID. function_v2 requires a real security group ID when VPC is enabled. SCF does not support this field.</td></tr>
+<tr><td><code>func.publicNetConfig</code></td><td>object</td><td></td><td>Public network configuration used when creating a function. function_v2 only. Disable public access only after a complete VPC and security group are bound.</td></tr>
+<tr><td><code>func.publicNetConfig.publicNetStatus</code></td><td>string</td><td></td><td>Public network switch. Allowed values: "ENABLE", "DISABLE"</td></tr>
+<tr><td><code>func.publicNetConfig.eipConfig</code></td><td>object</td><td></td><td>Fixed public IP configuration. function_v2 does not support it; the field is ignored with a warning and is never submitted.</td></tr>
+<tr><td><code>func.publicNetConfig.eipConfig.eipStatus</code></td><td>string</td><td></td><td>Fixed public IP switch. function_v2 ignores this value with a warning. Allowed values: "ENABLE", "DISABLE"</td></tr>
 <tr><td><code>func.runtime</code></td><td>string</td><td></td><td>Runtime environment. Event functions support multiple runtimes:<br/>  Nodejs: Nodejs24.11(Beta), Nodejs22.21(Beta), Nodejs20.19, Nodejs18.15, Nodejs16.13<br/>  Python: Python3.11, Python3.10, Python3.9, Python3.7<br/>  Php: Php8.0, Php7.4<br/>  Java: Java11<br/>  Golang: Golang1<br/>Image deployment (create HTTP function from TCR image) use "CustomImage", also provide imageConfig; no functionRootPath/zipFile needed.<br/>Recommended runtimes:<br/>  Node.js: Nodejs20.19<br/>  Python: Python3.11<br/>  PHP: Php7.4<br/>  Java: Java11<br/>  Go: Golang1</td></tr>
 <tr><td><code>func.imageConfig</code></td><td>object</td><td></td><td>Image configuration for building or deploying a CustomImage HTTP function.</td></tr>
 <tr><td><code>func.imageConfig.buildStrategy</code></td><td>string</td><td></td><td>Allowed values: "local", "cloud". For local builds, use deployBuild and deploy the resulting imageUri.</td></tr>
@@ -685,7 +696,15 @@ Cloud builds use the environment-bound registry, platform-generated tag, and pla
 <tr><td><code>handler</code></td><td>string</td><td></td><td>Function entry point</td></tr>
 <tr><td><code>timeout</code></td><td>number</td><td></td><td>Timeout for config update</td></tr>
 <tr><td><code>envVariables</code></td><td>object</td><td></td><td>Environment variables to merge for config update</td></tr>
-<tr><td><code>vpc</code></td><td>unknown</td><td></td><td>VPC info for config update</td></tr>
+<tr><td><code>vpc</code></td><td>object</td><td></td><td>VPC information for configuration updates. Real vpcId and subnetId are required for non-native TCP database access. function_v2 also requires securityGroupId when enabling or changing VPC. You may pass only securityGroupId to reuse the current VPC. Empty strings close VPC. Do not use placeholders.</td></tr>
+<tr><td><code>vpc.vpcId</code></td><td>string</td><td></td><td>VPC ID from the real network console. Do not invent or use placeholders.</td></tr>
+<tr><td><code>vpc.subnetId</code></td><td>string</td><td></td><td>Subnet ID in the same VPC. Do not invent or use placeholders.</td></tr>
+<tr><td><code>vpc.securityGroupId</code></td><td>string</td><td></td><td>Security group ID. function_v2 requires a real security group ID when VPC is enabled. SCF does not support this field.</td></tr>
+<tr><td><code>publicNetConfig</code></td><td>object</td><td></td><td>Public network configuration for updates. function_v2 only; omit to leave the current value unchanged.</td></tr>
+<tr><td><code>publicNetConfig.publicNetStatus</code></td><td>string</td><td></td><td>Public network switch. Allowed values: "ENABLE", "DISABLE"</td></tr>
+<tr><td><code>publicNetConfig.eipConfig</code></td><td>object</td><td></td><td>Fixed public IP configuration. function_v2 does not support it; the field is ignored with a warning and is never submitted.</td></tr>
+<tr><td><code>publicNetConfig.eipConfig.eipStatus</code></td><td>string</td><td></td><td>Fixed public IP switch. function_v2 ignores this value with a warning. Allowed values: "ENABLE", "DISABLE"</td></tr>
+<tr><td><code>noVpc</code></td><td>boolean</td><td></td><td>Close the VPC binding. function_v2 only; equivalent to explicitly detaching the private network. Cannot be combined with vpc.</td></tr>
 <tr><td><code>params</code></td><td>object</td><td></td><td>Invocation parameters for invokeFunction</td></tr>
 <tr><td><code>triggers</code></td><td>array of unknown</td><td></td><td>Trigger list for createFunctionTrigger</td></tr>
 <tr><td><code>triggerName</code></td><td>string</td><td></td><td>Target trigger name for deleteFunctionTrigger</td></tr>

@@ -58,8 +58,8 @@ importers:
   .:
     dependencies:
       '@cloudbase/manager-node':
-        specifier: 5.11.0
-        version: 5.11.0
+        specifier: 5.11.2
+        version: 5.11.2
     devDependencies:
       '@modelcontextprotocol/sdk':
         specifier: 1.32.2
@@ -174,14 +174,14 @@ importers:
         specifier: 1.18.2
         version: 1.18.2
       '@cloudbase/manager-node':
-        specifier: 5.11.0
-        version: 5.11.0
+        specifier: 5.11.2
+        version: 5.11.2
       '@cloudbase/mcp':
         specifier: 1.0.0-beta.25
         version: 1.0.0-beta.25
       '@cloudbase/toolbox':
-        specifier: 0.10.0
-        version: 0.10.0
+        specifier: 0.10.3
+        version: 0.10.3
       '@modelcontextprotocol/sdk':
         specifier: 1.32.2
         version: 1.32.2(zod@4.6.6)
@@ -336,8 +336,8 @@ packages:
     resolution: {integrity: sha512-IteJl7RjPYjsqQbmSr6Vr0el6I19SzI1ya6Nw1ov4KEHxXdwrjJ2uubBeUK4mc54kmzFmvTwqBuyJdhUQ/YDXA==}
     engines: {node: '>=18.0.0'}
 
-  '@cloudbase/manager-node@5.11.0':
-    resolution: {integrity: sha512-pOnwwF9ewrDkUhseeoj06u1RK4L1m/pDZT7PUJEtYvwgN6/dxzHuhQjwrIfacluCQQOVMfkLWkDs8FJlQBzS7w==}
+  '@cloudbase/manager-node@5.11.2':
+    resolution: {integrity: sha512-T66lf1NrOVsh1hv3CdgUBjioQO/MOSzuZuNRB7zwj5iVX1iM2+Wam2oMGJFNIO1Gsv+h6JQc/tZsqASoJxymiA==}
 
   '@cloudbase/mcp@1.0.0-beta.25':
     resolution: {integrity: sha512-IZw5MGTin3/SHlJVL6aoMLocAIlqsm8Oif0Xlb4OeznlAFuSIGwMV8ZJ5Dn9ftzyN/kwKjysa6x+Rmfw6MG51A==}
@@ -349,8 +349,8 @@ packages:
   '@cloudbase/signature-nodejs@2.0.0':
     resolution: {integrity: sha512-eFtRiZuD21+/s/4opejhcN8msFLBK5POwkT445yyA47kps35qXrHGqlLQgt00bmRU4VtjwN6LHr2O3PjHjWW6Q==}
 
-  '@cloudbase/toolbox@0.10.0':
-    resolution: {integrity: sha512-Z5LN+tf6IRRYOUauGElv3hjlN5qanYbHn/3HR8CcycBSLZS/8SDhRYPHLqMhqElYxsTqUJfAlAMnLAM6A+ZDpw==}
+  '@cloudbase/toolbox@0.10.3':
+    resolution: {integrity: sha512-PO/SHFUO5e0CG3epG/kEl+Xg2wZvyiWTtjeReTbA8LYQLe1DCI/ur8jnMR35F48G8sbaN0lLX1DzKvUEBSqvOw==}
 
   '@codemirror/autocomplete@6.20.3':
     resolution: {integrity: sha512-tlosUqb+3BbxCxZdu4tKeRghPFC+QM7q4X5YhKV2eCmPG+1r2F3f4AaSz5sCrFqUtX4Jh20VFTKecl16MgiV9g==}
@@ -2445,7 +2445,7 @@ packages:
 
   glob@7.2.3:
     resolution: {integrity: sha512-nFR0zLpU2YCaRxwoCJvL6UvCH2JFyFVIvwTLsIf21AuHlMskA1hhTdk+LlYJtOlYt9v6dvszD2BGRqBL+iQK9Q==}
-    deprecated: Glob versions prior to v9 are no longer supported
+    deprecated: Old versions of glob are not supported, and contain widely publicized security vulnerabilities, which have been fixed in the current version. Please update. Support for old versions may be purchased (at exorbitant rates) by contacting i@izs.me
 
   globby@10.0.2:
     resolution: {integrity: sha512-7dUi7RvCoT/xast/o/dLN53oqND4yk0nsHkhRgn9w65C4PofCLOoJ39iSOg+qVDdWQPIEj+eszMHQ+aLVwwQSg==}
@@ -4330,11 +4330,11 @@ snapshots:
 
   '@cloudbase/functions-typings@1.2.1': {}
 
-  '@cloudbase/manager-node@5.11.0':
+  '@cloudbase/manager-node@5.11.2':
     dependencies:
       '@cloudbase/database': 0.6.2
       '@cloudbase/signature-nodejs': 1.1.0
-      '@cloudbase/toolbox': 0.10.0
+      '@cloudbase/toolbox': 0.10.3
       archiver: 3.1.1
       cos-nodejs-sdk-v5: 3.0.0
       del: 5.1.0
@@ -4384,7 +4384,7 @@ snapshots:
       is-stream: 2.0.1
       url: 0.11.4
 
-  '@cloudbase/toolbox@0.10.0':
+  '@cloudbase/toolbox@0.10.3':
     dependencies:
       '@cloudbase/cloud-api': 0.5.5
       '@types/lowdb': 1.0.15

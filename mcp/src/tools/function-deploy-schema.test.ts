@@ -303,4 +303,68 @@ describe("function deploy input schema", () => {
       }).success,
     ).toBe(false);
   });
+
+  it("accepts vpc.securityGroupId and publicNetConfig enums", () => {
+    const parsed = FUNCTION_DEPLOY_CONFIG_SCHEMA.safeParse({
+      name: "http-image",
+      type: "HTTP",
+      buildStrategy: "image",
+      vpc: {
+        vpcId: "vpc-1",
+        subnetId: "subnet-1",
+        securityGroupId: "sg-1",
+      },
+      publicNetConfig: {
+        publicNetStatus: "ENABLE",
+        eipConfig: { eipStatus: "DISABLE" },
+      },
+      imageConfig: {
+        imageType: "personal",
+        imageUri: "ccr.ccs.tencentyun.com/demo/http-image:v1",
+      },
+    });
+    expect(parsed.success).toBe(true);
+  });
+
+  it("rejects invalid publicNetConfig values and unknown fields", () => {
+    expectFailureAt(
+      FUNCTION_DEPLOY_CONFIG_SCHEMA.safeParse({
+        name: "http-image",
+        type: "HTTP",
+        buildStrategy: "image",
+        publicNetConfig: { publicNetStatus: "OPEN" },
+        imageConfig: {
+          imageType: "personal",
+          imageUri: "ccr.ccs.tencentyun.com/demo/http-image:v1",
+        },
+      }),
+      "publicNetConfig.publicNetStatus",
+    );
+    expectFailureAt(
+      FUNCTION_DEPLOY_CONFIG_SCHEMA.safeParse({
+        name: "http-image",
+        type: "HTTP",
+        buildStrategy: "image",
+        publicNetConfig: { publicNetStatus: "ENABLE", extra: true },
+        imageConfig: {
+          imageType: "personal",
+          imageUri: "ccr.ccs.tencentyun.com/demo/http-image:v1",
+        },
+      }),
+      "publicNetConfig",
+    );
+    expectFailureAt(
+      FUNCTION_DEPLOY_CONFIG_SCHEMA.safeParse({
+        name: "http-image",
+        type: "HTTP",
+        buildStrategy: "image",
+        vpc: { vpcId: "vpc-1", subnetId: "subnet-1", securityGroupId: 1 },
+        imageConfig: {
+          imageType: "personal",
+          imageUri: "ccr.ccs.tencentyun.com/demo/http-image:v1",
+        },
+      }),
+      "vpc.securityGroupId",
+    );
+  });
 });

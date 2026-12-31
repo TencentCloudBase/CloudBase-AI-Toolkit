@@ -267,6 +267,7 @@
     "action=incrementalDeployFunction": true,
     "action=<outside allowed>": false,
     "force=<string>": false,
+    "noVpc=<string>": false,
     "replaceAll=<string>": false,
     "dryRun=<string>": false,
     "wait=<string>": false,
