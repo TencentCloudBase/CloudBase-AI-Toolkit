@@ -1491,7 +1491,7 @@ async function enrichEnvInfoWithRuntimeMode(result: any, manager?: any) {
       RuntimeModeHints: hintsWithPgdoc,
       FunctionBackend: functionBackend,
       FunctionRuntimes: functionRuntimes,
-      // Single public auth field: only the SDK-derived Auth.Version.
+      // Same deriveEnvCapabilities().Auth.Version source as the capability guard.
       auth: authVersionFromDerived(capability.derived),
     },
   };

@@ -1,12 +1,13 @@
 import { getCachedEnvId, getCloudBaseManager } from "../cloudbase-manager.js";
 import { t, type MessageKey } from "../i18n/index.js";
+import { isCloudMode } from "./cloud-mode.js";
 import { buildJsonToolResult, isToolPayloadError, type ToolNextStep } from "./tool-result.js";
 import {
   resolveEnvCapability,
   type AuthVersionKind,
   type EnvCapabilityKind,
 } from "./env-capabilities.js";
-import { peekLocalEnvBinding } from "./env-binding.js";
+import { peekLocalEnvBinding, readRequestedEnvId } from "./env-binding.js";
 import { getConsoleDevUrl } from "./site-map.js";
 
 /**
@@ -294,6 +295,8 @@ export type ResolvedEnvCapabilityForGuard = {
   cached: boolean;
   /** The probe itself failed (no credentials / network): there is no verdict. */
   probeFailed?: boolean;
+  /** `getEnvInfo` threw, so unknown is not a successful Auth.Version miss. */
+  probeUnavailable?: boolean;
 };
 
 /**
@@ -371,6 +374,7 @@ async function resolveCapabilityForEnv(
       authVersion: "unknown",
       cached: false,
       probeFailed: probeFailureIsActionable(error),
+      probeUnavailable: true,
     };
   }
 }
@@ -387,14 +391,24 @@ function resolveGuardEnvId(
   server: CapabilityGuardServer,
   args?: Record<string, unknown>,
 ): string | undefined {
+  const requestedEnvId = readRequestedEnvId();
+  if (requestedEnvId) {
+    return requestedEnvId;
+  }
   const argsEnvId =
     typeof args?.envId === "string" && args.envId ? args.envId : undefined;
-  return (
-    argsEnvId ||
-    server.cloudBaseOptions?.envId ||
-    peekLocalEnvBinding({ cachedEnvId: getCachedEnvId() }).envId ||
-    undefined
-  );
+  if (argsEnvId) {
+    return argsEnvId;
+  }
+  if (server.cloudBaseOptions?.envId) {
+    return server.cloudBaseOptions.envId;
+  }
+  // Cloud mode must not fall back to process env or project files; the handler
+  // owns ENV_REQUIRED when this request has no envId.
+  if (isCloudMode()) {
+    return undefined;
+  }
+  return peekLocalEnvBinding({ cachedEnvId: getCachedEnvId() }).envId || undefined;
 }
 
 function lookupRequirement(
@@ -528,7 +542,7 @@ export async function guardEnvCapability(
   }
 
   const needed = requirement.capability === "auth_v4" ? "auth" : "backend";
-  const { kind, authVersion, probeFailed } = await resolveCapabilityForEnv(
+  const { kind, authVersion, probeFailed, probeUnavailable } = await resolveCapabilityForEnv(
     server,
     envId,
     needed,
@@ -538,6 +552,11 @@ export async function guardEnvCapability(
   // are reported far better by the handler itself; turning them into
   // "environment type unknown" would mask the real error.
   if (probeFailed) {
+    return { intercept: false };
+  }
+  // auth_v4 is fail-closed on a successful probe with no Auth.Version. A thrown
+  // getEnvInfo is not that verdict: do not report it as a missing Auth field.
+  if (requirement.capability === "auth_v4" && probeUnavailable) {
     return { intercept: false };
   }
 
@@ -560,7 +579,9 @@ export async function guardEnvCapability(
     return {
       intercept: true,
       result: {
-        ...buildJsonToolResult(buildAuthV4GuardPayload(options.toolName, options.args, envId, authVersion)),
+        ...buildJsonToolResult(
+          buildAuthV4GuardPayload(options.toolName, options.args, envId, authVersion),
+        ),
         isError: true,
       },
     };

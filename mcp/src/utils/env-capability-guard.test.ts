@@ -521,4 +521,60 @@ describe("guardEnvCapability", () => {
     });
     expect(mockGetEnvInfo).toHaveBeenCalledTimes(2);
   });
+
+  it("does not extend a dimension TTL when later calls keep hitting the cache", async () => {
+    mockEnvInfo({
+      Auth: { AuthKind: "supabase-auth" },
+      PostgreSQL: [{ InstanceName: "pg-1" }],
+      Meta: [],
+    });
+    const now = vi.spyOn(Date, "now").mockReturnValue(3_000_000);
+
+    await guardEnvCapability(createServer(), {
+      toolName: "queryPgDatabase",
+      args: { action: "sql" },
+    });
+    now.mockReturnValue(3_000_000 + 30_000);
+    await guardEnvCapability(createServer(), {
+      toolName: "manageAuthUsers",
+      args: { action: "list" },
+    });
+    now.mockReturnValue(3_000_000 + 59_000);
+    await guardEnvCapability(createServer(), {
+      toolName: "queryPgDatabase",
+      args: { action: "sql" },
+    });
+    expect(mockGetEnvInfo).toHaveBeenCalledTimes(1);
+
+    now.mockReturnValue(3_000_000 + 61_000);
+    await guardEnvCapability(createServer(), {
+      toolName: "manageAuthUsers",
+      args: { action: "list" },
+    });
+    expect(mockGetEnvInfo).toHaveBeenCalledTimes(2);
+  });
+
+  it("does not treat a failed auth probe as a missing Auth.Version verdict", async () => {
+    mockGetEnvInfo.mockRejectedValue(new Error("network down"));
+
+    const decision = await guardEnvCapability(createServer(), {
+      toolName: "manageAuthUsers",
+      args: { action: "list" },
+    });
+
+    expect(decision.intercept).toBe(false);
+  });
+
+  it("still fail-closes auth_v4 reads when the probe succeeds without Auth.Version", async () => {
+    mockEnvInfo({ PostgreSQL: [{ InstanceName: "pg-1" }], Meta: [] });
+
+    const decision = await guardEnvCapability(createServer(), {
+      toolName: "queryAppAuth",
+      args: { action: "listEmailTemplates" },
+    });
+
+    expect(decision.intercept).toBe(true);
+    if (!decision.intercept) return;
+    expect(parseResult(decision.result).retryable).toBe(false);
+  });
 });

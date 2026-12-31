@@ -641,6 +641,7 @@ describe("wrapServerWithTelemetry", () => {
         expect.objectContaining({
           success: false,
           errorCode: "CAPABILITY_UNAVAILABLE",
+          error: "环境能力不满足该工具要求",
         }),
       );
     });
