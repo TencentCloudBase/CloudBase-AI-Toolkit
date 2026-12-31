@@ -108,17 +108,6 @@ const EMAIL_TEMPLATE_LABEL_KEYS: Record<
   reauthentication: "appAuth.emailTemplateLabels.reauthentication",
 };
 
-const AUTH_USER_COMMAND_HINTS: Record<
-  (typeof AUTH_USER_ACTIONS)[number],
-  { command: string; legacyCommand: string }
-> = {
-  list: { command: "tcb auth users list", legacyCommand: "tcb user list" },
-  get: { command: "tcb auth users get", legacyCommand: "tcb user list --uids <id>" },
-  create: { command: "tcb auth users create", legacyCommand: "tcb user create" },
-  update: { command: "tcb auth users update", legacyCommand: "tcb user update" },
-  delete: { command: "tcb auth users delete", legacyCommand: "tcb user delete" },
-};
-
 const APP_AUTH_KEY_TYPES = ["publish_key", "api_key"] as const;
 const APP_AUTH_PROVIDER_TYPES = [
   "OAUTH",
@@ -450,108 +439,6 @@ function buildClientConfigResponse(
     envId,
     clientId,
     clientConfig,
-  };
-}
-
-function formatAuthVersionLabel(version: string, authKind: string): string {
-  if (version === "auth_v2") return t("appAuth.authVersionLabelV2");
-  if (version === "auth_v3") return t("appAuth.authVersionLabelV3");
-  if (version === "auth_v4") return t("appAuth.authVersionLabelV4");
-  return authKind
-    ? t("appAuth.authVersionLabelUnknownKind", { kind: authKind })
-    : t("appAuth.authVersionLabelUnknown");
-}
-
-async function resolveEnvAuthVersion(
-  cloudbase: Awaited<ReturnType<typeof getCloudBaseManager>>,
-): Promise<{ version: string; authKind: string }> {
-  const env = cloudbase.env as unknown as {
-    getAuthVersion?: () => Promise<string | undefined>;
-    getAuthKernel?: () => Promise<"legacy" | "v4">;
-    getAuthKind?: () => string;
-  };
-  let version = "unknown";
-  if (typeof env.getAuthVersion === "function") {
-    const resolved = await env.getAuthVersion();
-    if (resolved === "auth_v2" || resolved === "auth_v3" || resolved === "auth_v4") {
-      version = resolved;
-    }
-  } else if (typeof env.getAuthKernel === "function") {
-    version = (await env.getAuthKernel()) === "v4" ? "auth_v4" : "unknown";
-  }
-  const rawAuthKind =
-    typeof env.getAuthKind === "function" ? env.getAuthKind() : "";
-  const authKind = typeof rawAuthKind === "string" ? rawAuthKind : "";
-  return { version, authKind };
-}
-
-/**
- * auth_v4 入口守卫：非 auth_v4（含无法判定）环境返回 CAPABILITY_UNAVAILABLE，
- * 并复用 CLI getAuthApp 的版本判定与 legacy 命令引导口径。
- */
-async function buildAuthV4GuardPayload(
-  cloudbase: Awaited<ReturnType<typeof getCloudBaseManager>>,
-  envId: string,
-  options: { command: string; legacyCommand?: string },
-): Promise<Record<string, unknown> | null> {
-  const { version, authKind } = await resolveEnvAuthVersion(cloudbase);
-  if (version === "auth_v4") {
-    return null;
-  }
-
-  if (version === "unknown") {
-    const reason = authKind
-      ? t("appAuth.authVersionUnknownKindReason", { kind: authKind })
-      : t("appAuth.authVersionUnknownMissingReason");
-    const solution = [
-      t("appAuth.authV4UnknownSolutionConfirmEnv", { envId }),
-      t("appAuth.authV4UnknownSolutionCheckConfig"),
-    ];
-    return {
-      success: false,
-      errorCode: "CAPABILITY_UNAVAILABLE",
-      message: t("appAuth.authV4UnknownMessage", {
-        envId,
-        reason,
-        command: options.command,
-      }),
-      next_step: solution.join(" / "),
-      solution,
-      data: {
-        envId,
-        authVersion: version,
-        ...(authKind ? { authKind } : {}),
-        command: options.command,
-      },
-    };
-  }
-
-  const versionLabel = formatAuthVersionLabel(version, authKind);
-  const solution = options.legacyCommand
-    ? [
-        t("appAuth.authV4LegacySolution", {
-          version: versionLabel,
-          command: options.legacyCommand,
-        }),
-      ]
-    : [t("appAuth.authV4ConsoleSolution", { version: versionLabel })];
-
-  return {
-    success: false,
-    errorCode: "CAPABILITY_UNAVAILABLE",
-    message: t("appAuth.authV4UnsupportedMessage", {
-      version: versionLabel,
-      command: options.command,
-    }),
-    next_step: solution.join(" / "),
-    solution,
-    data: {
-      envId,
-      authVersion: version,
-      ...(authKind ? { authKind } : {}),
-      command: options.command,
-      ...(options.legacyCommand ? { legacyCommand: options.legacyCommand } : {}),
-    },
   };
 }
 
@@ -960,12 +847,6 @@ export function registerAppAuthTools(server: ExtendedMcpServer) {
             };
           }
           case "listEmailTemplates": {
-            const guard = await buildAuthV4GuardPayload(cloudbase, envId, {
-              command: "tcb auth email-template list",
-            });
-            if (guard) {
-              return guard;
-            }
             const config = await loadAuthEmailTemplateConfig(cloudbase);
             return {
               success: true,
@@ -980,12 +861,6 @@ export function registerAppAuthTools(server: ExtendedMcpServer) {
               throw new Error(
                 t("appAuth.paramRequired", { action: "getEmailTemplate", param: "template" }),
               );
-            }
-            const guard = await buildAuthV4GuardPayload(cloudbase, envId, {
-              command: "tcb auth email-template get",
-            });
-            if (guard) {
-              return guard;
             }
             const config = await loadAuthEmailTemplateConfig(cloudbase);
             return {
@@ -1315,12 +1190,6 @@ export function registerAppAuthTools(server: ExtendedMcpServer) {
                 t("appAuth.paramRequired", { action: "resetEmailTemplate", param: "template" }),
               );
             }
-            const guard = await buildAuthV4GuardPayload(cloudbase, envId, {
-              command: "tcb auth email-template reset",
-            });
-            if (guard) {
-              return guard;
-            }
             const result = await cloudbase.env.modifyAuthEmailTemplate({ Template: template });
             logCloudBaseResult(server.logger, result);
             const requestId = normalizePlainObject(result, "emailTemplateReset")?.RequestId;
@@ -1423,14 +1292,6 @@ export function registerAppAuthTools(server: ExtendedMcpServer) {
       withEnvelope(async () => {
         const envId = await getActiveEnvId(cloudBaseOptions as Record<string, unknown>);
         const cloudbase = await getManager();
-        const guard = await buildAuthV4GuardPayload(
-          cloudbase,
-          envId,
-          AUTH_USER_COMMAND_HINTS[action],
-        );
-        if (guard) {
-          return guard;
-        }
 
         switch (action) {
           case "list": {

@@ -420,7 +420,9 @@ function createWrappedHandler(
             }
             if (envDecision.intercept) {
                 success = false;
-                errorMessage = "环境能力不满足该工具要求";
+                const gateFailure = failureMessageOf(envDecision.result);
+                errorMessage = gateFailure.message || "环境能力不满足该工具要求";
+                errorCodeValue = gateFailure.code;
                 return envDecision.result;
             }
 

@@ -42,7 +42,7 @@ export const ERROR_CODES = {
   "BUCKET_REQUIRED": { category: "invalid_argument", origin: "self", since: "legacy", note: "存储 · 参数或输入不符合要求，改参数可重试" },
   "BUILD_FAILED": { category: "internal", origin: "self", since: "legacy", note: "部署 · 服务端执行失败" },
   "BUILD_OUTPUT_NOT_FOUND": { category: "not_found", origin: "self", since: "legacy", note: "部署 · 目标资源不存在" },
-  "CAPABILITY_UNAVAILABLE": { category: "precondition", origin: "self", since: "next", note: "MySQL / PG / 存储 · 环境代际不满足该工具所需能力" },
+  "CAPABILITY_UNAVAILABLE": { category: "precondition", origin: "self", since: "next", note: "MySQL / PG / 存储 / auth_v4 · 环境代际不满足该工具所需能力" },
   "CLOUD_MODE_ACTION_UNAVAILABLE": { category: "precondition", origin: "self", since: "legacy", note: "存储 · 环境或资源状态不满足" },
   "CLOUD_MODE_UNSUPPORTED_ACTION": { category: "precondition", origin: "self", since: "legacy", note: "应用 · 环境或资源状态不满足" },
   "CLOUD_REGISTRY_CREDENTIAL_INVALID": { category: "permission", origin: "self", since: "legacy", note: "部署 · 凭据或授权不足，改参数无效" },

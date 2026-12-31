@@ -1,8 +1,13 @@
 import { getCachedEnvId, getCloudBaseManager } from "../cloudbase-manager.js";
 import { t, type MessageKey } from "../i18n/index.js";
 import { buildJsonToolResult, isToolPayloadError, type ToolNextStep } from "./tool-result.js";
-import { resolveEnvCapability, type EnvCapabilityKind } from "./env-capabilities.js";
+import {
+  resolveEnvCapability,
+  type AuthVersionKind,
+  type EnvCapabilityKind,
+} from "./env-capabilities.js";
 import { peekLocalEnvBinding } from "./env-binding.js";
+import { getConsoleDevUrl } from "./site-map.js";
 
 /**
  * Structural view of the server the guard needs.
@@ -33,7 +38,7 @@ type CapabilityGuardServer = {
  * metadata, so the axis here is the risk of a wrong write.
  */
 
-export type EnvRequirementCapability = "postgres" | "non-postgres";
+export type EnvRequirementCapability = "postgres" | "non-postgres" | "auth_v4";
 
 export type CapabilityReplacement = {
   tool: string;
@@ -50,9 +55,26 @@ export type CapabilityReplacement = {
   noteKey?: MessageKey;
 };
 
+export type AuthV4ActionHint = {
+  command: string;
+  legacyCommand?: string;
+};
+
 export type ToolEnvRequirement = {
   capability: EnvRequirementCapability;
   access: "read" | "write";
+  /**
+   * When set, the guard applies only to these actions. Other actions of the
+   * same tool skip the probe. Auth tools mix v4-only actions with actions that
+   * work on every auth generation, so a tool-wide gate would be wrong.
+   */
+  actions?: readonly string[];
+  /**
+   * `fail-closed` rejects unknown for both reads and writes. Auth_v4-only
+   * actions use this: a missing Auth.Version is not a license to call the API.
+   * Backend tools keep the default split (reads warn, writes block).
+   */
+  unknownPolicy?: "split" | "fail-closed";
   replacement?: CapabilityReplacement;
   /**
    * Domain-specific code for "this capability does not exist here", used instead
@@ -174,6 +196,37 @@ export const TOOL_ENV_REQUIREMENTS: Record<string, ToolEnvRequirement> = {
       noteKey: "envCapability.pgNoDataModel",
     },
   },
+  queryAppAuth: {
+    capability: "auth_v4",
+    access: "read",
+    actions: ["listEmailTemplates", "getEmailTemplate"],
+    unknownPolicy: "fail-closed",
+  },
+  manageAppAuth: {
+    capability: "auth_v4",
+    access: "write",
+    actions: ["resetEmailTemplate"],
+    unknownPolicy: "fail-closed",
+  },
+  manageAuthUsers: {
+    capability: "auth_v4",
+    access: "write",
+    unknownPolicy: "fail-closed",
+  },
+};
+
+const AUTH_V4_ACTION_HINTS: Record<string, AuthV4ActionHint> = {
+  "queryAppAuth.listEmailTemplates": { command: "tcb auth email-template list" },
+  "queryAppAuth.getEmailTemplate": { command: "tcb auth email-template get" },
+  "manageAppAuth.resetEmailTemplate": { command: "tcb auth email-template reset" },
+  "manageAuthUsers.list": { command: "tcb auth users list", legacyCommand: "tcb user list" },
+  "manageAuthUsers.get": {
+    command: "tcb auth users get",
+    legacyCommand: "tcb user list --uids <id>",
+  },
+  "manageAuthUsers.create": { command: "tcb auth users create", legacyCommand: "tcb user create" },
+  "manageAuthUsers.update": { command: "tcb auth users update", legacyCommand: "tcb user update" },
+  "manageAuthUsers.delete": { command: "tcb auth users delete", legacyCommand: "tcb user delete" },
 };
 
 const CACHE_TTL_MS = 60_000;
@@ -182,14 +235,19 @@ const CACHE_TTL_MS = 60_000;
  * 能力不匹配时给「要求那一侧」的文档：用户要切到哪个模式，就看那个模式的说明页。
  * 只说「换个工具」而不给模式差异的依据，调用方仍然判不出自己该改环境还是改写法。
  */
-const ENV_MODE_DOC_LINKS: Record<EnvRequirementCapability, string> = {
+const ENV_MODE_DOC_LINKS: Record<"postgres" | "non-postgres", string> = {
   postgres: "https://docs.cloudbase.net/quick-start/pg-overview",
   "non-postgres": "https://docs.cloudbase.net/quick-start/classic-overview",
 };
 
-type CapabilityCacheEntry = {
-  kind: EnvCapabilityKind;
+type CachedDimension<T extends string> = {
+  value: T;
   checkedAt: number;
+};
+
+type CapabilityCacheEntry = {
+  backend?: CachedDimension<Exclude<EnvCapabilityKind, "unknown">>;
+  auth?: CachedDimension<Exclude<AuthVersionKind, "unknown">>;
 };
 
 const CAPABILITY_CACHE = new Map<string, CapabilityCacheEntry>();
@@ -207,29 +265,32 @@ export function clearEnvCapabilityCache(envId?: string): void {
   CAPABILITY_CACHE.clear();
 }
 
-function readCachedCapability(envId: string): EnvCapabilityKind | undefined {
-  const entry = CAPABILITY_CACHE.get(envId);
-  if (!entry) {
+function readCachedDimension<T extends string>(
+  slot: CachedDimension<T> | undefined,
+): T | undefined {
+  if (!slot) {
     return undefined;
   }
-  if (Date.now() - entry.checkedAt > CACHE_TTL_MS) {
-    CAPABILITY_CACHE.delete(envId);
+  if (Date.now() - slot.checkedAt > CACHE_TTL_MS) {
     return undefined;
   }
-  return entry.kind;
+  return slot.value;
 }
 
-function writeCachedCapability(envId: string, kind: EnvCapabilityKind): void {
-  // Probe failures are not cached: one network blip must not pin the
-  // environment as "usable" for the rest of the process lifetime.
-  if (kind === "unknown") {
-    return;
+function writeCachedDimension<T extends string>(
+  value: T | "unknown",
+): CachedDimension<Exclude<T, "unknown">> | undefined {
+  // Unknown is not cached: one incomplete EnvInfo must not pin the
+  // environment as settled for the rest of the TTL window.
+  if (value === "unknown") {
+    return undefined;
   }
-  CAPABILITY_CACHE.set(envId, { kind, checkedAt: Date.now() });
+  return { value: value as Exclude<T, "unknown">, checkedAt: Date.now() };
 }
 
 export type ResolvedEnvCapabilityForGuard = {
   kind: EnvCapabilityKind;
+  authVersion: AuthVersionKind;
   cached: boolean;
   /** The probe itself failed (no credentials / network): there is no verdict. */
   probeFailed?: boolean;
@@ -257,10 +318,24 @@ function probeFailureIsActionable(error: unknown): boolean {
 async function resolveCapabilityForEnv(
   server: CapabilityGuardServer,
   envId: string,
+  needed: "backend" | "auth",
 ): Promise<ResolvedEnvCapabilityForGuard> {
-  const cached = readCachedCapability(envId);
-  if (cached) {
-    return { kind: cached, cached: true };
+  const entry = CAPABILITY_CACHE.get(envId) ?? {};
+  const cachedBackend = readCachedDimension(entry.backend);
+  const cachedAuth = readCachedDimension(entry.auth);
+  if (needed === "backend" && cachedBackend) {
+    return {
+      kind: cachedBackend,
+      authVersion: cachedAuth ?? "unknown",
+      cached: true,
+    };
+  }
+  if (needed === "auth" && cachedAuth) {
+    return {
+      kind: cachedBackend ?? "unknown",
+      authVersion: cachedAuth,
+      cached: true,
+    };
   }
 
   try {
@@ -270,14 +345,30 @@ async function resolveCapabilityForEnv(
     });
     const result = await manager.env.getEnvInfo();
     const resolved = resolveEnvCapability(result?.EnvInfo);
-    writeCachedCapability(envId, resolved.kind);
-    return { kind: resolved.kind, cached: false };
+    const next: CapabilityCacheEntry = { ...entry };
+    const backendSlot = writeCachedDimension(resolved.kind);
+    const authSlot = writeCachedDimension(resolved.authVersion);
+    if (backendSlot) next.backend = backendSlot;
+    else delete next.backend;
+    if (authSlot) next.auth = authSlot;
+    else delete next.auth;
+    if (next.backend || next.auth) {
+      CAPABILITY_CACHE.set(envId, next);
+    } else {
+      CAPABILITY_CACHE.delete(envId);
+    }
+    return {
+      kind: resolved.kind,
+      authVersion: resolved.authVersion,
+      cached: false,
+    };
   } catch (error) {
     // No credentials / no env binding: the handler reports these with an
     // actionable next step (AUTH_REQUIRED etc.), so the gate must not replace
     // them with "environment type unknown".
     return {
       kind: "unknown",
+      authVersion: "unknown",
       cached: false,
       probeFailed: probeFailureIsActionable(error),
     };
@@ -306,16 +397,53 @@ function resolveGuardEnvId(
   );
 }
 
+function lookupRequirement(
+  toolName: string,
+  args?: Record<string, unknown>,
+): ToolEnvRequirement | undefined {
+  const requirement = TOOL_ENV_REQUIREMENTS[toolName];
+  if (!requirement) {
+    return undefined;
+  }
+  if (requirement.actions?.length) {
+    const action = typeof args?.action === "string" ? args.action : "";
+    if (!requirement.actions.includes(action)) {
+      return undefined;
+    }
+  }
+  return requirement;
+}
+
 function requirementSatisfied(
   requirement: ToolEnvRequirement,
   kind: EnvCapabilityKind,
+  authVersion: AuthVersionKind,
 ): boolean {
+  if (requirement.capability === "auth_v4") {
+    return authVersion === "auth_v4";
+  }
   if (kind === "unknown") {
     return false;
   }
   return requirement.capability === "postgres"
     ? kind === "postgres"
     : kind === "non-postgres";
+}
+
+function authHintFor(toolName: string, args?: Record<string, unknown>): AuthV4ActionHint {
+  const action = typeof args?.action === "string" ? args.action : "";
+  return (
+    AUTH_V4_ACTION_HINTS[`${toolName}.${action}`] ?? {
+      command: `tcb auth (${toolName}${action ? ` ${action}` : ""})`,
+    }
+  );
+}
+
+function formatAuthVersionLabel(version: AuthVersionKind): string {
+  if (version === "auth_v2") return t("appAuth.authVersionLabelV2");
+  if (version === "auth_v3") return t("appAuth.authVersionLabelV3");
+  if (version === "auth_v4") return t("appAuth.authVersionLabelV4");
+  return t("appAuth.authVersionLabelUnknown");
 }
 
 function buildNextAction(replacement: CapabilityReplacement): ToolNextStep {
@@ -346,7 +474,9 @@ function buildCapabilityMessage(
   const capabilityKey: MessageKey =
     requirement.capability === "postgres"
       ? "envCapability.capability.postgres"
-      : "envCapability.capability.non-postgres";
+      : requirement.capability === "auth_v4"
+        ? "envCapability.capability.auth_v4"
+        : "envCapability.capability.non-postgres";
   const actualKey: MessageKey =
     kind === "postgres"
       ? "envCapability.capability.postgres"
@@ -356,9 +486,12 @@ function buildCapabilityMessage(
     capability: t(capabilityKey),
     actual: t(actualKey),
   });
-  const docLink = t("envCapability.docLink", {
-    url: ENV_MODE_DOC_LINKS[requirement.capability],
-  });
+  const docLink =
+    requirement.capability === "postgres" || requirement.capability === "non-postgres"
+      ? t("envCapability.docLink", {
+          url: ENV_MODE_DOC_LINKS[requirement.capability],
+        })
+      : "";
   return [base, note, docLink].filter(Boolean).join(" ");
 }
 
@@ -383,7 +516,7 @@ export async function guardEnvCapability(
   server: CapabilityGuardServer,
   options: GuardEnvCapabilityOptions,
 ): Promise<EnvCapabilityDecision> {
-  const requirement = TOOL_ENV_REQUIREMENTS[options.toolName];
+  const requirement = lookupRequirement(options.toolName, options.args);
   if (!requirement) {
     return { intercept: false };
   }
@@ -394,7 +527,12 @@ export async function guardEnvCapability(
     return { intercept: false };
   }
 
-  const { kind, probeFailed } = await resolveCapabilityForEnv(server, envId);
+  const needed = requirement.capability === "auth_v4" ? "auth" : "backend";
+  const { kind, authVersion, probeFailed } = await resolveCapabilityForEnv(
+    server,
+    envId,
+    needed,
+  );
 
   // A failed probe is not a verdict. The likely causes (not logged in, network)
   // are reported far better by the handler itself; turning them into
@@ -403,19 +541,36 @@ export async function guardEnvCapability(
     return { intercept: false };
   }
 
-  if (requirementSatisfied(requirement, kind)) {
+  if (requirementSatisfied(requirement, kind, authVersion)) {
     return { intercept: false };
   }
 
-  if (kind === "unknown" && requirement.access === "read") {
+  const unknown =
+    requirement.capability === "auth_v4" ? authVersion === "unknown" : kind === "unknown";
+  const failClosedUnknown = requirement.unknownPolicy === "fail-closed";
+
+  if (unknown && requirement.access === "read" && !failClosedUnknown) {
     return {
       intercept: false,
       warning: t("envCapability.unknownReadWarning", { tool: options.toolName }),
     };
   }
 
+  if (requirement.capability === "auth_v4") {
+    return {
+      intercept: true,
+      result: {
+        ...buildJsonToolResult(buildAuthV4GuardPayload(options.toolName, options.args, envId, authVersion)),
+        isError: true,
+      },
+    };
+  }
+
   const replacement = requirement.replacement;
-  const docLink = ENV_MODE_DOC_LINKS[requirement.capability];
+  const docLink =
+    requirement.capability === "postgres" || requirement.capability === "non-postgres"
+      ? ENV_MODE_DOC_LINKS[requirement.capability]
+      : undefined;
   const payload: Record<string, unknown> = {
     success: false,
     errorCode:
@@ -432,7 +587,7 @@ export async function guardEnvCapability(
     },
   };
   // unknown 态没有「切换到哪个模式」这回事，文档只在能力不匹配时给。
-  if (kind !== "unknown") {
+  if (kind !== "unknown" && docLink) {
     payload.doc_links = [docLink];
   }
 
@@ -445,6 +600,79 @@ export async function guardEnvCapability(
     result: {
       ...buildJsonToolResult(payload),
       isError: true,
+    },
+  };
+}
+
+function buildAuthV4GuardPayload(
+  toolName: string,
+  args: Record<string, unknown> | undefined,
+  envId: string,
+  authVersion: AuthVersionKind,
+): Record<string, unknown> {
+  const hint = authHintFor(toolName, args);
+  const consoleUrl = getConsoleDevUrl(envId);
+  const retryNotice = t("envCapability.authV4DoNotRetry");
+  if (authVersion === "unknown") {
+    const solution = [
+      t("appAuth.authV4UnknownSolutionConfirmEnv", { envId }),
+      t("appAuth.authV4UnknownSolutionCheckConfig"),
+      retryNotice,
+    ];
+    return {
+      success: false,
+      errorCode: "CAPABILITY_UNAVAILABLE",
+      retryable: false,
+      message: t("appAuth.authV4UnknownMessage", {
+        envId,
+        reason: t("appAuth.authVersionUnknownMissingReason"),
+        command: hint.command,
+      }),
+      next_step: solution.join(" / "),
+      solution,
+      consoleUrl,
+      data: {
+        envId,
+        authVersion,
+        command: hint.command,
+        tool: toolName,
+      },
+    };
+  }
+
+  const versionLabel = formatAuthVersionLabel(authVersion);
+  const solution = hint.legacyCommand
+    ? [
+        t("appAuth.authV4LegacySolution", {
+          version: versionLabel,
+          command: hint.legacyCommand,
+        }),
+        t("envCapability.authV4ConsoleHint", { url: consoleUrl }),
+        retryNotice,
+      ]
+    : [
+        t("appAuth.authV4ConsoleSolution", { version: versionLabel }),
+        t("envCapability.authV4ConsoleHint", { url: consoleUrl }),
+        retryNotice,
+      ];
+
+  return {
+    success: false,
+    errorCode: "CAPABILITY_UNAVAILABLE",
+    retryable: false,
+    message: t("appAuth.authV4UnsupportedMessage", {
+      version: versionLabel,
+      command: hint.command,
+    }),
+    next_step: solution.join(" / "),
+    solution,
+    consoleUrl,
+    data: {
+      envId,
+      authVersion,
+      command: hint.command,
+      tool: toolName,
+      ...(hint.legacyCommand ? { legacyCommand: hint.legacyCommand } : {}),
     },
   };
 }

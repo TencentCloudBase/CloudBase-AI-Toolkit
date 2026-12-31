@@ -185,6 +185,7 @@ Query CloudBase environment related information, supports querying the environme
 - `EnvInfo.RuntimeBackends`: three booleans `\{postgresql, nosql, mysql\}` describing which backends currently coexist in the environment.
 - `EnvInfo.RuntimeModeHints`: API/tool/skill hints for each backend.
 - `EnvInfo.PostgreSQL[].TenantType`: PG instance type — `SHARED` (SDK / gateway access only) or `DEDICATED` (private network host / direct TCP).
+- `EnvInfo.auth`: auth generation, one of `auth_v2` / `auth_v3` / `auth_v4` / `unknown`, taken only from SDK `deriveEnvCapabilities().Auth.Version`.
 
 🌐 action=info also projects gateway route Enable status without overwriting `StaticStorages[].StaticDomain` (cloud API nominal domain): `StaticStorages[].staticDomainRouteEnabled` and `EnvInfo.staticDomainRouteEnabled` (same source as queryHosting websiteConfig). `false` means the default static domain root route is disabled (access returns GATEWAY_ROUTE_DISABLED), do not treat the nominal domain as a reachable URL.
 

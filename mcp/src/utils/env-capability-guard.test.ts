@@ -344,11 +344,14 @@ describe("guardEnvCapability", () => {
 
   it("covers every environment-dependent tool with a requirement", () => {
     const toolNames = [
+      "manageAppAuth",
+      "manageAuthUsers",
       "manageDataModel",
       "manageMysqlDatabase",
       "managePgDatabase",
       "manageStorage",
       "modifyDataModel",
+      "queryAppAuth",
       "queryMysqlDatabase",
       "queryPgDatabase",
       "queryPgStorage",
@@ -413,5 +416,109 @@ describe("guardEnvCapability", () => {
         cloudBaseOptions: expect.objectContaining({ envId: "env-from-args" }),
       }),
     );
+  });
+
+  it("lets queryAppAuth login-config actions through on non-v4 environments", async () => {
+    mockEnvInfo({
+      Auth: { AuthKind: "pg-auth" },
+      PostgreSQL: [{ InstanceName: "pg-1" }],
+      Meta: [],
+    });
+
+    const decision = await guardEnvCapability(createServer(), {
+      toolName: "queryAppAuth",
+      args: { action: "getLoginConfig" },
+    });
+
+    expect(decision.intercept).toBe(false);
+    expect(mockGetEnvInfo).not.toHaveBeenCalled();
+  });
+
+  it("blocks manageAuthUsers.list on auth_v3 with CLI guidance and no empty list", async () => {
+    mockEnvInfo({
+      Auth: { AuthKind: "pg-auth" },
+      PostgreSQL: [{ InstanceName: "pg-1" }],
+      Meta: [],
+    });
+
+    const decision = await guardEnvCapability(createServer(), {
+      toolName: "manageAuthUsers",
+      args: { action: "list" },
+    });
+
+    expect(decision.intercept).toBe(true);
+    if (!decision.intercept) return;
+    const payload = parseResult(decision.result);
+    expect(payload).toMatchObject({
+      success: false,
+      errorCode: "CAPABILITY_UNAVAILABLE",
+      retryable: false,
+      data: {
+        authVersion: "auth_v3",
+        legacyCommand: "tcb user list",
+      },
+    });
+    expect(payload.users).toBeUndefined();
+    expect(payload.next_step).toContain("tcb user list");
+    expect(payload.next_step).toContain("不要原样重试");
+    expect(payload.consoleUrl).toContain("env-test");
+  });
+
+  it("blocks email-template reads when auth version is unknown", async () => {
+    mockEnvInfo({ PostgreSQL: [{ InstanceName: "pg-1" }], Meta: [] });
+
+    const decision = await guardEnvCapability(createServer(), {
+      toolName: "queryAppAuth",
+      args: { action: "listEmailTemplates" },
+    });
+
+    expect(decision.intercept).toBe(true);
+    if (!decision.intercept) return;
+    const payload = parseResult(decision.result);
+    expect(payload.errorCode).toBe("CAPABILITY_UNAVAILABLE");
+    expect(payload.retryable).toBe(false);
+    expect(payload.templates).toBeUndefined();
+    expect(payload.data.authVersion).toBe("unknown");
+  });
+
+  it("allows manageAuthUsers on auth_v4", async () => {
+    mockEnvInfo({
+      Auth: { AuthKind: "supabase-auth" },
+      PostgreSQL: [{ InstanceName: "pg-1" }],
+      Meta: [],
+    });
+
+    const decision = await guardEnvCapability(createServer(), {
+      toolName: "manageAuthUsers",
+      args: { action: "list" },
+    });
+
+    expect(decision.intercept).toBe(false);
+  });
+
+  it("caches backend and auth dimensions independently for 60 seconds", async () => {
+    mockEnvInfo({
+      Auth: { AuthKind: "supabase-auth" },
+      PostgreSQL: [{ InstanceName: "pg-1" }],
+      Meta: [],
+    });
+    const now = vi.spyOn(Date, "now").mockReturnValue(2_000_000);
+
+    await guardEnvCapability(createServer(), {
+      toolName: "queryPgDatabase",
+      args: { action: "sql" },
+    });
+    await guardEnvCapability(createServer(), {
+      toolName: "manageAuthUsers",
+      args: { action: "list" },
+    });
+    expect(mockGetEnvInfo).toHaveBeenCalledTimes(1);
+
+    now.mockReturnValue(2_000_000 + 61_000);
+    await guardEnvCapability(createServer(), {
+      toolName: "manageAuthUsers",
+      args: { action: "list" },
+    });
+    expect(mockGetEnvInfo).toHaveBeenCalledTimes(2);
   });
 });

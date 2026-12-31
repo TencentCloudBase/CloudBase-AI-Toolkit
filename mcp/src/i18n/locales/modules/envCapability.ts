@@ -10,6 +10,9 @@ export const envCapability = defineModule(
       "无法确认当前环境类型，已放行只读工具 {tool}；结果可能不可用。",
     "capability.postgres": "PostgreSQL 数据库 / PG 存储",
     "capability.non-postgres": "MySQL 数据库 / 传统云存储",
+    "capability.auth_v4": "auth_v4 认证",
+    authV4DoNotRetry: "不要原样重试该调用，重试不会改变环境的认证代际。",
+    authV4ConsoleHint: "也可在控制台处理：{url}",
     docLink: "环境模式说明：{url}",
     pgStorageWriteUnsupported:
       "PG 存储写入请用 SDK 或控制台，MCP 仅提供执行计划。",
@@ -27,6 +30,9 @@ export const envCapability = defineModule(
       "The environment type could not be determined; the read-only tool {tool} was allowed, but its result may be unavailable.",
     "capability.postgres": "PostgreSQL database / PG storage",
     "capability.non-postgres": "MySQL database / classic cloud storage",
+    "capability.auth_v4": "auth_v4 authentication",
+    authV4DoNotRetry: "Do not retry this call unchanged; a retry will not change the environment auth generation.",
+    authV4ConsoleHint: "You can also use the console: {url}",
     docLink: "Environment mode reference: {url}",
     pgStorageWriteUnsupported:
       "PostgreSQL storage writes must use the SDK or the console; MCP only provides an execution plan.",

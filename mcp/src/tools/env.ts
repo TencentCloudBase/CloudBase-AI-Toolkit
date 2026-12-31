@@ -44,7 +44,7 @@ import {
   TCB_QUERY_REGIONS,
 } from "../utils/site-map.js";
 import { readProjectEnvId, writeProjectConfig } from "../utils/project-config.js";
-import { resolveEnvCapability, versionOf } from "../utils/env-capabilities.js";
+import { authVersionFromDerived, resolveEnvCapability, versionOf } from "../utils/env-capabilities.js";
 import {
   getBoundEnvId,
   isSingleEnvCredential,
@@ -1491,6 +1491,8 @@ async function enrichEnvInfoWithRuntimeMode(result: any, manager?: any) {
       RuntimeModeHints: hintsWithPgdoc,
       FunctionBackend: functionBackend,
       FunctionRuntimes: functionRuntimes,
+      // Single public auth field: only the SDK-derived Auth.Version.
+      auth: authVersionFromDerived(capability.derived),
     },
   };
 }

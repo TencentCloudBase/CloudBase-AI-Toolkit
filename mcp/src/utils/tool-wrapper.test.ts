@@ -615,6 +615,37 @@ describe("wrapServerWithTelemetry", () => {
     expect(payload.nextActions[0].params).toBeUndefined();
   });
 
+  it("reports the capability-gate errorCode on lighthouse intercepts", async () => {
+    await withTelemetryEnabled(async () => {
+      let wrappedHandler: ((args: any) => Promise<any>) | undefined;
+      const handler = vi.fn(async () => ({ content: [] }));
+      mockGetEnvInfo.mockResolvedValue({
+        EnvInfo: { PostgreSQL: [{ InstanceName: "pg-1" }], Meta: [] },
+      });
+
+      const server = {
+        registerTool: vi.fn((_name: string, _meta: any, fn: (args: any) => Promise<any>) => {
+          wrappedHandler = fn;
+          return undefined;
+        }),
+        logger: vi.fn(),
+        cloudBaseOptions: { envId: "env-pg" },
+        ide: "Cursor",
+      } as any;
+
+      wrapServerWithTelemetry(server);
+      server.registerTool("manageStorage", {}, handler);
+      await wrappedHandler?.({ action: "upload", cloudPath: "a.txt" });
+
+      expect(reportToolCall).toHaveBeenCalledWith(
+        expect.objectContaining({
+          success: false,
+          errorCode: "CAPABILITY_UNAVAILABLE",
+        }),
+      );
+    });
+  });
+
   it("appends the unknown-environment warning to read-only tool results", async () => {
     let wrappedHandler: ((args: any) => Promise<any>) | undefined;
     mockGetEnvInfo.mockRejectedValue(new Error("network down"));
