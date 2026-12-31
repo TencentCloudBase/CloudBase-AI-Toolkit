@@ -1,0 +1,68 @@
+import IDESelector from '../components/IDESelector';
+import RelatedResources from '../components/RelatedResources';
+
+# Automatio 配置指南
+
+[Automatio](https://automatio.ai) 是一个 AI Agent，在同一个对话中完成自动化、编程和调研。它在浏览器中运行，通过[远端模式](../connection-modes#remote-mode)连接 CloudBase，本机不需要安装 Node.js，也不需要编写配置文件。
+
+## 前置条件
+
+在开始配置之前，请确保满足以下条件：
+
+<details>
+<summary><strong>已准备好云开发环境</strong></summary>
+
+**Automatio：** 准备一个可以登录的 Automatio 账号。
+
+**云开发环境：** 请参考文档 [开通云开发环境](../../../quick-start/create-env)。国内站新用户可以免费开通体验。
+
+**环境所在站点：** 国内站与国际站的账号、环境互不相通，请先确认你的环境开在哪个站点，再选择对应的地址。
+
+| 站点 | 控制台 | 远端 MCP 地址 |
+| --- | --- | --- |
+| 国内站 | [tcb.cloud.tencent.com](https://tcb.cloud.tencent.com/dev) | `https://tcb-api.cloud.tencent.com/mcp/v1` |
+| 国际站 | [tcb.tencentcloud.com](https://tcb.tencentcloud.com/dev) | `https://tcb-api.tencentcloud.com/mcp/v1` |
+
+> 国际站目前不提供 NoSQL（文档数据库）工具，详见[站点与地域](../connection-modes#site-region)。
+
+</details>
+
+---
+
+<IDESelector defaultIDE="automatio" />
+
+## 在 Automatio 中添加 CloudBase
+
+1. 打开 **Integrations** → **MCP**，点击 **Add by URL**
+2. **Name** 填写 `CloudBase`，**URL** 填写环境所在站点的远端 MCP 地址（见上表）
+3. 登录方式选择 **Sign in with the provider (OAuth)**
+4. 点击 **Save and continue**，浏览器会跳转到 CloudBase 授权页
+5. 按授权页的提示操作，授权方式说明见[远端模式](../connection-modes#remote-mode)
+
+> Automatio 的界面目前是英文，以上按钮名称按界面原文书写。
+
+## 验证连接
+
+配置完成后，在 Automatio 的新对话中输入：
+
+```
+检查 CloudBase 工具是否可用
+```
+
+## 常见问题
+
+**Q: 登录成功，但看不到自己的环境？**
+A: 多半是站点选错了。国内站地址只能看到国内站环境，国际站地址只能看到国际站环境。请核对环境所在站点，在 Automatio 中换成对应的地址后重新授权。
+
+**Q: 为什么找不到 `manageStorage`、`deployBuild` 等工具？**
+A: Automatio 使用远端模式，依赖本机文件系统的工具不会注册。完整清单与替代做法见[远端模式的能力边界](../connection-modes#remote-mode-capabilities)。
+
+**Q: 为什么没有 NoSQL（文档数据库）工具？**
+A: 国际站目前不提供 NoSQL 工具，见[站点与地域](../connection-modes#site-region)。
+
+**Q: 可以使用本地模式吗？**
+A: 不可以。Automatio 在浏览器中运行，不会在你的电脑上启动 `npx` 进程，请使用远端模式。
+
+更多问题请查看：[完整 FAQ](../faq)
+
+<RelatedResources ideName="Automatio" ideDocUrl="https://automatio.ai/docs/integrations#other-mcp-servers" />

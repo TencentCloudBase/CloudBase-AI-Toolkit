@@ -36,6 +36,7 @@
             "items": [
               "ai/cloudbase-ai-toolkit/ide-setup/wechat-devtools",
               "ai/cloudbase-ai-toolkit/ide-setup/workbuddy",
+              "ai/cloudbase-ai-toolkit/ide-setup/automatio",
               "ai/cloudbase-ai-toolkit/ide-setup/zcode",
               "ai/cloudbase-ai-toolkit/ide-setup/doubao",
               "ai/cloudbase-ai-toolkit/ide-setup/minimax-code",

@@ -63,6 +63,7 @@ IDE 支持时优先用 Plugin；只需 MCP 配置时用本包即可。
 | Official MCP Registry `io.github.TencentCloudBase/cloudbase-mcp` | [registry search=cloudbase](https://registry.modelcontextprotocol.io/v0/servers?search=cloudbase) 发现 |
 | `npx plugins add TencentCloudBase/cloudbase-plugin` | 支持 Open Plugin Spec 的工具 |
 | Marketplace / 内置插件 | Claude Code、Codex、CodeBuddy、WorkBuddy、豆包、MiniMax Code、DeepSeek Harness、Kimi Code、Kimi Work、ZCode 等 |
+| 在网页应用中按 URL 添加远端地址 | [Automatio](https://docs.cloudbase.net/ai/cloudbase-ai-toolkit/ide-setup/automatio) |
 
 > 已经在用 CloudBase CLI 的话，`tcb ai` 同样能配好 MCP 和 Skills（[说明](https://docs.cloudbase.net/cli-v1/ai/introduce)）。
 

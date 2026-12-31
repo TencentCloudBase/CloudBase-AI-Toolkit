@@ -1,0 +1,68 @@
+import IDESelector from '../components/IDESelector';
+import RelatedResources from '../components/RelatedResources';
+
+# Automatio Setup Guide
+
+[Automatio](https://automatio.ai) is one AI agent for automation, coding and research, in one chat. It runs in the browser and connects to CloudBase in [Remote Mode](../connection-modes#remote-mode), so it needs no Node.js on your machine and no config file.
+
+## Prerequisites
+
+Before you start, make sure you have the following:
+
+<details>
+<summary><strong>A CloudBase environment</strong></summary>
+
+**Automatio:** an Automatio account you can sign in to.
+
+**CloudBase environment:** See [Create an environment](../../../quick-start/create-env). New users on the China site can activate one for free.
+
+**The site your environment is on:** the China site and the International site have separate accounts and environments. Check which site hosts your environment first, then use the matching address.
+
+| Site | Console | Remote MCP address |
+| --- | --- | --- |
+| China site | [tcb.cloud.tencent.com](https://tcb.cloud.tencent.com/dev) | `https://tcb-api.cloud.tencent.com/mcp/v1` |
+| International site | [tcb.tencentcloud.com](https://tcb.tencentcloud.com/dev) | `https://tcb-api.tencentcloud.com/mcp/v1` |
+
+> The International site does not currently provide NoSQL (document database) tools. See [Site and Region](../connection-modes#site-region).
+
+</details>
+
+---
+
+<IDESelector defaultIDE="automatio" />
+
+## Add CloudBase in Automatio
+
+1. Open **Integrations** → **MCP** and click **Add by URL**
+2. For **Name**, enter `CloudBase`. For **URL**, enter the remote MCP address of the site that hosts your environment (see the table above)
+3. Choose **Sign in with the provider (OAuth)**
+4. Click **Save and continue**. The browser goes to the CloudBase authorization page
+5. Follow the instructions on that page. [Remote Mode](../connection-modes#remote-mode) explains how authorization works
+
+> The button names above are written as they appear in the Automatio interface.
+
+## Verify the connection
+
+After setup, type this in a new Automatio chat:
+
+```
+Check if CloudBase tools are available
+```
+
+## FAQ
+
+**Q: Sign-in succeeded, but my environment is missing?**
+A: The address is most likely for the other site. The China site address only shows China site environments, and the International site address only shows International site environments. Check which site hosts your environment, switch to the matching address in Automatio and authorize again.
+
+**Q: Why are tools such as `manageStorage` and `deployBuild` missing?**
+A: Automatio uses Remote Mode, where tools that depend on the local file system are not registered. See [Remote Mode capabilities](../connection-modes#remote-mode-capabilities) for the full list and the alternatives.
+
+**Q: Why are there no NoSQL (document database) tools?**
+A: The International site does not currently provide them. See [Site and Region](../connection-modes#site-region).
+
+**Q: Can I use Local Mode?**
+A: No. Automatio runs in the browser and does not start an `npx` process on your computer. Use Remote Mode.
+
+More questions: [full FAQ](../faq)
+
+<RelatedResources ideName="Automatio" ideDocUrl="https://automatio.ai/docs/integrations#other-mcp-servers" />

@@ -31,7 +31,7 @@ CloudBase MCP works with many AI IDEs (OpenClaw, Cursor, WindSurf, CodeBuddy, Cl
 
 ### Which AI development tools are supported?
 
-CloudBase AI CLI, OpenClaw, Cursor, WindSurf, WorkBuddy, Doubao, MiniMax Code, DeepSeek Harness, Kimi Code, Kimi Work, ZCode, Codex App, CodeBuddy, CLINE, GitHub Copilot, Claude Code, Gemini CLI, Codex CLI, OpenCode, Trae, Tongyi Lingma, RooCode, Baidu Comate, Augment Code, Qwen Code, iFlow CLI, and other mainstream AI development tools.
+CloudBase AI CLI, OpenClaw, Cursor, WindSurf, WorkBuddy, Automatio, Doubao, MiniMax Code, DeepSeek Harness, Kimi Code, Kimi Work, ZCode, Codex App, CodeBuddy, CLINE, GitHub Copilot, Claude Code, Gemini CLI, Codex CLI, OpenCode, Trae, Tongyi Lingma, RooCode, Baidu Comate, Augment Code, Qwen Code, iFlow CLI, and other mainstream AI development tools.
 
 ## Technical questions
 

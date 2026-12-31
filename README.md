@@ -142,6 +142,7 @@ Skills shape structure and practice; MCP handles environment and resources. You 
 |------|------|------|
 | [OpenClaw](https://docs.cloudbase.net/ai/cloudbase-ai-toolkit/ide-setup/openclaw) | CLI | [Guide](https://docs.cloudbase.net/ai/cloudbase-ai-toolkit/ide-setup/openclaw) |
 | [WorkBuddy](https://docs.cloudbase.net/ai/cloudbase-ai-toolkit/ide-setup/workbuddy) | Standalone IDE | [Guide](https://docs.cloudbase.net/ai/cloudbase-ai-toolkit/ide-setup/workbuddy) |
+| [Automatio](https://docs.cloudbase.net/ai/cloudbase-ai-toolkit/ide-setup/automatio) | Web app (Remote Mode) | [Guide](https://docs.cloudbase.net/ai/cloudbase-ai-toolkit/ide-setup/automatio) |
 | [Doubao](https://docs.cloudbase.net/ai/cloudbase-ai-toolkit/ide-setup/doubao) | Desktop & web (plugin marketplace) | [Guide](https://docs.cloudbase.net/ai/cloudbase-ai-toolkit/ide-setup/doubao) |
 | [MiniMax Code](https://docs.cloudbase.net/ai/cloudbase-ai-toolkit/ide-setup/minimax-code) | Desktop app & terminal CLI (plugin marketplace) | [Guide](https://docs.cloudbase.net/ai/cloudbase-ai-toolkit/ide-setup/minimax-code) |
 | [DeepSeek Harness](https://docs.cloudbase.net/ai/cloudbase-ai-toolkit/ide-setup/deepseek-harness) | Desktop app (plugin) | [Guide](https://docs.cloudbase.net/ai/cloudbase-ai-toolkit/ide-setup/deepseek-harness) |
