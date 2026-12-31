@@ -14,6 +14,9 @@ vi.mock("../cloudbase-manager.js", () => ({
   getCloudBaseManager: mockGetCloudBaseManager,
   // The capability guard resolves envId through the shared resolver.
   getCachedEnvId: () => null,
+  getEnvId: vi.fn(async () => {
+    throw new Error("ENV_REQUIRED");
+  }),
 }));
 
 vi.mock("./project-config.js", async (importOriginal) => ({

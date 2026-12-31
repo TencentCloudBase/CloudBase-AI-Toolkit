@@ -1,4 +1,4 @@
-import { getCachedEnvId, getCloudBaseManager } from "../cloudbase-manager.js";
+import { getCachedEnvId, getCloudBaseManager, getEnvId } from "../cloudbase-manager.js";
 import { t, type MessageKey } from "../i18n/index.js";
 import { isCloudMode } from "./cloud-mode.js";
 import { buildJsonToolResult, isToolPayloadError, type ToolNextStep } from "./tool-result.js";
@@ -380,6 +380,30 @@ async function resolveCapabilityForEnv(
   }
 }
 
+function isProbeableEnvId(envId: string | undefined): envId is string {
+  return !!envId && envId !== "local" && envId !== "unknown";
+}
+
+/**
+ * Fall back to the same resolver the handler uses (`getEnvId`).
+ *
+ * Login-state env, cloud-mode single-env auto-bind, and local auto-discovery
+ * are invisible to the cheap local peek. Skipping them lets an auth_v4-gated
+ * call reach the handler (and destructive confirmation) before the generation
+ * check. Resolution failures stay with the handler: AUTH_REQUIRED / ENV_REQUIRED
+ * are more actionable than a capability verdict.
+ */
+async function resolveHandlerEnvId(
+  server: CapabilityGuardServer,
+): Promise<string | undefined> {
+  try {
+    const envId = await getEnvId(server.cloudBaseOptions);
+    return isProbeableEnvId(envId) ? envId : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 /**
  * Resolve the environment a capability probe should target.
  *
@@ -387,29 +411,34 @@ async function resolveCapabilityForEnv(
  * getEnvId(...)`): the environment the tool will actually hit must be the one we
  * gate. `set_env` only writes `envManager` / `CLOUDBASE_ENV_ID`, so reading
  * `cloudBaseOptions` alone would skip the gate in the default login flow.
+ * When those cheap sources are empty, fall through to `getEnvId` so login
+ * state, cloud-mode auto-bind, and single-env discovery still run the guard.
  */
-function resolveGuardEnvId(
+async function resolveGuardEnvId(
   server: CapabilityGuardServer,
   args?: Record<string, unknown>,
-): string | undefined {
+): Promise<string | undefined> {
   const requestedEnvId = readRequestedEnvId();
-  if (requestedEnvId) {
+  if (isProbeableEnvId(requestedEnvId)) {
     return requestedEnvId;
   }
   const argsEnvId =
     typeof args?.envId === "string" && args.envId ? args.envId : undefined;
-  if (argsEnvId) {
+  if (isProbeableEnvId(argsEnvId)) {
     return argsEnvId;
   }
-  if (server.cloudBaseOptions?.envId) {
+  if (isProbeableEnvId(server.cloudBaseOptions?.envId)) {
     return server.cloudBaseOptions.envId;
   }
-  // Cloud mode must not fall back to process env or project files; the handler
-  // owns ENV_REQUIRED when this request has no envId.
-  if (isCloudMode()) {
-    return undefined;
+  // Cloud mode must not fall back to process env or project files. `getEnvId`
+  // already applies that boundary and auto-binds a single request-scoped env.
+  if (!isCloudMode()) {
+    const localEnvId = peekLocalEnvBinding({ cachedEnvId: getCachedEnvId() }).envId ?? undefined;
+    if (isProbeableEnvId(localEnvId)) {
+      return localEnvId;
+    }
   }
-  return peekLocalEnvBinding({ cachedEnvId: getCachedEnvId() }).envId || undefined;
+  return resolveHandlerEnvId(server);
 }
 
 function lookupRequirement(
@@ -536,7 +565,7 @@ export async function guardEnvCapability(
     return { intercept: false };
   }
 
-  const envId = resolveGuardEnvId(server, options.args);
+  const envId = await resolveGuardEnvId(server, options.args);
   if (!envId) {
     // No environment to evaluate. The handler owns the "env required" error.
     return { intercept: false };
