@@ -364,3 +364,30 @@ describe("postgresql-best-practices-cloudbase skill-metadata signals", () => {
     expect(result.matched).toBe(false);
   });
 });
+
+describe("cloudbase-migration skill-metadata signals", () => {
+  const metadata = JSON.parse(readFileSync(METADATA_PATH, "utf-8"));
+  const compiled = compilePromptSignals(metadata.skills["cloudbase-migration"].promptSignals);
+
+  it.each([
+    "把这个 Vercel 项目迁移到 CloudBase",
+    "migrate from Vercel to CloudBase",
+    "replace Vercel with CloudBase hosting",
+    "把这个 Vercel Next.js 项目迁移到 CloudBase，先做只读预检",
+    "Vercel migration to CloudBase",
+    "把这个 Vercel Next.js 项目迁到 CloudBase",
+  ])("matches Vercel migration intent: %s", (prompt) => {
+    const result = matchPromptWithReason(normalizePromptText(prompt), compiled);
+    expect(result.matched, prompt).toBe(true);
+  });
+
+  it.each([
+    "Deploy to Vercel",
+    "Vercel pricing",
+    "Vercel logs",
+    "Show Vercel deployment logs",
+  ])("does not hijack non-migration Vercel prompts: %s", (prompt) => {
+    const result = matchPromptWithReason(normalizePromptText(prompt), compiled);
+    expect(result.matched, prompt).toBe(false);
+  });
+});
