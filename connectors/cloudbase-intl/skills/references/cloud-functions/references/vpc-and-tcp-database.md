@@ -20,8 +20,9 @@ Native SDK access is platform-managed and does **not** require function VPC bind
 | `envVariables.DATABASE_URL` (or `MYSQL_*` / `PG*` / `REDIS_*`) | Connection string / host for the **private** DB endpoint. Set from console or user-provided secrets — never invent credentials. |
 | `vpc.vpcId` | Real VPC ID of that database (same region) |
 | `vpc.subnetId` | Real subnet ID in that VPC with free IPs |
+| `vpc.securityGroupId` | Real security group ID (`function_v2` only; required when enabling VPC on `function_v2`, rejected on SCF) |
 
-Event Functions and HTTP Functions share the same SCF networking model: both need `vpc` for private TCP access.
+Event Functions and HTTP Functions share the same networking model on each backend: both need `vpc` for private TCP access (`vpcId` + `subnetId` on SCF; `vpcId` + `subnetId` + `securityGroupId` on `function_v2`).
 
 Official MySQL integration docs require enabling 私有网络 on the function and selecting the DB VPC: [Configure network connection](https://docs.cloudbase.net/cloud-function/resource-integration/mysql).
 
@@ -57,6 +58,8 @@ await manageFunctions({
     vpc: {
       vpcId: "<real-vpc-id>",
       subnetId: "<real-subnet-id>"
+      // On function_v2, securityGroupId is also required:
+      // securityGroupId: "<real-security-group-id>"
     }
   },
   functionRootPath: "/abs/path/to/cloudfunctions"
