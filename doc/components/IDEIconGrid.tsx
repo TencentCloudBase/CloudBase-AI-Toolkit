@@ -31,7 +31,7 @@ const IDES: IDE[] = [
     id: 'automatio',
     name: 'Automatio',
     platform: '网页版',
-    iconUrl: 'https://automatio.ai/icons/icon_192x192.png',
+    iconUrl: require('../assets/logos/automatio.png').default,
     docUrl: '/ai/cloudbase-ai-toolkit/ide-setup/automatio',
   },
   {
