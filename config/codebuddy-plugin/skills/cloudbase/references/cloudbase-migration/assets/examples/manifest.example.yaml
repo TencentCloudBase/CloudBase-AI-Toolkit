@@ -1,0 +1,6 @@
+# 批量清单：多个迁移单元按源实例分组编排
+units:
+  - id: unit-001
+    config: ./units/unit-001.yaml
+  - id: unit-002
+    config: ./units/unit-002.yaml
