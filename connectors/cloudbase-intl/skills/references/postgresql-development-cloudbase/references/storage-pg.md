@@ -13,7 +13,7 @@ flowchart TD
     
     B --> B1{需要做什么？}
     B1 -->|创建 bucket| B2[INSERT INTO storage.buckets<br>或 HTTP API POST /v1/storages/bucket/]
-    B1 -->|上传文件| B3[前端 SDK: app.storage.from().upload()<br>或 HTTP API]
+    B1 -->|上传文件| B3["前端 SDK: app.storage.from().upload()<br>或 HTTP API"]
     B1 -->|下载/签名| B4[HTTP API POST /v1/storages/object/sign/]
     B1 -->|查询文件| B5[HTTP API / storage.objects 表查询]
     B1 -->|配置权限| B6[ALTER TABLE storage.objects ENABLE RLS<br>CREATE POLICY ...]
@@ -60,8 +60,8 @@ PG Storage HTTP API 需要 Bearer JWT 认证。以下是三种角色对应的 to
 
 ```mermaid
 flowchart LR
-    A[manageAppAuth<br>action=createApiKey] -->|返回| B[API Key (token)]
-    B --> C[Authorization: Bearer {token}]
+    A[manageAppAuth<br>action=createApiKey] -->|返回| B["API Key (token)"]
+    B --> C["Authorization: Bearer {token}"]
     C --> D[调用 PG Storage HTTP API<br>旁路 RLS, 全权限]
 ```
 
