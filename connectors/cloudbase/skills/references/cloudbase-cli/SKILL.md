@@ -1,6 +1,6 @@
 ---
 name: cloudbase-cli
-description: CloudBase CLI (tcb, 云开发CLI, Tencent CloudBase命令行) resource management skill. Use when deploying cloud functions, CloudRun, storage, NoSQL/MySQL, static hosting, permissions, CORS/domains via tcb; for CI/CD and batch ops; when the user prefers CLI; or as the first-session fallback when CloudBase MCP tools are not loaded yet (after install/config, before IDE restart). Also covers tcb login and site switching (国内站/国际站 via --intl or config isIntl), environment lifecycle (env create/modify/renew/delete/apikey/login/domain), tcb config and cloudbaserc.json sync, log search (logs search, CLS), metric monitoring (monitor), data model and PostgreSQL migrations (db model, db pg migration), sandbox/agent/integration management — do not default to tcb deploy.
+description: CloudBase CLI (tcb, 云开发CLI, Tencent CloudBase命令行) resource management skill. Use when deploying cloud functions (tcb function / fn), CloudRun, storage, NoSQL/MySQL, static hosting, permissions, CORS/domains via tcb; for CI/CD and batch ops; when the user prefers CLI; or as the first-session fallback when CloudBase MCP tools are not loaded yet (after install/config, before IDE restart). Also covers tcb login and site switching (国内站/国际站 via --intl or config isIntl), environment lifecycle (env create/modify/renew/delete/apikey/access/login/domain), tcb config and cloudbaserc.json sync (fn/integration/auth), auth_v4 identity providers/users/email templates (tcb auth), log search (logs search, CLS), metric monitoring (monitor), data model and PostgreSQL management (db model, tcb postgres migration/query/backup/instance/realtime/task/pgdoc), sandbox/agent/integration management — do not default to tcb deploy.
 version: 2.40.0
 license: MIT
 alwaysApply: false
@@ -30,23 +30,21 @@ If a referenced sibling skill file is missing from this environment, ask the use
 ## Core Principles
 
 1. **`--help` first — but its failure does NOT mean the command is missing.**
-   Run `tcb <command> --help` to check parameters and find official doc links. On current CLI versions many
-   **second-level** commands reject `--help` (`error: unknown option '--help'`), while some accept `-h`, and
-   `tcb help <cmd>` only works one level deep. Try `-h`, then `tcb help <cmd>`, then
-   `tcb docs search "<keyword>"` — never conclude a command does not exist from a help error.
+   Check the full command path, e.g. `tcb env create --help` or `tcb help env create` on CLI 3.11.0. If the installed version rejects a help form, try `-h` or `tcb docs search "<keyword>"` before treating the command as missing.
    `tcb --help` lists only the registry's **primary** commands (generated from
    `command-visibility.ts` since 3.9.5), so absence from it says nothing about lifecycle:
-   `init --without-template`, `new`, `open`, `rollback`, `self-update`, `monitor`, `integration` and
-   `run:deprecated` are registered yet unlisted. `tcb gateway` is a primary command and appears in
-   help; the old gateway families (`routes`, `domains`, `cors`, `service`, `policy`) are `legacy`
-   (deprecated since 3.10.0 / 3.10.1, removed in 4.0.0) and are not listed.
+   `init --without-template`, `new`, `open`, `rollback`, `self-update`, `monitor`, `integration`,
+   `ai`, `lowcode` and `sandbox` are registered yet unlisted (still available via `tcb help --all`).
+   `tcb gateway`, `tcb postgres` (`pg`), `tcb function` (`fn`), `tcb auth`, `tcb validate`,
+   `tcb docs` and `tcb sync-model-dts` are primary commands and appear in help; the old gateway
+   families (`routes`, `domains`, `cors`, `service`, `policy`) plus `permission`, `user`, `run`,
+   `framework` and `pull` are `legacy` (deprecated, removed in 4.0.0 / 5.0.0) and are not listed.
    **Absence from help ≠ deprecated**, and **"no marker" ≠ endorsed** — check the authoritative
    lifecycle table in `references/core.md` before recommending a command.
 
 2. **Confirm the site (国内站 / 国际站) as well as the envId.**
    A credential from one site does not work on the other, and the failure looks like an auth error.
-   One-off: `tcb login --intl true|false`; persistent: `tcb config set isIntl true|false`.
-   Pick one mechanism and keep it consistent — see `references/core.md` / `references/config.md`.
+   `tcb login --intl true` selects the international site for this login **and persists it for later commands**; `--intl false` selects the domestic site. Check `tcb config get isIntl` first and restore the previous setting after a temporary switch.
 
 3. **Deployment Gate.**
    Before any deployment, publish, custom domain, or CloudRun operation, you must first complete the checks in `cloudbase-platform/references/protocols/deployment-gate.md`.
@@ -55,13 +53,11 @@ If a referenced sibling skill file is missing from this environment, ask the use
    After deploying or modifying any resource, run the corresponding list/detail
    command to confirm the change took effect.
 
-5. **Dry-run before destructive actions.**
-   Use `--dry-run` for delete/overwrite operations. Show the preview to the user
-   and wait for explicit confirmation before executing.
+5. **Preview the exact operation before a destructive write.**
+   Use `--dry-run` only where the subcommand implements it. In CLI 3.11.0, `config update fn` and `config update integration` accept the flag but can still write. Use the read-only alternatives in `references/config.md`. If no preview exists, inspect the target, explain what will change and wait for explicit confirmation.
 
-6. **Confirm environment first.**
-   Always verify envId with the user before operations. Run `tcb env use <envId>`
-   to avoid accidentally modifying production.
+6. **Pin the target environment.**
+   Pass the confirmed `-e <envId>` to environment-scoped writes and their verification commands. `tcb env use` sets a fallback; project config and a credential-bound environment take precedence. In CLI 3.11.0, do not use `function copy --target` for cross-environment copies: it can use the source environment instead (see `references/functions.md`).
 
 7. **Recover from errors, don't loop.**
    If a command fails after 2-3 attempts, check the exit code (`$?`), read the
@@ -71,8 +67,7 @@ If a referenced sibling skill file is missing from this environment, ask the use
    If CloudBase MCP tools are missing in this session, use this skill to unblock
    login/manage. Still configure MCP (plugin / mcp.json) so the **next** session
    can prefer MCP. When MCP tools are already available, prefer MCP unless the
-   user asked for CLI/CI. Route deploy work through the domain reference table
-   below — **do not** recommend `tcb deploy`.
+   user asked for CLI/CI. Use the domain command for a single resource; reserve top-level `tcb deploy` for an explicitly requested declarative deployment.
 
 9. **No npm/npx.**
    If Node/npm/npx are missing, tell the user to install Node.js LTS (or use the
@@ -84,9 +79,10 @@ If a referenced sibling skill file is missing from this environment, ask the use
 Use when the user wants to manage CloudBase resources via command line, **or** when MCP is not usable yet:
 - **First session / post-install:** MCP not in the tool list, or just configured and needs restart → `tcb login` + the matching domain command now; leave MCP ready for next session
 - Deploy/debug cloud functions, static hosting, CloudRun services (via domain refs — not `tcb deploy`)
-- Manage storage, hosting, databases (NoSQL / MySQL / PostgreSQL), data models and migrations
-- Manage environments (create / package / renew / destroy, API Keys, login policy, safe domains, usage)
+- Manage storage, hosting, databases (NoSQL / MySQL / PostgreSQL), data models and PostgreSQL instance operations
+- Manage environments (create / package / renew / destroy, API Keys, access control, login policy, safe domains, usage)
 - Configure resource authorization (`tcb gateway policy`), roles, users; HTTP gateway domains, routing, cache, CORS and security protection (`tcb gateway …`)
+- Manage identity providers, auth users and email templates on auth_v4 environments (`tcb auth`), or sync auth config (`tcb config * auth`)
 - Search logs and read monitoring metrics
 - Manage sandbox, agent and integration instances
 - CI/CD scripting, batch operations, terminal-based resource management
@@ -115,20 +111,22 @@ Use when the user wants to manage CloudBase resources via command line, **or** w
 | User Task | Read |
 |-----------|------|
 | Login, site (国际站/国内站), env switching, `tcb docs`, error diagnosis | `references/core.md` |
-| Create / modify / renew / destroy an environment, API Keys, login policy, safe domains, usage | `references/env.md` |
-| `tcb config` (CLI settings, `cloudbaserc.json` sync), `tcb init --without-template` / `new` / `open` / `validate` / `self-update` / `rollback` | `references/config.md` |
+| Create / modify / renew / destroy an environment, API Keys, access control, login policy, safe domains, usage | `references/env.md` |
+| `tcb config` (CLI settings, `cloudbaserc.json` sync: fn / integration / auth), `tcb init --without-template` / `new` / `open` / `validate` / `self-update` / `rollback` | `references/config.md` |
 | Configure an AI tool + MCP + Skills (`tcb ai`) | `references/config.md` |
-| Deploy/debug cloud functions, versions, provisioned concurrency, layers, triggers | `references/functions.md` |
+| Deploy/debug cloud functions, versions, traffic, provisioned concurrency, layers, triggers (`tcb function`, `fn` alias) | `references/functions.md` |
 | Deploy static site / SPA (preferred CLI web path) | `references/hosting.md` |
 | Deploy CloudRun service, traffic/canary, versions, build & runtime logs | `references/cloudrun.md` |
-| Experimental all-in-one web shorthand (`tcb deploy`, `tcb app build`) — avoid unless the user asks | `references/app.md` |
+| Deploy one frontend (`tcb app deploy`), or explicitly build / deploy resources declared in `cloudbaserc` (`tcb app build` / `tcb deploy`) | `references/app.md` |
 | Upload/download files, ACL rules, COS vs PG object storage | `references/storage.md` |
 | NoSQL (MongoDB) database operations, collection dump | `references/nosql.md` |
 | MySQL instance, SQL execution, backups, slow queries | `references/mysql.md` |
-| Data model definitions, `sync-model-dts`, PostgreSQL migrations | `references/schema.md` |
-| Search logs (CLS: functions / CloudRun / database / auth / LLM / gateway) | `references/logs.md` |
-| Metric monitoring (functions, CloudRun, DB, hosting, auth, gateway…) | `references/monitor.md` |
+| Data model definitions, `sync-model-dts`, PostgreSQL management (`tcb postgres`: migration, query, realtime, backup, instance, task, pgdoc) | `references/schema.md` |
+| Search logs (CLS: functions / CloudRun / database / auth / LLM / gateway; `--module`) | `references/logs.md` |
+| Metric monitoring (functions, CloudRun, DB incl. PostgreSQL, hosting, auth, gateway…) | `references/monitor.md` |
 | Resource authorization (`tcb gateway policy`), roles, users | `references/permission.md` |
+| auth_v4 identity providers / users / email templates (`tcb auth`), auth config sync (`tcb config init/pull/diff/update auth`) | `references/auth.md` |
+| Legacy auth_v2/v3 user management (`tcb user`) and login policy (`tcb env login`) — deprecated, auth_v4 uses `tcb auth` / `tcb config * auth` | `references/auth.md` / `references/permission.md` |
 | HTTP gateway: CORS / safe domains, custom domains, routing rules, cache rules & purge, security protection (`tcb gateway …`) | `references/access.md` |
 | Legacy `tcb service` / `tcb routes` / `tcb domains` / `tcb cors` / `tcb policy` — deprecated since 3.10.x → use `tcb gateway *` | `references/access.md` / `references/permission.md` |
 | WeDa / 微搭 low-code apps and components (`tcb lowcode`) | `references/lowcode.md` |
@@ -139,19 +137,19 @@ Use when the user wants to manage CloudBase resources via command line, **or** w
 
 ## Quick workflow
 
-1. `tcb login` (check the site) → confirm envId with the user → `tcb env use <envId>`
-2. Look up the command in the matching reference; verify syntax with `tcb <command> --help` (or `-h`)
-3. Execute the command (with `--dry-run` for destructive ops)
-4. Verify the result with the corresponding `list` / `detail` command
-5. Report the outcome to the user
+1. Check the site, log in, and confirm the target envId with the user.
+2. Check the command in its domain reference and read its help. For example, preview a function deletion with `tcb function delete my-function -e <envId> --dry-run`.
+3. Show the affected resources and wait for confirmation before a destructive write. Keep the target and scope unchanged between preview and execution.
+4. Verify using `list` / `detail` with the same `-e <envId>` and report the result.
 
 ## Minimum self-check
 
 - [ ] Loaded `references/core.md` before any domain module?
 - [ ] Confirmed the site (`isIntl`) and the target envId with the user?
 - [ ] Checked that `--help` failure was not misread as "command missing"?
-- [ ] Used `--dry-run` before destructive operations?
+- [ ] Confirmed the destructive operation's target and scope using a supported preview or read-only inspection, and obtained approval?
 - [ ] For PG environments: switched to the PostgreSQL skill instead of reusing NoSQL/MySQL paths?
+- [ ] Checked environment mode (traditional vs PostgreSQL) and auth version (auth_v4 vs auth_v2/v3) before picking a guarded command?
 - [ ] Verified the result after each operation?
 - [ ] Stayed within CLI scope — did not drift into SDK code?
 
@@ -162,6 +160,7 @@ All packaged reference files (required for skill lint reachability):
 - [access.md](references/access.md)
 - [agent.md](references/agent.md)
 - [app.md](references/app.md)
+- [auth.md](references/auth.md)
 - [cloudrun.md](references/cloudrun.md)
 - [config.md](references/config.md)
 - [core.md](references/core.md)

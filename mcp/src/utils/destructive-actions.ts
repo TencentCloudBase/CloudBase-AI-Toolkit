@@ -49,6 +49,11 @@ export type DestructiveActionSpec = {
      */
     confirmLabelKey?: MessageKey;
     /**
+     * Billable actions reuse this confirmation list. When true, the dialog must
+     * include resource type, pricing basis/rate, and billing cycle.
+     */
+    billable?: boolean;
+    /**
      * 可选：声明"这个 action 的副作用与参数无关，恒需执行前确认"，值是**理由**（守卫测试会检查非空）。
      *
      * 正常条目靠 `when` 按参数收窄范围；但有些 action 固定下发某个值（例如 enableRealtime 恒发
@@ -340,6 +345,54 @@ export const DESTRUCTIVE_ACTIONS: Readonly<Record<string, DestructiveActionSpec>
 };
 
 /**
+ * Billable actions that create or change paid resources. They reuse the same
+ * confirmation list shape as destructive actions so skip-list parsing stays
+ * shared. Names are not delete-like, so each entry declares alwaysConfirm.
+ */
+export const BILLABLE_ACTIONS: Readonly<Record<string, DestructiveActionSpec>> = {
+    "manageEnv.create": {
+        messageKey: "confirmation.message.billable",
+        confirmLabelKey: "confirmation.option.confirmCharge",
+        billable: true,
+        alwaysConfirm:
+            "Creating an environment starts a paid package; confirmation is independent of other arguments",
+        target: (args) => ({ resource: asText(args.alias) ?? asText(args.packageId) }),
+    },
+    "manageEnv.modifyPlan": {
+        messageKey: "confirmation.message.billable",
+        confirmLabelKey: "confirmation.option.confirmCharge",
+        billable: true,
+        alwaysConfirm:
+            "Changing an environment package changes the billed plan; confirmation is independent of other arguments",
+        target: (args) => ({ resource: asText(args.packageId) ?? asText(args.envId) }),
+    },
+    "manageEnv.renew": {
+        messageKey: "confirmation.message.billable",
+        confirmLabelKey: "confirmation.option.confirmCharge",
+        billable: true,
+        alwaysConfirm:
+            "Renewing an environment charges for another billing period; confirmation is independent of other arguments",
+        target: (args) => ({ resource: asText(args.envId) }),
+    },
+    "manageLogs.createLogService": {
+        messageKey: "confirmation.message.billable",
+        confirmLabelKey: "confirmation.option.confirmCharge",
+        billable: true,
+        alwaysConfirm:
+            "Enabling CLS log service provisions a billed log resource; confirmation is independent of other arguments",
+        target: (args) => ({ resource: asText(args.envId) }),
+    },
+    "manageCloudRun.initEnv": {
+        messageKey: "confirmation.message.billable",
+        confirmLabelKey: "confirmation.option.confirmCharge",
+        billable: true,
+        alwaysConfirm:
+            "Initializing CloudRun provisions billed compute capacity; confirmation is independent of other arguments",
+        target: (args) => ({ resource: asText(args.envId) }),
+    },
+};
+
+/**
  * Whole-resource deletes that the dedicated tools already confirm, when the
  * same call arrives as `callCloudApi`. Match `service` + `Action` exactly
  * (case-insensitive, so a casing variant cannot skip the dialog). A Delete /
@@ -356,6 +409,8 @@ export type CapiDestructiveCall = {
     /** Omit to confirm every call of this pair. */
     when?: (args: Record<string, unknown>) => boolean;
     target: (args: Record<string, unknown>) => DestructiveTarget;
+    confirmLabelKey?: MessageKey;
+    billable?: boolean;
 };
 
 export const CAPI_DESTRUCTIVE_CALLS: readonly CapiDestructiveCall[] = [
@@ -430,6 +485,78 @@ export const CAPI_DESTRUCTIVE_CALLS: readonly CapiDestructiveCall[] = [
     },
 ];
 
+function capiBranchName(args: Record<string, unknown>): string | undefined {
+    const setting = capiParams(args).BranchSetting;
+    if (setting !== null && typeof setting === "object" && !Array.isArray(setting)) {
+        return asText((setting as Record<string, unknown>).BranchName);
+    }
+    return asText(capiParams(args).EnvId);
+}
+
+/** Billable callCloudApi pairs. Matching is exact service + Action, same as destructive CAPI. */
+export const CAPI_BILLABLE_CALLS: readonly CapiDestructiveCall[] = [
+    {
+        service: "tcb",
+        action: "CreateEnv",
+        messageKey: "confirmation.message.billable",
+        confirmLabelKey: "confirmation.option.confirmCharge",
+        billable: true,
+        target: (args) => ({
+            resource: asText(capiParams(args).Alias) ?? asText(capiParams(args).PackageId),
+        }),
+    },
+    {
+        service: "tcb",
+        action: "ModifyEnvPlan",
+        messageKey: "confirmation.message.billable",
+        confirmLabelKey: "confirmation.option.confirmCharge",
+        billable: true,
+        target: (args) => ({
+            resource: asText(capiParams(args).PackageId) ?? asText(capiParams(args).EnvId),
+        }),
+    },
+    {
+        service: "tcb",
+        action: "RenewEnv",
+        messageKey: "confirmation.message.billable",
+        confirmLabelKey: "confirmation.option.confirmCharge",
+        billable: true,
+        target: (args) => ({ resource: asText(capiParams(args).EnvId) }),
+    },
+    {
+        service: "tcb",
+        action: "CreateBranch",
+        messageKey: "confirmation.message.billable",
+        confirmLabelKey: "confirmation.option.confirmCharge",
+        billable: true,
+        target: (args) => ({ resource: capiBranchName(args) }),
+    },
+    {
+        service: "tcb",
+        action: "CreateEnvResource",
+        messageKey: "confirmation.message.billable",
+        confirmLabelKey: "confirmation.option.confirmCharge",
+        billable: true,
+        target: (args) => ({ resource: asText(capiParams(args).EnvId) }),
+    },
+    {
+        service: "tcbr",
+        action: "InitializeCloudRunResource",
+        messageKey: "confirmation.message.billable",
+        confirmLabelKey: "confirmation.option.confirmCharge",
+        billable: true,
+        target: (args) => ({ resource: asText(capiParams(args).EnvId) }),
+    },
+    {
+        service: "tcbr",
+        action: "CreateCloudRunServer",
+        messageKey: "confirmation.message.billable",
+        confirmLabelKey: "confirmation.option.confirmCharge",
+        billable: true,
+        target: (args) => ({ resource: asText(capiParams(args).ServerName) }),
+    },
+];
+
 export function capiDestructiveKey(service: string, action: string): string {
     return `callCloudApi.${service}.${action}`;
 }
@@ -438,8 +565,17 @@ export function capiDestructiveKey(service: string, action: string): string {
 export function destructiveConfirmationKeys(): string[] {
     return [
         ...Object.keys(DESTRUCTIVE_ACTIONS),
+        ...Object.keys(BILLABLE_ACTIONS),
         ...CAPI_DESTRUCTIVE_CALLS.map((spec) => capiDestructiveKey(spec.service, spec.action)),
+        ...CAPI_BILLABLE_CALLS.map((spec) => capiDestructiveKey(spec.service, spec.action)),
     ];
+}
+
+export function isBillableActionKey(key: string): boolean {
+    if (BILLABLE_ACTIONS[key]?.billable) {
+        return true;
+    }
+    return CAPI_BILLABLE_CALLS.some((spec) => capiDestructiveKey(spec.service, spec.action) === key);
 }
 
 /**
@@ -484,13 +620,16 @@ export type ResolvedDestructiveAction = {
     spec: DestructiveActionSpec;
 };
 
-function resolveCapiDestructive(args: Record<string, unknown>): ResolvedDestructiveAction | undefined {
+function resolveCapiCall(
+    args: Record<string, unknown>,
+    calls: readonly CapiDestructiveCall[],
+): ResolvedDestructiveAction | undefined {
     const service = asText(args.service)?.toLowerCase();
     const action = asText(args.action)?.toLowerCase();
     if (!service || !action) {
         return undefined;
     }
-    const matched = CAPI_DESTRUCTIVE_CALLS.find(
+    const matched = calls.find(
         (spec) => spec.service.toLowerCase() === service && spec.action.toLowerCase() === action,
     );
     if (!matched || (matched.when && !matched.when(args))) {
@@ -499,8 +638,42 @@ function resolveCapiDestructive(args: Record<string, unknown>): ResolvedDestruct
     return {
         key: capiDestructiveKey(matched.service, matched.action),
         action: matched.action,
-        spec: { messageKey: matched.messageKey, target: matched.target },
+        spec: {
+            messageKey: matched.messageKey,
+            target: matched.target,
+            confirmLabelKey: matched.confirmLabelKey,
+            billable: matched.billable,
+        },
     };
+}
+
+function resolveCapiDestructive(args: Record<string, unknown>): ResolvedDestructiveAction | undefined {
+    return resolveCapiCall(args, CAPI_DESTRUCTIVE_CALLS) ?? resolveCapiCall(args, CAPI_BILLABLE_CALLS);
+}
+
+function resolveDedicatedAction(
+    toolName: string,
+    record: Record<string, unknown>,
+    table: Readonly<Record<string, DestructiveActionSpec>>,
+): ResolvedDestructiveAction | undefined {
+    const action = record.action;
+    if (typeof action !== "string") {
+        return undefined;
+    }
+    const key = `${toolName}.${action}`;
+    const spec = table[key];
+    if (!spec) {
+        return undefined;
+    }
+    if (spec.when) {
+        if (spec.when(record) !== true) {
+            return undefined;
+        }
+    } else if (!spec.alwaysConfirm?.trim() && !DESTRUCTIVE_NAME_PATTERN.test(action)) {
+        // Always-confirm must be declared; a missing `when` is not a declaration.
+        return undefined;
+    }
+    return { key, action, spec };
 }
 
 /**
@@ -522,24 +695,10 @@ export function resolveDestructiveAction(
     if (toolName === "callCloudApi") {
         return resolveCapiDestructive(record);
     }
-    const action = record.action;
-    if (typeof action !== "string") {
-        return undefined;
-    }
-    const key = `${toolName}.${action}`;
-    const spec = DESTRUCTIVE_ACTIONS[key];
-    if (!spec) {
-        return undefined;
-    }
-    if (spec.when) {
-        if (spec.when(record) !== true) {
-            return undefined;
-        }
-    } else if (!spec.alwaysConfirm?.trim() && !DESTRUCTIVE_NAME_PATTERN.test(action)) {
-        // 恒弹必须由 alwaysConfirm 显式声明；「没写 when」不算声明。
-        return undefined;
-    }
-    return { key, action, spec };
+    return (
+        resolveDedicatedAction(toolName, record, DESTRUCTIVE_ACTIONS) ??
+        resolveDedicatedAction(toolName, record, BILLABLE_ACTIONS)
+    );
 }
 
 /**
@@ -589,6 +748,19 @@ export const FAIL_CLOSED_RULES: ReadonlyArray<FailClosedRule> = [
     },
     { key: "managePgDatabase.execute", when: hasDdlOnlyDestructive },
     { key: "managePgDatabase.applyMigration", when: hasDdlOnlyDestructive },
+    // Billable creates must not run silently when the client cannot ask.
+    { key: "manageEnv.create" },
+    { key: "manageEnv.modifyPlan" },
+    { key: "manageEnv.renew" },
+    { key: "manageLogs.createLogService" },
+    { key: "manageCloudRun.initEnv" },
+    { key: "callCloudApi.tcb.CreateEnv" },
+    { key: "callCloudApi.tcb.ModifyEnvPlan" },
+    { key: "callCloudApi.tcb.RenewEnv" },
+    { key: "callCloudApi.tcb.CreateBranch" },
+    { key: "callCloudApi.tcb.CreateEnvResource" },
+    { key: "callCloudApi.tcbr.InitializeCloudRunResource" },
+    { key: "callCloudApi.tcbr.CreateCloudRunServer" },
 ];
 
 const FAIL_CLOSED_KEYS = new Set(FAIL_CLOSED_RULES.map((rule) => rule.key));

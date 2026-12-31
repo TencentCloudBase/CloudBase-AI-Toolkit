@@ -1113,7 +1113,6 @@ describe("app auth tools", () => {
     });
     const payload = JSON.parse(result.content[0].text);
 
-    expect(mockGetAuthVersion).toHaveBeenCalled();
     expect(mockListAuthUsers).toHaveBeenCalledWith({
       limit: 10,
       offset: 5,
@@ -1325,37 +1324,14 @@ describe("app auth tools", () => {
     });
   });
 
-  it("manageAuthUsers should return CAPABILITY_UNAVAILABLE with legacy guidance on non-auth_v4 envs", async () => {
+  it("manageAuthUsers handler no longer applies a private auth_v4 gate", async () => {
     mockGetAuthVersion.mockResolvedValue("auth_v2");
     const result = await tools.manageAuthUsers.handler({ action: "list" });
     const payload = JSON.parse(result.content[0].text);
 
-    expect(mockListAuthUsers).not.toHaveBeenCalled();
-    expect(payload).toMatchObject({
-      success: false,
-      errorCode: "CAPABILITY_UNAVAILABLE",
-      data: {
-        envId: "env-test",
-        authVersion: "auth_v2",
-        legacyCommand: "tcb user list",
-      },
-    });
-    expect(payload.message).toContain("auth_v2");
-    expect(payload.next_step).toContain("tcb user list");
-  });
-
-  it("manageAuthUsers should return CAPABILITY_UNAVAILABLE when auth version is unknown", async () => {
-    mockGetAuthVersion.mockResolvedValue("unknown");
-    mockGetAuthKind.mockReturnValue("");
-    const result = await tools.manageAuthUsers.handler({ action: "get", userId: "user-1" });
-    const payload = JSON.parse(result.content[0].text);
-
-    expect(payload).toMatchObject({
-      success: false,
-      errorCode: "CAPABILITY_UNAVAILABLE",
-      data: { authVersion: "unknown" },
-    });
-    expect(payload.message).toContain("Auth 字段缺失");
+    expect(mockListAuthUsers).toHaveBeenCalled();
+    expect(payload.success).toBe(true);
+    expect(payload.errorCode).toBeUndefined();
   });
 
   it("queryAppAuth should list and get email templates on auth_v4", async () => {
@@ -1392,18 +1368,13 @@ describe("app auth tools", () => {
     });
   });
 
-  it("queryAppAuth email template actions should return CAPABILITY_UNAVAILABLE on non-auth_v4", async () => {
+  it("queryAppAuth email template handler no longer applies a private auth_v4 gate", async () => {
     mockGetAuthVersion.mockResolvedValue("auth_v3");
     const result = await tools.queryAppAuth.handler({ action: "listEmailTemplates" });
     const payload = JSON.parse(result.content[0].text);
 
-    expect(mockDescribeAuthConfig).not.toHaveBeenCalled();
-    expect(payload).toMatchObject({
-      success: false,
-      errorCode: "CAPABILITY_UNAVAILABLE",
-      data: { authVersion: "auth_v3" },
-    });
-    expect(payload.next_step).toContain("控制台");
+    expect(mockDescribeAuthConfig).toHaveBeenCalled();
+    expect(payload.success).toBe(true);
   });
 
   it("manageAppAuth(action=resetEmailTemplate) should call modifyAuthEmailTemplate", async () => {
@@ -1423,7 +1394,7 @@ describe("app auth tools", () => {
     });
   });
 
-  it("manageAppAuth(action=resetEmailTemplate) should return CAPABILITY_UNAVAILABLE on non-auth_v4", async () => {
+  it("manageAppAuth resetEmailTemplate handler no longer applies a private auth_v4 gate", async () => {
     mockGetAuthVersion.mockResolvedValue("auth_v2");
     const result = await tools.manageAppAuth.handler({
       action: "resetEmailTemplate",
@@ -1431,11 +1402,8 @@ describe("app auth tools", () => {
     });
     const payload = JSON.parse(result.content[0].text);
 
-    expect(mockModifyAuthEmailTemplate).not.toHaveBeenCalled();
-    expect(payload).toMatchObject({
-      success: false,
-      errorCode: "CAPABILITY_UNAVAILABLE",
-    });
+    expect(mockModifyAuthEmailTemplate).toHaveBeenCalled();
+    expect(payload.success).toBe(true);
   });
 });
 

@@ -5,11 +5,14 @@ import { fileURLToPath } from "node:url";
 import { t, type MessageKey } from "../i18n/index.js";
 import { ALLOWED_SERVICES } from "../tools/capi.js";
 import {
+    BILLABLE_ACTIONS,
+    CAPI_BILLABLE_CALLS,
     CAPI_DESTRUCTIVE_CALLS,
     DESTRUCTIVE_ACTIONS,
     DESTRUCTIVE_EXEMPT_ACTIONS,
     DESTRUCTIVE_NAME_PATTERN,
     capiDestructiveKey,
+    destructiveConfirmationKeys,
     resolveDestructiveAction,
     type DestructiveActionSpec,
 } from "./destructive-actions.js";
@@ -85,6 +88,21 @@ describe("破坏性动作名单与工具面保持同步", () => {
             orphans,
             `这些 key 在 scripts/tools.json 里找不到对应的 工具.action（改名或下掉后确认会静默失效）：${orphans.join(", ")}`,
         ).toEqual([]);
+    });
+
+    it("billable keys correspond to real tool actions", () => {
+        const orphans = Object.keys(BILLABLE_ACTIONS).filter((key) => {
+            const dot = key.indexOf(".");
+            if (dot <= 0) {
+                return true;
+            }
+            const toolName = key.slice(0, dot);
+            const action = key.slice(dot + 1);
+            return !tools.get(toolName)?.has(action);
+        });
+        expect(orphans, `billable keys missing from scripts/tools.json: ${orphans.join(", ")}`).toEqual(
+            [],
+        );
     });
 
     it("名单里的每个 messageKey 都能在词典里取到，并且要求带上资源名占位", () => {
@@ -414,5 +432,50 @@ describe("callCloudApi 只确认已经对上的整资源删除", () => {
                 params: { SecurityGroupId: "sg-1" },
             }),
         ).toBeUndefined();
+    });
+});
+
+describe("billable actions reuse the confirmation list", () => {
+    it("manageEnv.create and callCloudApi tcb.CreateBranch resolve as billable", () => {
+        expect(resolveDestructiveAction("manageEnv", { action: "create", alias: "demo" })).toMatchObject({
+            key: "manageEnv.create",
+            spec: { billable: true, messageKey: "confirmation.message.billable" },
+        });
+        expect(
+            resolveDestructiveAction("callCloudApi", {
+                service: "tcb",
+                action: "CreateBranch",
+                params: { EnvId: "env-abc", BranchSetting: { BranchName: "feat-a" } },
+            }),
+        ).toMatchObject({
+            key: "callCloudApi.tcb.CreateBranch",
+            spec: { billable: true },
+        });
+        expect(resolveDestructiveAction("manageEnv", { action: "listPackages" })).toBeUndefined();
+    });
+
+    it("billable CAPI services are on the callCloudApi allow-list", () => {
+        const allow = new Set<string>(ALLOWED_SERVICES);
+        for (const spec of CAPI_BILLABLE_CALLS) {
+            expect(allow.has(spec.service), spec.service).toBe(true);
+            expect(spec.billable).toBe(true);
+            expect(() => spec.target({})).not.toThrow();
+        }
+    });
+
+    it("skip-list keys include billable entries in the shared confirmation key list", () => {
+        const keys = destructiveConfirmationKeys();
+        expect(keys).toContain("manageEnv.create");
+        expect(keys).toContain("callCloudApi.tcb.CreateBranch");
+        expect(keys).toContain("manageFunctions.deleteFunction");
+    });
+
+    it("billable message copy names resource type, pricing, and billing cycle placeholders", () => {
+        const text = t("confirmation.message.billable");
+        expect(text).toContain("{resource}");
+        expect(text).toContain("{resourceType}");
+        expect(text).toContain("{pricing}");
+        expect(text).toContain("{billingCycle}");
+        expect(t("confirmation.billing.consoleFallback")).toBe("费用以控制台为准");
     });
 });

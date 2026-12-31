@@ -115,6 +115,12 @@ describe("工具级文案的语言接线", () => {
 
     expect(queryStorage).toBeDefined();
     expect(queryStorage?.description).toBe(zh.storage.queryDescription);
+    const zhServer = await createServer("zh");
+    for (const name of ["queryAppAuth", "manageAppAuth", "manageAuthUsers"]) {
+      const tool = zhServer.toolDefs.find((item) => item.name === name);
+      expect(tool?.description).toContain("queryEnv(action=info)");
+      expect(tool?.description).toContain("EnvInfo.auth");
+    }
   });
 
   it("描述逐字等于词典值（en 实例取 en 树）", async () => {
@@ -124,6 +130,11 @@ describe("工具级文案的语言接线", () => {
 
     expect(queryStorage?.description).toBe(en.storage.queryDescription);
     expect(queryEnv?.description).toBe(en.env.queryDescription);
+    for (const name of ["queryAppAuth", "manageAppAuth", "manageAuthUsers"]) {
+      const tool = server.toolDefs.find((item) => item.name === name);
+      expect(tool?.description).toContain("queryEnv(action=info)");
+      expect(tool?.description).toContain("EnvInfo.auth");
+    }
     // 同一份源码、同一把 key，两种实例语言必须给出不同文案
     expect(en.storage.queryDescription).not.toBe(zh.storage.queryDescription);
   });

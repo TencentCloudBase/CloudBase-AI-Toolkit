@@ -101,11 +101,31 @@ function parseImageReference(reference: string) {
 
 const FUNCTION_VPC_SCHEMA = z
   .object({
-    vpcId: z.string().min(1).describe("functionDeploySchema.schema.vpc.id"),
-    subnetId: z
+    vpcId: z.string().describe("functionDeploySchema.schema.vpc.id"),
+    subnetId: z.string().describe("functionDeploySchema.schema.vpc.subnetId"),
+    securityGroupId: z
       .string()
-      .min(1)
-      .describe("functionDeploySchema.schema.vpc.subnetId"),
+      .optional()
+      .describe("functionDeploySchema.schema.vpc.securityGroupId"),
+  })
+  .strict();
+
+const FUNCTION_PUBLIC_NET_CONFIG_SCHEMA = z
+  .object({
+    publicNetStatus: z
+      .enum(["ENABLE", "DISABLE"])
+      .optional()
+      .describe("functionDeploySchema.schema.publicNetConfig.publicNetStatus"),
+    eipConfig: z
+      .object({
+        eipStatus: z
+          .enum(["ENABLE", "DISABLE"])
+          .optional()
+          .describe("functionDeploySchema.schema.publicNetConfig.eipStatus"),
+      })
+      .strict()
+      .optional()
+      .describe("functionDeploySchema.schema.publicNetConfig.eipConfig"),
   })
   .strict();
 
@@ -176,6 +196,9 @@ const FUNCTION_HTTP_COMMON_FIELDS = {
     .optional()
     .describe("functionDeploySchema.schema.http.envVariables"),
   vpc: FUNCTION_VPC_SCHEMA.optional().describe("functionDeploySchema.schema.http.vpc"),
+  publicNetConfig: FUNCTION_PUBLIC_NET_CONFIG_SCHEMA.optional().describe(
+    "functionDeploySchema.schema.http.publicNetConfig",
+  ),
   layers: z.array(FUNCTION_LAYER_SCHEMA).max(10).optional().describe("functionDeploySchema.schema.http.layers"),
   role: z.string().min(1).optional().describe("functionDeploySchema.schema.http.role"),
   clsLogsetId: z.string().min(1).optional().describe("functionDeploySchema.schema.http.clsLogsetId"),

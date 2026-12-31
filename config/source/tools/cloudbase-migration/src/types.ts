@@ -36,12 +36,25 @@ export type ObjectKind =
   | 'policy'
   | 'grant';
 
+export type AuthUidCastMode = 'auto' | 'uuid' | 'none';
+export type AuthUsersFkMode = 'auto' | 'keep' | 'skip';
+
 export interface SchemaModuleConfig {
   enabled: boolean;
   includeSchemas?: string[];
   excludeSchemas?: string[];
   includeTables?: string[];
   excludeTables?: string[];
+  /**
+   * Controls auth.uid() cast rewrites. 'auto' follows the live target probe:
+   * rewrite only when the verified target is pg-auth (text). Never guess UUID.
+   */
+  authUidCast?: AuthUidCastMode;
+  /**
+   * Controls auth.users(id) foreign keys. 'auto' keeps FKs only when the
+   * live probe verified auth.users.id as exact uuid.
+   */
+  authUsersFk?: AuthUsersFkMode;
 }
 
 export interface DataModuleConfig {
@@ -59,6 +72,8 @@ export interface AuthModuleConfig {
   enabled: boolean;
   passwordHash: 'auto' | 'compatible' | 'reset';
   includeAnonymous: boolean;
+  /** Rewrite auth.users.aud to target.envId during COPY / SQL API insert. Default true. */
+  rewriteAud?: boolean;
 }
 
 export interface StorageModuleConfig {

@@ -1,5 +1,6 @@
 import type { IntrospectProfile } from '../providers/types.ts';
 import type { GapReportItem, TargetProbeContext } from '../types.ts';
+import { rewriteAuthUidCalls } from './authUidSql.ts';
 
 export const SUPABASE_PLATFORM_SCHEMAS = new Set([
   'auth',
@@ -149,38 +150,37 @@ export interface RewriteResult {
 }
 
 /**
- * True when rewriteAuthUid is 'auto' and the target auth.uid() type cannot be
- * classified as pg-auth or supabase-auth. Callers must fail closed instead of
- * guessing UUID.
+ * True when the live target auth.uid() type is not an exact verified uuid or text.
+ * Manual rewrite preferences cannot bypass this gate.
  */
 export function isAuthUidRewriteUnresolved(
-  profile: IntrospectProfile,
+  _profile: IntrospectProfile,
   targetProbe?: TargetProbeContext,
 ): boolean {
-  if (profile.rewriteAuthUid !== 'auto') return false;
   if (!targetProbe || targetProbe.status !== 'verified') return true;
   return targetProbe.targetAuthKind === 'unknown';
 }
 
 /**
- * Resolve whether auth.uid() expressions should be rewritten to auth.uid()::uuid
- * based on the provider profile and optional target probe context.
- * Auto mode rewrites only when the verified target is pg-auth; unknown types
- * never silently force UUID.
+ * Resolve whether auth.uid() expressions should be rewritten to auth.uid()::uuid.
+ * Rewrites run only against a verified exact text return type. A UUID target
+ * never receives casts, even when authUidCast is forced to uuid.
  */
 export function shouldRewriteAuthUid(
   profile: IntrospectProfile,
   targetProbe?: TargetProbeContext,
 ): boolean {
-  if (typeof profile.rewriteAuthUid === 'boolean') {
-    return profile.rewriteAuthUid;
-  }
+  if (profile.rewriteAuthUid === false) return false;
   return targetProbe?.status === 'verified' && targetProbe.targetAuthKind === 'pg-auth';
 }
 
+export function isExactUuidType(type: string | undefined): boolean {
+  return Boolean(type && type.trim().toLowerCase() === 'uuid');
+}
+
 /**
- * Resolve whether foreign keys referencing auth.users(id) (uuid) should be skipped
- * based on the provider profile and optional target probe context.
+ * Resolve whether foreign keys referencing auth.users(id) should be skipped.
+ * Auto mode keeps the FK only when the live probe verified auth.users.id as uuid.
  */
 export function shouldSkipAuthUsersUuidFk(
   profile: IntrospectProfile,
@@ -189,10 +189,7 @@ export function shouldSkipAuthUsersUuidFk(
   if (typeof profile.skipAuthUsersUuidFk === 'boolean') {
     return profile.skipAuthUsersUuidFk;
   }
-  if (targetProbe?.targetAuthKind === 'supabase-auth') {
-    return Boolean(targetProbe.authUsersIdType && !/^uuid\b/i.test(targetProbe.authUsersIdType));
-  }
-  return true;
+  return !(targetProbe?.status === 'verified' && isExactUuidType(targetProbe.authUsersIdType));
 }
 
 export type PolicyRoleResolution =
@@ -368,14 +365,9 @@ export function evaluateReservedSchemaGaps(
 }
 
 /**
- * CloudBase pg-auth auth.uid() returns text while Supabase returns uuid.
- * Rewriting auth.uid() to auth.uid()::uuid preserves uuid comparison semantics on pg-auth targets.
+ * Rewrite auth.uid() calls to auth.uid()::uuid for verified pg-auth targets.
+ * Skip already-cast calls, text-like column comparisons, string literals, and comments.
  */
-export function rewriteAuthUidCasts(expression: string, _columnTypes?: Map<string, string>): RewriteResult {
-  const rewrites: string[] = [];
-  const sql = expression.replace(/auth\.uid\(\)(?!\s*::)/g, (match) => {
-    rewrites.push(match);
-    return 'auth.uid()::uuid';
-  });
-  return { sql, rewrites };
+export function rewriteAuthUidCasts(expression: string, columnTypes?: Map<string, string>): RewriteResult {
+  return rewriteAuthUidCalls(expression, columnTypes);
 }

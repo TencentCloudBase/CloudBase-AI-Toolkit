@@ -44,6 +44,62 @@ export function dataTables(plan: SchemaPlan, cfg: ResolvedConfig): TableInfo[] {
   );
 }
 
+/** Topologically sort tables so referenced parents are copied before children. */
+export async function sortTablesByForeignKeys(source: PgClient, tables: TableInfo[]): Promise<TableInfo[]> {
+  const key = (schema: string, name: string) => `${schema}.${name}`;
+  const byKey = new Map(tables.map((t) => [key(t.schema, t.name), t]));
+  const schemas = [...new Set(tables.map((t) => t.schema))];
+  const fkRes = await source.query<{
+    child_schema: string;
+    child_table: string;
+    parent_schema: string;
+    parent_table: string;
+  }>(
+    `SELECT cn.nspname AS child_schema, c.relname AS child_table,
+            pn.nspname AS parent_schema, p.relname AS parent_table
+     FROM pg_constraint con
+     JOIN pg_class c ON c.oid = con.conrelid
+     JOIN pg_namespace cn ON cn.oid = c.relnamespace
+     JOIN pg_class p ON p.oid = con.confrelid
+     JOIN pg_namespace pn ON pn.oid = p.relnamespace
+     WHERE con.contype = 'f' AND cn.nspname = ANY($1::text[])`,
+    [schemas],
+  );
+  const deps = new Map<string, Set<string>>();
+  const rev = new Map<string, Set<string>>();
+  for (const t of tables) {
+    const k = key(t.schema, t.name);
+    deps.set(k, new Set());
+    rev.set(k, new Set());
+  }
+  for (const row of fkRes.rows) {
+    const child = key(row.child_schema, row.child_table);
+    const parent = key(row.parent_schema, row.parent_table);
+    if (child === parent) continue;
+    if (!byKey.has(child) || !byKey.has(parent)) continue;
+    deps.get(child)!.add(parent);
+    rev.get(parent)!.add(child);
+  }
+  const queue = [...deps.entries()].filter(([, d]) => d.size === 0).map(([k]) => k);
+  const ordered: TableInfo[] = [];
+  const seen = new Set<string>();
+  while (queue.length > 0) {
+    const k = queue.shift()!;
+    if (seen.has(k)) continue;
+    seen.add(k);
+    ordered.push(byKey.get(k)!);
+    for (const next of rev.get(k) ?? []) {
+      deps.get(next)!.delete(k);
+      if (deps.get(next)!.size === 0) queue.push(next);
+    }
+  }
+  for (const t of tables) {
+    const k = key(t.schema, t.name);
+    if (!seen.has(k)) ordered.push(t);
+  }
+  return ordered;
+}
+
 async function computeChunks(
   source: PgClient,
   table: TableInfo,
@@ -129,8 +185,17 @@ export async function runDataModule(
     throw new Error('内置 copy 数据通道需要目标端 PG 协议直连（target.mode=direct）');
   }
   const targetClient = (target as unknown as { raw: PgClient }).raw;
-  const tables = dataTables(plan, cfg).filter((t) => dataColumns(t).length > 0);
-  const concurrency = Math.max(1, options.concurrency ?? cfg.modules.data.concurrency);
+  const selected = dataTables(plan, cfg).filter((t) => dataColumns(t).length > 0);
+  const orderSource = await connectSourcePg(cfg.source.databaseUrl!);
+  let tables: TableInfo[];
+  try {
+    tables = cfg.modules.data.fastLoad ? selected : await sortTablesByForeignKeys(orderSource, selected);
+  } finally {
+    await orderSource.end();
+  }
+  const concurrency = cfg.modules.data.fastLoad
+    ? Math.max(1, options.concurrency ?? cfg.modules.data.concurrency)
+    : 1;
 
   let snapshotId: string | null = null;
   let coordinator: PgClient | null = null;

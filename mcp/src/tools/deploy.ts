@@ -20,6 +20,7 @@ import {
   neutralizeHostingForDeploy,
   type HostingItem,
 } from "./hosting-build-utils.js";
+import { normalizeDeployNetworkError } from "./function-network.js";
 
 // 声明式部署可编排的资源类型，与 DeployOrchestrator 的部署顺序一致：
 // database → functions → app → hosting → gateway
@@ -33,6 +34,8 @@ type ToolEnvelope = {
   data: Record<string, unknown>;
   message: string;
   errorCode?: string;
+  requestId?: string;
+  warnings?: string[];
 };
 
 /**
@@ -78,8 +81,31 @@ function buildEnvelope(data: Record<string, unknown>, message: string): ToolEnve
   return { success: true, data, message };
 }
 
+function readErrorRequestId(error: unknown): string | undefined {
+  if (!error || typeof error !== "object") {
+    return undefined;
+  }
+  const candidate = error as { requestId?: unknown; RequestId?: unknown };
+  if (typeof candidate.requestId === "string" && candidate.requestId) {
+    return candidate.requestId;
+  }
+  if (typeof candidate.RequestId === "string" && candidate.RequestId) {
+    return candidate.RequestId;
+  }
+  return undefined;
+}
+
 function buildErrorEnvelope(error: unknown): ToolEnvelope {
-  // DeployError 带显式错误码；引擎/SDK 抛出的错误若带 code 也透传；其余归为 DEPLOY_FAILED。
+  const networkError = normalizeDeployNetworkError(error);
+  if (networkError) {
+    const requestId = readErrorRequestId(error);
+    return {
+      ...networkError,
+      data: { ...networkError.data },
+      ...(requestId ? { requestId } : {}),
+    };
+  }
+  // DeployError carries an explicit code; engine/SDK errors with code are passed through.
   let errorCode: string = DEPLOY_ERROR_CODES.DEPLOY_FAILED;
   if (error instanceof DeployError) {
     errorCode = error.code;
@@ -92,11 +118,13 @@ function buildErrorEnvelope(error: unknown): ToolEnvelope {
   ) {
     errorCode = (error as { code: string }).code;
   }
+  const requestId = readErrorRequestId(error);
   return {
     success: false,
     data: {},
     message: error instanceof Error ? error.message : String(error),
     errorCode,
+    ...(requestId ? { requestId } : {}),
   };
 }
 
@@ -874,8 +902,14 @@ export function registerDeployTools(server: ExtendedMcpServer) {
           continueOnError,
         });
 
-        return jsonContent(
-          buildEnvelope(
+        const resultRecord = result as unknown as { warnings?: unknown };
+        const applyWarnings = Array.isArray(resultRecord.warnings)
+          ? resultRecord.warnings.filter(
+              (item): item is string => typeof item === "string",
+            )
+          : undefined;
+        return jsonContent({
+          ...buildEnvelope(
             {
               cwd: projectRoot,
               mode: mode ?? null,
@@ -885,7 +919,8 @@ export function registerDeployTools(server: ExtendedMcpServer) {
             },
             t("deploy.applied"),
           ),
-        );
+          ...(applyWarnings?.length ? { warnings: applyWarnings } : {}),
+        });
       } catch (error) {
         return jsonContent(buildErrorEnvelope(error));
       }

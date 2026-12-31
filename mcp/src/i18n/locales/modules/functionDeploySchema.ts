@@ -16,8 +16,14 @@ export const functionDeploySchema = defineModule(
     buildArgNul: "构建参数值不能包含 NUL 字符。",
 
     // ---- Schema parameter descriptions ----
-    "schema.vpc.id": "VPC ID。必须使用真实网络配置，禁止填写占位符。",
-    "schema.vpc.subnetId": "子网 ID。必须与 vpcId 属于同一 VPC，禁止填写占位符。",
+    "schema.vpc.id": "VPC ID。必须使用真实网络配置，禁止填写占位符。空串可与空 subnetId 一起表示关闭 VPC。",
+    "schema.vpc.subnetId": "子网 ID。必须与 vpcId 属于同一 VPC，禁止填写占位符。空串可与空 vpcId 一起表示关闭 VPC。",
+    "schema.vpc.securityGroupId": "安全组 ID。function_v2 开启 VPC 时必填真实安全组 ID，禁止猜测。SCF 不支持该字段。",
+    "schema.publicNetConfig": "公网访问配置。仅 function_v2 支持。",
+    "schema.publicNetConfig.publicNetStatus": "公网访问开关，仅支持 ENABLE 或 DISABLE。",
+    "schema.publicNetConfig.eipConfig": "固定公网 IP 配置。function_v2 不支持，传入后仅告警并忽略。",
+    "schema.publicNetConfig.eipStatus": "固定公网 IP 开关。function_v2 不支持，传入后仅告警并忽略。",
+    "schema.http.publicNetConfig": "函数公网访问配置。仅 function_v2 支持。",
     "schema.layer.name": "Layer 名称。",
     "schema.layer.version": "Layer 版本号。",
     "schema.protocol.wsIdleTimeout": "WebSocket 空闲超时，单位秒，范围 10-7200。",
@@ -83,8 +89,14 @@ export const functionDeploySchema = defineModule(
     buildArgNul: "Build argument values must not contain the NUL character.",
 
     // ---- Schema parameter descriptions ----
-    "schema.vpc.id": "VPC ID. Use the real network configuration; placeholders are forbidden.",
-    "schema.vpc.subnetId": "Subnet ID. It must belong to the same VPC as vpcId; placeholders are forbidden.",
+    "schema.vpc.id": "VPC ID. Use the real network configuration; placeholders are forbidden. Empty strings together with an empty subnetId close VPC.",
+    "schema.vpc.subnetId": "Subnet ID. It must belong to the same VPC as vpcId; placeholders are forbidden. Empty strings together with an empty vpcId close VPC.",
+    "schema.vpc.securityGroupId": "Security group ID. function_v2 requires a real security group ID when VPC is enabled; do not guess. SCF does not support this field.",
+    "schema.publicNetConfig": "Public network configuration. function_v2 only.",
+    "schema.publicNetConfig.publicNetStatus": "Public network switch; only ENABLE or DISABLE is supported.",
+    "schema.publicNetConfig.eipConfig": "Fixed public IP configuration. function_v2 does not support it; the field is ignored with a warning.",
+    "schema.publicNetConfig.eipStatus": "Fixed public IP switch. function_v2 does not support it; the value is ignored with a warning.",
+    "schema.http.publicNetConfig": "Function public network configuration. function_v2 only.",
     "schema.layer.name": "Layer name.",
     "schema.layer.version": "Layer version number.",
     "schema.protocol.wsIdleTimeout": "WebSocket idle timeout in seconds, from 10 to 7200.",

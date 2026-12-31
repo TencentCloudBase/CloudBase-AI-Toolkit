@@ -995,3 +995,162 @@ describe("deployApply hosting neutralization", () => {
     expect(deployMock).toHaveBeenCalledTimes(1);
   });
 });
+
+describe("declarative deploy network fields", () => {
+  let tmpDirs: string[] = [];
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mockOrchestrator();
+    mockGetEnvId.mockResolvedValue("env-from-login");
+    deployPlanMock.mockResolvedValue([]);
+    deployMock.mockResolvedValue({ plan: [], results: [] });
+    tmpDirs = [];
+  });
+
+  afterEach(() => {
+    for (const dir of tmpDirs) {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("accepts cloudbaserc vpc.securityGroupId and publicNetConfig", async () => {
+    const { tools } = await createDeployTools();
+    const cwd = writeProject({
+      version: "2.1",
+      envId: "env-from-config",
+      functions: [
+        {
+          name: "demo",
+          runtime: "Nodejs24.11",
+          vpc: {
+            vpcId: "vpc-xxx",
+            subnetId: "subnet-xxx",
+            securityGroupId: "sg-xxx",
+          },
+          publicNetConfig: { publicNetStatus: "ENABLE" },
+        },
+      ],
+    });
+    tmpDirs.push(cwd);
+
+    const result = parseToolResult(await tools.deployPlan.handler({ cwd }));
+    expect(result.success, result.message).toBe(true);
+    expect(deployPlanMock.mock.calls[0][0].config.functions[0]).toMatchObject({
+      vpc: {
+        vpcId: "vpc-xxx",
+        subnetId: "subnet-xxx",
+        securityGroupId: "sg-xxx",
+      },
+      publicNetConfig: { publicNetStatus: "ENABLE" },
+    });
+  });
+
+  it("returns CONFIG_INVALID for an illegal publicNetConfig", async () => {
+    const { tools } = await createDeployTools();
+    const cwd = writeProject({
+      version: "2.1",
+      envId: "env-from-config",
+      functions: [
+        {
+          name: "demo",
+          publicNetConfig: { publicNetStatus: "OPEN" },
+        },
+      ],
+    });
+    tmpDirs.push(cwd);
+
+    const result = parseToolResult(await tools.deployPlan.handler({ cwd }));
+    expect(result.success).toBe(false);
+    expect(result.errorCode).toBe("CONFIG_INVALID");
+    expect(deployPlanMock).not.toHaveBeenCalled();
+  });
+
+  it("keeps network fields after envOverrides merge", async () => {
+    const { tools } = await createDeployTools();
+    const cwd = writeProject({
+      version: "2.1",
+      envId: "env-base",
+      functions: [
+        {
+          name: "demo",
+          vpc: {
+            vpcId: "vpc-base",
+            subnetId: "subnet-base",
+            securityGroupId: "sg-base",
+          },
+          publicNetConfig: { publicNetStatus: "ENABLE" },
+        },
+      ],
+      envOverrides: {
+        staging: {
+          envId: "env-staging",
+          functions: [
+            {
+              name: "demo",
+              vpc: {
+                vpcId: "vpc-stage",
+                subnetId: "subnet-stage",
+                securityGroupId: "sg-stage",
+              },
+              publicNetConfig: { publicNetStatus: "DISABLE" },
+            },
+          ],
+        },
+      },
+    });
+    tmpDirs.push(cwd);
+
+    const result = parseToolResult(
+      await tools.deployPlan.handler({ cwd, mode: "staging" }),
+    );
+    expect(result.success, result.message).toBe(true);
+    expect(deployPlanMock.mock.calls[0][0].config.functions[0]).toMatchObject({
+      vpc: {
+        vpcId: "vpc-stage",
+        subnetId: "subnet-stage",
+        securityGroupId: "sg-stage",
+      },
+      publicNetConfig: { publicNetStatus: "DISABLE" },
+    });
+  });
+
+  it("maps network validation and HAVIP errors from the orchestrator", async () => {
+    const { tools } = await createDeployTools();
+    const cwd = writeProject({
+      version: "2.1",
+      envId: "env-from-config",
+      functions: [{ name: "demo" }],
+    });
+    tmpDirs.push(cwd);
+
+    deployPlanMock.mockRejectedValue({
+      code: "CBF_VPC_SECURITY_GROUP_REQUIRED",
+      message: "missing security group",
+      meta: {
+        failures: [
+          {
+            code: "CBF_VPC_SECURITY_GROUP_REQUIRED",
+            field: "vpc.securityGroupId",
+          },
+        ],
+      },
+    });
+    const network = parseToolResult(await tools.deployPlan.handler({ cwd }));
+    expect(network.success).toBe(false);
+    expect(network.errorCode).toBe("FUNCTION_NETWORK_INVALID");
+    expect(network.data.errors[0].code).toBe(
+      "FUNCTION_VPC_SECURITY_GROUP_REQUIRED",
+    );
+
+    deployMock.mockRejectedValue({
+      original: { code: "ResourceInsufficient.HAVIPQuota" },
+      message: "quota",
+    });
+    const havip = parseToolResult(
+      await tools.deployApply.handler({ cwd, confirm: true }),
+    );
+    expect(havip.success).toBe(false);
+    expect(havip.errorCode).toBe("HAVIP_QUOTA_EXCEEDED");
+  });
+});

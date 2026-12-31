@@ -76,7 +76,7 @@ tcb gateway cors list -e <envId> --json
 # 2. Add domains (positional; comma or space separated; no protocol prefix)
 tcb gateway cors add api.example.com -e <envId> --yes
 tcb gateway cors add localhost:3000,dev.example.com,app.example.com -e <envId> --yes
-tcb gateway cors add example.com,*.example.com --dry-run -e <envId>
+tcb gateway cors add 'example.com,*.example.com' --dry-run -e <envId>
 
 # 3. Remove custom domains (SYSTEM default domains cannot be deleted)
 tcb gateway cors delete old.example.com -e <envId> --yes
@@ -175,7 +175,8 @@ tcb gateway domain update api.example.com --protocol HTTP_TO_HTTPS -e <envId>
 tcb gateway domain update api.example.com --disable -e <envId>
 tcb gateway domain update api.example.com --access-type NONE -e <envId>
 
-# Domain-level Headers (custom domains)
+# Domain-level headers (custom domains): each supplied array replaces its entire group.
+# Include entries you want to keep. Use [] to clear one group; omitted groups stay unchanged.
 tcb gateway domain update api.example.com --add-response-header '[{"key":"X-Frame-Options","value":"DENY"}]' -e <envId>
 tcb gateway domain update api.example.com --remove-request-header '["X-Debug"]' -e <envId>
 ```
@@ -267,7 +268,7 @@ tcb gateway route update -e <envId> -d api.example.com --path /api --target clou
 tcb gateway route update -e <envId> --path /api --no-auth
 tcb gateway route update -e <envId> --path /api --disable
 tcb gateway route update -e <envId> --path /api --no-qps
-tcb gateway route update -e <envId> --path /api --dry-run
+tcb gateway route update -e <envId> --path /api --qps 100 --dry-run
 ```
 
 Flags:
@@ -282,7 +283,7 @@ Flags:
 | `--qps <qps>` | Total QPS limit, 100-100000 |
 | `--qps-by client-ip\|user-id` + `--qps-value <n>` | Per-client limit (0-30), must be paired |
 | `--no-qps` / `--no-qps-per-client` | Clear total / per-client QPS limit |
-| `--add-request-header` / `--remove-request-header` / `--add-response-header` / `--remove-response-header` | Route-level headers (custom domains only) |
+| `--add-request-header` / `--remove-request-header` / `--add-response-header` / `--remove-response-header` | Route-level headers (custom domains only). Each array replaces that group's entries, not individual keys; `[]` clears the group. |
 | `--enable` / `--disable` | Enable / disable the route (mutually exclusive) |
 | `--dry-run` | Show the before/after diff without submitting |
 
@@ -342,10 +343,10 @@ Rule structure:
 # Purge exact URLs (default granularity)
 tcb gateway cache purge https://static.example.com/a.js https://static.example.com/b.css -d static.example.com -e <envId>
 
-# Purge a directory prefix (target ending in / is auto-detected as prefix)
+# EdgeOne only: purge a directory prefix (a trailing / is auto-detected as prefix)
 tcb gateway cache purge https://static.example.com/assets/ -d static.example.com -e <envId>
 
-# Purge an entire host; CI: block until finished
+# EdgeOne only: purge an entire host; CI: block until finished
 tcb gateway cache purge https://static.example.com -d static.example.com -t host -w -e <envId>
 
 # Check tasks: without taskId lists the last 7 days; with taskId shows one task
@@ -516,10 +517,7 @@ tcb gateway security set -d "$DOMAIN" -e "$ENV_ID" --yes --rules '[
   {"ruleType":"BASIC","description":"IP 黑名单","action":"DENY","conditions":[{"target":"CLIENT_IP","matchType":"EQ","values":["1.2.3.4"]}]}
 ]'
 
-# 6. Purge cache after deploy
-tcb gateway cache purge https://"$DOMAIN"/index.html -d "$DOMAIN" -e "$ENV_ID"
-
-# 7. Verify everything
+# 6. Verify. The domain above uses DIRECT; cache purge is only available on CDN / EO domains.
 tcb gateway cors list -e "$ENV_ID" --json
 tcb gateway domain list -e "$ENV_ID" --domain "$DOMAIN" --json
 tcb gateway route list -e "$ENV_ID" -d "$DOMAIN" --json

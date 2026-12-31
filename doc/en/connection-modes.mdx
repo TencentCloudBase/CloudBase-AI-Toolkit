@@ -285,13 +285,16 @@ The remote endpoint accepts exactly four query parameters; **all other parameter
 
 ```
 # Enable only specified plugins
-https://tcb-api.cloud.tencent.com/mcp/v1?env_id=YOUR_ENV_ID&enable_plugins=env,database
+https://tcb-api.cloud.tencent.com/mcp/v1?env_id=YOUR_ENV_ID&enable_plugins=env,database-nosql,data-model
 
 # Disable specified plugins
 https://tcb-api.cloud.tencent.com/mcp/v1?env_id=YOUR_ENV_ID&disable_plugins=rag,env
+
+# Disable only data models (keep NoSQL)
+https://tcb-api.cloud.tencent.com/mcp/v1?env_id=YOUR_ENV_ID&disable_plugins=data-model
 ```
 
-The available plugin names are defined by `mcp/src/server.ts`. Prefer these canonical names: `env`, `database`, `pg_database`, `pg_storage`, `mysql_database`, `functions`, `hosting`, `storage`, `setup`, `rag`, `download`, `gateway`, `cloudrun`, `app-auth`, `permissions`, `logs`, `agents`, `apps`, `capi`, `feedback`, `database-nosql`, `database-sql`, `data-model`.
+The available plugin names are defined by `mcp/src/server.ts`. Prefer these canonical names: `env`, `database-nosql`, `database-sql`, `data-model`, `pg_database`, `pg_storage`, `mysql_database`, `functions`, `hosting`, `storage`, `setup`, `rag`, `cloudrun`, `deploy`, `gateway`, `app-auth`, `permissions`, `logs`, `apps`, `capi`, `msg-push` (must be enabled explicitly), `feedback`.
 
 > ⚠️ **There is no `site` parameter and no `region` parameter.** The hostname determines the site—the China-site endpoint selects the China site even when the environment is in `ap-singapore`; adding `site=domestic` has no effect. The environment determines the region: with OAuth, it comes from the environment bound to the token. To query another region, pass `region` in the relevant tool call.
 
@@ -395,7 +398,8 @@ In Local Mode, behavior can be controlled through environment variables. All var
 | `TCB_TCR_PASSWORD` | Personal-edition TCR fixed password | Same as above. Once configured, credentials do not need to be passed in tool parameters, keeping the password out of the AI context. [Get the personal-edition registry password](https://console.cloud.tencent.com/tcr/token) |
 | `INTEGRATION_IDE` | Current IDE identifier, such as `Cursor` or `CodeBuddy` | Used for logging and capability adaptation |
 | `CLOUDBASE_MCP_PLUGINS_ENABLED` | Comma-separated enabled plugin list | Uses the default plugin set when omitted |
-| `CLOUDBASE_MCP_PLUGINS_DISABLED` | Comma-separated disabled plugin list | Equivalent to the `disable_plugins` URL parameter |
+| `CLOUDBASE_MCP_PLUGINS_DISABLED` | Comma-separated disabled plugin list | Equivalent to the `disable_plugins` URL parameter; for example `data-model` disables only data models |
+| `CLOUDBASE_MCP_NARROW_BY_ENV_TYPE` | Set to `true` to narrow the tool surface by environment type | Off by default; on PG this hides 4 classic-mode tools (MySQL tools stay when a MySQL instance is provisioned), while classic environments are unchanged. See [Supported Plugins](#supported-plugins) |
 | `WORKSPACE_FOLDER_PATHS` / `PROJECT_ROOT` | Project root for template downloads, remote files, and related operations | Defaults to the current working directory; CI can use `GITHUB_WORKSPACE` and similar variables |
 | `CLOUDBASE_MCP_TELEMETRY_DISABLED` | Set to `true` to disable telemetry | Telemetry is enabled by default |
 | `CLOUDBASE_LOG_DIR` | Log directory | Defaults to `~/.cloudbase-mcp/logs` |
@@ -507,14 +511,15 @@ Destructive actions request confirmation before they run (MCP elicitation). Whet
 | `CLOUDBASE_MCP_SKIP_ELICITATIONS` | Comma-separated skip list; `tool` or `tool.action`, case-sensitive, no wildcards |
 | `CLOUDBASE_MCP_ELICIT_AUTO_APPROVE=block` | Also block when the client answers automatically |
 
-## Supported Plugins
+## Supported Plugins {#supported-plugins}
 
 The current plugin names, default-enabled set, and compatible aliases are defined by `mcp/src/server.ts`. The table below lists every supported canonical name:
 
 | Plugin | Enabled by default | Description |
 |--------|----------|------|
 | `env` | Yes | Environment login, environment queries, and security-domain management |
-| `database` | Yes | NoSQL database + data models (combined registration) |
+| `database-nosql` | Yes | NoSQL database (the NoSQL part split out of `database`) |
+| `data-model` | Yes | Data models (the data-model part split out of `database`) |
 | `pg_database` | Yes | PostgreSQL database |
 | `pg_storage` | Yes | PostgreSQL storage |
 | `mysql_database` | Yes | MySQL database |
@@ -523,18 +528,17 @@ The current plugin names, default-enabled set, and compatible aliases are define
 | `storage` | Yes | Cloud Storage file management |
 | `setup` | Yes | Templates, IDE rules, and configuration downloads |
 | `rag` | Yes | Knowledge base, skills, OpenAPI, and official documentation search |
-| `download` | Yes | Download remote files locally |
 | `gateway` | Yes | Cloud Function access endpoints and route management |
 | `cloudrun` | Yes | CloudBase Run service initialization, deployment, and management |
+| `deploy` | Yes | Declarative deployment (reads `cloudbaserc`, builds, and deploys) |
 | `app-auth` | Yes | Application-side authentication configuration |
 | `permissions` | Yes | Permissions, roles, and security rules |
 | `logs` | Yes | Log service status and log search |
 | `apps` | Yes | CloudApp application and version management |
 | `capi` | Yes | Generic Cloud API calls |
 | `feedback` | Yes | Registers `prepareFeedback` by default, which drafts a case study or retrospective and returns a submission link after confirmation; it never submits on your behalf |
-| `database-nosql` | No | NoSQL database only (subset of `database`) |
 | `database-sql` | No | SQL database only (subset of `mysql_database`) |
-| `data-model` | No | Data models only (subset of `database`) |
+| `msg-push` | No | Message push (must be enabled explicitly) |
 
 Compatible aliases (prefer canonical names):
 
@@ -548,7 +552,18 @@ Compatible aliases (prefer canonical names):
 | `mysql` / `mysql-database` | `mysql_database` |
 | `sql-database` | `mysql_database` |
 
-When no plugin scope is configured, plugins marked “Yes” above are enabled by default. You can control the scope with environment variables or URL parameters. Multiple values for `enable_plugins` / `disable_plugins` and `CLOUDBASE_MCP_PLUGINS_ENABLED` / `CLOUDBASE_MCP_PLUGINS_DISABLED` are **comma-separated**.
+The legacy composite name `database` is still valid: it is equivalent to enabling `database-nosql` and `data-model` together (both are already enabled by default) and can be used in enabled/disabled lists.
+
+When no plugin scope is configured, plugins marked “Yes” above are enabled by default. You can control the scope with environment variables or URL parameters. Multiple values for `enable_plugins` / `disable_plugins` and `CLOUDBASE_MCP_PLUGINS_ENABLED` / `CLOUDBASE_MCP_PLUGINS_DISABLED` are **comma-separated**. For example, disable only data models while keeping NoSQL: `CLOUDBASE_MCP_PLUGINS_DISABLED=data-model` or `disable_plugins=data-model`.
+
+### Narrow by Environment Type (Optional)
+
+To explicitly ask for a narrower tool surface based on environment type, turn on this switch (off by default; without it the tool list is identical to today):
+
+- Local: set `CLOUDBASE_MCP_NARROW_BY_ENV_TYPE=true`, or pass `--narrow-by-env-type`
+- Self-hosted / hosted: `createCloudBaseMcpServer({ narrowByEnvType: true })`, or `serverOptions.narrowByEnvType` on the hosted entry
+
+When enabled on a PG environment, the `storage` plugin is hidden; when that environment has no MySQL instance provisioned, `mysql_database` (and `database-sql` when enabled explicitly) is hidden too. With default plugins this removes exactly four tools: `queryMysqlDatabase`, `manageMysqlDatabase`, `queryStorage`, and `manageStorage`. PG environments with a MySQL instance keep the MySQL tools; classic environments and environments whose type cannot be determined keep the full tool surface. The switch takes effect at connection/startup time; the tool list is not changed dynamically at runtime.
 
 ## Supported Tools
 

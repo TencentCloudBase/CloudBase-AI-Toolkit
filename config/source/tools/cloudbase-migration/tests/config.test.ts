@@ -37,6 +37,10 @@ target:
     assert.equal(cfg.modules.data.transport, 'copy');
     assert.equal(cfg.modules.data.fastLoad, true);
     assert.equal(cfg.preflight.requireTargetProbe, true, 'target probe must fail closed by default');
+    assert.equal(cfg.modules.schema.authUidCast, 'auto');
+    assert.equal(cfg.modules.schema.authUsersFk, 'auto');
+    assert.equal(cfg.modules.auth.includeAnonymous, true);
+    assert.equal(cfg.modules.auth.rewriteAud, true);
     assert.equal(cfg.statePath, join(dir, '.migration-state.sqlite'));
   } finally {
     delete process.env.TEST_SRC_DB;
@@ -146,6 +150,45 @@ test('Audit High 4 & Low 10: 非对象 modules.storage 与非数字正整数配�
 
     writeFileSync(p, `${head}  storage:\n    tusThresholdBytes: "100"\n`);
     assert.throws(() => loadConfig(p), /modules\.storage\.tusThresholdBytes 必须是正整数/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('schema AuthKind and auth COPY parity config fields parse and reject invalid enums', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'cb-mig-cfg-authkind-'));
+  try {
+    const p = join(dir, 'unit.yaml');
+    writeFileSync(
+      p,
+      `source:
+  apiUrl: https://x.supabase.co
+  serviceRoleKey: k
+target:
+  envId: e
+  region: r
+  auth:
+    cli: false
+modules:
+  schema:
+    authUidCast: none
+    authUsersFk: keep
+  auth:
+    includeAnonymous: false
+    rewriteAud: false
+`,
+    );
+    const cfg = loadConfig(p);
+    assert.equal(cfg.modules.schema.authUidCast, 'none');
+    assert.equal(cfg.modules.schema.authUsersFk, 'keep');
+    assert.equal(cfg.modules.auth.includeAnonymous, false);
+    assert.equal(cfg.modules.auth.rewriteAud, false);
+
+    writeFileSync(
+      p,
+      `source:\n  apiUrl: https://x.supabase.co\n  serviceRoleKey: k\ntarget:\n  envId: e\n  region: r\n  auth:\n    cli: false\nmodules:\n  schema:\n    authUidCast: text\n`,
+    );
+    assert.throws(() => loadConfig(p), /authUidCast/);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

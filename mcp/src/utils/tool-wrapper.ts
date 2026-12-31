@@ -13,6 +13,7 @@ import { forceRefreshCredential } from "../auth.js";
 import { resolveSiteAndRegion } from "./site-map.js";
 import { guardDestructiveAction, type ConfirmationServer } from "./confirmation-guard.js";
 import { guardCredentialWrite, type CredentialGuardServer } from "./credential-guard.js";
+import { guideCredentialInput, type CredentialInputServer } from "./credential-input.js";
 import { clearEnvCapabilityCache, guardEnvCapability } from "./env-capability-guard.js";
 import { getErrorCategory } from "./error-codes.js";
 
@@ -419,7 +420,11 @@ function createWrappedHandler(
             }
             if (envDecision.intercept) {
                 success = false;
+                const gateFailure = failureMessageOf(envDecision.result);
+                // Keep the lighthouse error string stable: detailed gate messages
+                // can include envId, which already has its own telemetry column.
                 errorMessage = "环境能力不满足该工具要求";
+                errorCodeValue = gateFailure.code;
                 return envDecision.result;
             }
 
@@ -434,6 +439,21 @@ function createWrappedHandler(
             if (credentialDecision.intercept) {
                 success = true;
                 return credentialDecision.result;
+            }
+
+            // Credential INPUT: never collect secrets in form mode. URL-mode clients
+            // are sent to the console entry page; others get the same URL as text.
+            const credentialInputDecision = await guideCredentialInput(
+                server as unknown as CredentialInputServer,
+                {
+                    toolName: name,
+                    args,
+                    extra: extra as { requestId?: any },
+                },
+            );
+            if (credentialInputDecision.intercept) {
+                success = true;
+                return credentialInputDecision.result;
             }
 
             // 破坏性动作的执行前确认（护栏）。命中且未确认时不执行，直接返回说明文本：

@@ -4,7 +4,14 @@ import { connectSourcePg } from '../pg.ts';
 import { getSourceProvider } from '../providers/registry.ts';
 import { introspectSchema, type SchemaPlan } from '../schema/introspect.ts';
 import { computeTableHash, dataTables } from '../modules/data.ts';
-import { verifyAuthCounts } from '../modules/auth.ts';
+import { verifyAuthModule } from '../modules/auth.ts';
+import { probeTarget } from '../preflight.ts';
+import {
+  foreignKeyRefMatches,
+  parseForeignKeyRef,
+  targetAuthUidRewriteIncomplete,
+  unexpectedRewrittenAuthUidLiterals,
+} from '../schema/authUidSql.ts';
 import { runnerFromPg, sqlBool } from '../modules/realtime.ts';
 import { verifyDeployedFunctionsOpa } from '../modules/functions/opa.ts';
 import { verifySequenceAlignment } from './sequences.ts';
@@ -41,12 +48,36 @@ export async function verifyAll(
   const profile = provider.getIntrospectProfile?.(cfg);
 
   if (options.modules.includes('schema')) {
+    const targetProbe = await probeTarget({
+      targetRaw,
+      channel: 'direct',
+      reservedSchemas: profile?.reservedTargetSchemas,
+    });
+    const authKind = targetProbe.targetAuthKind;
+    const uidType = targetProbe.authUidReturnType;
+    const authUidCast = cfg.modules.schema.authUidCast ?? 'auto';
+    const uidAligned =
+      targetProbe.status === 'verified' &&
+      authKind !== 'unknown' &&
+      !(authKind === 'pg-auth' && authUidCast === 'none');
+    items.push({
+      module: 'schema',
+      check: 'auth.uid() 类型对齐',
+      passed: uidAligned,
+      detail:
+        targetProbe.status !== 'verified'
+          ? `目标端 auth.uid() 实时探测失败：${targetProbe.reason ?? 'unverifiable'}`
+          : authKind === 'unknown'
+            ? `目标端 auth.uid() 返回类型无法核实（${uidType ?? 'missing'}）`
+            : `目标 AuthKind=${authKind}，auth.uid()=${uidType}，authUidCast=${authUidCast}`,
+    });
     const targetPlan = await introspectSchema(targetRaw, {
       includeSchemas: cfg.modules.schema.includeSchemas,
       excludeSchemas: cfg.modules.schema.excludeSchemas,
       includeTables: cfg.modules.schema.includeTables,
       excludeTables: cfg.modules.schema.excludeTables,
       profile,
+      targetProbe,
     });
     const targetKeys = new Set(targetPlan.objects.map((o) => o.key));
     const expected = new Set(plan.objects.map((o) => o.key));
@@ -59,6 +90,57 @@ export async function verifyAll(
         missing.length === 0
           ? `源端 ${expected.size} 个对象在目标端全部存在`
           : `目标端缺少 ${missing.length} 个对象：${missing.slice(0, 10).join(', ')}${missing.length > 10 ? ' ...' : ''}`,
+    });
+    const expectedFks = plan.objects
+      .filter((object) => object.kind === 'constraint' && /FOREIGN KEY/i.test(object.sql))
+      .map((object) => ({
+        key: `${object.schema}.${object.name}`,
+        sql: object.sql,
+        ref: parseForeignKeyRef(object.sql),
+      }));
+    const targetFks = (
+      await targetRaw.query<{
+        k: string;
+        ref_schema: string | null;
+        ref_table: string | null;
+        def: string;
+        refs_auth_users: boolean;
+      }>(
+        `SELECT n.nspname || '.' || c.relname || '.' || con.conname AS k,
+                fn.nspname AS ref_schema,
+                fc.relname AS ref_table,
+                pg_get_constraintdef(con.oid, true) AS def,
+                (con.confrelid = to_regclass('auth.users')) AS refs_auth_users
+           FROM pg_constraint con
+           JOIN pg_class c ON c.oid = con.conrelid
+           JOIN pg_namespace n ON n.oid = c.relnamespace
+           LEFT JOIN pg_class fc ON fc.oid = con.confrelid
+           LEFT JOIN pg_namespace fn ON fn.oid = fc.relnamespace
+          WHERE n.nspname = ANY($1::text[]) AND con.contype = 'f'`,
+        [plan.schemas.length ? plan.schemas : ['public']],
+      )
+    ).rows;
+    const targetFkByKey = new Map(targetFks.map((row) => [row.k, row]));
+    const missingFks = expectedFks
+      .filter((expected) => {
+        const actual = targetFkByKey.get(expected.key);
+        if (!actual || !expected.ref) return true;
+        const actualRef = parseForeignKeyRef(actual.def);
+        if (!actualRef || !foreignKeyRefMatches(expected.ref, actualRef)) return true;
+        if (expected.ref.refSchema === 'auth' && expected.ref.refTable === 'users' && !actual.refs_auth_users) {
+          return true;
+        }
+        return false;
+      })
+      .map((expected) => expected.key);
+    items.push({
+      module: 'schema',
+      check: '外键清单 diff',
+      passed: missingFks.length === 0,
+      detail:
+        missingFks.length === 0
+          ? `${expectedFks.length} 个外键在目标端全部存在`
+          : `目标端缺少外键：${missingFks.slice(0, 10).join(', ')}`,
     });
     for (const [kind, label] of [
       ['table', '表'],
@@ -73,6 +155,63 @@ export async function verifyAll(
         detail: `源端 ${srcCount}，目标端 ${tgtCount}`,
       });
     }
+
+    await source.query(`SET search_path TO pg_catalog`);
+    await targetRaw.query(`SET search_path TO pg_catalog`);
+    const exprSql = `SELECT 'default:' || n.nspname || '.' || c.relname || '.' || a.attname AS k,
+              pg_get_expr(ad.adbin, ad.adrelid) AS expr
+         FROM pg_attrdef ad
+         JOIN pg_class c ON c.oid = ad.adrelid
+         JOIN pg_namespace n ON n.oid = c.relnamespace
+         JOIN pg_attribute a ON a.attrelid = ad.adrelid AND a.attnum = ad.adnum
+        WHERE n.nspname = ANY($1::text[])
+       UNION ALL
+       SELECT 'check:' || n.nspname || '.' || c.relname || '.' || con.conname,
+              pg_get_constraintdef(con.oid, true)
+         FROM pg_constraint con
+         JOIN pg_class c ON c.oid = con.conrelid
+         JOIN pg_namespace n ON n.oid = c.relnamespace
+        WHERE n.nspname = ANY($1::text[]) AND con.contype = 'c'
+       UNION ALL
+       SELECT 'view:' || n.nspname || '.' || c.relname, pg_get_viewdef(c.oid, true)
+         FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+        WHERE n.nspname = ANY($1::text[]) AND c.relkind IN ('v','m')
+       UNION ALL
+       SELECT 'policy:' || schemaname || '.' || tablename || '.' || policyname,
+              COALESCE(qual, '') || ' ' || COALESCE(with_check, '')
+         FROM pg_policies WHERE schemaname = ANY($1::text[])
+       UNION ALL
+       SELECT 'domain:' || n.nspname || '.' || t.typname, pg_get_expr(t.typdefaultbin, 0)
+         FROM pg_type t JOIN pg_namespace n ON n.oid = t.typnamespace
+        WHERE t.typtype = 'd' AND n.nspname = ANY($1::text[]) AND t.typdefaultbin IS NOT NULL
+       UNION ALL
+       SELECT 'function:' || n.nspname || '.' || p.proname, pg_get_functiondef(p.oid)
+         FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
+        WHERE n.nspname = ANY($1::text[]) AND p.prokind IN ('f','p')`;
+    const schemas = plan.schemas.length ? plan.schemas : ['public'];
+    const sourceExprs = await source.query<{ k: string; expr: string }>(exprSql, [schemas]);
+    const targetExprs = await targetRaw.query<{ k: string; expr: string }>(exprSql, [schemas]);
+    const sourceByKey = new Map(sourceExprs.rows.map((row) => [row.k, row.expr ?? '']));
+    const corrupted = targetExprs.rows.some((row) =>
+      unexpectedRewrittenAuthUidLiterals(sourceByKey.get(row.k) ?? '', row.expr ?? ''),
+    );
+    const uncast =
+      authKind === 'pg-auth' && authUidCast !== 'none'
+        ? targetExprs.rows.filter((row) =>
+            targetAuthUidRewriteIncomplete(sourceByKey.get(row.k) ?? '', row.expr ?? ''),
+          )
+        : [];
+    items.push({
+      module: 'schema',
+      check: 'auth.uid() 表达式校验',
+      passed: !corrupted && uncast.length === 0,
+      detail:
+        corrupted
+          ? '目标端字符串字面量中的 auth.uid() 被错误改写'
+          : uncast.length > 0
+            ? '目标端仍有未按 text AuthKind 改写的 auth.uid() 调用'
+            : 'auth.uid() 调用与字面量保持一致',
+    });
   }
 
   if (options.modules.includes('data')) {
@@ -118,15 +257,7 @@ export async function verifyAll(
   }
 
   if (options.modules.includes('auth')) {
-    const counts = await verifyAuthCounts(cfg, targetRaw);
-    for (const c of counts) {
-      items.push({
-        module: 'auth',
-        check: `auth.${c.table} 行数`,
-        passed: c.passed,
-        detail: `源端 ${c.source}，目标端 ${c.target}`,
-      });
-    }
+    items.push(...(await verifyAuthModule(cfg, targetRaw)));
   }
 
   if (options.modules.includes('realtime')) {

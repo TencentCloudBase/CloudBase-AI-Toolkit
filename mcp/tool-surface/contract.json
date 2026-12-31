@@ -1425,12 +1425,41 @@
                 },
                 "subnetId": {
                   "type": "string"
+                },
+                "securityGroupId": {
+                  "type": "string"
                 }
               },
               "required": [
                 "vpcId",
                 "subnetId"
               ]
+            },
+            "publicNetConfig": {
+              "type": "object",
+              "properties": {
+                "publicNetStatus": {
+                  "type": "string",
+                  "enum": [
+                    "ENABLE",
+                    "DISABLE"
+                  ]
+                },
+                "eipConfig": {
+                  "type": "object",
+                  "properties": {
+                    "eipStatus": {
+                      "type": "string",
+                      "enum": [
+                        "ENABLE",
+                        "DISABLE"
+                      ]
+                    }
+                  },
+                  "additionalProperties": false
+                }
+              },
+              "additionalProperties": false
             },
             "runtime": {
               "type": "string"
@@ -1839,12 +1868,40 @@
             },
             "subnetId": {
               "type": "string"
+            },
+            "securityGroupId": {
+              "type": "string"
+            }
+          }
+        },
+        "publicNetConfig": {
+          "type": "object",
+          "properties": {
+            "publicNetStatus": {
+              "type": "string",
+              "enum": [
+                "ENABLE",
+                "DISABLE"
+              ]
+            },
+            "eipConfig": {
+              "type": "object",
+              "properties": {
+                "eipStatus": {
+                  "type": "string",
+                  "enum": [
+                    "ENABLE",
+                    "DISABLE"
+                  ]
+                }
+              },
+              "additionalProperties": false
             }
           },
-          "required": [
-            "vpcId",
-            "subnetId"
-          ]
+          "additionalProperties": false
+        },
+        "noVpc": {
+          "type": "boolean"
         },
         "params": {
           "type": "object",

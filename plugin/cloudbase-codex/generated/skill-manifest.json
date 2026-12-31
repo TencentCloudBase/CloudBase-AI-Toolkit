@@ -1,6 +1,6 @@
 {
   "version": 2,
-  "generatedAt": "2026-12-28T03:07:57.962Z",
+  "generatedAt": "2026-12-29T07:49:56.167Z",
   "skills": {
     "ai-model-nodejs": {
       "name": "ai-model-nodejs",
@@ -869,7 +869,7 @@
     },
     "cloudbase-cli": {
       "name": "cloudbase-cli",
-      "description": "CloudBase CLI (tcb, 云开发CLI, Tencent CloudBase命令行) resource management skill. Use when deploying cloud functions, CloudRun, storage, NoSQL/MySQL, static hosting, permissions, CORS/domains via tcb; for CI/CD and batch ops; when the user prefers CLI; or as the first-session fallback when CloudBase MCP tools are not loaded yet (after install/config, before IDE restart). Also covers tcb login and site switching (国内站/国际站 via --intl or config isIntl), environment lifecycle (env create/modify/renew/delete/apikey/login/domain), tcb config and cloudbaserc.json sync, log search (logs search, CLS), metric monitoring (monitor), data model and PostgreSQL migrations (db model, db pg migration), sandbox/agent/integration management — do not default to tcb deploy.",
+      "description": "CloudBase CLI (tcb, 云开发CLI, Tencent CloudBase命令行) resource management skill. Use when deploying cloud functions (tcb function / fn), CloudRun, storage, NoSQL/MySQL, static hosting, permissions, CORS/domains via tcb; for CI/CD and batch ops; when the user prefers CLI; or as the first-session fallback when CloudBase MCP tools are not loaded yet (after install/config, before IDE restart). Also covers tcb login and site switching (国内站/国际站 via --intl or config isIntl), environment lifecycle (env create/modify/renew/delete/apikey/access/login/domain), tcb config and cloudbaserc.json sync (fn/integration/auth), auth_v4 identity providers/users/email templates (tcb auth), log search (logs search, CLS), metric monitoring (monitor), data model and PostgreSQL management (db model, tcb postgres migration/query/backup/instance/realtime/task/pgdoc), sandbox/agent/integration management — do not default to tcb deploy.",
       "version": "2.40.0",
       "metadata": {
         "priority": 6
@@ -1288,17 +1288,10 @@
           "cloudbase-migrate",
           "Supabase 迁移",
           "迁移到 CloudBase",
-          "迁到 CloudBase",
           "migration.yaml",
           "对象存储迁移",
           "Supabase Storage 迁移",
-          "S3 迁移",
-          "Vercel 迁移",
-          "迁移 Vercel",
-          "Vercel migration",
-          "migrate from Vercel",
-          "replace Vercel",
-          "Next.js 迁移"
+          "S3 迁移"
         ],
         "allOf": [
           [
@@ -1316,30 +1309,6 @@
           [
             "pgstore",
             "迁移"
-          ],
-          [
-            "Vercel",
-            "迁移"
-          ],
-          [
-            "Vercel",
-            "migrate"
-          ],
-          [
-            "Vercel",
-            "migration"
-          ],
-          [
-            "Vercel",
-            "迁到"
-          ],
-          [
-            "Next.js",
-            "迁移"
-          ],
-          [
-            "Next.js",
-            "迁到"
           ]
         ],
         "anyOf": [
@@ -1357,15 +1326,13 @@
         "aliases": [
           "统一迁移",
           "Supabase 迁移",
-          "对象存储迁移",
-          "Vercel 迁移"
+          "对象存储迁移"
         ],
         "intents": [
           "迁移已有应用到 CloudBase",
           "迁移校验与报告",
           "评估 DTS 数据路径",
-          "对象存储路径分界与迁移（pgstore vs COS）",
-          "把 Vercel 应用按平面迁到 CloudBase"
+          "对象存储路径分界与迁移（pgstore vs COS）"
         ],
         "entities": [
           "Supabase",
@@ -1373,14 +1340,12 @@
           "migration.yaml",
           "pgstore",
           "coscli",
-          "rclone",
-          "Neon"
+          "rclone"
         ],
         "examples": [
           "/cloudbase-migration 把 Supabase 项目迁入 CloudBase，先只读盘点",
           "迁移 Edge Functions、pg_cron 和 Realtime 并验收",
-          "评估 Supabase Storage 或 S3 迁入 pgstore 还是腾讯云 COS",
-          "/cloudbase-migration 把这个 Vercel Next.js 项目按平面迁到 CloudBase，先做只读预检"
+          "评估 Supabase Storage 或 S3 迁入 pgstore 还是腾讯云 COS"
         ]
       },
       "pathRegexSources": [],

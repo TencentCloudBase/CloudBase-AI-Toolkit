@@ -78,11 +78,12 @@ Preferred execution order for this skill:
 
 ### auth_v4 guard (user management and email templates)
 
-`queryAppAuth` / `manageAppAuth` cover login-method and provider configuration on auth_v2/auth_v3/auth_v4. **auth_v4-only capabilities** — `manageAuthUsers` (list/get/create/update/delete users) and email templates (`queryAppAuth(action="listEmailTemplates" | "getEmailTemplate")`, `manageAppAuth(action="resetEmailTemplate")`) — perform an auth-version check first and return `CAPABILITY_UNAVAILABLE` on non-auth_v4 environments instead of calling the API.
+`queryAppAuth` / `manageAppAuth` cover login-method and provider configuration on auth_v2/auth_v3/auth_v4. **auth_v4-only capabilities** — `manageAuthUsers` (list/get/create/update/delete users) and email templates (`queryAppAuth(action="listEmailTemplates" | "getEmailTemplate")`, `manageAppAuth(action="resetEmailTemplate")`) — first require `queryEnv(action=info)` and `EnvInfo.auth === "auth_v4"`. A missing or unrecognized `Auth.Version` returns `ENV_TYPE_UNKNOWN`; explicit auth_v2/auth_v3 returns `CAPABILITY_UNAVAILABLE`. Neither path calls the API.
 
 - **auth_v4 (next-generation auth / supabase-auth)**: use `manageAuthUsers` and the email-template actions; see `../auth-users-cloudbase/SKILL.md`.
 - **auth_v2 / auth_v3**: user management must use legacy `tcb user *` commands or the console; login strategy uses `tcb env login get/set` or the console. Email templates are not available here — configure them in the console.
-- **Auth version unknown** (`Auth 字段缺失` / `AuthKind 无法识别`): do not retry. Confirm the environment exists and check its Auth configuration in the console first.
+- **Auth version unknown** (`Auth 字段缺失` / `AuthKind 无法识别`): the guard returns `ENV_TYPE_UNKNOWN`. Confirm the environment exists, check `queryEnv(action=info).EnvInfo.auth`, and inspect Auth configuration in the console before retrying.
+- **Probe failure** (`getEnvInfo` network/auth/timeout): the auth_v4-only action is rejected with the original retryable error. Do not treat it as unsupported, and do not proceed to delete confirmation.
 - Provider meta/raw configuration is not exposed as MCP tools yet; keep using the CLI or console fallback.
 
 ### Credential scope — what each login can actually reach

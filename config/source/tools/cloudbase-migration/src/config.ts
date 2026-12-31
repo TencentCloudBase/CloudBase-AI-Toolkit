@@ -93,6 +93,18 @@ function parseBoolean(value: unknown, fallback: boolean, label: string): boolean
   throw new Error(`${label} 必须是布尔值 true 或 false，收到 ${JSON.stringify(value)}`);
 }
 
+function parseAuthUidCast(value: unknown): SchemaModuleConfig['authUidCast'] {
+  if (value === undefined || value === null || value === '') return 'auto';
+  if (value === 'auto' || value === 'uuid' || value === 'none') return value;
+  throw new Error(`modules.schema.authUidCast 只支持 auto / uuid / none，收到 ${JSON.stringify(value)}`);
+}
+
+function parseAuthUsersFk(value: unknown): SchemaModuleConfig['authUsersFk'] {
+  if (value === undefined || value === null || value === '') return 'auto';
+  if (value === 'auto' || value === 'keep' || value === 'skip') return value;
+  throw new Error(`modules.schema.authUsersFk 只支持 auto / keep / skip，收到 ${JSON.stringify(value)}`);
+}
+
 function parseStringArray(value: unknown, label: string): string[] | undefined {
   if (value === undefined || value === null) return undefined;
   if (!Array.isArray(value)) {
@@ -210,6 +222,8 @@ export function loadConfig(configPath?: string, overrides: InputOverrides = {}):
     excludeSchemas: schemaRaw.excludeSchemas,
     includeTables: schemaRaw.includeTables,
     excludeTables: schemaRaw.excludeTables,
+    authUidCast: parseAuthUidCast(schemaRaw.authUidCast),
+    authUsersFk: parseAuthUsersFk(schemaRaw.authUsersFk),
   };
 
   const dataRaw = parseModuleSection(modules.data, 'modules.data');
@@ -231,7 +245,8 @@ export function loadConfig(configPath?: string, overrides: InputOverrides = {}):
   const auth: AuthModuleConfig = {
     enabled: parseBoolean(authRaw.enabled, defaultEnabled('auth'), 'modules.auth.enabled'),
     passwordHash: authRaw.passwordHash ?? 'auto',
-    includeAnonymous: authRaw.includeAnonymous ?? true,
+    includeAnonymous: parseBoolean(authRaw.includeAnonymous, true, 'modules.auth.includeAnonymous'),
+    rewriteAud: parseBoolean(authRaw.rewriteAud, true, 'modules.auth.rewriteAud'),
   };
 
   const storageRaw = parseModuleSection(modules.storage, 'modules.storage');

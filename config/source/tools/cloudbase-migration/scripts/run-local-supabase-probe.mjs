@@ -158,11 +158,25 @@ async function seedStorageObjects(url, serviceRoleKey) {
 }
 
 function assertInventory(inventory) {
-  assert.deepEqual(inventory.preflight, {
-    authMethod: 'none',
-    sourceApi: { checked: true, ok: true },
-    capabilities: inventory.preflight.capabilities,
-  });
+  assert.deepEqual(
+    {
+      authMethod: inventory.preflight.authMethod,
+      sourceApi: inventory.preflight.sourceApi,
+      capabilities: inventory.preflight.capabilities,
+    },
+    {
+      authMethod: 'none',
+      sourceApi: { checked: true, ok: true },
+      capabilities: inventory.preflight.capabilities,
+    },
+  );
+  assert.equal(typeof inventory.preflight.targetProbe, 'object');
+  assert.ok(inventory.preflight.targetProbe, 'inventory preflight must include targetProbe');
+  assert.equal(
+    ['verified', 'unverifiable', 'skipped'].includes(inventory.preflight.targetProbe.status),
+    true,
+    `unexpected targetProbe.status: ${inventory.preflight.targetProbe.status}`,
+  );
   assert.ok(
     inventory.inventory.tables.some(
       (table) => table.schema === 'public' && table.name === 'migration_probe_items',

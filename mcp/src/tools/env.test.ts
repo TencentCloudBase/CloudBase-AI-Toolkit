@@ -2458,6 +2458,33 @@ describe("env tools - queryEnv", () => {
       schemaVersion: 1,
       postgres: { enabled: true },
     });
+    expect(payload.EnvInfo.auth).toBe("unknown");
+  });
+
+  it("queryEnv(info) publishes EnvInfo.auth from derived Auth.Version only", async () => {
+    mockGetCloudBaseManager.mockResolvedValue({
+      env: {
+        getEnvInfo: vi.fn().mockResolvedValue({
+          EnvInfo: {
+            EnvId: "env-test",
+            Auth: { AuthKind: "supabase-auth" },
+            PostgreSQL: [{ InstanceName: "pg-1" }],
+            Meta: [],
+          },
+        }),
+        describeHttpServiceRoute: vi.fn().mockResolvedValue({ Domains: [] }),
+      },
+      commonService: vi.fn(() => ({ call: vi.fn().mockResolvedValue({}) })),
+    });
+
+    const { tools } = createMockServer();
+    const payload = JSON.parse(
+      (
+        await tools.queryEnv.handler({ action: "info", envId: "env-test" })
+      ).content[0].text,
+    );
+
+    expect(payload.EnvInfo.auth).toBe("auth_v4");
   });
 
   it("queryEnv(info) does not coerce an unknown profile to false", async () => {
