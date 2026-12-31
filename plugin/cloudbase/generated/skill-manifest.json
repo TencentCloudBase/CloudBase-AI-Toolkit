@@ -1,6 +1,6 @@
 {
   "version": 2,
-  "generatedAt": "2026-12-29T07:49:56.167Z",
+  "generatedAt": "2026-12-31T09:52:40.414Z",
   "skills": {
     "ai-model-nodejs": {
       "name": "ai-model-nodejs",
@@ -1277,7 +1277,7 @@
     },
     "cloudbase-migration": {
       "name": "cloudbase-migration",
-      "description": "把已有应用迁移到 CloudBase PG 环境；当前仅实现 Supabase provider。当用户明确要求 Supabase 迁移、迁入 CloudBase、迁移 Edge Functions/Realtime/pg_cron、migration.yaml、cloudbase-migrate、迁移校验或 DTS 数据迁移时使用。结合单文件迁移工具、Stage 0 探测、Cloud API 控制面及 CP1–CP4 验收。",
+      "description": "把已有应用迁移到 CloudBase PG 环境；cloudbase-migrate 当前仅实现 Supabase provider。Vercel 是多平面托管栈，只做薄路由与 Stage 0 预检，不新增 provider。当用户明确要求 Supabase 迁移、Vercel / Next.js 迁移、Vercel Blob / KV、迁入 CloudBase、迁移 Edge Functions/Realtime/pg_cron、migration.yaml、cloudbase-migrate、迁移校验或 DTS 数据迁移时使用。结合单文件迁移工具、Stage 0 探测、Cloud API 控制面及 CP1–CP4 验收。",
       "version": "2.40.0",
       "metadata": {
         "priority": 7
@@ -1288,10 +1288,17 @@
           "cloudbase-migrate",
           "Supabase 迁移",
           "迁移到 CloudBase",
+          "迁到 CloudBase",
           "migration.yaml",
           "对象存储迁移",
           "Supabase Storage 迁移",
-          "S3 迁移"
+          "S3 迁移",
+          "Vercel 迁移",
+          "迁移 Vercel",
+          "Vercel migration",
+          "migrate from Vercel",
+          "replace Vercel",
+          "Next.js 迁移"
         ],
         "allOf": [
           [
@@ -1309,6 +1316,30 @@
           [
             "pgstore",
             "迁移"
+          ],
+          [
+            "Vercel",
+            "迁移"
+          ],
+          [
+            "Vercel",
+            "migrate"
+          ],
+          [
+            "Vercel",
+            "migration"
+          ],
+          [
+            "Vercel",
+            "迁到"
+          ],
+          [
+            "Next.js",
+            "迁移"
+          ],
+          [
+            "Next.js",
+            "迁到"
           ]
         ],
         "anyOf": [
@@ -1326,13 +1357,15 @@
         "aliases": [
           "统一迁移",
           "Supabase 迁移",
-          "对象存储迁移"
+          "对象存储迁移",
+          "Vercel 迁移"
         ],
         "intents": [
           "迁移已有应用到 CloudBase",
           "迁移校验与报告",
           "评估 DTS 数据路径",
-          "对象存储路径分界与迁移（pgstore vs COS）"
+          "对象存储路径分界与迁移（pgstore vs COS）",
+          "把 Vercel 应用按平面迁到 CloudBase"
         ],
         "entities": [
           "Supabase",
@@ -1340,12 +1373,14 @@
           "migration.yaml",
           "pgstore",
           "coscli",
-          "rclone"
+          "rclone",
+          "Neon"
         ],
         "examples": [
           "/cloudbase-migration 把 Supabase 项目迁入 CloudBase，先只读盘点",
           "迁移 Edge Functions、pg_cron 和 Realtime 并验收",
-          "评估 Supabase Storage 或 S3 迁入 pgstore 还是腾讯云 COS"
+          "评估 Supabase Storage 或 S3 迁入 pgstore 还是腾讯云 COS",
+          "/cloudbase-migration 把这个 Vercel Next.js 项目按平面迁到 CloudBase，先做只读预检"
         ]
       },
       "pathRegexSources": [],

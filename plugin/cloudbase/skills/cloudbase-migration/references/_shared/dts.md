@@ -3,7 +3,7 @@
 > 适用接口：数据传输服务 DTS 新版数据迁移接口
 > 请求域名：`dts.tencentcloudapi.com`　接口版本：`2021-12-06`　请求方式：腾讯云云 API（需 AK/SK）
 >
-> 与迁移工具的关系：DTS 是**可选的文档化流程**，工具不封装 DTS API，也不会自动创建/等待任务；`modules.data.transport: dts` 只做标记（skipped + gap）。在 skill 流程中优先向用户推荐 DTS，用户明确不用时才回退到工具内置 `copy` / `sql-api`。按本文创建全量（或全量+增量）DTS 任务后，用工具的 `verify` 校验行数与哈希。结构化 schema、Auth、Realtime、pg_cron、函数仍走工具的其他模块。
+> 与迁移工具的关系：DTS 是**可选的文档化流程**，工具不封装 DTS API，也不会自动创建/等待任务。本文适用于双方均为 PostgreSQL 的迁移（见第 0 节），包括 Neon / Vercel Postgres 等通用 PG。工具内置 `schema` / `copy` / `sql-api` / `verify` **仅适用于** `source.provider: supabase`（见第 7 节）：仅 Supabase 来源可在 `modules.data.transport: dts` 上做 skipped + gap 标记，优先推荐 DTS，用户明确不用时才回退 `copy` / `sql-api`，并在 DTS 完成后用工具 `verify` 校验行数与哈希；结构化 schema、Auth、Realtime、pg_cron、函数也仅在该来源走工具其他模块。Neon / Vercel Postgres 只按本文创建/观察 DTS 任务，并用目标库只读 SQL 或验收文档核对，不得调用上述工具模块。
 
 ## 0. 适用链路与必填信息清单
 
@@ -148,9 +148,11 @@ HTTP 形式：`POST /`，`Host: dts.tencentcloudapi.com`，`X-TC-Action: ModifyM
 
 ## 7. 与迁移工具的配合建议
 
-- 表结构先用工具 `schema` 模块迁移（或 DTS `structure`），避免 DTS 对 `auth` schema、扩展、RLS 策略的处理与工具规则不一致。
-- 默认决策是优先推荐 DTS；若用户明确不用 DTS，才回退到 `modules.data.transport: copy`（有直连）或 AK/SK + SQL API 兜底（小数据量）。
-- 使用 DTS 时：配置里设 `modules.data.enabled: false`（或 `transport: dts` 让工具标记 skipped），按本文创建 DTS 任务；完成后运行 `node "$SKILL_DIR/scripts/cloudbase-migrate.mjs" verify --config <unit.yaml>` 校验行数/哈希。不引入 pg_dump 编排。
+本节工具步骤（`schema` / `copy` / `sql-api` / `verify`）**仅适用于** `source.provider: supabase`。Neon、Vercel Postgres 与其他通用 PG 只按本文创建/观察 DTS 任务，并用目标库只读 SQL 或 [`./acceptance.md`](./acceptance.md) 做行数/序列验收；不得把这些来源写入 `supabase` 工具配置，也不得对其运行下列工具模块。
+
+- **仅 Supabase 来源**：表结构先用工具 `schema` 模块迁移（或 DTS `structure`），避免 DTS 对 `auth` schema、扩展、RLS 策略的处理与工具规则不一致。Neon / Vercel Postgres 用 DTS `structure` 或目标库 DDL，不调用工具 `schema`。
+- **仅 Supabase 来源**：默认决策是优先推荐 DTS；若用户明确不用 DTS，才回退到 `modules.data.transport: copy`（有直连）或 AK/SK + SQL API 兜底（小数据量）。Neon / Vercel Postgres 不回退到工具 `copy` / `sql-api`。
+- **仅 Supabase 来源**：使用 DTS 时：配置里设 `modules.data.enabled: false`（或 `transport: dts` 让工具标记 skipped），按本文创建 DTS 任务；完成后运行 `node "$SKILL_DIR/scripts/cloudbase-migrate.mjs" verify --config <unit.yaml>` 校验行数/哈希。Neon / Vercel Postgres 不跑该 `verify`，改用目标库只读 SQL 或验收文档。不引入 pg_dump 编排。
 - 增量场景：DTS `fullAndIncrement` + 业务切换窗口；切换后 `CompleteMigrateJob`、隔离销毁任务。
 - 目标端账号需要 `CREATE`/写入/建表权限；腾讯云 PG 常见接入类型为 `cdb`，需实例 ID。
 
