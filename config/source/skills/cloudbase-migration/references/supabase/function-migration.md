@@ -63,6 +63,132 @@ flowchart TD
 6. **访问入口**：默认使用 HTTP API `https://<envId>.api.tcloudbasegateway.com/v1/functions/<name>`（V1 后端附 `?webfn=true`），工具不创建 HTTP 网关路由；`entry: gateway-route | both` 才创建 `/functions/v1/<name>` 路由。迁移工具不处理存量网关路由。函数内客户端指向 `/supabase`，不做运行态路径改写。前端 `supabase.functions.invoke` 不可用（`/supabase` 不支持 `supabase.functions`），改为薄封装 `invokeFn(name, body, token)` 调用 `/v1/functions/<name>` 并带 `Authorization: Bearer <JWT 或 Publishable Key>`。Stage 0 验证兼容端点后才部署。
 7. **OPA 策略**：环境级 `authz.user.rego`，按 `input.cloudbase.resource_type == "functions"` 统一匹配，等价 Supabase `verify_jwt`：全部 `verify_jwt=true` 时 `not input.subject.auth_type == "unauthenticated"`；全部 `false` 时直接 `allow`；混用不自动写入。默认 `opa: prompt` 只生成 `out/functions/opa-policy.rego`，`auto` 才写 `ModifyEnvConfig`（合并、2 KiB / 20 条规则上限），`verify` 检查放行。
 
+## Recommended source-level migration: `@supabase/server` -> `@cloudbase/server`
+
+Use when the user wants to rewrite `withSupabase` functions as native CloudBase code (instead of relying on the compile shim in step 5). Both packages share the `withXxx(config, handler)` shape, the `auth` mode names, and a client pair, but differ in runtime, identity model and data layer. Pick a path per function (paths can be mixed in one project):
+
+| Handler characteristics | Path | Target |
+| --- | --- | --- |
+| Only needs a few inputs (JSON body, query params) and returns JSON | **A. Event function** | `withCloudbase` + `Type=Event` |
+| Needs `Request` semantics: headers / URL / method, `formData()`, streaming body, custom `Response` (redirect, SSE, binary, Set-Cookie), raw body for webhook signature verification | **B. Keep Fetch style** | `withCloudbaseFetch` + `Type=HTTP` |
+
+Rule of thumb: if input/output fits `{ event }`, choose A (simpler entry, no adapter, shorter cold start/call chain); if any spot needs the raw `Request` or control over headers/status/stream, choose B.
+
+### Common changes
+
+| `@supabase/server` | `@cloudbase/server` | Notes |
+| --- | --- | --- |
+| `withSupabase(config, handler)` | A: `withCloudbase(config?, handler)`; B: `withCloudbaseFetch(config, handler)` | |
+| `ctx.supabase` / `ctx.supabaseAdmin` | `ctx.cloudbase` / `ctx.cloudbaseAdmin` | Caller client (user identity in `user` mode) / admin client with server credentials |
+| `ctx.userClaims` (`id`, `email`, `role`) | `ctx.user` (`uid`, `authMethod`, `accessToken`) | No `email` / `role` / `appMetadata` / `userMetadata`; query user profile via SDK when needed |
+| `ctx.jwtClaims` | none | JWT is not parsed; rewrite logic that depends on `exp` / `sub` |
+| `secret:<name>`, `secret:*` | unsupported | Single `CLOUDBASE_APIKEY` only |
+| `verify_jwt = false` | no equivalent | No config needed |
+
+Auth semantics differ (easy to miss):
+
+| Mode | Supabase | CloudBase |
+| --- | --- | --- |
+| `user` | JWKS signature verification; reject on failure | **No signature verification**; only requires a non-empty access token; session validity is decided by later SDK calls |
+| `secret` | `apikey` header compared with `SUPABASE_SECRET_KEYS` | **No comparison**; the presented key is used as the admin key, falling back to `CLOUDBASE_APIKEY` |
+| `publishable` | `apikey` compared with publishable key | **Always matches** |
+| `none` | no check | always matches |
+
+Because `user` mode does not verify tokens, enforce authorization at the data layer (RLS / permission rules) and via OPA (see step 7); never rely on `withCloudbase*` alone as the access gate.
+
+Identity: `ctx.user.uid` is only set when the token comes from the platform context (`extendedContext`, `x-cloudbase-context`, `event.tcbContext`); with a bare `Authorization: Bearer` only `accessToken` is present.
+
+Data layer: `@cloudbase/server` depends on `@cloudbase/js-sdk` V4 directly, so `ctx.cloudbase` / `ctx.cloudbaseAdmin` are ready-made SDK clients; do NOT install `@cloudbase/js-sdk` again in the function project. `ctx.supabase.from("t").select()` (PostgREST style) must be rewritten per call site to the CloudBase SDK (e.g. `ctx.cloudbase.database().collection("t").get()`), and tables / RLS do not migrate by themselves — complete [data-migration.md](./data-migration.md) and [auth-migration.md](./auth-migration.md) first, then use `ctx.cloudbase` (user permission) vs `ctx.cloudbaseAdmin` (admin permission) accordingly.
+
+Environment variables:
+
+| Supabase | CloudBase |
+| --- | --- |
+| `SUPABASE_URL`, `SUPABASE_ANON_KEY` | Env ID `TCB_ENV` (or `SCF_NAMESPACE`); region `TENCENTCLOUD_REGION` (default `ap-shanghai`) |
+| `SUPABASE_SERVICE_ROLE_KEY`, `SUPABASE_SECRET_KEYS` | `CLOUDBASE_APIKEY` (server-side API key as admin key) or platform-injected `TENCENTCLOUD_SECRET*` |
+| `Deno.env.get(...)` | `process.env` |
+
+On Cloud Functions V2 (`Backend=cbf`), `CLOUDBASE_APIKEY` must be injected into the function environment: `ctx.cloudbaseAdmin` uses it as the admin credential, so a missing key makes admin-side calls fail. Inject it via step 3 of the API sequence above (merge with existing variables first) and keep it in environment variables only, never in code.
+
+CORS: `withCloudbaseFetch` adds CORS headers and answers `OPTIONS` (on by default, `cors: false` to disable); `withCloudbase` (event) has **no** CORS and accepts no `cors` option — cross-origin is handled by the gateway / access service.
+
+### Path A: event function (`withCloudbase`)
+
+1. List what the handler actually reads from `Request` and move it into an `event` shape.
+2. `return Response.json(x)` -> `return x`; express errors via a `code` in the return value or by throwing (no HTTP status).
+3. Replace `ctx.supabase` / `ctx.supabaseAdmin` / `ctx.userClaims`.
+4. Export `main` instead of `export default { fetch }`; deploy with `Type=Event`, `Handler=index.main`.
+
+```ts
+import { withCloudbase } from "@cloudbase/server";
+
+interface PlaceOrderEvent { skuId: string; quantity: number }
+
+export const main = withCloudbase<PlaceOrderEvent>(
+  { auth: "user" },
+  async (event, ctx) => {
+    const uid = ctx.user?.uid;
+    if (!uid) return { ok: false, code: "MISSING_USER" };
+
+    const sku = await ctx.cloudbaseAdmin.database().collection("inventory")
+      .where({ skuId: event.skuId }).limit(1).get();
+    const stock = sku.data[0];
+    if (!stock || stock.remain < event.quantity) return { ok: false, code: "OUT_OF_STOCK" };
+
+    const order = await ctx.cloudbase.database().collection("orders")
+      .add({ uid, skuId: event.skuId, quantity: event.quantity });
+    return { ok: true, orderId: order.id };
+  },
+);
+```
+
+- On auth failure `withCloudbase` **throws** `AuthError` (with `code`, `status`) rather than returning a `Response`; callers handle it as an exception.
+- `config` is optional: `withCloudbase(handler)` equals `withCloudbase({}, handler)` with `auth` defaulting to `"user"`.
+- The token is read automatically from `context.extendedContext` (Cloud Functions V2) or `event.tcbContext` (V1 / SCF); callers need not pass `Authorization`.
+- Callers: `supabase.functions.invoke(name, { body })` -> SDK `callFunction` with `body` as `data` (= `event`); check `ok` / `code` or catch exceptions instead of HTTP status codes.
+- Fall back to Path B when the handler needs raw headers (webhook signatures), raw body, streaming / redirect / `Set-Cookie` / binary responses, or when clients are fixed to an HTTP URL and status-code contract.
+
+### Path B: `withCloudbaseFetch` + HTTP function
+
+1. Swap `withSupabase` for `withCloudbaseFetch` and the import for `@cloudbase/server`; replace `ctx` fields as above.
+2. Export the handler and mount it with a Node adapter (below); deploy as `Type=HTTP` with `scf_bootstrap` and port `9000`.
+
+```ts
+// app.ts
+import { withCloudbaseFetch } from "@cloudbase/server";
+
+export const handler = withCloudbaseFetch({ auth: "user" }, async (req, ctx) => {
+  const { skuId, quantity } = await req.json();
+  const uid = ctx.user?.uid;
+  if (!uid) return Response.json({ message: "missing user" }, { status: 401 });
+  // ... same data-layer rewrite as Path A; Response and status codes stay unchanged
+  return Response.json({ ok: true });
+});
+```
+
+Bare Node HTTP functions receive `IncomingMessage` / `ServerResponse`, so an adapter is required (a dependency of the business project, not of `@cloudbase/server`):
+
+```ts
+import { serve } from "@hono/node-server"; // or: import { serve } from "srvx";
+import { handler } from "./app.js";
+
+serve({ fetch: handler, port: Number(process.env.PORT ?? 9000) });
+```
+
+- Listen on the platform port (default `9000`; CloudRun per service config). The adapter preserves the platform-injected `x-cloudbase-context`, from which `user` mode takes the access token.
+- If a gateway already handles CORS, pass `cors: false`.
+- For multiple routes in one HTTP function, dispatch outside the adapter and wrap each route with `withCloudbaseFetch`, choosing `auth` per route.
+- Callers: replace `supabase.functions.invoke` / `/functions/v1/<name>` with the HTTP API URL (see step 6); the `apikey` header is still read as the client key but is not compared.
+
+### Checklist and validation
+
+- [ ] Path A or B chosen per function; dependency swapped to `@cloudbase/server` and `npm:` / `jsr:` imports replaced with normal npm deps (deploy with `InstallDependency=FALSE`, so bundle them).
+- [ ] Wrappers, `ctx` fields and `userClaims` -> `user` fully replaced; data-layer queries rewritten and data / permissions ready on CloudBase.
+- [ ] `TCB_ENV`, `TENCENTCLOUD_REGION`, `CLOUDBASE_APIKEY` (required on Cloud Functions V2) available (never write the key into code or repo).
+- [ ] Path A: no logic depends on CORS, HTTP status codes or raw body. Path B: adapter, port and CORS strategy confirmed.
+- [ ] Callers (frontend, timers, other functions) switched to CloudBase invocation.
+- [ ] Unit tests: `env` can be injected via `config.env` to test auth and handler branches without a real environment; integration: verify `user` mode with and without an access token.
+
 ## Pitfalls
 
 - **Audit entrypoints & wrappers before designing adapters**: New official templates use `export default { fetch }` (optionally with `@supabase/server` `withSupabase`), while legacy converters only handle `Deno.serve`. Audit real entrypoint patterns and auth modes first.
