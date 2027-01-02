@@ -28,6 +28,13 @@ const IDES: IDE[] = [
     docUrl: '/ai/cloudbase-ai-toolkit/ide-setup/workbuddy',
   },
   {
+    id: 'automatio',
+    name: 'Automatio',
+    platform: '网页版',
+    iconUrl: require('../assets/logos/automatio.png').default,
+    docUrl: '/ai/cloudbase-ai-toolkit/ide-setup/automatio',
+  },
+  {
     id: 'kimi-code',
     name: 'Kimi Code',
     platform: '命令行工具',

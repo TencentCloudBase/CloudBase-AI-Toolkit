@@ -190,6 +190,31 @@ const IDES: IDE[] = [
       (isEnglish ? EN_WORKBUDDY_INSTALL_DOCS : ZH_WORKBUDDY_INSTALL_DOCS)(channel),
   },
   {
+    id: 'automatio',
+    name: 'Automatio',
+    platform: '网页版',
+    platformEn: 'Web app',
+    configPath: 'Integrations → MCP → Add by URL',
+    iconUrl: require('../assets/logos/automatio.png').default,
+    docUrl: '/ai/cloudbase-ai-toolkit/ide-setup/automatio',
+    supportsProjectMCP: false,
+    useCommandInsteadOfConfig: true,
+    // 网页应用，只能用远端模式；URL 在它自己的界面里填，「本地」开关在这里不成立
+    showModeSwitch: false,
+    builtinNote: 'Automatio 在浏览器中运行，只支持远端模式。请在 Automatio 中填写环境所在站点的地址，无需在此选择。',
+    builtinNoteEn: 'Automatio runs in the browser and supports Remote Mode only. Enter the address of the site that hosts your environment in Automatio; nothing to pick here.',
+    installCommandDocs: '**在 Automatio 中添加远端地址**\n\n1. 打开 **Integrations** → **MCP**，点击 **Add by URL**\n2. **Name** 填写 CloudBase，**URL** 按环境所在站点填写：国内站 https://tcb-api.cloud.tencent.com/mcp/v1，国际站 https://tcb-api.tencentcloud.com/mcp/v1\n3. 登录方式选择 **Sign in with the provider (OAuth)**，点击 **Save and continue**\n4. 在打开的 CloudBase 授权页中按提示操作\n\n请先确认环境所在站点：选错站点的典型表现是「登录成功但看不到自己的环境」。国际站目前不提供 NoSQL（文档数据库）工具。',
+    installCommandDocsEn: '**Add the remote address in Automatio**\n\n1. Open **Integrations** → **MCP** and click **Add by URL**\n2. For **Name**, enter CloudBase. For **URL**, use the site that hosts your environment: China site https://tcb-api.cloud.tencent.com/mcp/v1, International site https://tcb-api.tencentcloud.com/mcp/v1\n3. Choose **Sign in with the provider (OAuth)** and click **Save and continue**\n4. Follow the instructions on the CloudBase authorization page that opens\n\nCheck which site hosts your environment first: with the wrong site, login succeeds but your environment is missing. The International site does not currently provide NoSQL (document database) tools.',
+    configExample: `{
+  "mcpServers": {
+    "cloudbase": {
+      "type": "http",
+      "url": "https://tcb-api.cloud.tencent.com/mcp/v1"
+    }
+  }
+}`,
+  },
+  {
     id: 'kimi-code',
     name: 'Kimi Code',
     platform: '命令行工具',
@@ -789,6 +814,7 @@ const CHANNEL_BY_ID: Record<string, ChannelType> = {
   'deepseek-harness': 'cli',
 
   // 手写配置
+  automatio: 'manual',
   opencode: 'manual',
   qoder: 'manual',
   windsurf: 'manual',

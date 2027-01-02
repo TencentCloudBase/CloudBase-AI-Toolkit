@@ -63,6 +63,7 @@ You need a [CloudBase environment](https://tcb.cloud.tencent.com/dev) and should
 | Official MCP Registry `io.github.TencentCloudBase/cloudbase-mcp` | Discover via [registry search=cloudbase](https://registry.modelcontextprotocol.io/v0/servers?search=cloudbase) |
 | `npx plugins add TencentCloudBase/cloudbase-plugin` | Open Plugin Spec tools |
 | Marketplace / built-in plugin | Claude Code, Codex, CodeBuddy, WorkBuddy, Doubao, MiniMax Code, DeepSeek Harness, Kimi Code, Kimi Work, ZCode, etc. |
+| Remote endpoint added by URL in a web app | [Automatio](https://docs.cloudbase.net/ai/cloudbase-ai-toolkit/ide-setup/automatio) |
 
 > Already using CloudBase CLI? `tcb ai` sets up MCP and Skills too ([docs](https://docs.cloudbase.net/cli-v1/ai/introduce)).
 
